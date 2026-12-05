@@ -34,6 +34,13 @@ If something here drifts from reality, the code wins. Update this file.
 > the program had not finished writing (cilium/ebpf#1375). Every ring ptop
 > reads was exposed. The io case's churn of 20,480 opens (#181) found it: an
 > open's path cut to `/tmp/pto` plus an older record's timestamp, or empty.
+>
+> Keep it at v0.22.0 or later, too. Kernel 7.1 extended the BTF header from
+> 24 to 32 bytes with a layout section, and earlier versions refuse any
+> non-zero header byte past 24 ("header padding: encountered non-zero byte").
+> On those kernels the kernel's BTF failed to load, so every CO-RE program
+> (syscalls, io, network) failed with it (#208). `TestBTFHeaderParses`
+> guards it.
 
 ---
 
