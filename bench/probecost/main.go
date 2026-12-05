@@ -123,16 +123,18 @@ func snapshot() (map[ebpf.ProgramID]progStat, error) {
 			continue // unloaded between the walk and the open; not an error
 		}
 		info, err := p.Info()
-		p.Close()
 		if err != nil {
+			p.Close()
 			continue
 		}
-		rt, ok := info.Runtime()
-		if !ok {
-			return nil, fmt.Errorf("kernel reports no run-time statistics; is this kernel older than 5.1?")
+		// cilium/ebpf v0.22 moved run time and run count off ProgramInfo and
+		// onto Program.Stats, which reads them from the same program fd.
+		stats, err := p.Stats()
+		p.Close()
+		if err != nil {
+			return nil, fmt.Errorf("kernel reports no run-time statistics for %q: %w", info.Name, err)
 		}
-		rc, _ := info.RunCount()
-		out[id] = progStat{name: info.Name, typ: info.Type.String(), runtime: rt, count: rc}
+		out[id] = progStat{name: info.Name, typ: info.Type.String(), runtime: stats.Runtime, count: stats.RunCount}
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("no BPF programs are loaded — start the probes first, this tool attaches nothing")

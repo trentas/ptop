@@ -159,9 +159,12 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {
+		// A failed load says only that the kernel's BTF could not be read, not
+		// that the kernel has none: a kernel newer than cilium/ebpf can publish
+		// BTF the library cannot parse yet (#208).
 		if _, berr := btf.LoadKernelSpec(); berr != nil {
 			return nil, fmt.Errorf("load net collection: %w (the network probe reads a socket's "+
-				"addresses through the kernel's BTF, and this kernel exposes none: %v)", err, berr)
+				"addresses through the kernel's BTF, which could not be loaded: %v)", err, berr)
 		}
 		return nil, kprobeLoadError("load net collection", err)
 	}
