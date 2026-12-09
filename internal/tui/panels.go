@@ -728,6 +728,13 @@ func netStateColor(state string) lipgloss.Color {
 		return ColorCyan
 	case "ESTABLISHED":
 		return ColorGreen
+	case "SYN_SENT", "SYN_RECV":
+		// A handshake in flight: normal for an instant, a stuck peer if it stays.
+		return ColorBlue
+	case "CLOSE_WAIT":
+		// The peer closed and the target has not: the state a leaked socket
+		// sits in until the process ends.
+		return ColorRed
 	default:
 		return ColorMuted
 	}
