@@ -68,7 +68,8 @@ replace this section soon.
 - `amd64` or `arm64`
 - For full mode: root, or the binary with all five capabilities below —
   `cap_bpf,cap_perfmon,cap_sys_admin,cap_dac_read_search,cap_sys_ptrace+ep`
-- For building from source: Go **1.25+**, `clang`, `libbpf-dev`, `bpftool`
+- For building from source: Go (the version in `go.mod`; Go 1.21+ fetches it
+  by itself), `clang`, `libbpf-dev`, `bpftool`
 
 ## Platform support
 

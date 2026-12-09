@@ -18,7 +18,7 @@ If something here drifts from reality, the code wins. Update this file.
 |--------|-----------|--------|
 | TUI    | [Bubbletea](https://github.com/charmbracelet/bubbletea) + [Lipgloss](https://github.com/charmbracelet/lipgloss) | Mature, composable, mouse support |
 | eBPF   | [cilium/ebpf](https://github.com/cilium/ebpf) | Pure-Go, no libbpf.so needed at runtime |
-| Build  | Go 1.25+, clang, libbpf-dev (build only) | Single static binary on Linux (`CGO_ENABLED=0`) |
+| Build  | Go (the version in `go.mod`), clang, libbpf-dev (build only) | Single static binary on Linux (`CGO_ENABLED=0`) |
 | eBPF C | clang `-target bpf` → `.bpf.o` → `go:embed` | See `Makefile` |
 | macOS  | libproc + Mach via cgo (darwin-only build tag) | The only public path for per-process info on macOS |
 | MCP    | [modelcontextprotocol/go-sdk](https://github.com/modelcontextprotocol/go-sdk) | The official SDK; the protocol revises too often to own (#187) |
