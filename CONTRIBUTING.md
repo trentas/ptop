@@ -5,8 +5,10 @@ the design rationale lives in [`CLAUDE.md`](CLAUDE.md).
 
 ## Development setup
 
-ptop is Linux-only at runtime (eBPF). Tests and `go vet` work on any host
-thanks to build tags, but anything that exercises the eBPF lane needs Linux.
+Linux is the full target (eBPF + `/proc`). macOS runs a reduced set through
+libproc + Mach (see "Platform support" in the README). Tests and `go vet` work
+on any host thanks to build tags, but anything that exercises the eBPF lane
+needs Linux.
 
 ```bash
 git clone https://github.com/trentas/ptop.git
@@ -14,9 +16,14 @@ cd ptop
 make           # default: gen + vet + test (both lanes) + build-ebpf
 ```
 
-ptop targets Linux exclusively. If your dev host isn't Linux, run a VM
-(any flavor — the project has no preference) with kernel 5.8+, `clang`,
-`libbpf-dev`, `bpftool`, and Go 1.22+ installed.
+On Linux you need kernel 5.8+, `clang`, `libbpf-dev` and `bpftool`. Go is the
+version `go.mod` names; any Go from 1.21 on downloads it by itself unless
+`GOTOOLCHAIN=local` is set.
+
+On macOS, `make` stops at `gen`, which compiles the eBPF programs against
+Linux headers. Use `make build` and `go test ./...` there; the libproc
+collectors are cgo, so the Xcode command line tools must be installed. A change
+to the eBPF lane needs a Linux VM (any flavor; the project has no preference).
 
 ## Running
 
@@ -63,7 +70,13 @@ is stopped by whoever merges, not by GitHub.
 
 ## Pull requests
 
+- Looking for somewhere to start? Issues labelled
+  [`good first issue`](https://github.com/trentas/ptop/labels/good%20first%20issue)
+  or [`help wanted`](https://github.com/trentas/ptop/labels/help%20wanted) are
+  open to anyone. Comment on one before starting, so two people don't take it.
 - Fork → branch → PR against `main`.
+- The first PR from a new contributor waits for a maintainer to approve its CI
+  run. That is GitHub's default for forks, not a judgement of the PR.
 - The PR template asks for a summary and a test plan — fill it in.
 - Don't bypass hooks (`--no-verify`) or signing. If a hook fails, fix the
   underlying issue.
@@ -72,7 +85,9 @@ is stopped by whoever merges, not by GitHub.
 
 ## Style
 
-- No CGO beyond what cilium/ebpf already pulls in.
+- No cgo in any file that compiles on Linux: the Linux binary is
+  `CGO_ENABLED=0` and static. cgo is confined to `//go:build darwin` files
+  (libproc + Mach).
 - No CLI framework — `flag` is the entrypoint contract.
 - No logging library — `fmt.Fprintln(os.Stderr, ...)` is enough.
 - Default to writing **no comments**. Only document the *why* when it would
@@ -86,6 +101,8 @@ is stopped by whoever merges, not by GitHub.
   you ran, and the stderr output. The bug template covers this.
 - **Security**: see [`SECURITY.md`](SECURITY.md) — don't open public issues.
 - **Feature requests**: explain the use case before the proposed solution.
+- **Questions**: [Discussions](https://github.com/trentas/ptop/discussions),
+  not issues.
 
 ## License
 

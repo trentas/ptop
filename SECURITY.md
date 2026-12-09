@@ -25,8 +25,9 @@ You should receive an acknowledgement within **5 business days**. Once a fix
 is ready, we coordinate disclosure with you (typically a 30–90 day window
 depending on severity).
 
-If GitHub Security Advisories aren't an option for you, email the maintainer
-listed in `go.mod` / `LICENSE`.
+If GitHub Security Advisories aren't an option for you, open a public issue
+that asks for a private contact and says nothing about the vulnerability
+itself.
 
 ## Scope
 
