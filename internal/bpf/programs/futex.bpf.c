@@ -184,6 +184,12 @@ static __always_inline int is_wake_op(__u32 op)
 }
 
 // account_futex counts one finished call against its (uaddr, site) row.
+//
+// The row is created at zero with BPF_NOEXIST and looked up again, never
+// inserted holding the first count. Two CPUs whose calls end together both
+// miss the lookup; inserting with BPF_ANY, the second insert replaced the
+// first and one call was lost. The selftest's futex case read 399 for 400 now
+// and then that way (#251).
 static __always_inline void account_futex(const struct futex_inflight *inf, __u32 tid, __u64 lat_ns)
 {
     __u32 op = inf->op;
@@ -193,18 +199,11 @@ static __always_inline void account_futex(const struct futex_inflight *inf, __u3
 
     struct futex_stat *s = bpf_map_lookup_elem(&futex_stats, &key);
     if (!s) {
-        struct futex_stat ns = {};
-        if (is_wait_op(op)) {
-            ns.wait_count = 1;
-            ns.last_wait_tid = tid;
-        } else {
-            ns.wake_count = 1;
-            ns.last_wake_tid = tid;
-        }
-        ns.lat_sum_ns = lat_ns;
-        ns.lat_count = 1;
-        bpf_map_update_elem(&futex_stats, &key, &ns, BPF_ANY);
-        return;
+        struct futex_stat zero = {};
+        bpf_map_update_elem(&futex_stats, &key, &zero, BPF_NOEXIST);
+        s = bpf_map_lookup_elem(&futex_stats, &key);
+        if (!s)
+            return; // the map is full
     }
     if (is_wait_op(op)) {
         __sync_fetch_and_add(&s->wait_count, 1);

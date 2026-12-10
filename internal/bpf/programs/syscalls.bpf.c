@@ -191,31 +191,39 @@ static __always_inline int is_target(void)
     return pid_is_target(&target_pid);
 }
 
+// A row is created at zero with BPF_NOEXIST and looked up again, never inserted
+// holding the first call: two CPUs ending the same syscall's first calls
+// together both miss the lookup, and with BPF_ANY the second insert replaced
+// the first, losing a call (#251).
 static __always_inline void account_class(__u32 sc_id, __u32 cls, __u64 lat_ns)
 {
     if (cls == FD_CLASS_NONE)
         return;
     struct fdclass_key k = {.syscall_id = sc_id, .fd_class = cls};
     struct syscall_stat *stat = bpf_map_lookup_elem(&syscall_fdclass, &k);
-    if (stat) {
-        __sync_fetch_and_add(&stat->count, 1);
-        __sync_fetch_and_add(&stat->total_lat_ns, lat_ns);
-    } else {
-        struct syscall_stat new_stat = {.count = 1, .total_lat_ns = lat_ns};
-        bpf_map_update_elem(&syscall_fdclass, &k, &new_stat, BPF_ANY);
+    if (!stat) {
+        struct syscall_stat zero = {};
+        bpf_map_update_elem(&syscall_fdclass, &k, &zero, BPF_NOEXIST);
+        stat = bpf_map_lookup_elem(&syscall_fdclass, &k);
+        if (!stat)
+            return; // the map is full
     }
+    __sync_fetch_and_add(&stat->count, 1);
+    __sync_fetch_and_add(&stat->total_lat_ns, lat_ns);
 }
 
 static __always_inline void account(__u32 sc_id, __u64 lat_ns)
 {
     struct syscall_stat *stat = bpf_map_lookup_elem(&syscall_count, &sc_id);
-    if (stat) {
-        __sync_fetch_and_add(&stat->count, 1);
-        __sync_fetch_and_add(&stat->total_lat_ns, lat_ns);
-    } else {
-        struct syscall_stat new_stat = {.count = 1, .total_lat_ns = lat_ns};
-        bpf_map_update_elem(&syscall_count, &sc_id, &new_stat, BPF_ANY);
+    if (!stat) {
+        struct syscall_stat zero = {};
+        bpf_map_update_elem(&syscall_count, &sc_id, &zero, BPF_NOEXIST);
+        stat = bpf_map_lookup_elem(&syscall_count, &sc_id);
+        if (!stat)
+            return; // the map is full
     }
+    __sync_fetch_and_add(&stat->count, 1);
+    __sync_fetch_and_add(&stat->total_lat_ns, lat_ns);
 }
 
 SEC("tracepoint/raw_syscalls/sys_enter")
