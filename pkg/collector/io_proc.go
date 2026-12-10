@@ -16,6 +16,10 @@ import (
 //   - ReadBytesPerS / WriteBytesPerS via delta of read_bytes / write_bytes
 //     (storage layer — excludes cache hits, more consistent with `iotop`)
 //   - ReadOps / WriteOps cumulative via syscr / syscw (syscall layer)
+//   - the cumulative totals of both layers: ReadBytes / WriteBytes via
+//     rchar / wchar, DiskReadBytes / DiskWriteBytes via read_bytes /
+//     write_bytes. The rates below cover the storage layer only, so a total
+//     of the syscall layer is the one place a cache-served read shows up.
 //
 // Note: read_bytes/write_bytes only records I/O that actually touches the
 // device. To capture "logical" throughput including cache, use rchar/wchar
@@ -108,6 +112,11 @@ func (c *IOThroughputCollector) sample() (IOThroughputSample, error) {
 		WriteBytesPerS: wps,
 		ReadOps:        io.syscr,
 		WriteOps:       io.syscw,
+		ReadBytes:      io.rchar,
+		WriteBytes:     io.wchar,
+		DiskReadBytes:  io.readBytes,
+		DiskWriteBytes: io.writeBytes,
+		SyscallCounts:  true,
 		Timestamp:      now,
 	}, nil
 }

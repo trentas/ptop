@@ -79,7 +79,7 @@ func renderOverviewView(m Model, w, h int) string {
 	leftCol := lipgloss.JoinVertical(lipgloss.Left, cpu, syscalls, threads)
 
 	// Coluna direita
-	ioPanel := Panel("I/O Throughput",
+	ioPanel := Panel("I/O Throughput (disk)",
 		m.orNoSource(srcIOThroughput, rightW-2, rightHs[0]-3, func() string {
 			return renderIOMini(m.IOStats, m.IOReadHist, m.IOWriteHist, m.ioMaxRead, m.ioMaxWrite, m.ioKnown(), rightW-2)
 		}),

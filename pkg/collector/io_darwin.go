@@ -13,9 +13,10 @@ import (
 // throughput from deltas.
 //
 // Notes vs the Linux /proc collector:
-//   - ReadOps / WriteOps stay at 0: libproc has no per-process syscall
-//     counters equivalent to /proc/<pid>/io's syscr/syscw. The F5 view's
-//     "Reads/s" column will display 0 on darwin.
+//   - ReadOps / WriteOps and ReadBytes / WriteBytes stay at 0, with
+//     SyscallCounts false: libproc has no per-process syscall counters
+//     equivalent to /proc/<pid>/io's syscr/syscw/rchar/wchar. The TUI shows
+//     them as unmeasured.
 //   - These byte counters cover storage-level I/O only (cache hits don't
 //     count) — same semantics as Linux read_bytes/write_bytes, so the
 //     UI's "iotop-like" framing is consistent across OSes.
@@ -96,8 +97,8 @@ func (c *IOThroughputCollector) sample() (IOThroughputSample, error) {
 	return IOThroughputSample{
 		ReadBytesPerS:  rps,
 		WriteBytesPerS: wps,
-		ReadOps:        0,
-		WriteOps:       0,
+		DiskReadBytes:  r.DiskIOBytesRead,
+		DiskWriteBytes: r.DiskIOBytesWrite,
 		Timestamp:      now,
 	}, nil
 }
