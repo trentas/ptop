@@ -31,9 +31,17 @@ func renderIOView(m Model, w, h int) string {
 	rightW := w - leftW
 
 	leftHs := splitFlex([]float64{1.0, 2.5, 1.4}, h)
-	rightHs := splitFlex([]float64{0.9, 0.5, 2.0}, h)
 
-	throughput := Panel("Throughput — read (cyan) · write (orange)",
+	// The stats panel is as tall as its rows, and the other two share the
+	// rest. A flex share of the height cut its last row (I/O wait) at 40 rows.
+	statsBody := renderIOStats(m.IOStats, m.ioKnown(), rightW-2)
+	statsH := lipgloss.Height(statsBody) + 3
+	if statsH > h/2 {
+		statsH = h / 2
+	}
+	rightHs := append([]int{statsH}, splitFlex([]float64{0.5, 2.0}, h-statsH)...)
+
+	throughput := Panel("Disk throughput — read (cyan) · write (orange)",
 		m.orNoSource(srcIOThroughput, leftW-2, leftHs[0]-3, func() string {
 			return renderIOLargeThroughput(m.IOStats, m.IOReadHist, m.IOWriteHist, m.ioMaxRead, m.ioMaxWrite, leftW-2, leftHs[0]-3)
 		}),
@@ -51,9 +59,7 @@ func renderIOView(m Model, w, h int) string {
 		}),
 		leftW, leftHs[2])
 
-	stats := Panel("I/O Stats",
-		renderIOStats(m.IOStats, m.ioKnown(), rightW-2),
-		rightW, rightHs[0])
+	stats := Panel("I/O Stats", statsBody, rightW, rightHs[0])
 
 	anomalies := Panel("Anomalies",
 		renderIOAnomalies(m, rightW-2, rightHs[1]-3),
@@ -236,11 +242,18 @@ func renderIOStats(s collector.IOStats, known ioKnown, w int) string {
 		}
 		return row{label, value, color}
 	}
+	// The totals are cumulative since the process started, like the ops. They
+	// used to print the current disk RATE under the label "Total": a process
+	// that had read 4GB, all of it from the page cache, read "Total read 0B".
+	// "Total" is every read and write call (rchar/wchar); "Disk" is what
+	// reached storage, the layer the throughput chart draws.
 	rows := []row{
-		field("Total read", fmtBytesPerSec(s.ReadBytesPerS), ColorCyan, known.Throughput),
-		field("Total write", fmtBytesPerSec(s.WriteBytesPerS), ColorOrange, known.Throughput),
-		field("Read ops", fmt.Sprintf("%d", s.ReadOps), ColorCyan, known.Throughput),
-		field("Write ops", fmt.Sprintf("%d", s.WriteOps), ColorOrange, known.Throughput),
+		field("Total read", fmtBytes(s.ReadBytes), ColorCyan, known.Syscalls),
+		field("Total write", fmtBytes(s.WriteBytes), ColorOrange, known.Syscalls),
+		field("Disk read", fmtBytes(s.DiskReadBytes), ColorCyan, known.Throughput),
+		field("Disk write", fmtBytes(s.DiskWriteBytes), ColorOrange, known.Throughput),
+		field("Read ops", fmt.Sprintf("%d", s.ReadOps), ColorCyan, known.Syscalls),
+		field("Write ops", fmt.Sprintf("%d", s.WriteOps), ColorOrange, known.Syscalls),
 		field("fsyncs", fmt.Sprintf("%d", s.Fsyncs), thresholdColor(float64(s.Fsyncs), 20), known.Counters),
 		field("File opens", fmt.Sprintf("%d", s.Opens), ColorMuted, known.Counters),
 		field("I/O wait", fmt.Sprintf("%.1f%%", s.IOWaitPct), thresholdColor(s.IOWaitPct, 15), known.IOWait),

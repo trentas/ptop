@@ -239,10 +239,14 @@ type Model struct {
 	usingMockMem       bool
 	usingMockIOWait    bool
 	usingMockIOThrough bool
-	usingMockSyscalls  bool
-	usingMockIOFiles   bool
-	usingMockNet       bool
-	lastSimAt          time.Time
+	// ioSyscalls says the throughput source measured the syscall layer
+	// (IOThroughputSample.SyscallCounts): false until its first sample, and
+	// always on macOS.
+	ioSyscalls        bool
+	usingMockSyscalls bool
+	usingMockIOFiles  bool
+	usingMockNet      bool
+	lastSimAt         time.Time
 
 	// demo: nothing real is attached, so every panel is simulated. With a real
 	// target nothing is: a subsystem with no source shows why (noSource). The
@@ -730,6 +734,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.IOStats.WriteBytesPerS = s.WriteBytesPerS
 		m.IOStats.ReadOps = s.ReadOps
 		m.IOStats.WriteOps = s.WriteOps
+		m.IOStats.ReadBytes = s.ReadBytes
+		m.IOStats.WriteBytes = s.WriteBytes
+		m.IOStats.DiskReadBytes = s.DiskReadBytes
+		m.IOStats.DiskWriteBytes = s.DiskWriteBytes
+		m.ioSyscalls = s.SyscallCounts
 		m.IOReadHist = appendCapped(m.IOReadHist, s.ReadBytesPerS, historyLen)
 		m.IOWriteHist = appendCapped(m.IOWriteHist, s.WriteBytesPerS, historyLen)
 		m.ioMaxRead = math.Max(m.ioMaxRead*0.97, s.ReadBytesPerS)
@@ -971,6 +980,10 @@ func (m *Model) seedMockData() {
 		WriteBytesPerS: 220 * 1024,
 		ReadOps:        2400,
 		WriteOps:       1200,
+		ReadBytes:      96 << 20,
+		WriteBytes:     41 << 20,
+		DiskReadBytes:  12 << 20,
+		DiskWriteBytes: 38 << 20,
 		Fsyncs:         18,
 		Opens:          42,
 		IOWaitPct:      4.2,
@@ -1051,11 +1064,18 @@ func (m *Model) seedMockData() {
 	}
 }
 
-// ioKnown says which IOStats fields beside throughput hold anything: fsyncs
+// ioKnown says which IOStats fields beside throughput hold anything: the
+// syscall layer once a sample says it was measured (never on macOS), fsyncs
 // and opens only in the demo, since no collector counts them, and iowait when
 // its collector runs (#149).
 func (m Model) ioKnown() ioKnown {
-	return ioKnown{Throughput: m.has(srcIOThroughput), Counters: m.demo, IOWait: m.has(srcIOWait)}
+	through := m.has(srcIOThroughput)
+	return ioKnown{
+		Throughput: through,
+		Syscalls:   through && (m.ioSyscalls || m.demo),
+		Counters:   m.demo,
+		IOWait:     m.has(srcIOWait),
+	}
 }
 
 // refreshTopN recomputes which syscalls/files appear in the top — in
@@ -1202,6 +1222,12 @@ func (m *Model) simulate() {
 		}
 		m.IOStats.ReadOps += uint64(r.Intn(12))
 		m.IOStats.WriteOps += uint64(r.Intn(6))
+		// The rates are the disk's; the syscall layer moves at least as much
+		// here, since the demo has no mmap or readahead to make it less.
+		m.IOStats.DiskReadBytes += uint64(nr)
+		m.IOStats.DiskWriteBytes += uint64(nw)
+		m.IOStats.ReadBytes += uint64(nr * 3)
+		m.IOStats.WriteBytes += uint64(nw)
 	}
 	if r.Float64() > 0.8 {
 		m.IOStats.Fsyncs++

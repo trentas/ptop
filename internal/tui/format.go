@@ -53,20 +53,14 @@ func plural(n int) string {
 	return "s"
 }
 
-// fmtBytesPerSec is the same as fmtBytes but with a "/s" suffix.
+// fmtBytesPerSec formats a rate as fmtBytes does a count. It prints no "/s":
+// the label beside it says the unit. A rate past 1GB/s used to print as
+// "2048.0MB", wider than the columns sized for "1023.9MB".
 func fmtBytesPerSec(bps float64) string {
 	if bps < 0 {
 		bps = 0
 	}
-	b := uint64(bps)
-	switch {
-	case b >= 1<<20:
-		return fmt.Sprintf("%.1fMB", float64(b)/float64(1<<20))
-	case b >= 1<<10:
-		return fmt.Sprintf("%.1fKB", float64(b)/float64(1<<10))
-	default:
-		return fmt.Sprintf("%dB", b)
-	}
+	return fmtBytes(uint64(bps))
 }
 
 // fmtNs formats a duration in nanoseconds in the unit that keeps it short:

@@ -589,7 +589,10 @@ func renderIOMini(io collector.IOStats, readH, writeH []float64, maxRead, maxWri
 		curW = writeH[len(writeH)-1]
 	}
 
-	rightW := 12
+	// "write/s " plus the widest rate fmtBytesPerSec prints ("1023.9MB"). At
+	// 12 a rate past 999B wrapped the label onto a third line, which pushed the
+	// stats row out of the panel.
+	rightW := 16
 	sparkW := w - rightW - 2
 	if sparkW < 5 {
 		sparkW = 5
@@ -602,20 +605,39 @@ func renderIOMini(io collector.IOStats, readH, writeH []float64, maxRead, maxWri
 		lipgloss.NewStyle().Foreground(ColorCyan).Background(ColorPanel).Bold(true).Render(fmtBytesPerSec(curR))
 	wLabel := MutedStyle.Render("write/s ") +
 		lipgloss.NewStyle().Foreground(ColorOrange).Background(ColorPanel).Bold(true).Render(fmtBytesPerSec(curW))
-	right := lipgloss.NewStyle().Width(rightW).Background(ColorPanel).Align(lipgloss.Left).Render(rLabel) +
-		"\n" +
-		lipgloss.NewStyle().Width(rightW).Background(ColorPanel).Align(lipgloss.Left).Render(wLabel)
+	right := padRight(rLabel, rightW) + "\n" + padRight(wLabel, rightW)
 
 	sparks := rSpark + "\n" + wSpark
 	header := lipgloss.JoinHorizontal(lipgloss.Top, sparks, panelSp2, right)
 
+	// The ops are cumulative since the process started, so a long-lived one
+	// has six-digit counts, and the row used to wrap its last item onto a line
+	// of its own. fmtCount keeps the order of magnitude in fewer columns; past
+	// that, items go by priority (fsyncs, which only the demo measures, first)
+	// rather than wrap.
 	stats := []string{
-		MutedStyle.Render("read ops ") + CyanStyle.Render(fmt.Sprintf("%d", io.ReadOps)),
-		MutedStyle.Render("write ops ") + OrangeStyle.Render(fmt.Sprintf("%d", io.WriteOps)),
+		MutedStyle.Render("read ops ") + fmtIOValue(fmtCount(io.ReadOps), known.Syscalls, CyanStyle),
+		MutedStyle.Render("write ops ") + fmtIOValue(fmtCount(io.WriteOps), known.Syscalls, OrangeStyle),
 		MutedStyle.Render("fsyncs ") + fmtIOValue(fmt.Sprintf("%d", io.Fsyncs), known.Counters, colorByThreshold(io.Fsyncs, 20)),
 		MutedStyle.Render("io-wait ") + fmtIOValue(fmt.Sprintf("%.1f%%", io.IOWaitPct), known.IOWait, colorByPctThreshold(io.IOWaitPct, 15)),
 	}
-	bottom := strings.Join(stats, panelSp2)
+	join := func() string {
+		kept := make([]string, 0, len(stats))
+		for _, s := range stats {
+			if s != "" {
+				kept = append(kept, s)
+			}
+		}
+		return strings.Join(kept, panelSp2)
+	}
+	bottom := join()
+	for _, drop := range []int{2, 3, 1} { // fsyncs, io-wait, write ops
+		if lipgloss.Width(bottom) <= w {
+			break
+		}
+		stats[drop] = ""
+		bottom = join()
+	}
 
 	return header + "\n" + bottom
 }
@@ -1066,7 +1088,8 @@ func renderTimelineCompact(events []collector.TimelineEvent, w, h int) string {
 // unmeasured field renders "—", since a 0 there would read as "the target did
 // none" (#149).
 type ioKnown struct {
-	Throughput bool // IOStats.{Read,Write}BytesPerS, ReadOps, WriteOps
+	Throughput bool // IOStats.{Read,Write}BytesPerS, Disk{Read,Write}Bytes
+	Syscalls   bool // IOStats.{Read,Write}Ops, {Read,Write}Bytes
 	Counters   bool // IOStats.Fsyncs, IOStats.Opens
 	IOWait     bool // IOStats.IOWaitPct
 }

@@ -544,15 +544,31 @@ type IOWaitSample struct {
 }
 
 // IOThroughputSample is the snapshot of process I/O throughput in the last
-// interval. ReadBytesPerS/WriteBytesPerS are instantaneous rates; ReadOps/
-// WriteOps are CUMULATIVE since the process started (same semantics as
-// /proc/<pid>/io). Computed by the collector reading /proc/<pid>/io.
+// interval. ReadBytesPerS/WriteBytesPerS are instantaneous rates at the
+// storage layer; everything else is CUMULATIVE since the process started (same
+// semantics as /proc/<pid>/io). Computed by the collector reading
+// /proc/<pid>/io, or proc_pid_rusage on macOS.
+//
+// Two layers, and they answer different questions. ReadBytes/WriteBytes are
+// what every read and write call moved (rchar/wchar: files, sockets, pipes,
+// ttys, page-cache hits included). DiskReadBytes/DiskWriteBytes are what
+// reached the storage layer (read_bytes/write_bytes). A process re-reading a
+// cached file reads gigabytes and 0 from disk, and so does one writing to
+// tmpfs, so neither layer stands in for the other.
 type IOThroughputSample struct {
-	ReadBytesPerS  float64
-	WriteBytesPerS float64
+	ReadBytesPerS  float64 // storage layer
+	WriteBytesPerS float64 // storage layer
 	ReadOps        uint64
 	WriteOps       uint64
-	Timestamp      time.Time
+	ReadBytes      uint64 // every read call: rchar
+	WriteBytes     uint64 // every write call: wchar
+	DiskReadBytes  uint64 // storage layer: read_bytes
+	DiskWriteBytes uint64 // storage layer: write_bytes
+	// SyscallCounts says ReadOps, WriteOps, ReadBytes and WriteBytes were
+	// measured. libproc has no per-process syscall counters, so on macOS they
+	// are 0 and this is false: a consumer must read them as unmeasured.
+	SyscallCounts bool
+	Timestamp     time.Time
 }
 
 type IOEvent struct {
@@ -589,11 +605,18 @@ type IOFileStats struct {
 	Fsyncs    uint64
 }
 
+// IOStats is the TUI's I/O state. The rates and the totals have the meanings
+// IOThroughputSample gives them: the totals are cumulative since the process
+// started.
 type IOStats struct {
 	ReadBytesPerS  float64
 	WriteBytesPerS float64
 	ReadOps        uint64
 	WriteOps       uint64
+	ReadBytes      uint64
+	WriteBytes     uint64
+	DiskReadBytes  uint64
+	DiskWriteBytes uint64
 	Fsyncs         uint64
 	Opens          uint64
 	IOWaitPct      float64
