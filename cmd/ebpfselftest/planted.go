@@ -505,6 +505,31 @@ func plantedFutexRaceWait(word *uint32) {
 		0, uintptr(unsafe.Pointer(&ts)), 0, 0)
 }
 
+// releaseTogether runs f on n quiet threads that one FUTEX_WAKE on gate
+// releases at the same moment, and returns once every thread has run it. Each
+// thread makes exactly one wait call on gate first. gate must hold 0.
+func releaseTogether(gate *uint32, n int, f func()) {
+	var ready, done sync.WaitGroup
+	ready.Add(n)
+	done.Add(n)
+	for i := 0; i < n; i++ {
+		go func() {
+			defer done.Done()
+			quietThread(func() {
+				ready.Done()
+				plantedFutexRaceWait(gate)
+				f()
+			})
+		}()
+	}
+	ready.Wait()
+	time.Sleep(2 * time.Millisecond) // long enough for all to block
+	atomic.StoreUint32(gate, 1)
+	_, _, _ = unix.Syscall6(unix.SYS_FUTEX, uintptr(unsafe.Pointer(gate)), futexWakePrivate,
+		uintptr(math.MaxInt32), 0, 0, 0)
+	done.Wait()
+}
+
 // checkFutexRace plants the race #251 was: the futex case's four threads
 // started together, so their first waits on a word ended at nearly the same
 // instant, and a probe that created a row with a blind update could let one
@@ -517,25 +542,7 @@ func checkFutexRace(g *grader, pid int) {
 	c.SetListCap(4 * futexRaceRounds) // every planted word, beside the runtime's own
 	vals, err := collect(c, pid, 2200*time.Millisecond, func() {
 		for i := range plantedRaceWords {
-			word := &plantedRaceWords[i]
-			var ready, done sync.WaitGroup
-			ready.Add(threads)
-			done.Add(threads)
-			for t := 0; t < threads; t++ {
-				go func() {
-					defer done.Done()
-					quietThread(func() {
-						ready.Done()
-						plantedFutexRaceWait(word)
-					})
-				}()
-			}
-			ready.Wait()
-			time.Sleep(2 * time.Millisecond) // long enough for all to block
-			atomic.StoreUint32(word, 1)
-			_, _, _ = unix.Syscall6(unix.SYS_FUTEX, uintptr(unsafe.Pointer(word)), futexWakePrivate,
-				uintptr(math.MaxInt32), 0, 0, 0)
-			done.Wait()
+			releaseTogether(&plantedRaceWords[i], threads, func() {}) // the wait is the plant
 		}
 	})
 	if err != nil {
@@ -574,6 +581,50 @@ func checkFutexRace(g *grader, pid int) {
 		sum == threads*futexRaceRounds,
 		fmt.Sprintf("exactly %d (%d words × %d threads)", threads*futexRaceRounds, futexRaceRounds, threads),
 		fmt.Sprintf("%d (%d words short)", sum, short))
+}
+
+// ─── syscallrace: a syscall's first calls, ending on several CPUs at once (#251)
+
+// syscallRaceRounds is how many tracers the case opens. A syscall's row is new
+// only once per attach, so each round attaches afresh.
+const syscallRaceRounds = 100
+
+// checkSyscallRace is futexrace for the syscalls axis, whose rows had the same
+// blind first insert: per syscall id, and per id and fd class. Each round opens
+// a tracer, so getppid has no row, and 16 threads released together each call
+// it once; their exits create the row. The tracer's map is graded rather than
+// the collector's value: the loss is in the kernel, and the collector copies
+// the count as it finds it.
+func checkSyscallRace(g *grader, pid int) {
+	const threads = 16
+	var sum uint64
+	short := 0
+	for r := 0; r < syscallRaceRounds; r++ {
+		t, err := bpf.OpenSyscallTracer(bpf.TargetPID(pid))
+		if err != nil {
+			g.broken("syscallrace", "attach", err)
+			return
+		}
+		var gate uint32
+		releaseTogether(&gate, threads, func() {
+			_, _, _ = unix.RawSyscall(unix.SYS_GETPPID, 0, 0, 0)
+		})
+		stats, err := t.Stats()
+		_ = t.Close()
+		if err != nil {
+			g.broken("syscallrace", "read the counts", err)
+			return
+		}
+		got := stats[uint32(unix.SYS_GETPPID)].Count
+		sum += got
+		if got < threads {
+			short++
+		}
+	}
+	g.check("syscallrace", "getppid calls, each round's first, released together",
+		sum == threads*syscallRaceRounds,
+		fmt.Sprintf("exactly %d (%d rounds × %d threads)", threads*syscallRaceRounds, syscallRaceRounds, threads),
+		fmt.Sprintf("%d (%d rounds short)", sum, short))
 }
 
 func rowFound(found bool) string {

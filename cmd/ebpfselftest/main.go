@@ -87,6 +87,7 @@ func suite() []selfCase {
 		{"fdclass", "read and write split by the class of fd they hit, and the split adds up (#176)", checkFdClasses},
 		{"futex", "waits on a known word: counted, timed, named by the waiter (#89)", checkFutex},
 		{"futexrace", "a lock's row created by waits ending on several CPUs at once counts every one (#251)", checkFutexRace},
+		{"syscallrace", "a syscall's row created by calls ending on several CPUs at once counts every one (#251)", checkSyscallRace},
 		{"goalloc", "two call sites at a known rate and ratio, and the census adds up (#108, #109)", checkGoAlloc},
 		{"heap", "a C program's malloc, calloc and realloc sites: named, live bytes to the byte, the census adds up (#53, #109)", checkLibcHeap},
 		{"gopause", "forced GC cycles stop the world twice each, timed; a non-Go target is unsupported (#175)", checkGoPauses},
