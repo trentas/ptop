@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -480,6 +481,99 @@ func checkFutex(g *grader, pid int) {
 	}
 	g.check("futex", "the lock is named by the function that waited (#89)", best.Func == "main.plantedFutexWait",
 		"main.plantedFutexWait", name)
+}
+
+// ─── futexrace: a row created on two CPUs at once keeps both counts (#251) ──
+
+// futexRaceRounds is how many fresh locks the case plants: each is a key the
+// probe has never seen, so each round is one more chance for two CPUs to
+// create its row at the same moment.
+const futexRaceRounds = 200
+
+// plantedRaceWords are the locks, one per round. A word nobody has waited on
+// has no row in futex_stats, so its round's first waits to end create it.
+var plantedRaceWords [futexRaceRounds]uint32
+
+// plantedFutexRaceWait waits on word while it holds 0. The coordinator sets it
+// to 1 and wakes every waiter at once; a thread that gets there after the
+// store returns EAGAIN at once. Either way it is one wait call.
+//
+//go:noinline
+func plantedFutexRaceWait(word *uint32) {
+	ts := unix.NsecToTimespec(int64(time.Second)) // a lost wake ends, not hangs
+	_, _, _ = unix.Syscall6(unix.SYS_FUTEX, uintptr(unsafe.Pointer(word)), futexWaitPrivate,
+		0, uintptr(unsafe.Pointer(&ts)), 0, 0)
+}
+
+// checkFutexRace plants the race #251 was: the futex case's four threads
+// started together, so their first waits on a word ended at nearly the same
+// instant, and a probe that created a row with a blind update could let one
+// CPU's insert replace another's. That case read 399 for 400 now and then.
+// Here every round is a fresh word woken for eight threads at once, which
+// makes the race the common case, not the rare one.
+func checkFutexRace(g *grader, pid int) {
+	const threads = 8
+	c := collector.NewFutexEBPFCollector(nil)
+	c.SetListCap(4 * futexRaceRounds) // every planted word, beside the runtime's own
+	vals, err := collect(c, pid, 2200*time.Millisecond, func() {
+		for i := range plantedRaceWords {
+			word := &plantedRaceWords[i]
+			var ready, done sync.WaitGroup
+			ready.Add(threads)
+			done.Add(threads)
+			for t := 0; t < threads; t++ {
+				go func() {
+					defer done.Done()
+					quietThread(func() {
+						ready.Done()
+						plantedFutexRaceWait(word)
+					})
+				}()
+			}
+			ready.Wait()
+			time.Sleep(2 * time.Millisecond) // long enough for all to block
+			atomic.StoreUint32(word, 1)
+			_, _, _ = unix.Syscall6(unix.SYS_FUTEX, uintptr(unsafe.Pointer(word)), futexWakePrivate,
+				uintptr(math.MaxInt32), 0, 0, 0)
+			done.Wait()
+		}
+	})
+	if err != nil {
+		g.broken("futexrace", "attach", err)
+		return
+	}
+
+	// Waiters is cumulative, so the largest count seen per word is its total.
+	want := make(map[uint64]bool, futexRaceRounds)
+	for i := range plantedRaceWords {
+		want[uint64(uintptr(unsafe.Pointer(&plantedRaceWords[i])))] = true
+	}
+	got := map[uint64]uint64{}
+	for _, v := range vals {
+		snap, ok := v.([]collector.LockEntry)
+		if !ok {
+			continue
+		}
+		for _, e := range snap {
+			if want[e.UAddr] && e.Waiters > got[e.UAddr] {
+				got[e.UAddr] = e.Waiters
+			}
+		}
+	}
+	var sum uint64
+	short := 0
+	for addr := range want {
+		sum += got[addr]
+		if got[addr] < threads {
+			short++
+		}
+	}
+	g.check("futexrace", "every fresh word has a row", len(got) == futexRaceRounds,
+		fmt.Sprint(futexRaceRounds), fmt.Sprint(len(got)))
+	g.check("futexrace", "waits on fresh words, woken together",
+		sum == threads*futexRaceRounds,
+		fmt.Sprintf("exactly %d (%d words × %d threads)", threads*futexRaceRounds, futexRaceRounds, threads),
+		fmt.Sprintf("%d (%d words short)", sum, short))
 }
 
 func rowFound(found bool) string {
