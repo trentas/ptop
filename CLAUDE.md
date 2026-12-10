@@ -1174,6 +1174,34 @@ the futex exit to `raw_syscalls` would have. The `restart` case plants the same
 alternation on untimed `FUTEX_WAIT`s. Without the rule it read 40 for 30,
 without the verdict 20, and with `SA_RESTART` ignored 40.
 
+### A row is created once, then counted into (#251)
+
+A counter a program creates the first time it sees a key is inserted at
+zero with `BPF_NOEXIST`, looked up again, and added to atomically:
+`cpuprof_slot` is the shape. `futex.bpf.c` and `syscalls.bpf.c` inserted
+the first count with `BPF_ANY` instead. Two CPUs whose calls ended together
+both missed the lookup, both inserted, and the second insert replaced the
+first, so one count was lost each time a key was created that way. The
+`futex` case read 399 for 400 every few runs. Its four threads start
+together, so it hit the race only by chance.
+
+The selftest plants it now, and grades the exact count:
+- `futexrace`: 200 fresh words, each waited on by 8 threads that one
+  `FUTEX_WAKE` releases together.
+- `syscallrace`: 100 rounds, each with a fresh tracer and 16 threads
+  released to call `getppid` once.
+
+Before the fix, CI read:
+
+| | futexrace | syscallrace |
+|---|---|---|
+| amd64 | 1551/1600 | 1573/1600 |
+| arm64 | 1595/1600 | 1586/1600 |
+
+`threads.bpf.c`'s `get_or_create_state` keeps `BPF_ANY`. It has no second
+creator: a task's switch-out and its next switch-in never overlap, and
+`sched_wakeup` only looks the row up.
+
 ### A capture report is the stream, digested (#156)
 
 `internal/report` turns one window of stream events into a `CaptureReport`
