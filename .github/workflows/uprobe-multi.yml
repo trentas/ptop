@@ -48,7 +48,7 @@ jobs:
 
       - name: run the matrix as root
         run: |
-          sudo bench/uprobemulti/run.sh bin/uprobemulti | tee matrix.txt
+          sudo bash bench/uprobemulti/run.sh bin/uprobemulti | tee matrix.txt
           grep -q '^cell' matrix.txt
           { echo '```'; column -t -s "$(printf '\t')" matrix.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
