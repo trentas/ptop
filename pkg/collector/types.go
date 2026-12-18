@@ -295,8 +295,8 @@ type MemStats struct {
 	// them it is mostly reservation. DataKnown is false on macOS.
 	DataBytes uint64
 	DataKnown bool
-	// PageFaults is cumulative: since the process started on /proc and
-	// macOS, since the probe attached on eBPF.
+	// PageFaults is cumulative since the process started, as the kernel
+	// counts them (minflt + majflt), on every lane.
 	PageFaults uint64
 	// FaultsPerS is the rate of PageFaults. A fault is the first touch of a
 	// page, not an allocation: an allocator reusing freed memory faults

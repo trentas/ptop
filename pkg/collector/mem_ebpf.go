@@ -13,8 +13,9 @@ import (
 
 // MemEBPFCollector is a hybrid /proc + eBPF collector:
 //
-//   - /proc/<pid>/{statm,status} → RSS, its anonymous part, the data segment
-//   - eBPF mem_counters          → page faults, and mmap+brk calls
+//   - /proc/<pid>/{statm,status,stat} → RSS, its anonymous part, the data
+//     segment, page faults
+//   - eBPF mem_counters               → mmap+brk calls
 //
 // mmap and brk calls are counted, and named for what they are: a mapping of a
 // file is one too, and an allocator reusing memory makes none (#205).
@@ -26,6 +27,7 @@ type MemEBPFCollector struct {
 
 	mu           sync.Mutex
 	prev         bpf.MemCounters
+	lastFaults   uint64
 	lastSampleAt time.Time
 }
 
@@ -93,21 +95,20 @@ func (c *MemEBPFCollector) sample() (MemStats, error) {
 	if err != nil {
 		return MemStats{}, err
 	}
-	s.PageFaults = cnt.PageFaults
 	s.MapCallsKnown = true
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	now := time.Now()
+	s.FaultsPerS = faultRate(s.PageFaults, c.lastFaults, now, c.lastSampleAt)
 	if !c.lastSampleAt.IsZero() {
 		if elapsed := now.Sub(c.lastSampleAt).Seconds(); elapsed > 0 {
-			s.FaultsPerS = uint64(float64(cnt.PageFaults-c.prev.PageFaults) / elapsed)
 			calls := (cnt.MmapCount - c.prev.MmapCount) + (cnt.BrkCount - c.prev.BrkCount)
 			s.MapCallsPerS = uint64(float64(calls) / elapsed)
 		}
 	}
-	c.prev = cnt
+	c.prev, c.lastFaults = cnt, s.PageFaults
 	c.lastSampleAt = now
 
 	s.AllocsPerS = s.MapCallsPerS // still sent, deprecated (#205)

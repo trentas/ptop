@@ -70,8 +70,9 @@ func OpenMemoryTracer(target Target) (*MemoryTracer, error) {
 	}
 
 	// kprobe: may fail on quirky kernels (handle_mm_fault inlined or
-	// renamed). We log a warning and proceed without fault tracking — allocs
-	// keep working via syscall tracepoints.
+	// renamed). We log a warning and proceed without it: the collector takes
+	// page faults from /proc either way (#205), and mmap+brk calls keep
+	// working via syscall tracepoints.
 	if prog := coll.Programs["kp_handle_mm_fault"]; prog != nil {
 		if l, err := link.Kprobe("handle_mm_fault", prog, nil); err == nil {
 			t.links = append(t.links, l)

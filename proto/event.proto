@@ -453,8 +453,8 @@ message MemStats {
   // Never the heap: the data segment, as data_bytes, under the name the
   // mockup gave it. Still sent with that value (0 on macOS).
   uint64 heap_bytes = 2 [deprecated = true];
-  // Cumulative: since the process started on /proc and macOS, since the probe
-  // attached on eBPF.
+  // Cumulative since the process started, as the kernel counts them, on every
+  // lane.
   uint64 page_faults = 3;
   // Never allocations: faults_per_s on /proc and macOS, map_calls_per_s on
   // eBPF. Still sent with that value.

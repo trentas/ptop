@@ -2096,8 +2096,8 @@ type MemStats struct {
 	//
 	// Deprecated: Marked as deprecated in event.proto.
 	HeapBytes uint64 `protobuf:"varint,2,opt,name=heap_bytes,json=heapBytes,proto3" json:"heap_bytes,omitempty"`
-	// Cumulative: since the process started on /proc and macOS, since the probe
-	// attached on eBPF.
+	// Cumulative since the process started, as the kernel counts them, on every
+	// lane.
 	PageFaults uint64 `protobuf:"varint,3,opt,name=page_faults,json=pageFaults,proto3" json:"page_faults,omitempty"`
 	// Never allocations: faults_per_s on /proc and macOS, map_calls_per_s on
 	// eBPF. Still sent with that value.

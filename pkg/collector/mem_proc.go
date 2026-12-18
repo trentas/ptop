@@ -65,32 +65,33 @@ func (c *MemCollector) sample() (MemStats, error) {
 	if err != nil {
 		return MemStats{}, err
 	}
-	statData, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", c.pid))
-	if err != nil {
-		return MemStats{}, err
-	}
-	_, _, minflt, majflt, _, _ := parseProcStatTimes(statData)
-	s.PageFaults = minflt + majflt
-
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
 	now := time.Now()
-	if !c.lastAt.IsZero() {
-		elapsed := now.Sub(c.lastAt).Seconds()
-		if elapsed > 0 && s.PageFaults >= c.lastFaults {
-			s.FaultsPerS = uint64(float64(s.PageFaults-c.lastFaults) / elapsed)
-		}
-	}
-	c.lastFaults = s.PageFaults
-	c.lastAt = now
-
+	s.FaultsPerS = faultRate(s.PageFaults, c.lastFaults, now, c.lastAt)
+	c.lastFaults, c.lastAt = s.PageFaults, now
 	s.AllocsPerS = s.FaultsPerS // still sent, deprecated (#205)
 	return s, nil
 }
 
+// faultRate is the page-fault rate between two readings; 0 with no earlier
+// reading, which Start takes as the baseline.
+func faultRate(faults, last uint64, now, lastAt time.Time) uint64 {
+	if lastAt.IsZero() || faults < last {
+		return 0
+	}
+	elapsed := now.Sub(lastAt).Seconds()
+	if elapsed <= 0 {
+		return 0
+	}
+	return uint64(float64(faults-last) / elapsed)
+}
+
 // readProcMem reads what both Linux lanes take from /proc: RSS and the data
-// segment from statm, and the anonymous part of RSS from status.
+// segment from statm, the anonymous part of RSS from status, and the page
+// faults from stat. Faults come from /proc on the eBPF lane too: the kernel
+// counts them per process exactly, where the lane's kprobe on handle_mm_fault
+// may not attach, and would then read 0 as a measurement.
 func readProcMem(pid int) (MemStats, error) {
 	// statm: size resident shared text lib data dirty, in pages
 	statm, err := os.ReadFile(fmt.Sprintf("/proc/%d/statm", pid))
@@ -109,6 +110,12 @@ func readProcMem(pid int) (MemStats, error) {
 	if status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid)); err == nil {
 		s.AnonBytes, s.AnonKnown = statusKB(string(status), "RssAnon:")
 	}
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return MemStats{}, err
+	}
+	_, _, minflt, majflt, _, _ := parseProcStatTimes(stat)
+	s.PageFaults = minflt + majflt
 	return s, nil
 }
 

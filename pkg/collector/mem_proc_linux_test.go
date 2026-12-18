@@ -5,6 +5,7 @@ package collector
 import (
 	"os"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -42,6 +43,11 @@ func TestProcMemNamesWhatItMeasures(t *testing.T) {
 	if anon < touched*7/8 || anon > 4*touched {
 		t.Errorf("anon RSS grew %d MiB, want about the 64 touched", anon>>20)
 	}
+	// Faults come from the kernel's count on every lane, not from a kprobe
+	// that may not attach: touching pages faults them in.
+	if after.PageFaults <= before.PageFaults {
+		t.Errorf("page faults %d → %d over 64 MiB of first touches", before.PageFaults, after.PageFaults)
+	}
 	if after.HeapBytes != after.DataBytes {
 		t.Errorf("deprecated HeapBytes %d, want the value it always held, %d", after.HeapBytes, after.DataBytes)
 	}
@@ -55,5 +61,18 @@ func TestStatusKB(t *testing.T) {
 	// A kernel thread has no mm, and no RssAnon line.
 	if _, ok := statusKB("Name:\tkthreadd\n", "RssAnon:"); ok {
 		t.Error("a missing line read as a value")
+	}
+}
+
+func TestFaultRate(t *testing.T) {
+	t0 := time.Unix(100, 0)
+	if r := faultRate(500, 0, t0, time.Time{}); r != 0 {
+		t.Errorf("rate %d with no earlier reading, want the baseline's 0", r)
+	}
+	if r := faultRate(700, 500, t0.Add(2*time.Second), t0); r != 100 {
+		t.Errorf("rate %d, want 200 faults over 2s", r)
+	}
+	if r := faultRate(400, 500, t0.Add(time.Second), t0); r != 0 {
+		t.Errorf("rate %d from a count that went down", r)
 	}
 }
