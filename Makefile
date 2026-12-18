@@ -1,4 +1,4 @@
-.PHONY: all build build-ebpf run gen proto proto-lint syscalls clean dev test test-all vet lint install install-bare install-ebpf uninstall ebpf-selftest bench probe-cost
+.PHONY: all build build-ebpf run gen proto proto-lint syscalls clean dev test test-all vet lint install install-bare install-ebpf uninstall ebpf-selftest bench probe-cost uprobe-multi
 
 .DEFAULT_GOAL := all
 
@@ -152,6 +152,16 @@ bench: gen
 		mount -t debugfs nodev /sys/kernel/debug 2>/dev/null; \
 		mount -t tracefs nodev /sys/kernel/tracing 2>/dev/null; \
 		cd /b && ./runner $(BENCH_ARGS)'
+
+# Whether a uprobe attaches without CAP_SYS_ADMIN through a uprobe multi link
+# (#218, docs/uprobe-multi-caps.md). This builds the measuring binary and its
+# planted targets; the matrix runs as root:
+#   sudo bench/uprobemulti/run.sh bin/uprobemulti
+UPROBE_MULTI_DIR ?= $(CURDIR)/bin/uprobemulti
+uprobe-multi:
+	@mkdir -p $(UPROBE_MULTI_DIR)
+	CGO_ENABLED=0 $(GO) build -o $(UPROBE_MULTI_DIR)/uprobemulti ./bench/uprobemulti
+	$(CC) -O2 -fno-builtin -Wall -o $(UPROBE_MULTI_DIR)/target bench/uprobemulti/testdata/target.c -lssl -lcrypto
 
 # What each probe costs the MACHINE, read from the kernel's own per-program
 # accounting instead of inferred from a benchmark delta (bench/README.md).
