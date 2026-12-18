@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -17,10 +18,49 @@ import (
 //
 
 // SyscallStat mirrors `struct syscall_stat` in syscalls.bpf.c.
-// The layout must match the C struct byte-for-byte (8+8 bytes, no padding).
+// The layout must match the C struct byte-for-byte (4×8 bytes, no padding).
 type SyscallStat struct {
 	Count      uint64
 	TotalLatNs uint64
+	Errors     uint64 // the calls among Count that returned an errno (#242)
+	Unkeyed    uint64 // the Errors syscall_errors had no room to key
+}
+
+// SyscallErrorKey mirrors `struct err_key` in syscalls.bpf.c: what failed,
+// with which errno, and on what (#242).
+type SyscallErrorKey struct {
+	SyscallID uint32
+	Errno     uint16
+	FdClass   uint8 // FD_CLASS_*: 0 outside the fd family, where the collector classes it
+	Flags     uint8 // SyscallErrNonblock
+}
+
+// SyscallErrNonblock is the key's flag for a call that failed on an fd opened
+// O_NONBLOCK.
+const SyscallErrNonblock = 1
+
+// SyscallErrorStat mirrors `struct err_stat`. The times are CLOCK_MONOTONIC.
+type SyscallErrorStat struct {
+	Count   uint64
+	FirstNs uint64
+	LastNs  uint64
+}
+
+// SyscallErrorKeysMax is syscall_errors' size in programs/syscalls.bpf.c: how
+// many distinct failures the kernel keys before it counts the rest unkeyed.
+const SyscallErrorKeysMax = 1024
+
+// syscallErrorKeys, when non-zero, is the size the next syscall tracers give
+// syscall_errors instead of SyscallErrorKeysMax.
+var syscallErrorKeys atomic.Uint32
+
+// SyscallErrorKeysForSelftest makes every syscall tracer opened from now on
+// key at most n failures, until restore is called. The selftest's errors case
+// is its one caller: a target that fills 1,024 keys cannot be planted, and
+// the count of what overflows them would otherwise go ungraded.
+func SyscallErrorKeysForSelftest(n uint32) (restore func()) {
+	syscallErrorKeys.Store(n)
+	return func() { syscallErrorKeys.Store(0) }
 }
 
 // SyscallTracer loads the eBPF syscalls program, attaches it to the
@@ -38,6 +78,7 @@ type SyscallTracer struct {
 	exitLink   link.Link
 	syscallMap *ebpf.Map
 	fdclassMap *ebpf.Map // nil from an object older than #176
+	errorsMap  *ebpf.Map
 }
 
 // OpenSyscallTracer opens the tracer for target — a pid or a cgroup subtree,
@@ -57,6 +98,12 @@ func OpenSyscallTracer(target Target) (*SyscallTracer, error) {
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(syscallsBPFObj))
 	if err != nil {
 		return nil, fmt.Errorf("parse BPF object: %w", err)
+	}
+	if m := spec.Maps["syscall_errors"]; m == nil || m.MaxEntries != SyscallErrorKeysMax {
+		return nil, errors.New("syscall_errors is missing from the object or not SyscallErrorKeysMax keys: the object and the loader disagree")
+	}
+	if n := syscallErrorKeys.Load(); n != 0 {
+		spec.Maps["syscall_errors"].MaxEntries = n
 	}
 
 	coll, err := ebpf.NewCollection(spec)
@@ -84,9 +131,10 @@ func OpenSyscallTracer(target Target) (*SyscallTracer, error) {
 
 	t.syscallMap = coll.Maps["syscall_count"]
 	t.fdclassMap = coll.Maps["syscall_fdclass"]
-	if t.syscallMap == nil {
+	t.errorsMap = coll.Maps["syscall_errors"]
+	if t.syscallMap == nil || t.errorsMap == nil {
 		t.Close()
-		return nil, errors.New("syscall_count map not found")
+		return nil, errors.New("syscall_count or syscall_errors map not found")
 	}
 
 	enterProg := coll.Programs["handle_sys_enter"]
@@ -159,6 +207,23 @@ func (t *SyscallTracer) FdClassStats() (map[uint32]map[string]SyscallStat, error
 	return out, iter.Err()
 }
 
+// ErrorStats snapshots the failed calls (#242): every key the kernel holds.
+// A failure it had no room to key is in its syscall's Unkeyed instead. Read
+// it BEFORE Stats, so a syscall's Errors is never short of its keys.
+func (t *SyscallTracer) ErrorStats() (map[SyscallErrorKey]SyscallErrorStat, error) {
+	if t == nil || t.errorsMap == nil {
+		return nil, errors.New("tracer not initialized")
+	}
+	out := map[SyscallErrorKey]SyscallErrorStat{}
+	var key SyscallErrorKey
+	var val SyscallErrorStat
+	iter := t.errorsMap.Iterate()
+	for iter.Next(&key, &val) {
+		out[key] = val
+	}
+	return out, iter.Err()
+}
+
 // Close detaches the programs, frees maps and returns kernel resources.
 // Idempotent; safe to call multiple times.
 func (t *SyscallTracer) Close() error {
@@ -182,6 +247,8 @@ func (t *SyscallTracer) Close() error {
 		t.coll.Close()
 		t.coll = nil
 		t.syscallMap = nil
+		t.fdclassMap = nil
+		t.errorsMap = nil
 	}
 	return errors.Join(errs...)
 }

@@ -54,13 +54,22 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		for i, s := range x {
 			// Always set: the only syscall source times every call it counts,
 			// and an unset latency_ns is how the wire says "not measured" (#139).
-			lat := s.LatencyNs
-			stats[i] = &pb.SyscallStat{Name: s.Name, Count: s.Count, LatencyNs: &lat}
+			// errors likewise: that source counts every failure it times (#242).
+			lat, errs := s.LatencyNs, s.Errors
+			stats[i] = &pb.SyscallStat{Name: s.Name, Count: s.Count, LatencyNs: &lat, Errors: &errs, UnkeyedErrors: s.UnkeyedErrors}
+			for _, f := range s.Failures {
+				stats[i].Failures = append(stats[i].Failures, SyscallFailurePB(s.Name, f))
+			}
 			for _, fc := range s.FdClasses {
 				stats[i].FdClasses = append(stats[i].FdClasses, &pb.FdClassStat{FdClass: fc.Class, Count: fc.Count, LatencyNs: fc.LatencyNs})
 			}
 		}
-		ev.Payload = &pb.Event_Syscalls{Syscalls: &pb.SyscallSnapshot{Stats: stats}}
+		ev.Payload = &pb.Event_Syscalls{Syscalls: &pb.SyscallSnapshot{
+			Stats:                stats,
+			ExpectedTableVersion: collector.ExpectedErrorsVersion,
+			ClassifiedFamilies:   collector.ClassifiedErrorFamilies,
+			UnclassifiedFamilies: collector.UnclassifiedErrorFamilies,
+		}}
 
 	case []collector.NetConn:
 		ev.TsUnixNano = nowNano()
@@ -570,4 +579,26 @@ func oomKillPB(k collector.OOMKill) *pb.OomKillEvent {
 		}
 	}
 	return out
+}
+
+var errorVerdicts = map[collector.ErrorExpectation]pb.ErrorExpectation{
+	collector.ErrorUndetermined: pb.ErrorExpectation_ERROR_EXPECTATION_UNDETERMINED,
+	collector.ErrorUnexpected:   pb.ErrorExpectation_ERROR_EXPECTATION_UNEXPECTED,
+	collector.ErrorExpected:     pb.ErrorExpectation_ERROR_EXPECTATION_EXPECTED,
+}
+
+// SyscallFailurePB maps one of a syscall's failures (#242) onto the wire.
+func SyscallFailurePB(syscall string, f collector.SyscallFailure) *pb.SyscallErrorStat {
+	return &pb.SyscallErrorStat{
+		Syscall:       syscall,
+		Errno:         uint32(f.Errno),
+		ErrnoName:     f.ErrnoName,
+		Family:        f.Family,
+		TargetClass:   f.Class,
+		Nonblocking:   f.Nonblock,
+		Verdict:       errorVerdicts[f.Verdict],
+		Count:         f.Count,
+		FirstUnixNano: f.First.UnixNano(),
+		LastUnixNano:  f.Last.UnixNano(),
+	}
 }

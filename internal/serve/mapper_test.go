@@ -31,6 +31,26 @@ func TestToEventCategoriesAndPayloads(t *testing.T) {
 				s[0].LatencyNs != nil && s[0].GetLatencyNs() == 8000 &&
 				s[1].LatencyNs != nil && s[1].GetLatencyNs() == 0
 		}},
+		// #242: failures ride their syscall's row, named and judged, with the
+		// table version and the lane's classified families on the snapshot.
+		{"syscall_failures", []collector.SyscallEvent{{
+			Name: "read", Count: 10, LatencyNs: 100, Errors: 4, UnkeyedErrors: 1,
+			Failures: []collector.SyscallFailure{{
+				Errno: 11, ErrnoName: "EAGAIN", Family: "fd", Class: "socket", Nonblock: true,
+				Verdict: collector.ErrorExpected, Count: 3, First: time.Unix(5, 0), Last: time.Unix(6, 0),
+			}},
+		}}, pb.Category_CATEGORY_SYSCALL, func(e *pb.Event) bool {
+			snap := e.GetSyscalls()
+			st := snap.GetStats()[0]
+			f := st.GetFailures()
+			return snap.GetExpectedTableVersion() == collector.ExpectedErrorsVersion &&
+				len(snap.GetClassifiedFamilies()) == 3 && len(snap.GetUnclassifiedFamilies()) == 2 &&
+				st.Errors != nil && st.GetErrors() == 4 && st.GetUnkeyedErrors() == 1 && len(f) == 1 &&
+				f[0].GetSyscall() == "read" && f[0].GetErrnoName() == "EAGAIN" && f[0].GetErrno() == 11 &&
+				f[0].GetTargetClass() == "socket" && f[0].GetNonblocking() && f[0].GetFamily() == "fd" &&
+				f[0].GetVerdict() == pb.ErrorExpectation_ERROR_EXPECTATION_EXPECTED && f[0].GetCount() == 3 &&
+				f[0].GetFirstUnixNano() == 5e9 && f[0].GetLastUnixNano() == 6e9
+		}},
 		{"network", []collector.NetConn{{FD: 7, FDKnown: true, Type: "TCP", Remote: "1.2.3.4:80"}},
 			pb.Category_CATEGORY_NETWORK, func(e *pb.Event) bool {
 				c := e.GetNetwork().GetConns()

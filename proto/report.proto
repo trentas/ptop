@@ -340,6 +340,36 @@ message SyscallsReport {
   uint32 total_syscalls = 6;
   uint64 omitted_count = 7;
   optional uint64 omitted_latency_ns = 8;
+  // Calls that returned an errno over the span (#242), over every syscall,
+  // listed or not. Absent when the source did not count failures. Each
+  // listed stat carries its own errors and unkeyed_errors; its failures are
+  // in the section below, ranked across syscalls, and not repeated there.
+  optional uint64 errors = 9;
+  // The same failures by syscall, errno and target class. Absent when the
+  // source did not key them.
+  SyscallErrorsReport failures = 10;
+}
+
+// SyscallErrorsReport is the target's failed calls over the span (#242), read
+// with the syscalls above. listed + omitted_count + unkeyed_count is
+// SyscallsReport.errors, give or take the calls that failed between the
+// kernel's two reads at the first and at the last reading.
+message SyscallErrorsReport {
+  uint32 expected_table_version = 1;
+  // Each key's count over the span, ranked by it. first_unix_nano and
+  // last_unix_nano are the key's first and last failure since the probe
+  // attached: a first before the window's start means the key was failing
+  // before the window opened, and its count here is still the window's.
+  repeated SyscallErrorStat errors = 2;
+  uint32 total_keys = 3;
+  uint64 omitted_count = 4;
+  uint64 unkeyed_count = 5;
+  // The keyed failures by verdict, over every key, listed or not.
+  uint64 expected_count = 6;
+  uint64 unexpected_count = 7;
+  uint64 undetermined_count = 8;
+  repeated string classified_families = 9;
+  repeated string unclassified_families = 10;
 }
 
 // ─── I/O ────────────────────────────────────────────────────────────────────

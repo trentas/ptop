@@ -27,6 +27,7 @@ struct inode___ptop {
 
 struct file___ptop {
     struct inode___ptop *f_inode;
+    unsigned int f_flags;
 } __attribute__((preserve_access_index));
 
 struct fdtable___ptop {

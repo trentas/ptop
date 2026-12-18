@@ -20,14 +20,18 @@ func TestFSOpName(t *testing.T) {
 }
 
 func TestErrnoName(t *testing.T) {
-	cases := map[int32]string{
+	cases := map[int]string{
 		0:  "",
 		1:  "EPERM",
 		2:  "ENOENT",
 		13: "EACCES",
 		39: "ENOTEMPTY",
-		// Unknown errno falls back to a numeric form (never lost).
-		77: "errno 77",
+		// Read "errno 77" while the names were a hand-picked list (#242).
+		77:  "EBADFD",
+		133: "EHWPOISON",
+		// A number the kernel does not name keeps its value.
+		600: "errno_600",
+		-1:  "errno_-1",
 	}
 	for errno, want := range cases {
 		if got := errnoName(errno); got != want {

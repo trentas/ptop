@@ -277,6 +277,18 @@ message SyscallStat {
   // to them. Empty for every other syscall, and from a source that does not
   // classify.
   repeated FdClassStat fd_classes = 4;
+  // How many of count returned an errno (#242), each counted at its final
+  // result: a call the kernel re-ran after a signal is one call, and an
+  // in-kernel restart code is never counted. Absent from a source that does
+  // not count failures.
+  optional uint64 errors = 5;
+  // The errors the kernel had no room to key (it keys 1,024 kinds of failure
+  // across all syscalls): in errors, and in no entry of failures.
+  uint64 unkeyed_errors = 6;
+  // errors by errno and target class, every key the kernel holds, ranked by
+  // count. Read before errors, so errors >= their sum + unkeyed_errors, short
+  // only of calls that failed between the two reads.
+  repeated SyscallErrorStat failures = 7;
 }
 message FdClassStat {
   string fd_class = 1;
@@ -285,6 +297,56 @@ message FdClassStat {
 }
 message SyscallSnapshot {
   repeated SyscallStat stats = 1;
+  // The failed calls (#242) ride each SyscallStat. An application can swallow
+  // an error and log nothing; the kernel still returned it.
+  //
+  // The version of ptop's table of expected errors that judged every
+  // failure. A pair moves in or out of it only by a commit that says why, and
+  // that raises the version: compare verdicts only between equal versions.
+  // 0 when the source does not judge failures.
+  uint32 expected_table_version = 2;
+  // Which families of calls this lane gives a target class, and which it
+  // does not: a path's class needs the mounted-volume recognition of #245.
+  repeated string classified_families = 3;
+  repeated string unclassified_families = 4;
+}
+
+// SyscallErrorStat is one kind of failure: a syscall, an errno, and what the
+// call was made on.
+message SyscallErrorStat {
+  string syscall = 1;
+  uint32 errno = 2;
+  // The kernel's name for it, from its own headers; "errno_<n>" for a number
+  // they do not name.
+  string errno_name = 3;
+  // What the call acts on: "fd", "path", "process", "memory" or "other".
+  string family = 4;
+  // The target class within the family. An fd's class: "anon", "socket",
+  // "pipe", "file", "char", "other", or "unknown" when the fd held no file
+  // (EBADF). "process" and "memory" for those families. "unclassified" where
+  // this lane cannot tell: a path, and every call of the "other" family.
+  string target_class = 5;
+  // The fd was O_NONBLOCK when the call failed: EAGAIN there is a readiness
+  // loop, and on a blocking fd a timeout. The fd family only.
+  bool nonblocking = 6;
+  ErrorExpectation verdict = 7;
+  uint64 count = 8;
+  // The first and last failure of the key since attach.
+  int64 first_unix_nano = 9;
+  int64 last_unix_nano = 10;
+}
+
+// ErrorExpectation is what the table of expected errors says of a failure.
+enum ErrorExpectation {
+  // Not judged. ptop always sends one of the three below; read an unset
+  // verdict as undetermined, never as expected.
+  ERROR_EXPECTATION_UNSPECIFIED = 0;
+  ERROR_EXPECTATION_UNEXPECTED = 1;
+  ERROR_EXPECTATION_EXPECTED = 2;
+  // The table's answer needs a class this lane does not give: ENOENT on an
+  // open is expected under a search directory and a finding in a mounted
+  // volume (#245).
+  ERROR_EXPECTATION_UNDETERMINED = 3;
 }
 
 // ─── Network ────────────────────────────────────────────────────────────────

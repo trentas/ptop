@@ -145,6 +145,15 @@ type SyscallEvent struct {
 	// "char", "other". Empty for any other syscall, and from a source that
 	// does not classify. They split Count and LatencyNs, never add to them.
 	FdClasses []FdClassStat
+	// Errors is how many of the Count calls returned an errno (#242), counted
+	// at the final result: a call the kernel re-ran after a signal is one call.
+	Errors uint64
+	// Failures splits Errors by errno and target class. Every key the kernel
+	// holds is here, uncut; UnkeyedErrors is what its 1,024 keys had no room
+	// for. Read in that order, so Errors >= the Failures' sum + UnkeyedErrors,
+	// short only of calls that failed between the two reads.
+	Failures      []SyscallFailure
+	UnkeyedErrors uint64
 }
 
 // FdClassStat is a read or write's calls on one class of fd.
@@ -153,6 +162,40 @@ type FdClassStat struct {
 	Count     uint64
 	LatencyNs uint64
 }
+
+// SyscallFailure is one kind of failure of a syscall: an errno, and what the
+// call was made on.
+type SyscallFailure struct {
+	Errno     int
+	ErrnoName string // the kernel's name for it, "errno_<n>" for a number it does not name
+	// Family is what the call acts on: "fd", "path", "process", "memory" or
+	// "other".
+	Family string
+	// Class is the target class within the family: an fd's class ("anon",
+	// "socket", "pipe", "file", "char", "other", "unknown"), "process",
+	// "memory", or "unclassified" where this lane cannot tell (a path needs the
+	// mounted-volume recognition of #245).
+	Class string
+	// Nonblock: the fd was O_NONBLOCK when the call failed. The fd family only.
+	Nonblock bool
+	// Verdict is table ExpectedErrorsVersion's.
+	Verdict ErrorExpectation
+	Count   uint64
+	// First and Last bound the key's failures since attach.
+	First, Last time.Time
+}
+
+// ErrorExpectation is what the table of expected errors says of a failure.
+type ErrorExpectation int
+
+const (
+	// ErrorUndetermined: the table's answer needs a class this lane does not
+	// give, such as ENOENT on an open, expected under a search directory and
+	// a finding in a mounted volume.
+	ErrorUndetermined ErrorExpectation = iota
+	ErrorUnexpected
+	ErrorExpected
+)
 
 // ─── Network ─────────────────────────────────────────────────────────────────
 
