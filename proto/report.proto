@@ -478,16 +478,34 @@ message SignalCount {
   string signal = 1;
   string sender_comm = 2;
   uint64 count = 3;
+  // Who sent it (#241). A kernel-raised signal has no sender_comm.
+  SignalSender sender = 4;
 }
 
 // LifecycleReport counts the processes the target spawned (#60).
 message LifecycleReport {
   uint64 forks = 1;
   uint64 execs = 2;
+  // Task exits, threads and processes.
   uint64 exits = 3;
   // The executed paths, ranked by count.
   repeated ExecCount exec_files = 4;
   uint64 omitted_execs = 5;
+  // The processes that ended (#241): the first ones, in order, with how.
+  uint64 process_exits = 6;
+  repeated ProcessExit process_exit_list = 7;
+  uint64 omitted_process_exits = 8;
+  // The OOM kills, in order (#241).
+  repeated OomKillEvent oom_kills = 9;
+  uint64 omitted_oom_kills = 10;
+}
+
+// ProcessExit is one process of the target's subtree ending.
+message ProcessExit {
+  int64 ts_unix_nano = 1;
+  int32 pid = 2; // its tgid
+  string comm = 3;
+  ExitStatus exit = 4;
 }
 
 // ExecCount is how often one path was executed.

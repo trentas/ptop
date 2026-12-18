@@ -8,19 +8,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/btf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
 )
 
 // procRecordSize is the on-wire size of struct proc_event in programs/proc.bpf.c
-// (#60). The trailing _pad makes this match C's sizeof exactly (168 bytes).
-const procRecordSize = 168
+// (#60, #241).
+const procRecordSize = 240
 
 // ProcRecord is the 1:1 layout of struct proc_event. binary.LittleEndian parses
-// it directly from the ring buffer. Pad mirrors the C struct's alignment slot.
+// it directly from the ring buffer. The pads mirror the C struct's alignment.
 type ProcRecord struct {
 	TsNs     uint64
 	Kind     uint32
@@ -29,6 +34,34 @@ type ProcRecord struct {
 	Pad      uint32
 	Comm     [16]byte
 	Filename [128]byte
+	// An exit (#241).
+	TGID     int32
+	ExitCode int32 // the wait-status encoding
+	Flags    uint32
+	OOMAdj   int32
+	TermNs   uint64
+	// An OOM victim, in kB, where Flags says the kernel gave them (6.9+).
+	TotalVM  uint64
+	AnonRSS  uint64
+	FileRSS  uint64
+	ShmemRSS uint64
+	PgTables uint64
+	UID      uint32
+	Pad2     uint32
+}
+
+// deriveGroupDead makes the next proc tracers derive the last thread of a
+// process from signal->live, the pre-6.16 path, on a kernel whose tracepoint
+// carries group_dead.
+var deriveGroupDead atomic.Bool
+
+// DeriveGroupDeadForSelftest makes every proc tracer opened from now on take
+// the pre-6.16 path, until restore is called. The selftest's exits case is
+// its one caller: CI's kernels have the field, so the path older kernels run
+// would otherwise go ungraded.
+func DeriveGroupDeadForSelftest() (restore func()) {
+	deriveGroupDead.Store(true)
+	return func() { deriveGroupDead.Store(false) }
 }
 
 // ProcTracer loads proc.bpf.o, seeds the tracked-pid set with the target's
@@ -38,6 +71,8 @@ type ProcTracer struct {
 	coll  *ebpf.Collection
 	links []link.Link
 	rb    *ringbuf.Reader
+	// Missing names the optional tracepoints that did not attach.
+	Missing []string
 }
 
 func OpenProcTracer(pid int) (*ProcTracer, error) {
@@ -52,44 +87,69 @@ func OpenProcTracer(pid int) (*ProcTracer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse proc BPF object: %w", err)
 	}
+	if deriveGroupDead.Load() {
+		v := spec.Variables["derive_group_dead"]
+		if v == nil {
+			return nil, errors.New("derive_group_dead missing from the proc object")
+		}
+		if err := v.Set(uint32(1)); err != nil {
+			return nil, fmt.Errorf("set derive_group_dead: %w", err)
+		}
+	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {
+		// The exit status is read through CO-RE (#241), which needs the
+		// kernel's BTF.
+		if _, berr := btf.LoadKernelSpec(); berr != nil {
+			return nil, fmt.Errorf("load proc collection: %w (the exit status is read through the kernel's BTF, which could not be loaded: %v)", err, berr)
+		}
 		return nil, fmt.Errorf("load proc collection: %w", err)
 	}
 	t := &ProcTracer{coll: coll}
 
-	// Seed the tracked set with the target's global (init-ns) pid — the
-	// subtree grows from here on each observed fork.
 	trackedMap := coll.Maps["proc_tracked"]
 	if trackedMap == nil {
 		t.Close()
 		return nil, errors.New("proc_tracked map missing")
 	}
-	gpid := uint32(globalPID(pid))
-	var present uint8 = 1
-	if err := trackedMap.Update(&gpid, &present, ebpf.UpdateAny); err != nil {
-		t.Close()
-		return nil, fmt.Errorf("seed proc_tracked: %w", err)
-	}
 
 	// Attach the three sched tracepoints. They are universally present, but we
 	// attach tolerantly and only fail if NONE attached — so a kernel missing
 	// one still yields partial lineage rather than nothing.
-	attach := func(name, prog string) {
+	attach := func(group, name, prog string) bool {
 		p := coll.Programs[prog]
 		if p == nil {
-			return
+			return false
 		}
-		if l, err := link.Tracepoint("sched", name, p, nil); err == nil {
-			t.links = append(t.links, l)
+		l, err := link.Tracepoint(group, name, p, nil)
+		if err != nil {
+			return false
 		}
+		t.links = append(t.links, l)
+		return true
 	}
-	attach("sched_process_fork", "handle_fork")
-	attach("sched_process_exec", "handle_exec")
-	attach("sched_process_exit", "handle_exit")
+	attach("sched", "sched_process_fork", "handle_fork")
+	attach("sched", "sched_process_exec", "handle_exec")
+	attach("sched", "sched_process_exit", "handle_exit")
 	if len(t.links) == 0 {
 		t.Close()
 		return nil, errors.New("attach sched process tracepoints: none attached")
+	}
+	// The grace window and the OOM victim (#241) are additions to the
+	// lineage: a kernel without one keeps the rest, and says which.
+	if !attach("signal", "signal_generate", "handle_signal") {
+		t.Missing = append(t.Missing, "signal:signal_generate (no grace window)")
+	}
+	if !attach("oom", "mark_victim", "handle_oom") {
+		t.Missing = append(t.Missing, "oom:mark_victim (no OOM victim)")
+	}
+
+	// Seed the tracked set AFTER the attach: a thread or child created in
+	// between is then either forked from a seeded task, and tracked by the
+	// program, or already in /proc when the seed reads it.
+	if err := seedTracked(trackedMap, pid); err != nil {
+		t.Close()
+		return nil, err
 	}
 
 	evMap := coll.Maps["proc_events"]
@@ -149,3 +209,58 @@ func (t *ProcTracer) Close() error {
 	}
 	return nil
 }
+
+// seedTracked puts the target and every task of its subtree that exists now
+// in proc_tracked: its threads, and its children's, down the tree. Seeding
+// the target's pid alone missed a fork from any thread but the first, and a
+// Go program forks from whichever thread runs the call (#241). The pids are
+// read from ptop's /proc, the numbering the target's own seed has always used.
+func seedTracked(m *ebpf.Map, pid int) error {
+	var present uint8 = 1
+	gpid := uint32(globalPID(pid))
+	if err := m.Update(&gpid, &present, ebpf.UpdateAny); err != nil {
+		return fmt.Errorf("seed proc_tracked: %w", err)
+	}
+	seen := map[int]bool{}
+	queue := []int{pid}
+	for len(queue) > 0 && len(seen) < procTrackedSeedMax {
+		p := queue[0]
+		queue = queue[1:]
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		tasks, err := os.ReadDir(fmt.Sprintf("/proc/%d/task", p))
+		if err != nil {
+			continue // gone since
+		}
+		for _, d := range tasks {
+			tid, err := strconv.Atoi(d.Name())
+			if err != nil {
+				continue
+			}
+			if tid != pid {
+				id := uint32(tid)
+				if err := m.Update(&id, &present, ebpf.UpdateAny); err != nil {
+					return fmt.Errorf("seed proc_tracked: %w", err)
+				}
+			}
+			// Needs CONFIG_PROC_CHILDREN; without it the children are found
+			// when they fork, as before.
+			b, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", p, tid))
+			if err != nil {
+				continue
+			}
+			for _, f := range strings.Fields(string(b)) {
+				if c, err := strconv.Atoi(f); err == nil {
+					queue = append(queue, c)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// procTrackedSeedMax bounds the processes the seed walks, under the map's
+// 4096 entries, so a vast subtree leaves room for the tasks it creates.
+const procTrackedSeedMax = 1024

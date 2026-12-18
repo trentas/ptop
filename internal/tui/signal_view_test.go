@@ -75,8 +75,10 @@ func TestSignalMessage(t *testing.T) {
 			"SIGTERM ← pid 4242 (bash)"},
 		{"external no comm", collector.SignalEvent{Signal: "SIGINT", SenderPID: 7},
 			"SIGINT ← pid 7"},
-		{"kernel-generated", collector.SignalEvent{Signal: "SIGSEGV", SenderPID: 100, SenderComm: "x", Code: siCodeKernel},
-			"SIGSEGV (kernel)"},
+		{"kernel-generated", collector.SignalEvent{Signal: "SIGKILL", Sender: collector.SignalSenderKernel},
+			"SIGKILL (kernel)"},
+		{"a fault of its own", collector.SignalEvent{Signal: "SIGSEGV", SenderPID: 100, SenderComm: "x", Sender: collector.SignalSenderSelf},
+			"SIGSEGV (self)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -84,5 +86,18 @@ func TestSignalMessage(t *testing.T) {
 				t.Errorf("signalMessage = %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+func TestExitAndOOMMessages(t *testing.T) {
+	exit := collector.ProcLifecycleEvent{Kind: "exit", PID: 11, TGID: 10, Comm: "app", ProcessExit: true,
+		Exit: &collector.ExitStatus{Signal: "SIGKILL", Signo: 9, TermSeen: true, TermToExit: 30e9, KilledAfterTerm: true}}
+	if got, want := procLifecycleMessage(exit), "exit pid 10 (app): killed by SIGKILL, 30.00s after SIGTERM and SIGKILL"; got != want {
+		t.Errorf("exit: %q, want %q", got, want)
+	}
+	oom := collector.OOMKill{PID: 10, Comm: "app", Scope: collector.OOMScopeCgroup, LimitCgroup: "/x", LimitBytes: 64 << 20,
+		Victim: &collector.OOMVictimMemory{AnonRSSKB: 60 << 10}}
+	if got := oomKillMessage(oom); got != "oom-killed pid 10 (app), limit of /x 64.0MB · anon 60.0MB file 0B shmem 0B" {
+		t.Errorf("oom: %q", got)
 	}
 }

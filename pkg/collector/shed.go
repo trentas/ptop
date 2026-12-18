@@ -65,7 +65,8 @@ func isPerOccurrenceValue(v interface{}) bool {
 		// Snapshots — CpuSample, MemStats, HeapStats, []ThreadInfo,
 		// []LockEntry, []NetConn, []FDEntry, IOWaitSample,
 		// IOThroughputSample, IOEBPFSnapshot, ProcContext, []SyscallEvent —
-		// and anything added later, which is the safe default: a new value is
+		// OOMKill, which is per occurrence but one per kill and the record of
+		// a death (#241) — and anything added later, which is the safe default: a new value is
 		// protected from shedding rather than silently starved.
 		return false
 	}

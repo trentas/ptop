@@ -98,6 +98,7 @@ func suite() []selfCase {
 		{"io", "blocking reads land in their latency bucket; writes and unlinks are seen on every CPU (#159)", checkIO},
 		{"iowait", "no iowait without delay accounting; with it, a reader's wait on a thread that is not the leader, against its own clock (#204)", checkIOWait},
 		{"restart", "a read or futex wait the kernel re-runs after a signal counts once; one that returned EINTR counts apart (#160, #164)", checkRestart},
+		{"exits", "a child's exit status, signal and core dump as its parent's wait() reads them; a grace window; an OOM kill at its own and at an ancestor's limit, sent by the kernel (#241)", checkExits},
 		{"saturation", "a burner capped at 20% CPU is throttled and stalls; lifting the cap shows mid-capture (#151, #153)", checkSaturation},
 		{"net", "socket ownership and bytes, against a peer in another process (#135, #142)", checkNetwork},
 		{"netorigin", "connections the target opened and accepted, idle and busy each way, are told apart on the wire, by origin and by endpoint (#195)", checkNetOrigin},

@@ -244,6 +244,7 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			Signal: x.Signal, Signo: x.Signo, SenderPid: x.SenderPID,
 			SenderComm: x.SenderComm, TargetTid: x.TargetTID,
 			Code: x.Code, Result: x.Result,
+			Sender: signalSenderPB(x.Sender), SenderCgroupId: x.SenderCgroupID,
 		}}
 
 	case collector.ProcContext:
@@ -325,7 +326,14 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.Payload = &pb.Event_ProcLifecycle{ProcLifecycle: &pb.ProcLifecycleEvent{
 			Kind: x.Kind, Pid: x.PID, Ppid: x.PPID,
 			Comm: x.Comm, Filename: x.Filename,
+			Tgid: x.TGID, ProcessExit: x.ProcessExit, Exit: ExitStatusPB(x.Exit),
 		}}
+
+	case collector.OOMKill:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_PROCESS
+		ev.Pid = x.PID
+		ev.Payload = &pb.Event_OomKill{OomKill: oomKillPB(x)}
 
 	case collector.SecurityEvent:
 		ev.TsUnixNano = tsNano(x.Timestamp)
@@ -502,4 +510,64 @@ func toPauseHistogram(h *collector.PauseHistogram) *pb.PauseHistogram {
 		return nil
 	}
 	return &pb.PauseHistogram{Buckets: h.Buckets, Count: h.Count, SumNs: h.SumNs}
+}
+
+func signalSenderPB(s collector.SignalSender) pb.SignalSender {
+	switch s {
+	case collector.SignalSenderKernel:
+		return pb.SignalSender_SIGNAL_SENDER_KERNEL
+	case collector.SignalSenderSelf:
+		return pb.SignalSender_SIGNAL_SENDER_SELF
+	case collector.SignalSenderProcess:
+		return pb.SignalSender_SIGNAL_SENDER_PROCESS
+	}
+	return pb.SignalSender_SIGNAL_SENDER_UNSPECIFIED
+}
+
+// ExitStatusPB is how a process ended, on the wire (#241). Nil stays nil: a
+// thread's exit carries none.
+func ExitStatusPB(e *collector.ExitStatus) *pb.ExitStatus {
+	if e == nil {
+		return nil
+	}
+	out := &pb.ExitStatus{
+		Signal: e.Signal, Signo: e.Signo, CoreDumped: e.CoreDumped,
+		KilledAfterTerm: e.KilledAfterTerm, LastThreadDerived: e.LastThreadDerived,
+	}
+	if e.Exited {
+		out.Status = &e.Status
+	}
+	if e.TermSeen {
+		ns := uint64(e.TermToExit)
+		out.TermToExitNs = &ns
+	}
+	return out
+}
+
+func oomKillPB(k collector.OOMKill) *pb.OomKillEvent {
+	out := &pb.OomKillEvent{
+		Pid: k.PID, Comm: k.Comm, LimitCgroup: k.LimitCgroup,
+		LimitBytes: k.LimitBytes, GroupKill: k.GroupKill,
+	}
+	switch k.Scope {
+	case collector.OOMScopeCgroup:
+		out.Scope = pb.OomScope_OOM_SCOPE_CGROUP
+	case collector.OOMScopeAncestor:
+		out.Scope = pb.OomScope_OOM_SCOPE_ANCESTOR
+	case collector.OOMScopeGlobal:
+		out.Scope = pb.OomScope_OOM_SCOPE_GLOBAL
+	}
+	if v := k.Victim; v != nil {
+		out.Victim = &pb.OomVictimMemory{
+			TotalVmKb: v.TotalVMKB, AnonRssKb: v.AnonRSSKB, FileRssKb: v.FileRSSKB,
+			ShmemRssKb: v.ShmemRSSKB, PgtablesKb: v.PgTablesKB,
+			OomScoreAdj: v.OOMScoreAdj, Uid: v.UID,
+		}
+	}
+	if c := k.Cgroup; c != nil {
+		out.Cgroup = &pb.OomCgroupMemory{
+			Cgroup: c.Cgroup, AnonBytes: c.AnonBytes, FileBytes: c.FileBytes, ShmemBytes: c.ShmemBytes,
+		}
+	}
+	return out
 }

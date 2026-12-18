@@ -25,22 +25,57 @@
 // worker thread's pid is tracked). Consumers that want only processes can filter
 // on pid==tgid downstream.
 //
-// Attach-time limitation: only forks observed AFTER attach populate the set, so
-// pre-existing children/threads of the target aren't tracked until they fork
-// again. Same caveat as every other ptop eBPF collector.
+// The loader seeds the set with the target and every task of its subtree that
+// exists at attach: its threads, and its children's, down the tree (#241).
+// Seeding the target's pid alone missed every fork from any other thread, and
+// a Go program forks from whichever thread runs the call.
+//
+// Why a process died (#241). At sched_process_exit the current task is the
+// exiting one, and do_exit() has set its exit_code before the tracepoint
+// fires. The exit of a thread group's LAST thread carries the status its
+// parent's wait() will read: the group's exit code when the group is exiting
+// together (exit_group, a fatal signal), the leader's own otherwise. Which
+// exit is the last one is the tracepoint's group_dead (6.16+), relocated by
+// CO-RE; before 6.16 it is derived from signal->live, which do_exit() has
+// already decremented, and two threads exiting together can both read 0. The
+// collector keeps the first per process.
+//
+// Two more tracepoints, both rare:
+//   signal/signal_generate  the first SIGTERM to a tracked process, and
+//                           whether a SIGKILL followed: the grace window
+//   oom/mark_victim         the OOM killer chose a tracked task; from 6.9 the
+//                           event carries the victim's memory composition
 //
 // Maps:
 //   proc_tracked  HASH      __u32 global pid → __u8 (seeded with the target)
+//   proc_term     LRU_HASH  __u32 global tgid → its first SIGTERM
 //   proc_events   RINGBUF   per-event channel → user-space
 
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
+#include <bpf/bpf_core_read.h>
 
 char LICENSE[] SEC("license") = "GPL";
 
 #define PROC_FORK 0
 #define PROC_EXEC 1
 #define PROC_EXIT 2
+#define PROC_OOM  3
+
+// exit_flags bits, mirrored in pkg/collector/proclifecycle_decode.go.
+#define EXIT_GROUP_DEAD     (1u << 0) // the last thread of its process
+#define EXIT_GROUP_DEAD_TP  (1u << 1) // ...as the tracepoint said, not derived
+#define EXIT_TERM_SEEN      (1u << 2) // a SIGTERM reached the process first
+#define EXIT_KILL_AFTER     (1u << 3) // ...and a SIGKILL after it
+#define OOM_COMPOSITION     (1u << 4) // the oom record carries the composition
+
+#define SIGNAL_GROUP_EXIT 0x00000004 // include/linux/sched/signal.h
+#define SIG_KILL 9
+#define SIG_TERM 15
+
+// Set by the selftest to grade the pre-6.16 path on a kernel that has the
+// field (bpf.DeriveGroupDeadForSelftest).
+const volatile __u32 derive_group_dead = 0;
 
 #define COMM_LEN 16
 #define FILENAME_LEN 128
@@ -80,17 +115,84 @@ struct sched_process_exit_args {
     int prio;
 };
 
-// proc_event is published via the proc_events ring buffer. Fixed 168-byte layout
-// (the _pad makes the Go-side packed size equal C's sizeof) — keep in sync with
-// ProcRecord in internal/bpf/proc.go.
+// The kernel's own layouts, to the depth read, relocated by CO-RE.
+struct signal_struct___ptop {
+    struct { int counter; } live; // atomic_t: threads not yet exited
+    int group_exit_code;
+    unsigned int flags;
+} __attribute__((preserve_access_index));
+
+struct task_struct___ptop {
+    int exit_code;
+    struct task_struct___ptop *group_leader;
+    struct signal_struct___ptop *signal;
+} __attribute__((preserve_access_index));
+
+// sched_process_exit's own record from 6.16, which added group_dead. Before
+// that the event shared sched_process_template, and this type is absent.
+struct trace_event_raw_sched_process_exit___ptop {
+    _Bool group_dead;
+} __attribute__((preserve_access_index));
+
+// oom/mark_victim: pid at 8 on every kernel; the rest from 6.9, in kB.
+struct mark_victim_args {
+    unsigned long long _pad;
+    int pid;
+};
+
+struct trace_event_raw_mark_victim___ptop {
+    __u32 __data_loc_comm;
+    unsigned long total_vm;
+    unsigned long anon_rss;
+    unsigned long file_rss;
+    unsigned long shmem_rss;
+    unsigned int uid;
+    unsigned long pgtables;
+    short oom_score_adj;
+} __attribute__((preserve_access_index));
+
+// signal/signal_generate, as signal.bpf.c lays it out.
+struct signal_generate_args {
+    unsigned long long _pad;
+    int sig;
+    int err;
+    int code;
+    char comm[16];
+    int pid;   // the receiver, global
+    int group;
+    int result;
+};
+
+// proc_event is published via the proc_events ring buffer. Fixed 240-byte
+// layout — keep in sync with ProcRecord in internal/bpf/proc.go.
 struct proc_event {
     __u64 ts_ns;
-    __u32 kind; // PROC_FORK | PROC_EXEC | PROC_EXIT
-    __s32 pid;  // subject: child for fork, the task itself for exec/exit
+    __u32 kind; // PROC_FORK | PROC_EXEC | PROC_EXIT | PROC_OOM
+    __s32 pid;  // subject: child for fork, the task itself for exec/exit, the victim for oom
     __s32 ppid; // parent (fork only; 0 otherwise)
     __u32 _pad;
     char comm[COMM_LEN];
     char filename[FILENAME_LEN]; // exec only; "" otherwise
+    // exit
+    __s32 tgid;        // the exiting task's process, global
+    __s32 exit_code;   // wait-status encoding: status << 8, or signal | 0x80 core
+    __u32 flags;       // EXIT_* | OOM_COMPOSITION
+    __s32 oom_score_adj;
+    __u64 term_ns;     // first SIGTERM → exit, with EXIT_TERM_SEEN
+    // oom, with OOM_COMPOSITION, in kB
+    __u64 total_vm;
+    __u64 anon_rss;
+    __u64 file_rss;
+    __u64 shmem_rss;
+    __u64 pgtables;
+    __u32 uid;
+    __u32 _pad2;
+};
+
+struct term_note {
+    __u64 ts_ns;
+    __u32 killed;
+    __u32 _pad;
 };
 
 struct {
@@ -99,6 +201,13 @@ struct {
     __type(value, __u8); // present == tracked
     __uint(max_entries, 4096);
 } proc_tracked SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, __u32); // global tgid
+    __type(value, struct term_note);
+    __uint(max_entries, 1024);
+} proc_term SEC(".maps");
 
 struct {
     __uint(type, BPF_MAP_TYPE_RINGBUF);
@@ -172,19 +281,111 @@ int handle_exit(struct sched_process_exit_args *ctx)
     if (!is_tracked(pid))
         return 0;
 
-    struct proc_event *e = bpf_ringbuf_reserve(&proc_events, sizeof(*e), 0);
-    if (!e) {
-        // Still drop it from the set so the map doesn't leak dead pids.
-        bpf_map_delete_elem(&proc_tracked, &pid);
-        return 0;
+    __u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+    struct task_struct___ptop *task = (void *)bpf_get_current_task();
+    struct signal_struct___ptop *sig = BPF_CORE_READ(task, signal);
+    __u32 flags = 0;
+    int group_dead;
+    if (!derive_group_dead &&
+        bpf_core_field_exists(((struct trace_event_raw_sched_process_exit___ptop *)ctx)->group_dead)) {
+        group_dead = ((struct trace_event_raw_sched_process_exit___ptop *)ctx)->group_dead;
+        flags |= EXIT_GROUP_DEAD_TP;
+    } else {
+        group_dead = BPF_CORE_READ(sig, live.counter) == 0;
     }
+
+    // A thread leaves the set at its exit, but the leader's pid stays until
+    // the process ends: the OOM killer sends its SIGKILL before it marks the
+    // victim, by the leader's pid, and a leader that exits at once would
+    // otherwise be gone from the set when the mark is filtered (#241).
+    if (pid != tgid)
+        bpf_map_delete_elem(&proc_tracked, &pid);
+    if (group_dead)
+        bpf_map_delete_elem(&proc_tracked, &tgid);
+
+    struct proc_event *e = bpf_ringbuf_reserve(&proc_events, sizeof(*e), 0);
+    if (!e)
+        return 0;
     __builtin_memset(e, 0, sizeof(*e));
     e->ts_ns = bpf_ktime_get_ns();
     e->kind = PROC_EXIT;
     e->pid = ctx->pid;
     __builtin_memcpy(e->comm, ctx->comm, sizeof(e->comm));
+    e->tgid = (__s32)tgid;
+    e->flags = flags;
+    e->exit_code = BPF_CORE_READ(task, exit_code);
+    if (group_dead) {
+        e->flags |= EXIT_GROUP_DEAD;
+        // What wait() reads (wait_task_zombie): the group's code when the
+        // group exited together, else the leader's own.
+        if (BPF_CORE_READ(sig, flags) & SIGNAL_GROUP_EXIT)
+            e->exit_code = BPF_CORE_READ(sig, group_exit_code);
+        else
+            e->exit_code = BPF_CORE_READ(task, group_leader, exit_code);
+        struct term_note *tn = bpf_map_lookup_elem(&proc_term, &tgid);
+        if (tn) {
+            e->flags |= EXIT_TERM_SEEN;
+            if (tn->killed)
+                e->flags |= EXIT_KILL_AFTER;
+            e->term_ns = e->ts_ns - tn->ts_ns;
+            bpf_map_delete_elem(&proc_term, &tgid);
+        }
+    }
     bpf_ringbuf_submit(e, 0);
+    return 0;
+}
 
-    bpf_map_delete_elem(&proc_tracked, &pid);
+// The grace window: the first SIGTERM a tracked process is sent, and whether a
+// SIGKILL followed it. Keyed by the receiver the event names, which is the
+// process (its leader's pid) for a signal sent to the process; a SIGTERM sent
+// to one thread with tgkill is not noted.
+SEC("tracepoint/signal/signal_generate")
+int handle_signal(struct signal_generate_args *ctx)
+{
+    if (ctx->sig != SIG_TERM && ctx->sig != SIG_KILL)
+        return 0;
+    __u32 pid = (__u32)ctx->pid;
+    if (!is_tracked(pid))
+        return 0;
+    if (ctx->sig == SIG_TERM) {
+        struct term_note n = { .ts_ns = bpf_ktime_get_ns() };
+        bpf_map_update_elem(&proc_term, &pid, &n, BPF_NOEXIST);
+        return 0;
+    }
+    struct term_note *n = bpf_map_lookup_elem(&proc_term, &pid);
+    if (n)
+        n->killed = 1;
+    return 0;
+}
+
+// The OOM killer chose a tracked task. The current task is whichever task's
+// allocation ran out, so nothing is read from it.
+SEC("tracepoint/oom/mark_victim")
+int handle_oom(struct mark_victim_args *ctx)
+{
+    __u32 pid = (__u32)ctx->pid;
+    if (!is_tracked(pid))
+        return 0;
+    struct proc_event *e = bpf_ringbuf_reserve(&proc_events, sizeof(*e), 0);
+    if (!e)
+        return 0;
+    __builtin_memset(e, 0, sizeof(*e));
+    e->ts_ns = bpf_ktime_get_ns();
+    e->kind = PROC_OOM;
+    e->pid = ctx->pid;
+    struct trace_event_raw_mark_victim___ptop *v = (void *)ctx;
+    if (bpf_core_field_exists(v->anon_rss)) {
+        e->flags |= OOM_COMPOSITION;
+        e->total_vm = v->total_vm;
+        e->anon_rss = v->anon_rss;
+        e->file_rss = v->file_rss;
+        e->shmem_rss = v->shmem_rss;
+        e->pgtables = v->pgtables;
+        e->uid = v->uid;
+        e->oom_score_adj = v->oom_score_adj;
+        unsigned short off = (unsigned short)(v->__data_loc_comm & 0xFFFF);
+        bpf_probe_read_kernel_str(e->comm, sizeof(e->comm), (void *)ctx + off);
+    }
+    bpf_ringbuf_submit(e, 0);
     return 0;
 }

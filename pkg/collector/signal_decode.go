@@ -32,11 +32,52 @@ func signalName(signo int32) string {
 	return fmt.Sprintf("SIG%d", signo)
 }
 
+// si_code values (include/uapi/asm-generic/siginfo.h). A negative code is
+// set by a process's own call; a positive one by the kernel, its meaning per
+// signal.
+const (
+	siUser    = 0
+	siKernel  = 0x80
+	siQueue   = -1
+	siTimer   = -2
+	siMesgq   = -3
+	siAsyncio = -4
+	siSigio   = -5
+	siTkill   = -6
+	siAsyncnl = -60
+)
+
+// signalSender decides who sent a signal, si_code first (#241). senderTGID is
+// the current task's process at generation, targetTGID the receiver's.
+func signalSender(signo, code int32, senderTGID, targetTGID uint32) SignalSender {
+	switch code {
+	case siKernel, siTimer, siMesgq, siAsyncio, siSigio, siAsyncnl:
+		// Raised by the kernel on its own behalf. The current task ran the
+		// allocation, the interrupt or the timer, and sent nothing.
+		return SignalSenderKernel
+	}
+	if code > 0 {
+		switch signo {
+		case 4, 5, 7, 8, 11, 31: // SIGILL, SIGTRAP, SIGBUS, SIGFPE, SIGSEGV, SIGSYS
+			return SignalSenderSelf // a fault of the target's own instruction
+		case 17: // SIGCHLD: the child, in its own exit
+			return SignalSenderProcess
+		default: // SIGIO/SIGPOLL bands, and what else the kernel numbers
+			return SignalSenderKernel
+		}
+	}
+	if senderTGID == targetTGID {
+		return SignalSenderSelf
+	}
+	return SignalSenderProcess
+}
+
 // decodeSignal builds a SignalEvent from the raw fields of a sig_event record.
 // ts is the wall-clock capture time (stamped by the collector when the event is
-// drained — the kernel ts_ns is monotonic, not wall-clock).
-func decodeSignal(ts time.Time, signo, senderPID, targetTID, code, result int32, comm []byte) SignalEvent {
-	return SignalEvent{
+// drained — the kernel ts_ns is monotonic, not wall-clock). A signal the kernel
+// raised names no sender: the current task did not send it.
+func decodeSignal(ts time.Time, signo, senderPID, targetTID, code, result int32, comm []byte, senderCgroup uint64, targetTGID uint32) SignalEvent {
+	e := SignalEvent{
 		Timestamp:  ts,
 		Signal:     signalName(signo),
 		Signo:      signo,
@@ -45,5 +86,12 @@ func decodeSignal(ts time.Time, signo, senderPID, targetTID, code, result int32,
 		TargetTID:  targetTID,
 		Code:       code,
 		Result:     result,
+		Sender:     signalSender(signo, code, uint32(senderPID), targetTGID),
 	}
+	if e.Sender == SignalSenderKernel {
+		e.SenderPID, e.SenderComm = 0, ""
+	} else {
+		e.SenderCgroupID = senderCgroup
+	}
+	return e
 }
