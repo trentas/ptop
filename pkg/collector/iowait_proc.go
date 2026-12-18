@@ -50,9 +50,10 @@ type IOWaitCollector struct {
 }
 
 // threadBlkio is one thread at one reading: when it started (field 22, clock
-// ticks since boot), which tells a tid's lives apart, and its blkio ticks.
+// ticks since boot), which tells a tid's lives apart, its blkio ticks, and
+// when it was read, in the same ticks.
 type threadBlkio struct {
-	start, blkio uint64
+	start, blkio, seen uint64
 }
 
 func NewIOWaitCollector() *IOWaitCollector {
@@ -111,6 +112,11 @@ func (c *IOWaitCollector) sample() (IOWaitSample, error) {
 		return IOWaitSample{}, err
 	}
 
+	for tid, t := range threads {
+		t.seen = boot
+		threads[tid] = t
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -137,20 +143,35 @@ func (c *IOWaitCollector) sample() (IOWaitSample, error) {
 // reading, and its wait to date is a baseline, not growth. Counted, a thread
 // with a minute of past wait would read thousands of percent in one window.
 // The tick of slack covers starttime's rounding down to the tick.
+//
+// No thread adds more than the time between its two readings: one thread
+// cannot wait longer than that, and the kernel's count sometimes does. On
+// 7.3, a thread's first accounted wait was measured adding the scheduler
+// clock since boot (17h47m in one 500ms window: the wait's end was stamped
+// with no start), and a later window added 86 ticks in 50.
 func blkioGrowth(prev, cur map[int]threadBlkio, prevBoot uint64) uint64 {
 	var d uint64
 	for tid, t := range cur {
 		if p, ok := prev[tid]; ok && p.start == t.start {
-			if t.blkio >= p.blkio {
-				d += t.blkio - p.blkio
+			if t.blkio > p.blkio {
+				d += min(t.blkio-p.blkio, ticksBetween(p.seen, t.seen))
 			}
 			continue
 		}
 		if t.start+1 >= prevBoot {
-			d += t.blkio
+			d += min(t.blkio, ticksBetween(t.start, t.seen))
 		}
 	}
 	return d
+}
+
+// ticksBetween is the span from a to b, in ticks, with one of slack for the
+// rounding of each to the tick.
+func ticksBetween(a, b uint64) uint64 {
+	if b < a {
+		return 1
+	}
+	return b - a + 1
 }
 
 // keepMissed carries into cur each thread of prev that cur lacks and that is

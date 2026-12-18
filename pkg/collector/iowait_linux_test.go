@@ -91,22 +91,41 @@ func TestKernelAtLeast(t *testing.T) {
 // The wait is summed over the threads: field 42 of /proc/<pid>/stat is the
 // leader's alone, so a process whose I/O ran on any other thread read 0.
 func TestBlkioGrowthSumsThreads(t *testing.T) {
-	const prevBoot = 10_000 // the first reading, in ticks since boot
+	const prevBoot, boot = 10_000, 10_050 // the two readings, in ticks since boot
 	prev := map[int]threadBlkio{
-		100: {start: 5, blkio: 50},
-		101: {start: 900, blkio: 10},
-		102: {start: 900, blkio: 7},
-		104: {start: 900, blkio: 40},
+		100: {start: 5, blkio: 50, seen: prevBoot},
+		101: {start: 900, blkio: 10, seen: prevBoot},
+		102: {start: 900, blkio: 7, seen: prevBoot},
+		104: {start: 900, blkio: 40, seen: prevBoot},
 	}
 	cur := map[int]threadBlkio{
-		100: {start: 5, blkio: 55},   // leader: +5
-		101: {start: 900, blkio: 30}, // a worker: +20
+		100: {start: 5, blkio: 55, seen: boot},   // leader: +5
+		101: {start: 900, blkio: 30, seen: boot}, // a worker: +20
 		// 102 exited: its last part-window is gone, nothing to add
-		103: {start: prevBoot + 20, blkio: 4}, // created since: all of it is new
-		104: {start: prevBoot + 30, blkio: 3}, // a new thread on a reused tid
+		103: {start: prevBoot + 20, blkio: 4, seen: boot}, // created since: all of it is new
+		104: {start: prevBoot + 30, blkio: 3, seen: boot}, // a new thread on a reused tid
 	}
 	if got, want := blkioGrowth(prev, cur, prevBoot), uint64(5+20+4+3); got != want {
 		t.Errorf("growth = %d, want %d", got, want)
+	}
+}
+
+// No thread adds more than the span between its readings. The kernel's count
+// was measured adding the scheduler clock since boot on a thread's first wait,
+// and 86 ticks in a 50-tick window later on.
+func TestBlkioGrowthIsBoundedByTheWindow(t *testing.T) {
+	const prevBoot, boot = 10_000, 10_050
+	prev := map[int]threadBlkio{
+		100: {start: 5, blkio: 0, seen: prevBoot},
+		101: {start: 5, blkio: 98, seen: prevBoot},
+	}
+	cur := map[int]threadBlkio{
+		100: {start: 5, blkio: 6_400_020, seen: boot},       // the first wait, stamped from 0
+		101: {start: 5, blkio: 184, seen: boot},             // 86 in 50
+		102: {start: prevBoot + 40, blkio: 900, seen: boot}, // new: no more than its 10 ticks of life
+	}
+	if got, want := blkioGrowth(prev, cur, prevBoot), uint64(51+51+11); got != want {
+		t.Errorf("growth = %d, want %d: each thread at most its span, plus a tick", got, want)
 	}
 }
 
@@ -114,13 +133,13 @@ func TestBlkioGrowthSumsThreads(t *testing.T) {
 // past wait in one window read thousands of percent (#253). So is a thread on
 // a reused tid that started before the first reading, even reading higher.
 func TestBlkioGrowthMissedThreadIsABaseline(t *testing.T) {
-	const prevBoot = 10_000
-	prev := map[int]threadBlkio{100: {start: 5, blkio: 50}, 104: {start: 900, blkio: 40}}
+	const prevBoot, boot = 10_000, 10_050
+	prev := map[int]threadBlkio{100: {start: 5, blkio: 50, seen: prevBoot}, 104: {start: 900, blkio: 40, seen: prevBoot}}
 	cur := map[int]threadBlkio{
-		100: {start: 5, blkio: 52},           // +2
-		101: {start: 900, blkio: 4000},       // 40s of past wait, missed last time
-		104: {start: 9000, blkio: 900},       // reused before the first reading: missed too
-		105: {start: prevBoot - 1, blkio: 1}, // started within a tick of it: new
+		100: {start: 5, blkio: 52, seen: boot},           // +2
+		101: {start: 900, blkio: 4000, seen: boot},       // 40s of past wait, missed last time
+		104: {start: 9000, blkio: 900, seen: boot},       // reused before the first reading: missed too
+		105: {start: prevBoot - 1, blkio: 1, seen: boot}, // started within a tick of it: new
 	}
 	if got, want := blkioGrowth(prev, cur, prevBoot), uint64(2+1); got != want {
 		t.Errorf("growth = %d, want %d", got, want)
@@ -130,8 +149,12 @@ func TestBlkioGrowthMissedThreadIsABaseline(t *testing.T) {
 // A thread a reading misses keeps its last value while it lives, so its wait
 // is counted when it is seen again, once; one that exited is dropped.
 func TestKeepMissedThreads(t *testing.T) {
-	prev := map[int]threadBlkio{100: {start: 5, blkio: 50}, 101: {start: 900, blkio: 10}, 102: {start: 900, blkio: 7}}
-	cur := map[int]threadBlkio{100: {start: 5, blkio: 52}}
+	prev := map[int]threadBlkio{
+		100: {start: 5, blkio: 50, seen: 10_000},
+		101: {start: 900, blkio: 10, seen: 10_000},
+		102: {start: 900, blkio: 7, seen: 10_000},
+	}
+	cur := map[int]threadBlkio{100: {start: 5, blkio: 52, seen: 10_050}}
 	keepMissed(prev, cur, func(tid int) bool { return tid == 101 })
 	if got := cur[101]; got != prev[101] {
 		t.Errorf("missed and alive: %+v, want its last reading %+v", got, prev[101])
@@ -142,10 +165,11 @@ func TestKeepMissedThreads(t *testing.T) {
 	if cur[100].blkio != 52 {
 		t.Error("a thread read this time was overwritten by its last reading")
 	}
-	// Seen again with 30 more ticks, it adds those 30 and no more.
-	next := map[int]threadBlkio{100: {start: 5, blkio: 52}, 101: {start: 900, blkio: 40}}
-	if got := blkioGrowth(cur, next, 10_000); got != 30 {
-		t.Errorf("growth = %d, want the 30 the missed thread gained", got)
+	// Seen again with 80 more ticks over the two windows since it was last
+	// read, it adds those 80: the bound is its own span, not the last window.
+	next := map[int]threadBlkio{100: {start: 5, blkio: 52, seen: 10_100}, 101: {start: 900, blkio: 90, seen: 10_100}}
+	if got := blkioGrowth(cur, next, 10_050); got != 80 {
+		t.Errorf("growth = %d, want the 80 the missed thread gained", got)
 	}
 	if !threadAlive(os.Getpid(), os.Getpid()) || threadAlive(os.Getpid(), 1<<30) {
 		t.Error("threadAlive does not tell a thread of the process from none")

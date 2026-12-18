@@ -138,15 +138,21 @@ func checkIOWait(g *grader, _ int) {
 	// The published share times the span it covers is the wait, exactly: the
 	// collector divides by the span between its own readings.
 	var got time.Duration
+	var readings int
 	prev := start
 	for _, v := range vals {
 		if w, ok := v.(collector.IOWaitSample); ok {
 			got += time.Duration(w.Pct / 100 * float64(w.Timestamp.Sub(prev)))
 			prev = w.Timestamp
+			readings++
 		}
 	}
+	// Above: a tick for each reading. The collector bounds a thread's growth
+	// by the span between its readings, plus a tick for the rounding of both
+	// to the tick, and a kernel whose count runs ahead of the clock (7.3 was
+	// measured adding 86 ticks in 50) reaches that bound.
 	want := time.Duration(readNs)
-	lo, hi := time.Duration(float64(want)*0.85)-iowaitTick, want+2*iowaitTick
+	lo, hi := time.Duration(float64(want)*0.85)-iowaitTick, want+time.Duration(readings+1)*iowaitTick
 	g.check("iowait", "a reader's wait on another thread than the leader, against its own clock",
 		got >= lo && got <= hi,
 		fmt.Sprintf("%v in [%v, %v]: its reads took %v, less their time on a CPU", want, lo, hi, want),
@@ -257,6 +263,12 @@ func runIOWaitReader(path string) {
 			spent += time.Since(t)
 		}
 		res <- strconv.FormatInt(int64(spent), 10)
+		// The thread lives on until the process exits. A locked goroutine
+		// that returns takes its thread with it, and a thread gone before the
+		// collector's next reading takes its last part-window along: up to
+		// 500ms of the planted wait, depending on how the reads fell against
+		// the collector's ticker.
+		select {}
 	}()
 	fmt.Println(<-res)
 	in := bufio.NewReader(os.Stdin)
