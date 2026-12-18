@@ -1,0 +1,58 @@
+name: uprobe multi caps
+
+# #218: whether a uprobe attaches without CAP_SYS_ADMIN through a uprobe multi
+# link, measured on each runner's kernel (docs/uprobe-multi-caps.md). It is a
+# measurement, not a gate: a cell that fails to attach is a row of the table,
+# and the job fails only when the matrix cannot run. It runs when the tool
+# changes, and by hand when a runner's kernel moves.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - bench/uprobemulti/**
+      - .github/workflows/uprobe-multi.yml
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    name: uprobe multi (${{ matrix.goarch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goarch: amd64
+            runner: ubuntu-latest
+          - goarch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: install the planted target's toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc libc6-dev libssl-dev libcap2-bin
+
+      - name: kernel
+        run: uname -a
+
+      - name: make uprobe-multi
+        run: make uprobe-multi
+
+      - name: run the matrix as root
+        run: |
+          sudo bash bench/uprobemulti/run.sh bin/uprobemulti | tee matrix.txt
+          grep -q '^cell' matrix.txt
+          { echo '```'; column -t -s "$(printf '\t')" matrix.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uprobe-multi-${{ matrix.goarch }}
+          path: matrix.txt
