@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -15,6 +16,7 @@ import (
 //	│ ⣀⣤⣶⣿⣶⣤⣀ tx 5.4KB                          │                   │
 //	│ ⣿⣶⣤⣀⣤⣶⣿ rx 109.6KB                        │                   │
 //	├── Active Connections ─────────────────────┤                   │
+//	│ TCP 12  ESTABLISHED 9  CLOSE_WAIT 2  UDP 1 │                   │
 //	│ TYPE REMOTE       STATE   LAT      TX/RX   │ 12:34 NET TCP …   │
 //	│ ...                                         │                   │
 //	├── Anomalies ────────────────────────┤                          │
@@ -52,9 +54,15 @@ func renderNetworkView(m Model, w, h int) string {
 		renderNetThroughput(m.NetTxHist, m.NetRxHist, m.netMaxTx, m.netMaxRx, leftW-2, leftHs[0]-3),
 		leftW, leftHs[0])
 
-	conns := Panel("Active Connections",
-		renderNetMini(m.NetConns, leftW-2, leftHs[1]-3, true),
-		leftW, leftHs[1])
+	// The table is cut at the panel's height, so its rows cannot say how many
+	// connections there are. The summary line can, and it is the only place
+	// the states are counted. It costs the table a row, so it is dropped when
+	// that would leave the header with nothing under it.
+	connBody := renderNetMini(m.NetConns, leftW-2, leftHs[1]-3, true)
+	if summary := renderNetConnSummary(m.NetConns, leftW-2); summary != "" && leftHs[1]-3 >= 3 {
+		connBody = summary + "\n" + renderNetMini(m.NetConns, leftW-2, leftHs[1]-4, true)
+	}
+	conns := Panel("Active Connections", connBody, leftW, leftHs[1])
 
 	anomalies := Panel("Anomalies",
 		renderNetAnomalies(m, leftW-2, leftHs[2]-3),
@@ -129,6 +137,107 @@ func netErrorColor(kind string) lipgloss.Color {
 		return ColorAmber
 	}
 	return ColorRed
+}
+
+// netTypeOrder and netStateOrder fix the order of the summary's segments. A
+// count that moved places from one frame to the next would be unreadable, so
+// nothing here is ordered by the counts themselves; a type or state missing
+// from these lists follows them, alphabetically.
+var (
+	netTypeOrder  = []string{"TCP", "UDP", "UNIX"}
+	netStateOrder = []string{
+		"ESTABLISHED", "SYN_SENT", "SYN_RECV", "FIN_WAIT1", "FIN_WAIT2",
+		"CLOSE_WAIT", "LAST_ACK", "CLOSING", "TIME_WAIT", "CLOSE",
+	}
+)
+
+// orderedCounts returns the keys of counts: those in order first, in that
+// order, then the rest sorted.
+func orderedCounts(counts map[string]int, order []string) []string {
+	keys := make([]string, 0, len(counts))
+	known := make(map[string]bool, len(order))
+	for _, k := range order {
+		known[k] = true
+		if counts[k] > 0 {
+			keys = append(keys, k)
+		}
+	}
+	var rest []string
+	for k, n := range counts {
+		if !known[k] && n > 0 {
+			rest = append(rest, k)
+		}
+	}
+	sort.Strings(rest)
+	return append(keys, rest...)
+}
+
+// renderNetConnSummary is the one-line count above the connection table: how
+// many connections of each type, and for TCP how many in each state, e.g.
+//
+//	TCP 12  ESTABLISHED 9  CLOSE_WAIT 2  SYN_SENT 1  UDP 1
+//
+// States carry the kernel's names, the ones the STATE column shows, and
+// netStateColor's colors. Returns "" when there are no connections.
+//
+// When the line does not fit in w, the per-state counts go first, last one
+// first, and an ellipsis says so; the per-type totals are the last to go. The
+// line is never cut mid-segment: half a count is a wrong count.
+func renderNetConnSummary(conns []collector.NetConn, w int) string {
+	if len(conns) == 0 || w <= 0 {
+		return ""
+	}
+	types := map[string]int{}
+	states := map[string]int{}
+	for _, c := range conns {
+		types[c.Type]++
+		if c.Type == "TCP" && c.State != "" {
+			states[c.State]++
+		}
+	}
+
+	seg := func(label string, n int, c lipgloss.Color) string {
+		return MutedStyle.Render(label) + panelSp1 +
+			lipgloss.NewStyle().Foreground(c).Background(ColorPanel).Render(fmt.Sprintf("%d", n))
+	}
+	typeKeys := orderedCounts(types, netTypeOrder)
+	stateKeys := orderedCounts(states, netStateOrder)
+
+	build := func(nTypes, nStates int) string {
+		var parts []string
+		for _, t := range typeKeys[:nTypes] {
+			label := t
+			if label == "" {
+				label = "?"
+			}
+			parts = append(parts, seg(label, types[t], ColorBright))
+			if t != "TCP" {
+				continue
+			}
+			for _, s := range stateKeys[:nStates] {
+				parts = append(parts, seg(s, states[s], netStateColor(s)))
+			}
+			if nStates < len(stateKeys) {
+				parts = append(parts, DimStyle.Render("…"))
+			}
+		}
+		if nTypes < len(typeKeys) {
+			parts = append(parts, DimStyle.Render("…"))
+		}
+		return strings.Join(parts, panelSp2)
+	}
+
+	for nStates := len(stateKeys); nStates >= 0; nStates-- {
+		if line := build(len(typeKeys), nStates); lipgloss.Width(line) <= w {
+			return line
+		}
+	}
+	for nTypes := len(typeKeys) - 1; nTypes >= 1; nTypes-- {
+		if line := build(nTypes, 0); lipgloss.Width(line) <= w {
+			return line
+		}
+	}
+	return ""
 }
 
 func renderNetLatencyTrend(m Model, w int) string {
