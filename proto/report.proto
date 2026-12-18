@@ -518,6 +518,15 @@ message FdReport {
   repeated FdTypeCount types = 3;
   // fd changes over the window (opens, closes, dups).
   uint64 events = 4;
+  // RLIMIT_NOFILE at the last reading that carried it (#203), as FdSnapshot
+  // has it. Absent when no reading did (macOS).
+  optional uint64 limit_soft = 5;
+  optional uint64 limit_hard = 6;
+  // The highest share of the soft limit open at any reading, in percent:
+  // that reading's open fds over that reading's soft limit, so a limit raised
+  // inside the window is judged reading by reading. Absent when no reading
+  // carried a soft limit above 0.
+  optional double peak_limit_pct = 7;
 }
 
 // FdTypeCount is how many fds of one type were open.

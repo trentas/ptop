@@ -3003,7 +3003,16 @@ type FdReport struct {
 	// By type, at the last reading, ranked by count.
 	Types []*FdTypeCount `protobuf:"bytes,3,rep,name=types,proto3" json:"types,omitempty"`
 	// fd changes over the window (opens, closes, dups).
-	Events        uint64 `protobuf:"varint,4,opt,name=events,proto3" json:"events,omitempty"`
+	Events uint64 `protobuf:"varint,4,opt,name=events,proto3" json:"events,omitempty"`
+	// RLIMIT_NOFILE at the last reading that carried it (#203), as FdSnapshot
+	// has it. Absent when no reading did (macOS).
+	LimitSoft *uint64 `protobuf:"varint,5,opt,name=limit_soft,json=limitSoft,proto3,oneof" json:"limit_soft,omitempty"`
+	LimitHard *uint64 `protobuf:"varint,6,opt,name=limit_hard,json=limitHard,proto3,oneof" json:"limit_hard,omitempty"`
+	// The highest share of the soft limit open at any reading, in percent:
+	// that reading's open fds over that reading's soft limit, so a limit raised
+	// inside the window is judged reading by reading. Absent when no reading
+	// carried a soft limit above 0.
+	PeakLimitPct  *float64 `protobuf:"fixed64,7,opt,name=peak_limit_pct,json=peakLimitPct,proto3,oneof" json:"peak_limit_pct,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3062,6 +3071,27 @@ func (x *FdReport) GetTypes() []*FdTypeCount {
 func (x *FdReport) GetEvents() uint64 {
 	if x != nil {
 		return x.Events
+	}
+	return 0
+}
+
+func (x *FdReport) GetLimitSoft() uint64 {
+	if x != nil && x.LimitSoft != nil {
+		return *x.LimitSoft
+	}
+	return 0
+}
+
+func (x *FdReport) GetLimitHard() uint64 {
+	if x != nil && x.LimitHard != nil {
+		return *x.LimitHard
+	}
+	return 0
+}
+
+func (x *FdReport) GetPeakLimitPct() float64 {
+	if x != nil && x.PeakLimitPct != nil {
+		return *x.PeakLimitPct
 	}
 	return 0
 }
@@ -3391,12 +3421,20 @@ const file_report_proto_rawDesc = "" +
 	"\n" +
 	"write_exec\x18\x05 \x01(\bR\twriteExec\x12\x12\n" +
 	"\x04anon\x18\x06 \x01(\bR\x04anon\x12\x14\n" +
-	"\x05count\x18\a \x01(\x04R\x05count\"\x95\x01\n" +
+	"\x05count\x18\a \x01(\x04R\x05count\"\xb9\x02\n" +
 	"\bFdReport\x12\x1a\n" +
 	"\breadings\x18\x01 \x01(\rR\breadings\x12)\n" +
 	"\x04open\x18\x02 \x01(\v2\x15.ptop.v1.DistributionR\x04open\x12*\n" +
 	"\x05types\x18\x03 \x03(\v2\x14.ptop.v1.FdTypeCountR\x05types\x12\x16\n" +
-	"\x06events\x18\x04 \x01(\x04R\x06events\"7\n" +
+	"\x06events\x18\x04 \x01(\x04R\x06events\x12\"\n" +
+	"\n" +
+	"limit_soft\x18\x05 \x01(\x04H\x00R\tlimitSoft\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"limit_hard\x18\x06 \x01(\x04H\x01R\tlimitHard\x88\x01\x01\x12)\n" +
+	"\x0epeak_limit_pct\x18\a \x01(\x01H\x02R\fpeakLimitPct\x88\x01\x01B\r\n" +
+	"\v_limit_softB\r\n" +
+	"\v_limit_hardB\x11\n" +
+	"\x0f_peak_limit_pct\"7\n" +
 	"\vFdTypeCount\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\rR\x05count*z\n" +
@@ -3550,6 +3588,7 @@ func file_report_proto_init() {
 	file_report_proto_msgTypes[7].OneofWrappers = []any{}
 	file_report_proto_msgTypes[16].OneofWrappers = []any{}
 	file_report_proto_msgTypes[21].OneofWrappers = []any{}
+	file_report_proto_msgTypes[31].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

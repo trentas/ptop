@@ -51,6 +51,8 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_FsEvent{FsEvent: p}
 	case *pb.MemStats:
 		e.Payload = &pb.Event_Memory{Memory: p}
+	case *pb.FdSnapshot:
+		e.Payload = &pb.Event_Fds{Fds: p}
 	case *pb.HostSample:
 		e.Payload = &pb.Event_Host{Host: p}
 	case *pb.ProbeInfo:
@@ -568,6 +570,47 @@ func TestMemory(t *testing.T) {
 	).GetMemory()
 	if r.GetPageFaults() != 500 || r.GetRssBytes().GetFirst() != 100 || r.GetRssBytes().GetLast() != 300 || r.GetSpanMs() != 1000 {
 		t.Errorf("memory = %v", r)
+	}
+}
+
+// fdSnap is a reading of n open fds, with a soft limit when soft is not nil.
+func fdSnap(n int, soft *uint64) *pb.FdSnapshot {
+	s := &pb.FdSnapshot{Fds: make([]*pb.FdEntry, n)}
+	for i := range s.Fds {
+		s.Fds[i] = &pb.FdEntry{Fd: int32(i), Type: "file"}
+	}
+	if soft != nil {
+		s.LimitSoft, s.LimitHard = soft, proto.Uint64(524288)
+	}
+	return s
+}
+
+// #203: the open fds are judged against the limit, each reading against its
+// own. The busiest reading in count is not the closest to its limit here: the
+// target raised its soft limit in between, as a Go program does at startup.
+func TestFdLimit(t *testing.T) {
+	r := build(t, Config{}, probes(),
+		ev(0, fdSnap(100, proto.Uint64(1024))),
+		ev(1, fdSnap(900, proto.Uint64(1024))),
+		ev(2, fdSnap(950, proto.Uint64(65536))),
+		ev(3, fdSnap(40, nil)),
+	).GetFds()
+	if r.LimitSoft == nil || r.GetLimitSoft() != 65536 || r.GetLimitHard() != 524288 {
+		t.Errorf("limit = %v/%v, want the last reading that carried one", r.LimitSoft, r.LimitHard)
+	}
+	if want := 900.0 / 1024 * 100; r.PeakLimitPct == nil || r.GetPeakLimitPct() != want {
+		t.Errorf("peak = %v, want %v: 900 of 1024", r.PeakLimitPct, want)
+	}
+
+	r = build(t, Config{}, probes(), ev(0, fdSnap(10, nil)), ev(1, fdSnap(12, nil))).GetFds()
+	if r.LimitSoft != nil || r.LimitHard != nil || r.PeakLimitPct != nil {
+		t.Errorf("fds = %v, want no limit fields where no reading carried a limit, not 0", r)
+	}
+
+	// A soft limit of 0 is a limit, and no share of it can be taken.
+	r = build(t, Config{}, probes(), ev(0, fdSnap(3, proto.Uint64(0)))).GetFds()
+	if r.LimitSoft == nil || r.GetLimitSoft() != 0 || r.PeakLimitPct != nil {
+		t.Errorf("fds = %v, want soft 0 present and no share", r)
 	}
 }
 

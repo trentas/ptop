@@ -15,6 +15,9 @@ import (
 // mockup's simulated data, and called 28 fds against a soft limit of 524288
 // close to it.
 //
+// On the wire it rides the snapshot it was read for (FdSnapshot.limit_soft and
+// limit_hard), and a --for report compares the open fds with it (#203).
+//
 // Linux only. macOS has no public API that reads another process's rlimits,
 // so the collector there publishes none and the limit stays unknown.
 type FDLimit struct {
