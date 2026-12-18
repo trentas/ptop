@@ -115,7 +115,7 @@ ptop/
 │   │   │   ├── goalloc.bpf.c      runtime.mallocgc uprobe → Go alloc sites, byte-sampled (#108)
 │   │   │   ├── gopause.bpf.c      entry uprobes on the Go runtime's stop/restart the world → exact STW pauses (#175)
 │   │   │   ├── jvmpause.bpf.c     HotSpot safepoint uprobes + gc__begin/gc__end USDT → JVM pauses, two lanes (#189)
-│   │   │   ├── futex.bpf.c        futex wait/wake → lock graph + acquire site; signal_deliver settles a re-run (#164)
+│   │   │   ├── futex.bpf.c        futex wait/wake on raw_syscalls (#261) → lock graph + acquire site; signal_deliver settles a re-run (#164)
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read uprobes → plaintext (#55)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241)
@@ -902,7 +902,8 @@ on. Two consequences, both deliberate:
 The selftest's io case plants writes and unlinks on every CPU the process may
 run on, pinned, and grades each CPU separately. Any probe on a
 `syscalls:sys_enter_*` event whose format has a `__data_loc` field needs the
-same treatment before it is trusted.
+same treatment before it is trusted. From 7.2 every per-syscall event does,
+for another reason (#261, below).
 
 ### A file is named when the call ran, not when the event is read (#162)
 
@@ -1167,18 +1168,58 @@ the program's own clock. Without the rule both axes read 40 for 30. Without the
 `rt_sigreturn` verdict they read 20, each EINTR merged into its retry.
 
 The futex axis had the same defect: 10 waits counted for 5 untimed waits, each
-hit by one SIGURG (#164). It hooks the per-syscall futex events, and those never
-fire for `rt_sigreturn`'s exit: they are dispatched by the syscall id, and it is
--1 by then (traced on arm64: `sys_enter_rt_sigreturn` fires, its exit does not,
-and `raw_syscalls/sys_exit` shows `NR -1`). So `futex.bpf.c` takes the verdict
-one step earlier, at `signal:signal_deliver`, from the handler and flags the
-kernel is about to apply (`signal_returns_eintr`): a handler returns EINTR to a
-call stopped with `-ERESTARTNOHAND`, or with `-ERESTARTSYS` and no `SA_RESTART`.
-An ignored signal, or one taking its default action, leaves the call to be
-re-run. That event is rare, so it costs nothing on the syscall path that moving
-the futex exit to `raw_syscalls` would have. The `restart` case plants the same
-alternation on untimed `FUTEX_WAIT`s. Without the rule it read 40 for 30,
-without the verdict 20, and with `SA_RESTART` ignored 40.
+hit by one SIGURG (#164). It hooked the per-syscall futex events then, and those
+never fire for `rt_sigreturn`'s exit: they are dispatched by the syscall id, and
+it is -1 by then (traced on arm64: `sys_enter_rt_sigreturn` fires, its exit does
+not, and `raw_syscalls/sys_exit` shows `NR -1`). So `futex.bpf.c` takes the
+verdict one step earlier, at `signal:signal_deliver`, from the handler and flags
+the kernel is about to apply (`signal_returns_eintr`): a handler returns EINTR
+to a call stopped with `-ERESTARTNOHAND`, or with `-ERESTARTSYS` and no
+`SA_RESTART`. An ignored signal, or one taking its default action, leaves the
+call to be re-run. The probe is on `raw_syscalls` now (#261) and keeps that
+verdict, which the `restart` case grades. It plants the same alternation on
+untimed `FUTEX_WAIT`s. Without the rule it read 40 for 30, without the verdict
+20, and with `SA_RESTART` ignored 40.
+
+### From 7.2, a per-syscall event can skip its program (#261)
+
+The selftest's `futexrace` read a few waits short on a 7.3 host, every run or
+nearly (1591–1599 for 1600), and exactly on CI's 7.0. The kernel's map held the
+same shortfall as the collector, and the futex programs' own statistics said
+why: the kernel had skipped them, 3 to 20 runs in ~7k, as *recursion misses*.
+
+- **The mechanism.** From 7.2, `perf_syscall_enter`/`perf_syscall_exit` run a
+  per-syscall event's program through `trace_call_bpf_faultable()`:
+  preemptible, under `migrate_disable`, with a recursion slot per program and
+  per CPU. A thread preempted inside the program holds that CPU's slot, and
+  every other thread's call on that CPU meanwhile skips the program. Nothing
+  records it but the program's `recursion_misses`. Eight waiters woken
+  together on four CPUs is exactly that. `raw_syscalls` still runs its
+  programs with preemption off: the syscalls probe, attached in the same
+  rounds, missed none of ~100k runs.
+- **A skipped run can be a wrong answer, not only a gap.** A missed exit leaves
+  the call in `futex_inflight`. If the thread's next entry is missed too, its
+  exit finds that stale entry: one wait timed from the earlier call, on the
+  earlier call's word.
+- **The fix is #159's.** `futex.bpf.c` hooks `raw_syscalls/sys_{enter,exit}`
+  and tests the number (`__NR_futex`) before anything else. A 32-bit target is
+  refused in pid mode, as io refuses one (`refuseCompatTarget`).
+- **The cost** is what every other syscall now pays
+  (`bench/results/2026-12-18-aarch64-futex-raw-syscalls-cost.txt`). Beside the
+  syscalls probe, which hooks `raw_syscalls` already and is in the default
+  set, it is within the noise. With futex alone it is +25 to +47ns per host
+  syscall.
+- **Still on per-syscall events:** `memory` (mmap, munmap, brk) and `security`
+  (PROT_EXEC mmap and mprotect). They skip runs the same way on 7.2+, and
+  neither has a planted case to show it yet.
+
+`futexrace` now also grades the kernel's own count: the futex programs'
+`recursion_misses` over the case must be 0 (`recursionMisses`, read from the
+programs loaded after the case started). A short total shows the skip only by
+chance; the count shows it every time. With `main`'s probe on 7.3, 5 runs of 5
+failed both checks (1598–1599 for 1600, 8 to 19 skipped runs). On the fix, 5
+of 5 passed both. CI's 7.0 kernels predate the faultable path, so there the
+check passes either way.
 
 ### Why a process died is what its parent's wait() reads (#241)
 
