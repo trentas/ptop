@@ -25,3 +25,6 @@ ptop-snapshot-*.json
 
 # Claude Code per-developer config (settings.json stays versioned)
 .claude/settings.local.json
+
+# The helper guard's negative fixture is committed, not built (#211).
+!internal/bpf/testdata/forbidden.bpf.o

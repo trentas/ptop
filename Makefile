@@ -1,4 +1,4 @@
-.PHONY: all build build-ebpf run gen proto proto-lint syscalls clean dev test test-all vet lint install install-bare install-ebpf uninstall ebpf-selftest bench probe-cost uprobe-multi
+.PHONY: all build build-ebpf run gen proto proto-lint syscalls clean dev test test-all vet lint install install-bare install-ebpf uninstall ebpf-selftest check-helpers bench probe-cost uprobe-multi
 
 .DEFAULT_GOAL := all
 
@@ -261,6 +261,13 @@ dev: build
 ebpf-selftest: gen
 	$(GO) build -tags=ebpf -o bin/ebpf-selftest ./cmd/ebpfselftest
 	@echo "built bin/ebpf-selftest — run as root: sudo ./bin/ebpf-selftest"
+
+# The helper guard (#211): every compiled program calls only the helpers
+# internal/bpf/helpers.allow lists for it, never one that writes a process's
+# memory, overrides a return or sends a signal, and reads a process's memory
+# only behind the target filter. Over this host's architecture's objects.
+check-helpers: gen
+	$(GO) test -tags=ebpf -count=1 -run 'TestCompiledObjectsCallOnlyAllowedHelpers|TestUserReadsAreFiltered|TestHelper' ./internal/bpf
 
 # ─── test / lint ─────────────────────────────────────────────────────────────
 
