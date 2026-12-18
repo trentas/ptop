@@ -1,0 +1,92 @@
+//go:build linux && ebpf
+
+package bpf
+
+import (
+	"bytes"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/cilium/ebpf"
+)
+
+// compiledObjects are the objects this build embeds, by file name.
+var compiledObjects = map[string][]byte{
+	"calib.bpf.o":    calibBPFObj,
+	"cpu.bpf.o":      cpuBPFObj,
+	"cpuprof.bpf.o":  cpuprofBPFObj,
+	"futex.bpf.o":    futexBPFObj,
+	"goalloc.bpf.o":  goallocBPFObj,
+	"gopause.bpf.o":  gopauseBPFObj,
+	"heap.bpf.o":     heapBPFObj,
+	"io.bpf.o":       ioBPFObj,
+	"jvmpause.bpf.o": jvmpauseBPFObj,
+	"memory.bpf.o":   memoryBPFObj,
+	"network.bpf.o":  networkBPFObj,
+	"proc.bpf.o":     procBPFObj,
+	"security.bpf.o": securityBPFObj,
+	"signal.bpf.o":   signalBPFObj,
+	"syscalls.bpf.o": syscallsBPFObj,
+	"threads.bpf.o":  threadsBPFObj,
+	"tls.bpf.o":      tlsBPFObj,
+}
+
+// userReadPrograms pins the programs that read a process's memory. A new one
+// fails here until it is listed: the read is a reviewed decision.
+var userReadPrograms = map[string][]string{
+	"io.bpf.o":  {"handle_sys_exit"},
+	"tls.bpf.o": {"uprobe_ssl_write", "uretprobe_ssl_read"},
+}
+
+func loadCompiled(t *testing.T) map[string]*ebpf.CollectionSpec {
+	t.Helper()
+	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+		t.Skipf("no objects are built for %s", runtime.GOARCH)
+	}
+	sources, _ := filepath.Glob("programs/*.bpf.c")
+	if len(sources) != len(compiledObjects) {
+		t.Fatalf("%d sources, %d objects in compiledObjects: list the new one", len(sources), len(compiledObjects))
+	}
+	out := map[string]*ebpf.CollectionSpec{}
+	for _, s := range sources {
+		obj := strings.TrimSuffix(filepath.Base(s), ".c") + ".o"
+		b, ok := compiledObjects[obj]
+		if !ok || len(b) == 0 {
+			t.Fatalf("%s is not embedded", obj)
+		}
+		spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(b))
+		if err != nil {
+			t.Fatalf("%s: %v", obj, err)
+		}
+		out[obj] = spec
+	}
+	return out
+}
+
+func TestCompiledObjectsCallOnlyAllowedHelpers(t *testing.T) {
+	allow := readAllowlist(t)
+	for obj, spec := range loadCompiled(t) {
+		for _, v := range HelperViolations(obj, spec, allow) {
+			t.Error(v)
+		}
+	}
+}
+
+func TestUserReadsAreFiltered(t *testing.T) {
+	for obj, spec := range loadCompiled(t) {
+		reads, unfiltered, err := UserReads(spec)
+		if err != nil {
+			t.Errorf("%s: %v", obj, err)
+			continue
+		}
+		for _, u := range unfiltered {
+			t.Errorf("%s: %s calls %s (instruction %d) on a path that never consults the target filter", obj, u.Program, u.Helper, u.Index)
+		}
+		if got, want := sortedReadPrograms(reads), userReadPrograms[obj]; !reflect.DeepEqual(got, want) && (len(got) > 0 || len(want) > 0) {
+			t.Errorf("%s: programs reading user memory %v, pinned %v", obj, got, want)
+		}
+	}
+}

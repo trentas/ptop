@@ -1,0 +1,166 @@
+# The BPF helpers each of ptop's programs may call (#211).
+#
+# TestCompiledObjectsCallOnlyAllowedHelpers reads every compiled object and
+# fails on a call this file does not list for that object. Adding a line here
+# is a reviewed decision, the same as adding the call. Whatever this file
+# says, these are refused everywhere:
+#
+#   bpf_probe_write_user     writes into any process's memory
+#   bpf_override_return      changes a kernel function's return value
+#   bpf_send_signal(_thread) signals the current task, whoever it is
+#
+# bpf_probe_read_user and bpf_probe_read_user_str read a process's memory.
+# They are listed for io (the paths a call passed) and tls (the plaintext)
+# only. TestUserReadsAreFiltered proves every such call is reached through the
+# target filter, and pins the programs that make one.
+#
+# One "<object> <helper>" per line; an object alone calls no helper. Every
+# program under internal/bpf/programs has its entry. The release publishes
+# this file beside the binaries, as the set for that version.
+
+calib.bpf.o
+
+cpu.bpf.o       bpf_current_task_under_cgroup
+cpu.bpf.o       bpf_get_current_pid_tgid
+cpu.bpf.o       bpf_get_ns_current_pid_tgid
+cpu.bpf.o       bpf_ktime_get_ns
+cpu.bpf.o       bpf_map_lookup_elem
+cpu.bpf.o       bpf_map_update_elem
+
+cpuprof.bpf.o   bpf_current_task_under_cgroup
+cpuprof.bpf.o   bpf_get_current_pid_tgid
+cpuprof.bpf.o   bpf_get_ns_current_pid_tgid
+cpuprof.bpf.o   bpf_get_stackid
+cpuprof.bpf.o   bpf_map_lookup_elem
+cpuprof.bpf.o   bpf_map_update_elem
+
+futex.bpf.o     bpf_current_task_under_cgroup
+futex.bpf.o     bpf_get_current_pid_tgid
+futex.bpf.o     bpf_get_ns_current_pid_tgid
+futex.bpf.o     bpf_get_stackid
+futex.bpf.o     bpf_ktime_get_ns
+futex.bpf.o     bpf_map_delete_elem
+futex.bpf.o     bpf_map_lookup_elem
+futex.bpf.o     bpf_map_update_elem
+
+goalloc.bpf.o   bpf_current_task_under_cgroup
+goalloc.bpf.o   bpf_get_current_pid_tgid
+goalloc.bpf.o   bpf_get_ns_current_pid_tgid
+goalloc.bpf.o   bpf_get_prandom_u32
+goalloc.bpf.o   bpf_get_stackid
+goalloc.bpf.o   bpf_ktime_get_ns
+goalloc.bpf.o   bpf_map_lookup_elem
+goalloc.bpf.o   bpf_map_update_elem
+goalloc.bpf.o   bpf_ringbuf_reserve
+goalloc.bpf.o   bpf_ringbuf_submit
+
+gopause.bpf.o   bpf_current_task_under_cgroup
+gopause.bpf.o   bpf_get_current_pid_tgid
+gopause.bpf.o   bpf_get_ns_current_pid_tgid
+gopause.bpf.o   bpf_ktime_get_ns
+gopause.bpf.o   bpf_map_delete_elem
+gopause.bpf.o   bpf_map_lookup_elem
+gopause.bpf.o   bpf_map_update_elem
+
+heap.bpf.o      bpf_current_task_under_cgroup
+heap.bpf.o      bpf_get_current_pid_tgid
+heap.bpf.o      bpf_get_ns_current_pid_tgid
+heap.bpf.o      bpf_get_stackid
+heap.bpf.o      bpf_ktime_get_ns
+heap.bpf.o      bpf_map_delete_elem
+heap.bpf.o      bpf_map_lookup_elem
+heap.bpf.o      bpf_map_update_elem
+heap.bpf.o      bpf_ringbuf_reserve
+heap.bpf.o      bpf_ringbuf_submit
+
+io.bpf.o        bpf_current_task_under_cgroup
+io.bpf.o        bpf_get_current_pid_tgid
+io.bpf.o        bpf_get_current_task
+io.bpf.o        bpf_get_ns_current_pid_tgid
+io.bpf.o        bpf_ktime_get_ns
+io.bpf.o        bpf_map_delete_elem
+io.bpf.o        bpf_map_lookup_elem
+io.bpf.o        bpf_map_update_elem
+io.bpf.o        bpf_probe_read_kernel
+io.bpf.o        bpf_probe_read_user_str
+io.bpf.o        bpf_ringbuf_reserve
+io.bpf.o        bpf_ringbuf_submit
+
+jvmpause.bpf.o  bpf_current_task_under_cgroup
+jvmpause.bpf.o  bpf_get_current_pid_tgid
+jvmpause.bpf.o  bpf_get_ns_current_pid_tgid
+jvmpause.bpf.o  bpf_ktime_get_ns
+jvmpause.bpf.o  bpf_map_delete_elem
+jvmpause.bpf.o  bpf_map_lookup_elem
+jvmpause.bpf.o  bpf_map_update_elem
+
+memory.bpf.o    bpf_current_task_under_cgroup
+memory.bpf.o    bpf_get_current_pid_tgid
+memory.bpf.o    bpf_get_ns_current_pid_tgid
+memory.bpf.o    bpf_map_lookup_elem
+
+network.bpf.o   bpf_current_task_under_cgroup
+network.bpf.o   bpf_get_current_pid_tgid
+network.bpf.o   bpf_get_ns_current_pid_tgid
+network.bpf.o   bpf_ktime_get_ns
+network.bpf.o   bpf_map_delete_elem
+network.bpf.o   bpf_map_lookup_elem
+network.bpf.o   bpf_map_update_elem
+network.bpf.o   bpf_probe_read_kernel
+network.bpf.o   bpf_ringbuf_reserve
+network.bpf.o   bpf_ringbuf_submit
+
+proc.bpf.o      bpf_get_current_comm
+proc.bpf.o      bpf_get_current_pid_tgid
+proc.bpf.o      bpf_ktime_get_ns
+proc.bpf.o      bpf_map_delete_elem
+proc.bpf.o      bpf_map_lookup_elem
+proc.bpf.o      bpf_map_update_elem
+proc.bpf.o      bpf_probe_read_kernel_str
+proc.bpf.o      bpf_ringbuf_reserve
+proc.bpf.o      bpf_ringbuf_submit
+
+security.bpf.o  bpf_current_task_under_cgroup
+security.bpf.o  bpf_get_current_pid_tgid
+security.bpf.o  bpf_get_ns_current_pid_tgid
+security.bpf.o  bpf_get_stackid
+security.bpf.o  bpf_ktime_get_ns
+security.bpf.o  bpf_map_lookup_elem
+security.bpf.o  bpf_ringbuf_reserve
+security.bpf.o  bpf_ringbuf_submit
+
+signal.bpf.o    bpf_get_current_comm
+signal.bpf.o    bpf_get_current_pid_tgid
+signal.bpf.o    bpf_ktime_get_ns
+signal.bpf.o    bpf_map_lookup_elem
+signal.bpf.o    bpf_ringbuf_reserve
+signal.bpf.o    bpf_ringbuf_submit
+
+syscalls.bpf.o  bpf_current_task_under_cgroup
+syscalls.bpf.o  bpf_get_current_pid_tgid
+syscalls.bpf.o  bpf_get_current_task
+syscalls.bpf.o  bpf_get_ns_current_pid_tgid
+syscalls.bpf.o  bpf_ktime_get_ns
+syscalls.bpf.o  bpf_map_delete_elem
+syscalls.bpf.o  bpf_map_lookup_elem
+syscalls.bpf.o  bpf_map_update_elem
+syscalls.bpf.o  bpf_probe_read_kernel
+
+threads.bpf.o   bpf_current_task_under_cgroup
+threads.bpf.o   bpf_get_current_pid_tgid
+threads.bpf.o   bpf_get_ns_current_pid_tgid
+threads.bpf.o   bpf_ktime_get_ns
+threads.bpf.o   bpf_map_lookup_elem
+threads.bpf.o   bpf_map_update_elem
+
+tls.bpf.o       bpf_current_task_under_cgroup
+tls.bpf.o       bpf_get_current_pid_tgid
+tls.bpf.o       bpf_get_ns_current_pid_tgid
+tls.bpf.o       bpf_ktime_get_ns
+tls.bpf.o       bpf_map_delete_elem
+tls.bpf.o       bpf_map_lookup_elem
+tls.bpf.o       bpf_map_update_elem
+tls.bpf.o       bpf_probe_read_user
+tls.bpf.o       bpf_ringbuf_reserve
+tls.bpf.o       bpf_ringbuf_submit
+

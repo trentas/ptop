@@ -64,6 +64,11 @@ archives:
 checksum:
   name_template: "SHA256SUMS"
   algorithm: sha256
+  # The BPF helper allowlist this version's programs were checked against
+  # (#211), so a pinned version's set can be verified without the source.
+  extra_files:
+    - glob: ./internal/bpf/helpers.allow
+      name_template: "helpers-{{ .Version }}.allow"
 
 # Homebrew on Linux does install casks, as long as no artifact is in
 # MACOS_ONLY_ARTIFACTS — a lone `binary` stanza qualifies. That makes a cask
@@ -155,6 +160,9 @@ release:
   draft: false
   prerelease: auto
   mode: replace
+  extra_files:
+    - glob: ./internal/bpf/helpers.allow
+      name_template: "helpers-{{ .Version }}.allow"
   header: |
     ## ptop {{ .Version }}
 
@@ -176,6 +184,11 @@ release:
     ```bash
     sha256sum -c SHA256SUMS
     ```
+
+    `helpers-{{ .Version }}.allow` lists every BPF helper each of this
+    version's programs may call. CI failed any build whose compiled programs
+    called one outside it, or called `bpf_probe_write_user`,
+    `bpf_override_return` or `bpf_send_signal` at all (SECURITY.md, #211).
 
     ### Installation
 

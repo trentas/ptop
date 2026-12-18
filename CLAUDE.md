@@ -131,6 +131,8 @@ ptop/
 │   │   ├── pause_spec.go          PauseTotals + ErrNotJVM (build-tag-free)
 │   │   ├── caps.go                capability + measured-read detection (#117)
 │   │   ├── capgates.go            which cap gates which collector; --caps report
+│   │   ├── helperguard.go         which helpers each compiled program calls; user reads behind the filter (#211)
+│   │   ├── helpers.allow          the helpers each program may call: CI's list, published per release
 │   │   ├── uprobe_caps.go         uprobe attach errors that name the capability
 │   │   ├── caps_stub.go           non-Linux stub
 │   │   ├── caps_test.go, capgates_test.go
@@ -1917,6 +1919,46 @@ captures needs to know which ptop made each. Unknown is empty, never
   rides the same `--serve`/`--export` surface, so the socket/file restrictions
   above are what keep it private. Resolve by symbol (version-drift safe); a Go or
   static target has no libssl, so capture is simply unavailable there.
+
+### What the programs may call is checked in the bytecode (#211)
+
+A tracing program loaded with `CAP_SYS_ADMIN` can be a container escape
+("Cross Container Attacks", USENIX Security '23): it can write another
+process's memory, override a kernel function's return, signal whatever task
+runs, or read any process's memory. The guard answers what ptop's programs do
+from the compiled objects, not from the C, because a comment or a macro would
+hide a call from a grep:
+
+- **`internal/bpf/helpers.allow`** names every helper each object may call.
+  `TestCompiledObjectsCallOnlyAllowedHelpers` reads the embedded objects and
+  fails on a call the file does not list for that object, and on any kfunc.
+  `bpf_probe_write_user`, `bpf_override_return` and `bpf_send_signal[_thread]`
+  fail whatever the file says. `testdata/forbidden.bpf.o`, committed, calls
+  the first, so the guard is seen to fail.
+- **A read of user memory must come after the filter.** `UserReads` builds
+  each program's control flow and proves that every path to
+  `bpf_probe_read_user[_str]` calls `pid_is_target`'s helper, or takes the
+  non-null branch of a lookup in a stash. A stash is a hash map whose every
+  write is itself guarded that way: the io exits and the TLS return probe read
+  through what their entries wrote. Stashes come out of a fixed point over the
+  bytecode, never out of a declaration.
+- **The compiler shares calls between paths.** `io`'s two in-flight maps are
+  written by ONE `bpf_map_update_elem` that two paths reach with different
+  maps in R1, so the map a call uses is followed back through every
+  predecessor (`mapArgs`), and the call counts for each map it can be.
+- **The programs that read are pinned** (`userReadPrograms`): io's
+  `handle_sys_exit`, tls's `uprobe_ssl_write` and `uretprobe_ssl_read`.
+
+Removing `is_tls_target()` from `uprobe_ssl_write`, or `is_io_target()` from
+`fs_enter` (the writer of the stash the exit reads through), each fails
+`TestUserReadsAreFiltered`. The proof says the filter runs before the read,
+not that its answer is obeyed; the selftest's filter cases grade that. A map
+the Go side writes is invisible to it, and a reading program with a
+bpf-to-bpf call is refused rather than followed.
+
+`make check-helpers` runs it over the host architecture's objects. The test
+job covers amd64, and the arm64 selftest job runs the target. The release
+publishes the file as `helpers-<version>.allow`, in `SHA256SUMS`.
 
 ### Five capabilities, not two
 

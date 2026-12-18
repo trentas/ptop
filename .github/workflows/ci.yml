@@ -118,6 +118,12 @@ jobs:
       - name: make ebpf-selftest
         run: make ebpf-selftest
 
+      # The helper guard over this architecture's objects (#211). The test
+      # job runs it on amd64 too, inside go test -tags=ebpf; the arm64
+      # objects are compiled only here.
+      - name: make check-helpers
+        run: make check-helpers
+
       # sudo resets the environment, and with it setup-java's JAVA_HOME.
       - name: run as root
         run: sudo env JAVA_HOME="$JAVA_HOME" ./bin/ebpf-selftest
