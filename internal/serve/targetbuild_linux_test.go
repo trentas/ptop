@@ -4,11 +4,13 @@ package serve
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"runtime/debug"
 	"testing"
+	"time"
 )
 
 // The test binary is a Go binary built from this module, and the runtime's
@@ -55,8 +57,34 @@ func TestNonGoTargetHasNoBuild(t *testing.T) {
 		t.Fatalf("start sleep: %v", err)
 	}
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	waitForExec(t, cmd.Process.Pid)
 	if tb := readTargetBuild(TargetPID(cmd.Process.Pid)); tb != nil {
 		t.Errorf("a C binary carried a Go build: %v", tb)
+	}
+}
+
+// waitForExec returns once the child no longer runs this test binary. Start
+// returns when the child's status pipe closes, and that can come before
+// /proc/<pid>/exe names the new image: on kernel 7.3, 6 starts in 3,000 still
+// read the parent there, for up to 1.5ms. Read then, the child carries the
+// test binary's Go build, and the test failed about once in 250 runs.
+func waitForExec(t *testing.T, pid int) {
+	t.Helper()
+	self, err := os.Stat("/proc/self/exe")
+	if err != nil {
+		t.Fatalf("stat own exe: %v", err)
+	}
+	exe := fmt.Sprintf("/proc/%d/exe", pid)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		fi, err := os.Stat(exe)
+		if err == nil && !os.SameFile(fi, self) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pid %d still runs the test binary 5s after Start (%v)", pid, err)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
