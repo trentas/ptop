@@ -184,11 +184,13 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.locks.add(ts, p.Locks, b.listCap)
 	case *pb.Event_Signal:
 		s := p.Signal
-		b.signals.add(s.GetSignal()+"\x00"+s.GetSenderComm(), func() *pb.SignalCount {
-			return &pb.SignalCount{Signal: s.GetSignal(), SenderComm: s.GetSenderComm()}
+		b.signals.add(s.GetSignal()+"\x00"+s.GetSenderComm()+"\x00"+s.GetSender().String(), func() *pb.SignalCount {
+			return &pb.SignalCount{Signal: s.GetSignal(), SenderComm: s.GetSenderComm(), Sender: s.GetSender()}
 		})
 	case *pb.Event_ProcLifecycle:
-		b.life.add(p.ProcLifecycle)
+		b.life.add(ts, p.ProcLifecycle)
+	case *pb.Event_OomKill:
+		b.life.addOOM(p.OomKill)
 	case *pb.Event_Security:
 		b.addSecurity(p.Security)
 	case *pb.Event_Fds:
@@ -1393,24 +1395,65 @@ func (a *lockAgg) report(n int) *pb.LocksReport {
 type lifeAgg struct {
 	forks, exits uint64
 	execs        counts[*pb.ExecCount]
+	// The processes that ended and the OOM kills, in order (#241). Kept up
+	// to lifeKept each; the report cuts them to its list cap.
+	procExits  []*pb.ProcessExit
+	procExitsN uint64
+	ooms       []*pb.OomKillEvent
+	oomsN      uint64
 }
 
-func (a *lifeAgg) add(e *pb.ProcLifecycleEvent) {
+// lifeKept bounds what the builder holds of either list before the report
+// cuts it: a fork-heavy target can end thousands of processes in a window.
+const lifeKept = 1024
+
+func (a *lifeAgg) add(ts int64, e *pb.ProcLifecycleEvent) {
 	switch e.GetKind() {
 	case "fork":
 		a.forks++
 	case "exit":
 		a.exits++
+		if e.GetProcessExit() {
+			a.procExitsN++
+			if len(a.procExits) < lifeKept {
+				a.procExits = append(a.procExits, &pb.ProcessExit{
+					TsUnixNano: ts, Pid: e.GetTgid(), Comm: e.GetComm(), Exit: e.GetExit(),
+				})
+			}
+		}
 	case "exec":
 		a.execs.add(e.GetFilename(), func() *pb.ExecCount { return &pb.ExecCount{Filename: e.GetFilename()} })
 	}
 }
 
-func (a *lifeAgg) any() bool { return a.forks+a.exits > 0 || a.execs.seen() }
+func (a *lifeAgg) addOOM(k *pb.OomKillEvent) {
+	a.oomsN++
+	if len(a.ooms) < lifeKept {
+		a.ooms = append(a.ooms, k)
+	}
+}
+
+func (a *lifeAgg) any() bool { return a.forks+a.exits+a.oomsN > 0 || a.execs.seen() }
 
 func (a *lifeAgg) report(n int) *pb.LifecycleReport {
 	top, omitted := a.execs.top(n)
-	return &pb.LifecycleReport{Forks: a.forks, Execs: a.execs.total, Exits: a.exits, ExecFiles: top, OmittedExecs: omitted}
+	r := &pb.LifecycleReport{
+		Forks: a.forks, Execs: a.execs.total, Exits: a.exits, ExecFiles: top, OmittedExecs: omitted,
+		ProcessExits: a.procExitsN,
+	}
+	exits := a.procExits
+	if len(exits) > n {
+		exits = exits[:n]
+	}
+	r.ProcessExitList = exits
+	r.OmittedProcessExits = a.procExitsN - uint64(len(exits))
+	ooms := a.ooms
+	if len(ooms) > n {
+		ooms = ooms[:n]
+	}
+	r.OomKills = ooms
+	r.OmittedOomKills = a.oomsN - uint64(len(ooms))
+	return r
 }
 
 func (b *Builder) addSecurity(e *pb.SecurityEvent) {

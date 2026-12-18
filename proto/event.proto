@@ -114,6 +114,7 @@ message Event {
     ProbeInfo probe_change = 36;
     GoPauses go_pauses = 37; // #175 — a Go target's stop-the-world pauses, by length
     JvmPauses jvm_pauses = 38; // #189 — a HotSpot JVM's safepoints and GC pauses, by length
+    OomKillEvent oom_kill = 39; // #241 — the OOM killer chose a task of the target's subtree
   }
 }
 
@@ -744,11 +745,15 @@ message FSEvent {
 // ─── Signals (#58) ──────────────────────────────────────────────────────────
 // SignalEvent is a signal delivered to the target, captured at kernel generation
 // time — including who sent it. signal is the symbolic name ("SIGPIPE");
-// sender_pid/sender_comm identify the sending process (for kernel-generated
-// signals like SIGSEGV the sender is the target itself); target_tid is the
+// sender_pid/sender_comm identify the sending process; target_tid is the
 // receiving thread. code is si_code (SI_USER/SI_KERNEL/…) — a root-cause hint;
 // result is the kernel TRACE_SIGNAL_* disposition. Category on the envelope is
 // SIGNAL; the event timestamp lives on the envelope.
+//
+// sender is decided by si_code first (#241). A signal the kernel raised (an
+// OOM kill, a timer, a tty) is generated in whichever task happened to run,
+// so for SIGNAL_SENDER_KERNEL sender_pid, sender_comm and sender_cgroup_id
+// are empty: before #241 they named that task.
 message SignalEvent {
   string signal = 1; // "SIGPIPE", "SIGTERM", … (or "SIG<n>")
   int32 signo = 2;
@@ -757,6 +762,25 @@ message SignalEvent {
   int32 target_tid = 5;
   int32 code = 6; // si_code
   int32 result = 7; // TRACE_SIGNAL_* disposition
+  SignalSender sender = 8;
+  // The sending process's cgroup id (the inode of its cgroup v2 directory).
+  // Set for SELF and PROCESS.
+  uint64 sender_cgroup_id = 9;
+}
+
+// SignalSender is who sent a signal (#241).
+enum SignalSender {
+  SIGNAL_SENDER_UNSPECIFIED = 0;
+  // si_code says the kernel raised it: SI_KERNEL (an OOM kill, a tty, an
+  // rlimit), a timer, async I/O, a POLL_* band.
+  SIGNAL_SENDER_KERNEL = 1;
+  // A fault of the target's own instruction (SIGSEGV, SIGBUS, SIGFPE, SIGILL,
+  // SIGTRAP, SIGSYS with a fault code), or a signal its own process sent.
+  SIGNAL_SENDER_SELF = 2;
+  // Another process: kill, tgkill, sigqueue, or a child's exit (SIGCHLD).
+  // Node mode (#214) splits it into the container runtime, the same pod,
+  // another workload and the host.
+  SIGNAL_SENDER_PROCESS = 3;
 }
 
 // ─── Execution context (#60) ────────────────────────────────────────────────
@@ -953,7 +977,7 @@ message CgroupLimits {
 
 // ProcLifecycleEvent is an exec-lineage event (#60) reconstructing the process
 // tree the target spawns: a fork/clone (kind="fork"), an execve (kind="exec"),
-// or a process exit (kind="exit"). pid is the subject (the child for fork, the
+// or a task exit (kind="exit"). pid is the subject (the child for fork, the
 // task itself for exec/exit), ppid is the parent (set for fork; 0 otherwise).
 // comm is the subject's command name; filename is the executed path (exec only,
 // "" otherwise). The eBPF collector seeds a tracked set with the target and
@@ -966,6 +990,85 @@ message ProcLifecycleEvent {
   int32 ppid = 3; // parent pid (fork only; 0 otherwise)
   string comm = 4; // subject command name
   string filename = 5; // executed path (exec only; "" otherwise)
+  // An exit (#241). tgid is the exiting task's process, and process_exit
+  // marks its last thread. Only a process exit carries exit.
+  int32 tgid = 6;
+  bool process_exit = 7;
+  ExitStatus exit = 8;
+}
+
+// ExitStatus is how a process ended, as its parent's wait() reads it (#241).
+message ExitStatus {
+  // The code the process passed to exit(). Absent when a signal killed it.
+  optional int32 status = 1;
+  // The signal that killed it ("SIGKILL", …), "" when it exited.
+  string signal = 2;
+  int32 signo = 3;
+  bool core_dumped = 4;
+  // The grace window: present when a SIGTERM was sent to the process before
+  // it exited, and how long it then took.
+  optional uint64 term_to_exit_ns = 5;
+  // A SIGKILL followed the SIGTERM.
+  bool killed_after_term = 6;
+  // Before 6.16 the kernel's exit event does not say which thread is the
+  // last; it was derived from the process's thread count.
+  bool last_thread_derived = 7;
+}
+
+// OomKillEvent is a task of the target's subtree that the OOM killer chose
+// (#241). The current task when the kernel chooses is whichever task's
+// allocation ran out, so nothing here comes from it. Category on the envelope
+// is PROCESS.
+message OomKillEvent {
+  int32 pid = 1; // the victim, as the kernel numbers it (global)
+  string comm = 2; // from the kernel's event, 6.9+; "" before
+  OomScope scope = 3;
+  // The cgroup whose limit was reached, and its memory.max ("max" reads 0).
+  string limit_cgroup = 4;
+  uint64 limit_bytes = 5;
+  // memory.oom.group was set between the victim's cgroup and the limit's:
+  // the kernel killed every process of that cgroup.
+  bool group_kill = 6;
+  // The victim's own memory, as the kernel's event carries it from 6.9.
+  // Absent before.
+  OomVictimMemory victim = 7;
+  // memory.stat of the limit's cgroup (the victim's own for a global OOM),
+  // read after the kill. tmpfs and memory-backed volumes are shmem charged
+  // there, and they are in no process's RSS.
+  OomCgroupMemory cgroup = 8;
+}
+
+// OomScope is whose memory limit an OOM kill enforced. It is read from
+// memory.events.local: the kernel counts "oom" on the cgroup whose own limit
+// was reached, before it chooses a victim.
+enum OomScope {
+  // Not decided: a cgroup of the chain had a counter but no reading before.
+  OOM_SCOPE_UNSPECIFIED = 0;
+  // The victim's own cgroup's limit (a container's, under Kubernetes).
+  OOM_SCOPE_CGROUP = 1;
+  // An ancestor's limit (a pod's under Kubernetes, or a slice's).
+  OOM_SCOPE_ANCESTOR = 2;
+  // No cgroup limit was reached: the machine ran out.
+  OOM_SCOPE_GLOBAL = 3;
+}
+
+// OomVictimMemory is the victim's memory from oom:mark_victim, in kB.
+message OomVictimMemory {
+  uint64 total_vm_kb = 1;
+  uint64 anon_rss_kb = 2;
+  uint64 file_rss_kb = 3;
+  uint64 shmem_rss_kb = 4;
+  uint64 pgtables_kb = 5;
+  int32 oom_score_adj = 6;
+  uint32 uid = 7;
+}
+
+// OomCgroupMemory is a cgroup's memory.stat, in bytes.
+message OomCgroupMemory {
+  string cgroup = 1;
+  uint64 anon_bytes = 2;
+  uint64 file_bytes = 3;
+  uint64 shmem_bytes = 4;
 }
 
 // ─── Security (#59) ──────────────────────────────────────────────────────────

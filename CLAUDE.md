@@ -116,9 +116,9 @@ ptop/
 │   │   │   ├── gopause.bpf.c      entry uprobes on the Go runtime's stop/restart the world → exact STW pauses (#175)
 │   │   │   ├── jvmpause.bpf.c     HotSpot safepoint uprobes + gc__begin/gc__end USDT → JVM pauses, two lanes (#189)
 │   │   │   ├── futex.bpf.c        futex wait/wake → lock graph + acquire site; signal_deliver settles a re-run (#164)
-│   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58)
+│   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read uprobes → plaintext (#55)
-│   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60)
+│   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect + SELinux AVC (#59)
 │   │   ├── available.go           runtime feature flag (build-tag based)
 │   │   ├── target.go              target resolver: pid-namespace + cgroup (shared)
@@ -239,7 +239,8 @@ ptop/
 │       ├── cost.go                CostCollector: the heap probe's estimated cost + ptop's CPU, every second (#154)
 │       ├── filtercheck.go         a target filter that matches nothing fails its probes: /proc switches vs the filter's witness (#199)
 │       ├── proclifecycle_ebpf.go  sched fork/exec/exit → exec lineage subtree (#60)
-│       ├── proclifecycle_decode.go  kind/comm/filename decode (build-tag-free)
+│       ├── proclifecycle_decode.go  kind/comm/filename decode; the wait-status encoding (build-tag-free)
+│       ├── oomscope.go            whose limit an OOM kill enforced, from memory.events.local (#241, build-tag-free)
 │       ├── security_ebpf.go       PROT_EXEC mmap/mprotect + LSM denials (#59)
 │       ├── security_decode.go     prot/kind/detail decode (build-tag-free)
 │       ├── fds.go                 /proc/<pid>/fd + fdinfo + events; RLIMIT_NOFILE from /proc/<pid>/limits
@@ -1175,6 +1176,68 @@ re-run. That event is rare, so it costs nothing on the syscall path that moving
 the futex exit to `raw_syscalls` would have. The `restart` case plants the same
 alternation on untimed `FUTEX_WAIT`s. Without the rule it read 40 for 30,
 without the verdict 20, and with `SA_RESTART` ignored 40.
+
+### Why a process died is what its parent's wait() reads (#241)
+
+"Exit code 137" was the usual answer, and ptop had less: the exit record
+carried a pid and a name, and the SIGKILL of an OOM kill named as its sender
+whichever task's allocation had run out. The target-mode half of #241:
+
+- **The exit status is read where wait() reads it.** At
+  `sched_process_exit` the current task is the exiting one and `do_exit()` has
+  set `exit_code`. The last thread's record carries the process's status: the
+  group's code when it exited together (`SIGNAL_GROUP_EXIT`), the leader's own
+  otherwise (`wait_task_zombie`). Only that record has `exit`; a thread's exit
+  is counted. Which thread is last is the tracepoint's `group_dead` (6.16+),
+  found by CO-RE. Before 6.16 it is `signal->live == 0`, which two threads
+  exiting together can both read, so the collector keeps the first per
+  process. `bpf.DeriveGroupDeadForSelftest` forces that path, so CI grades it
+  on kernels that have the field.
+- **The sender is decided by `si_code` first.** The probe runs in the task
+  current at `signal_generate`. For a signal the kernel raised (`SI_KERNEL`, a
+  timer, async I/O, a POLL band) that task did not send it, so the class is
+  `kernel` and the event names nobody. A fault code is `self`, and so is a
+  signal from the target's own process. Anything else is `process`, with the
+  sender's cgroup id. Splitting `process` into runtime, same pod, another
+  workload and host needs node mode (#214).
+- **The grace window** is noted in the kernel. `proc.bpf.c` hooks
+  `signal_generate` too: the first SIGTERM to a tracked process, and whether a
+  SIGKILL followed. A SIGTERM sent to one thread is not noted.
+- **The OOM victim** is `oom:mark_victim`, filtered by the victim's pid. From
+  6.9 the event carries the victim's memory; before, `victim` is absent.
+  Whose limit it was comes from the cgroup files: the kernel counts `oom` in
+  `memory.events.local` on the cgroup whose own limit was reached, before it
+  picks a victim. So the counter of the victim's chain that rose since the last
+  reading names the limit (`oomJudge`). None rising is a global OOM, and a
+  cgroup with no earlier reading leaves the scope unspecified. The chain is
+  read at `Start`, and a new cgroup's chain at the fork or exec that first
+  shows it. `memory.stat` of the limit's cgroup rides along, since tmpfs is
+  shmem there and in no process's RSS.
+- **The tracked set holds the whole subtree from the start.** It was seeded
+  with the target's pid alone, so a fork from any other thread was missed, and
+  a Go program forks from whichever thread runs the call. The loader now seeds
+  every thread of the target and of its descendants, after the attach.
+- **A leader's pid leaves the set when its process ends**, not at its own
+  exit. The OOM killer sends its SIGKILL before it marks the victim, by the
+  leader's pid. A leader that died at once was gone from the set when the mark
+  was filtered, and the kill was lost 2 runs in 3.
+
+The selftest's `exits` case grades each death against what its own `wait()`
+reads:
+- `exit(3)` from a child with several threads, and `exit(4)` on the derived
+  path;
+- `abort` with or without a core, as wait() says;
+- a SIGTERM ignored, then a SIGKILL 300ms later: the window against its own
+  clock, and who sent each signal;
+- an OOM kill at a 64 MiB limit on the child's own cgroup and on its parent's.
+  The child is born in the cgroup (`CLONE_INTO_CGROUP`): moved after its
+  birth, it leaves its first pages charged to the cgroup it left, and read
+  72 MiB of anon under a 64 MiB limit.
+
+Each fix undone fails its own check:
+- the sender named from the current task names the allocating task;
+- the old seed sees no child's exit;
+- the leader leaving at its own exit loses the OOM kill.
 
 ### A row is created once, then counted into (#251)
 

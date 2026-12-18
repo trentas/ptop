@@ -705,6 +705,12 @@ type FDEntry struct {
 // SI_KERNEL, …) — a root-cause hint; Result is the kernel's TRACE_SIGNAL_*
 // disposition (delivered/ignored/blocked). Emitted only by the eBPF signal
 // collector (never simulated).
+//
+// Sender says who sent it, decided by si_code first (#241). The probe runs in
+// whatever task is current when the signal is generated, and for a signal the
+// kernel raises (an OOM kill, a timer, a tty) that task is not the sender:
+// it is whichever task's allocation or interrupt happened to run. So for
+// SignalSenderKernel, SenderPID, SenderComm and SenderCgroupID are empty.
 type SignalEvent struct {
 	Timestamp  time.Time
 	Signal     string // "SIGPIPE", "SIGTERM", … (or "SIG<n>" for the unnamed)
@@ -714,7 +720,29 @@ type SignalEvent struct {
 	TargetTID  int32
 	Code       int32 // si_code
 	Result     int32 // TRACE_SIGNAL_* disposition
+	Sender     SignalSender
+	// SenderCgroupID is the sending process's cgroup id: the inode of its
+	// cgroup v2 directory. Only for SignalSenderProcess and SignalSenderSelf.
+	SenderCgroupID uint64
 }
+
+// SignalSender is who sent a signal, as a closed set.
+type SignalSender string
+
+const (
+	// SignalSenderKernel: si_code says the kernel raised it (SI_KERNEL, a
+	// timer, async I/O, a POLL_* band). The current task is not the sender.
+	SignalSenderKernel SignalSender = "kernel"
+	// SignalSenderSelf: a fault the target's own instruction raised (SIGSEGV,
+	// SIGBUS, SIGFPE, SIGILL, SIGTRAP, SIGSYS with a fault code), or a
+	// process signal the target's own process sent.
+	SignalSenderSelf SignalSender = "self"
+	// SignalSenderProcess: another process sent it (kill, tgkill,
+	// sigqueue), or a child's exit raised SIGCHLD. Splitting this into the
+	// container runtime, the same pod, another workload and the host needs to
+	// know the pods, which node mode (#214) brings.
+	SignalSenderProcess SignalSender = "process"
+)
 
 // ─── Execution context (#60) ─────────────────────────────────────────────────
 
@@ -758,13 +786,93 @@ type ProcContext struct {
 // fork, so the whole descendant subtree is captured — including clone/thread
 // creation (which surfaces as "fork"). Emitted only by the eBPF proc collector
 // (never simulated).
+//
+// An exit is a task's, thread or process (#241). TGID is the process the
+// exiting task belonged to, and ProcessExit marks the exit of its last
+// thread. Only a process exit carries Exit: what the parent's wait() reads.
 type ProcLifecycleEvent struct {
+	Timestamp   time.Time
+	Kind        string // "fork" | "exec" | "exit"
+	PID         int32
+	PPID        int32
+	Comm        string
+	Filename    string // executed path (exec only; "" otherwise)
+	TGID        int32  // exit only
+	ProcessExit bool   // exit only: the last thread of TGID
+	Exit        *ExitStatus
+}
+
+// ExitStatus is how a process ended, as its parent's wait() reads it.
+type ExitStatus struct {
+	// Exited is true when the process called exit; Status is the code it
+	// passed. Otherwise a signal killed it.
+	Exited     bool
+	Status     int32
+	Signal     string // "SIGKILL", …; "" when Exited
+	Signo      int32
+	CoreDumped bool
+	// The grace window: TermSeen when a SIGTERM was sent to the process
+	// before it exited, TermToExit how long it then took, and KilledAfterTerm
+	// when a SIGKILL followed the SIGTERM.
+	TermSeen        bool
+	TermToExit      time.Duration
+	KilledAfterTerm bool
+	// LastThreadDerived: the kernel has no group_dead in its exit tracepoint
+	// (before 6.16), so the last thread was derived from the thread count.
+	LastThreadDerived bool
+}
+
+// OOMKill is a task of the target's subtree the OOM killer chose (#241).
+// The current task when the kernel chooses is whichever task's allocation
+// ran out, so nothing here comes from it.
+type OOMKill struct {
 	Timestamp time.Time
-	Kind      string // "fork" | "exec" | "exit"
-	PID       int32
-	PPID      int32
+	PID       int32 // the victim, as the kernel numbers it (global)
 	Comm      string
-	Filename  string // executed path (exec only; "" otherwise)
+	// Scope is whose limit was reached, from memory.events.local: the
+	// counter of the cgroup whose limit it was rises before the kill.
+	Scope       OOMScope
+	LimitCgroup string // the cgroup whose limit was reached; "" for OOMScopeGlobal
+	LimitBytes  uint64 // its memory.max; 0 when "max" or unread
+	// GroupKill: memory.oom.group is set between the victim's cgroup and the
+	// limit's, so the kernel killed every process in that cgroup.
+	GroupKill bool
+	// Victim is the victim's own memory, as the kernel's event carries it
+	// from 6.9. Nil before that.
+	Victim *OOMVictimMemory
+	// Cgroup is memory.stat of the limit's cgroup (the victim's own for a
+	// global OOM), read after the kill: tmpfs and memory-backed volumes are
+	// shmem charged there, and they are in no process's RSS.
+	Cgroup *OOMCgroupMemory
+}
+
+// OOMScope is whose memory limit an OOM kill enforced.
+type OOMScope string
+
+const (
+	OOMScopeUnknown OOMScope = ""
+	// OOMScopeCgroup: the victim's own cgroup's limit (a container's, under
+	// Kubernetes).
+	OOMScopeCgroup OOMScope = "cgroup"
+	// OOMScopeAncestor: an ancestor cgroup's limit (a pod's, under
+	// Kubernetes, or a slice's).
+	OOMScopeAncestor OOMScope = "ancestor"
+	// OOMScopeGlobal: no cgroup limit was reached; the machine ran out.
+	OOMScopeGlobal OOMScope = "global"
+)
+
+// OOMVictimMemory is the victim's memory as the oom:mark_victim event gives
+// it, in kB.
+type OOMVictimMemory struct {
+	TotalVMKB, AnonRSSKB, FileRSSKB, ShmemRSSKB, PgTablesKB uint64
+	OOMScoreAdj                                             int32
+	UID                                                     uint32
+}
+
+// OOMCgroupMemory is a cgroup's memory.stat, in bytes.
+type OOMCgroupMemory struct {
+	Cgroup                           string
+	AnonBytes, FileBytes, ShmemBytes uint64
 }
 
 // ─── Security (#59) ──────────────────────────────────────────────────────────

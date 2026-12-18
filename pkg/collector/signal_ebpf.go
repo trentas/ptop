@@ -72,7 +72,8 @@ func (c *SignalEBPFCollector) readLoop(tracer *bpf.SignalTracer) {
 			continue // transient (short/garbled record) — keep reading
 		}
 		se := decodeSignal(time.Now(), int32(rec.Signo), int32(rec.SenderPID),
-			int32(rec.TargetTID), rec.Code, int32(rec.Result), rec.SenderComm[:])
+			int32(rec.TargetTID), rec.Code, int32(rec.Result), rec.SenderComm[:],
+			rec.SenderCgroup, tracer.TargetPID)
 		publish(c.ch, se)
 	}
 }

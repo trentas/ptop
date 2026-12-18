@@ -61,6 +61,8 @@ func runPeer(spec string) {
 		runFDHolder(strings.TrimPrefix(spec, fdHoldPeer)) // the report case's fd holder (#203)
 	case strings.HasPrefix(spec, iowaitPeer):
 		runIOWaitReader(strings.TrimPrefix(spec, iowaitPeer)) // the iowait case's reader (#204)
+	case strings.HasPrefix(spec, exitsPeer):
+		runExitsChild(strings.TrimPrefix(spec, exitsPeer)) // the exits case's children (#241)
 	case spec == "napper":
 		// The unmatched case's busy target (#199): a getppid and a 2ms sleep
 		// at a time, so hundreds of context switches a second.

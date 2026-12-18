@@ -1518,6 +1518,8 @@ func busMsg(v interface{}) tea.Msg {
 		return ProcContextMsg(t)
 	case collector.ProcLifecycleEvent:
 		return ProcLifecycleMsg(t)
+	case collector.OOMKill:
+		return TimelineMsg(collector.TimelineEvent{Timestamp: t.Timestamp, Category: "proc", Message: oomKillMessage(t)})
 	case collector.SecurityEvent:
 		return SecurityMsg(t)
 	}

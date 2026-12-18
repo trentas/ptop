@@ -41,7 +41,7 @@ struct signal_generate_args {
     int result;              // TRACE_SIGNAL_* (delivered/ignored/blocked/…)
 };
 
-// sig_event is published via the sig_events ring buffer. Fixed layout (56 bytes),
+// sig_event is published via the sig_events ring buffer. Fixed layout (64 bytes),
 // read with binary.LittleEndian on the Go side — keep in sync with SignalRecord
 // in internal/bpf/signal.go.
 struct sig_event {
@@ -55,6 +55,7 @@ struct sig_event {
     __u32 result;      // TRACE_SIGNAL_*
     __u32 group;       // group- vs thread-directed
     char  sender_comm[16];
+    __u64 sender_cgroup; // the current task's cgroup id (#241); a sender only when one sent it
 };
 
 struct {
@@ -94,6 +95,7 @@ int handle_signal_generate(struct signal_generate_args *ctx)
     e->result     = (__u32)ctx->result;
     e->group      = (__u32)ctx->group;
     bpf_get_current_comm(e->sender_comm, sizeof(e->sender_comm));
+    e->sender_cgroup = bpf_get_current_cgroup_id();
     bpf_ringbuf_submit(e, 0);
     return 0;
 }

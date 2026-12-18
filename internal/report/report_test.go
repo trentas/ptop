@@ -57,6 +57,10 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_Host{Host: p}
 	case *pb.ProbeInfo:
 		e.Payload = &pb.Event_ProbeChange{ProbeChange: p}
+	case *pb.ProcLifecycleEvent:
+		e.Payload = &pb.Event_ProcLifecycle{ProcLifecycle: p}
+	case *pb.OomKillEvent:
+		e.Payload = &pb.Event_OomKill{OomKill: p}
 	default:
 		panic("ev: unhandled payload type")
 	}
@@ -674,5 +678,44 @@ func TestListsAreCutToTopN(t *testing.T) {
 	}
 	if r.GetSyscalls().GetTotalSyscalls() != 100 || r.GetSignals().GetTotal() != 100 {
 		t.Errorf("the totals must count everything, listed or not")
+	}
+}
+
+// The processes that ended are listed in order, with how, and cut to the
+// list cap with the rest counted; a thread's exit is counted only (#241).
+func TestLifecycleListsProcessExitsAndOOMKills(t *testing.T) {
+	three := int32(3)
+	r := build(t, Config{TopN: 2}, probes(collector.SubsystemLifecycle),
+		ev(1, &pb.ProcLifecycleEvent{Kind: "exit", Pid: 11, Tgid: 10, Comm: "app"}),
+		ev(2, &pb.ProcLifecycleEvent{Kind: "exit", Pid: 10, Tgid: 10, Comm: "app", ProcessExit: true,
+			Exit: &pb.ExitStatus{Status: &three}}),
+		ev(3, &pb.OomKillEvent{Pid: 20, Scope: pb.OomScope_OOM_SCOPE_CGROUP, LimitCgroup: "/x"}),
+		ev(4, &pb.ProcLifecycleEvent{Kind: "exit", Pid: 20, Tgid: 20, ProcessExit: true,
+			Exit: &pb.ExitStatus{Signal: "SIGKILL", Signo: 9}}),
+		ev(5, &pb.ProcLifecycleEvent{Kind: "exit", Pid: 30, Tgid: 30, ProcessExit: true,
+			Exit: &pb.ExitStatus{Signal: "SIGTERM", Signo: 15}}),
+	).GetLifecycle()
+	if r.GetExits() != 4 || r.GetProcessExits() != 3 {
+		t.Errorf("exits %d, process exits %d; want 4 and 3", r.GetExits(), r.GetProcessExits())
+	}
+	l := r.GetProcessExitList()
+	if len(l) != 2 || l[0].GetPid() != 10 || l[0].GetExit().GetStatus() != 3 || l[0].GetTsUnixNano() != at(2) ||
+		l[1].GetPid() != 20 || l[1].GetExit().GetSignal() != "SIGKILL" || r.GetOmittedProcessExits() != 1 {
+		t.Errorf("process exits %v, omitted %d", l, r.GetOmittedProcessExits())
+	}
+	if k := r.GetOomKills(); len(k) != 1 || k[0].GetLimitCgroup() != "/x" || r.GetOmittedOomKills() != 0 {
+		t.Errorf("oom kills %v", k)
+	}
+}
+
+// A signal the kernel raised and one a process sent are counted apart, even
+// under one name.
+func TestSignalsAreCountedBySender(t *testing.T) {
+	r := build(t, Config{}, probes(collector.SubsystemSignals),
+		ev(0, &pb.SignalEvent{Signal: "SIGKILL", Sender: pb.SignalSender_SIGNAL_SENDER_KERNEL}),
+		ev(0, &pb.SignalEvent{Signal: "SIGKILL", Sender: pb.SignalSender_SIGNAL_SENDER_PROCESS}),
+	).GetSignals()
+	if len(r.GetSignals()) != 2 {
+		t.Errorf("signals %v, want the kernel's and the process's apart", r.GetSignals())
 	}
 }

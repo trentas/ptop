@@ -16,7 +16,7 @@ import (
 )
 
 // SignalRecord is the 1:1 layout of struct sig_event in programs/signal.bpf.c
-// (#58). Fixed size 56 bytes; binary.LittleEndian parses it directly from the
+// (#58). Fixed size 64 bytes; binary.LittleEndian parses it directly from the
 // ring buffer. SenderTID/Err/Group are carried for layout + completeness; the
 // collector surfaces the rest.
 type SignalRecord struct {
@@ -30,7 +30,12 @@ type SignalRecord struct {
 	Result     uint32
 	Group      uint32
 	SenderComm [16]byte
+	// SenderCgroup is the current task's cgroup id (#241). It names a sender
+	// only when the signal's code says a process sent it.
+	SenderCgroup uint64
 }
+
+const sigRecordSize = 64
 
 // SignalTracer loads signal.bpf.o, attaches the signal:signal_generate
 // tracepoint filtered to the target's global pid, and exposes Next() to deliver
@@ -39,6 +44,9 @@ type SignalTracer struct {
 	coll  *ebpf.Collection
 	links []link.Link
 	rb    *ringbuf.Reader
+	// TargetPID is the receiver the probe filters on, as the tracepoint
+	// numbers it: a sender with this tgid is the target itself (#241).
+	TargetPID uint32
 }
 
 func OpenSignalTracer(pid int) (*SignalTracer, error) {
@@ -73,6 +81,7 @@ func OpenSignalTracer(pid int) (*SignalTracer, error) {
 		t.Close()
 		return nil, fmt.Errorf("set sig_target_pid: %w", err)
 	}
+	t.TargetPID = gpid
 
 	prog := coll.Programs["handle_signal_generate"]
 	if prog == nil {
@@ -129,7 +138,7 @@ func (t *SignalTracer) Next() (SignalRecord, error) {
 		}
 		return rec, err
 	}
-	if len(r.RawSample) < 56 {
+	if len(r.RawSample) < sigRecordSize {
 		return rec, fmt.Errorf("short signal event: %d bytes", len(r.RawSample))
 	}
 	if err := binary.Read(bytes.NewReader(r.RawSample), binary.LittleEndian, &rec); err != nil {
