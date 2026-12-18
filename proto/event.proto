@@ -663,6 +663,12 @@ message RunqLatency {
 
 // ─── I/O ──────────────────────────────────────────────────────────────────
 message IoWaitSample {
+  // Time the process's threads spent blocked on block I/O over the interval,
+  // as a percentage of wall time, summed over the threads like CPU: two
+  // threads blocked the whole interval read 200. Linux reads it from each
+  // thread's delay accounting, and sends none when the kernel accounts
+  // nothing (the io probe's detail says why, #204). macOS averages the share
+  // of threads it finds in uninterruptible wait, so it never exceeds 100.
   double pct = 1;
 }
 message IoThroughputSample {

@@ -96,6 +96,7 @@ func suite() []selfCase {
 		{"cost", "the heap probe's estimated cost per hit is within 2× of what an allocation costs with it attached (#154)", checkCost},
 		{"budget", "--overhead-budget detaches the heap probe after three windows over it, says so, and leaves nothing spinning (#154)", checkBudget},
 		{"io", "blocking reads land in their latency bucket; writes and unlinks are seen on every CPU (#159)", checkIO},
+		{"iowait", "no iowait without delay accounting; with it, a reader's wait on a thread that is not the leader, against its own clock (#204)", checkIOWait},
 		{"restart", "a read or futex wait the kernel re-runs after a signal counts once; one that returned EINTR counts apart (#160, #164)", checkRestart},
 		{"saturation", "a burner capped at 20% CPU is throttled and stalls; lifting the cap shows mid-capture (#151, #153)", checkSaturation},
 		{"net", "socket ownership and bytes, against a peer in another process (#135, #142)", checkNetwork},

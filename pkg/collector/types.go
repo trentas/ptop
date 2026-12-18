@@ -535,9 +535,11 @@ type LockEntry struct {
 
 // ─── I/O ─────────────────────────────────────────────────────────────────────
 
-// IOWaitSample is the fraction of wallclock the process spent blocked on
-// synchronous block I/O during the last interval. Computed by the collector
-// reading /proc/<pid>/stat field 42 (delayacct_blkio_ticks).
+// IOWaitSample is the time the process's threads spent blocked on synchronous
+// block I/O during the last interval, as a percentage of wall time summed over
+// the threads, like CPU. On Linux it is each thread's delayacct_blkio_ticks
+// (field 42 of /proc/<pid>/task/<tid>/stat); with delay accounting off there
+// is no sample at all (#204).
 type IOWaitSample struct {
 	Pct       float64
 	Timestamp time.Time

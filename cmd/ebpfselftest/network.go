@@ -59,6 +59,8 @@ func runPeer(spec string) {
 		runPidNSChild() // the pidns case's child (#197)
 	case strings.HasPrefix(spec, fdHoldPeer):
 		runFDHolder(strings.TrimPrefix(spec, fdHoldPeer)) // the report case's fd holder (#203)
+	case strings.HasPrefix(spec, iowaitPeer):
+		runIOWaitReader(strings.TrimPrefix(spec, iowaitPeer)) // the iowait case's reader (#204)
 	case spec == "napper":
 		// The unmatched case's busy target (#199): a getppid and a 2ms sleep
 		// at a time, so hundreds of context switches a second.

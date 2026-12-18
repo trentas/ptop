@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -158,6 +159,12 @@ type Set struct {
 
 	Sources Sources
 
+	// ioWaitOff is why the iowait lane did not start when io was asked for:
+	// most often, the kernel does not account the wait (#204).
+	ioWaitOff string
+	// ioThroughputOff is why the throughput lane did not start, likewise.
+	ioThroughputOff string
+
 	// filterBlind is set once the filter check failed the target filter. The
 	// bus drops whatever the probes behind it publish from then on (heldBack).
 	filterBlind atomic.Bool
@@ -298,11 +305,17 @@ func NewSet(cfg SetConfig) *Set {
 	// They are not a fallback for that view — they run beside it — but they are
 	// still io, so they answer to --disable io just as it does.
 	if s.enabled(cfg, SubsystemIO) {
-		if c := NewIOWaitCollector(); c.Start(cfg.PID) == nil {
+		c := NewIOWaitCollector()
+		if err := c.Start(cfg.PID); err == nil {
 			s.IOWait = c
+		} else {
+			s.ioWaitOff = err.Error()
 		}
-		if c := NewIOThroughputCollector(); c.Start(cfg.PID) == nil {
-			s.IOThroughput = c
+		c2 := NewIOThroughputCollector()
+		if err := c2.Start(cfg.PID); err == nil {
+			s.IOThroughput = c2
+		} else {
+			s.ioThroughputOff = err.Error()
 		}
 	}
 
@@ -462,6 +475,16 @@ func NewSet(cfg SetConfig) *Set {
 	if s.IOWait != nil || s.IOThroughput != nil {
 		s.probes.active(SubsystemIO, SourceProc)
 	}
+	if note := s.ioWaitNote(); note != "" {
+		s.probes.caveat(SubsystemIO, note)
+	}
+	// With no lane at all, the probe's record is the eBPF lane's (its attach
+	// error, or --no-ebpf), which says nothing of the /proc lanes. Before
+	// #204 iowait nearly always started; with delay accounting off by
+	// default, a target whose /proc/<pid>/io is another user's has none.
+	if s.enabled(cfg, SubsystemIO) && s.IOWait == nil && s.IOThroughput == nil && s.IOEBPF == nil {
+		s.probes.note(SubsystemIO, s.ioProcOff())
+	}
 
 	s.startCost(cfg)
 	s.startFilterCheck(cfg)
@@ -560,7 +583,10 @@ func (s *Set) failFilter(detail string) []ProbeChange {
 		next := ProbeStatus{Name: name, State: ProbeFailed, Detail: detail}
 		if name == SubsystemIO && (s.IOWait != nil || s.IOThroughput != nil) {
 			next = ProbeStatus{Name: name, State: ProbeActive, Source: SourceProc,
-				Detail: "iowait and throughput only, from /proc: the per-file eBPF lane is withheld. " + detail}
+				Detail: s.ioProcLanes() + " only, from /proc: the per-file eBPF lane is withheld. " + detail}
+			if note := s.ioWaitNote(); note != "" {
+				next.Detail += "; " + note
+			}
 		}
 		s.probes.transition(next)
 		changes = append(changes, ProbeChange{Timestamp: now, Status: next})
@@ -570,6 +596,51 @@ func (s *Set) failFilter(detail string) []ProbeChange {
 	}
 	return changes
 }
+
+// ioProcLanes names the /proc lanes of io that run.
+func (s *Set) ioProcLanes() string {
+	switch {
+	case s.IOWait != nil && s.IOThroughput != nil:
+		return "iowait and throughput"
+	case s.IOWait != nil:
+		return "iowait"
+	}
+	return "throughput"
+}
+
+// ioWaitNote is what the io probe has to say about its iowait lane: why it
+// has none, or what the one it has cannot see (#204). Without it, an iowait of
+// 0 from a kernel that accounts nothing reads as a process that never waited.
+func (s *Set) ioWaitNote() string {
+	if s.IOWait == nil {
+		if s.ioWaitOff == "" {
+			return ""
+		}
+		return "no iowait: " + s.ioWaitOff
+	}
+	if cv, ok := any(s.IOWait).(caveated); ok {
+		if note := cv.Caveat(); note != "" {
+			return "iowait: " + note
+		}
+	}
+	return ""
+}
+
+// ioProcOff is why neither /proc lane of io runs.
+func (s *Set) ioProcOff() string {
+	var parts []string
+	if s.ioWaitOff != "" {
+		parts = append(parts, "no iowait: "+s.ioWaitOff)
+	}
+	if s.ioThroughputOff != "" {
+		parts = append(parts, "no throughput: "+s.ioThroughputOff)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// IOWaitOff is why the iowait lane is not running although io was asked for,
+// empty when it runs or io was switched off.
+func (s *Set) IOWaitOff() string { return s.ioWaitOff }
 
 // heldBack is a collector behind the target filter. The bus drops what it
 // publishes once the filter check has failed the filter (#199).

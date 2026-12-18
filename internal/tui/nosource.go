@@ -78,6 +78,12 @@ func (m Model) noSource(ps panelSource) (string, bool) {
 // probeReason turns the probe set's record for a subsystem into the line a
 // sourceless panel shows.
 func (m Model) probeReason(probe string, ps panelSource) string {
+	// The iowait lane has its own reason whatever the io probe's state: the
+	// probe's record is the eBPF lane's when no /proc lane runs, and "failed
+	// to attach" would send the operator to the wrong fix (#204).
+	if ps == srcIOWait && m.ioWaitOff != "" {
+		return m.ioWaitOff
+	}
 	st, ok := m.probes[probe]
 	if !ok {
 		return "no collector started for this target"
@@ -87,9 +93,10 @@ func (m Model) probeReason(probe string, ps panelSource) string {
 	}
 	// The probe runs, but not the lane this panel needs: io is active on /proc
 	// (throughput, iowait) while the per-file view is eBPF-only. When the eBPF
-	// lane ran and was withdrawn (#199), the probe's caveat says why.
+	// lane ran and was withdrawn (#199), the probe's caveat says why. Its other
+	// caveats are about the iowait lane, not this one.
 	if ps == srcIOFiles {
-		if st.Detail != "" {
+		if strings.Contains(st.Detail, collector.FilterBlindPrefix) {
 			return st.Detail
 		}
 		if m.cfg.NoEBPF {

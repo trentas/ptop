@@ -3033,8 +3033,14 @@ func (x *RunqLatency) GetSumNs() uint64 {
 
 // ─── I/O ──────────────────────────────────────────────────────────────────
 type IoWaitSample struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Pct           float64                `protobuf:"fixed64,1,opt,name=pct,proto3" json:"pct,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Time the process's threads spent blocked on block I/O over the interval,
+	// as a percentage of wall time, summed over the threads like CPU: two
+	// threads blocked the whole interval read 200. Linux reads it from each
+	// thread's delay accounting, and sends none when the kernel accounts
+	// nothing (the io probe's detail says why, #204). macOS averages the share
+	// of threads it finds in uninterruptible wait, so it never exceeds 100.
+	Pct           float64 `protobuf:"fixed64,1,opt,name=pct,proto3" json:"pct,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

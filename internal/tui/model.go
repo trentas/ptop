@@ -238,6 +238,7 @@ type Model struct {
 	usingMockThreads   bool
 	usingMockMem       bool
 	usingMockIOWait    bool
+	ioWaitOff          string // why the iowait lane did not start (#204)
 	usingMockIOThrough bool
 	// ioSyscalls says the throughput source measured the syscall layer
 	// (IOThroughputSample.SyscallCounts): false until its first sample, and
@@ -377,6 +378,7 @@ func NewModel(cfg Config) Model {
 	m.usingMockThreads = m.collectors.MockThreads()
 	m.usingMockMem = m.collectors.MockMem()
 	m.usingMockIOWait = m.collectors.MockIOWait()
+	m.ioWaitOff = m.collectors.IOWaitOff()
 	m.usingMockIOThrough = m.collectors.MockIOThroughput()
 	m.usingMockSyscalls = m.collectors.MockSyscalls()
 	m.usingMockIOFiles = m.collectors.MockIOFiles()
