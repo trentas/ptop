@@ -44,8 +44,15 @@ type IOWaitCollector struct {
 	stop   chan struct{}
 	mu     sync.Mutex
 
-	last   map[int]uint64 // tid → blkio ticks at the last reading
-	lastAt time.Time
+	last     map[int]threadBlkio // tid → the thread at the last reading
+	lastBoot uint64              // the last reading, in clock ticks since boot
+	lastAt   time.Time
+}
+
+// threadBlkio is one thread at one reading: when it started (field 22, clock
+// ticks since boot), which tells a tid's lives apart, and its blkio ticks.
+type threadBlkio struct {
+	start, blkio uint64
 }
 
 func NewIOWaitCollector() *IOWaitCollector {
@@ -93,7 +100,13 @@ func (c *IOWaitCollector) loop() {
 }
 
 func (c *IOWaitCollector) sample() (IOWaitSample, error) {
-	ticks, err := threadBlkioTicks(c.pid)
+	// The clock first: a thread that starts after it is read is still one
+	// that started after this reading began.
+	boot, err := bootTicks()
+	if err != nil {
+		return IOWaitSample{}, err
+	}
+	threads, err := threadBlkioTicks(c.pid)
 	if err != nil {
 		return IOWaitSample{}, err
 	}
@@ -105,39 +118,78 @@ func (c *IOWaitCollector) sample() (IOWaitSample, error) {
 	var pct float64
 	if !c.lastAt.IsZero() {
 		if elapsed := now.Sub(c.lastAt).Seconds(); elapsed > 0 {
-			pct = float64(blkioGrowth(c.last, ticks)) / clkTck / elapsed * 100
+			pct = float64(blkioGrowth(c.last, threads, c.lastBoot)) / clkTck / elapsed * 100
 		}
+		keepMissed(c.last, threads, func(tid int) bool { return threadAlive(c.pid, tid) })
 	}
-	c.last = ticks
-	c.lastAt = now
+	c.last, c.lastBoot, c.lastAt = threads, boot, now
 
 	return IOWaitSample{Pct: pct, Timestamp: now}, nil
 }
 
-// blkioGrowth is the wait the threads accumulated between two readings. A
-// thread not in the first reading was created since, so all of its wait is
-// new; one that reads lower is a new thread on a reused tid.
-func blkioGrowth(prev, cur map[int]uint64) uint64 {
+// blkioGrowth is the wait the threads accumulated between two readings, the
+// first taken at prevBoot (clock ticks since boot).
+//
+// A thread in both readings, in the same life, adds what it gained. One that
+// is not (a tid the first reading did not have, or one reused since) adds all
+// its wait only if it started after the first reading: then all of it was
+// accumulated in between. One that started before was missed by the first
+// reading, and its wait to date is a baseline, not growth. Counted, a thread
+// with a minute of past wait would read thousands of percent in one window.
+// The tick of slack covers starttime's rounding down to the tick.
+func blkioGrowth(prev, cur map[int]threadBlkio, prevBoot uint64) uint64 {
 	var d uint64
 	for tid, t := range cur {
-		if p, ok := prev[tid]; ok && t >= p {
-			d += t - p
-		} else {
-			d += t
+		if p, ok := prev[tid]; ok && p.start == t.start {
+			if t.blkio >= p.blkio {
+				d += t.blkio - p.blkio
+			}
+			continue
+		}
+		if t.start+1 >= prevBoot {
+			d += t.blkio
 		}
 	}
 	return d
 }
 
-// threadBlkioTicks reads field 42 of every thread of pid. A thread that exits
-// between the listing and its read is skipped.
-func threadBlkioTicks(pid int) (map[int]uint64, error) {
+// keepMissed carries into cur each thread of prev that cur lacks and that is
+// alive: one the listing or its read missed this time. It keeps its last
+// reading, so its wait is counted when it is seen again rather than lost with
+// it (#253). A thread that exited is dropped.
+func keepMissed(prev, cur map[int]threadBlkio, alive func(tid int) bool) {
+	for tid, t := range prev {
+		if _, seen := cur[tid]; !seen && alive(tid) {
+			cur[tid] = t
+		}
+	}
+}
+
+// bootTicks is the time since boot in clock ticks, the unit and the clock of
+// starttime: the kernel derives that from the task's boot-time start.
+func bootTicks() (uint64, error) {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err != nil {
+		return 0, err
+	}
+	return uint64(float64(ts.Nano()) / 1e9 * clkTck), nil
+}
+
+// threadAlive reports whether tid is still a thread of pid.
+func threadAlive(pid, tid int) bool {
+	_, err := os.Stat(fmt.Sprintf("/proc/%d/task/%d", pid, tid))
+	return err == nil
+}
+
+// threadBlkioTicks reads field 42 of every thread of pid, with the thread's
+// start. A thread that exits between the listing and its read is skipped.
+func threadBlkioTicks(pid int) (map[int]threadBlkio, error) {
 	dir := fmt.Sprintf("/proc/%d/task", pid)
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[int]uint64, len(ents))
+	out := make(map[int]threadBlkio, len(ents))
 	for _, e := range ents {
 		tid, err := strconv.Atoi(e.Name())
 		if err != nil {
@@ -147,9 +199,15 @@ func threadBlkioTicks(pid int) (map[int]uint64, error) {
 		if err != nil {
 			continue
 		}
-		if _, _, _, _, blkio, err := parseProcStatTimes(data); err == nil {
-			out[tid] = blkio
+		_, _, _, _, blkio, err := parseProcStatTimes(data)
+		if err != nil {
+			continue
 		}
+		start, ok := parseProcStartTicks(string(data))
+		if !ok {
+			continue
+		}
+		out[tid] = threadBlkio{start: start, blkio: blkio}
 	}
 	return out, nil
 }

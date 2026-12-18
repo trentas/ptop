@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -161,6 +162,8 @@ type Set struct {
 	// ioWaitOff is why the iowait lane did not start when io was asked for:
 	// most often, the kernel does not account the wait (#204).
 	ioWaitOff string
+	// ioThroughputOff is why the throughput lane did not start, likewise.
+	ioThroughputOff string
 
 	// filterBlind is set once the filter check failed the target filter. The
 	// bus drops whatever the probes behind it publish from then on (heldBack).
@@ -308,8 +311,11 @@ func NewSet(cfg SetConfig) *Set {
 		} else {
 			s.ioWaitOff = err.Error()
 		}
-		if c := NewIOThroughputCollector(); c.Start(cfg.PID) == nil {
-			s.IOThroughput = c
+		c2 := NewIOThroughputCollector()
+		if err := c2.Start(cfg.PID); err == nil {
+			s.IOThroughput = c2
+		} else {
+			s.ioThroughputOff = err.Error()
 		}
 	}
 
@@ -472,6 +478,13 @@ func NewSet(cfg SetConfig) *Set {
 	if note := s.ioWaitNote(); note != "" {
 		s.probes.caveat(SubsystemIO, note)
 	}
+	// With no lane at all, the probe's record is the eBPF lane's (its attach
+	// error, or --no-ebpf), which says nothing of the /proc lanes. Before
+	// #204 iowait nearly always started; with delay accounting off by
+	// default, a target whose /proc/<pid>/io is another user's has none.
+	if s.enabled(cfg, SubsystemIO) && s.IOWait == nil && s.IOThroughput == nil && s.IOEBPF == nil {
+		s.probes.note(SubsystemIO, s.ioProcOff())
+	}
 
 	s.startCost(cfg)
 	s.startFilterCheck(cfg)
@@ -611,6 +624,18 @@ func (s *Set) ioWaitNote() string {
 		}
 	}
 	return ""
+}
+
+// ioProcOff is why neither /proc lane of io runs.
+func (s *Set) ioProcOff() string {
+	var parts []string
+	if s.ioWaitOff != "" {
+		parts = append(parts, "no iowait: "+s.ioWaitOff)
+	}
+	if s.ioThroughputOff != "" {
+		parts = append(parts, "no throughput: "+s.ioThroughputOff)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // IOWaitOff is why the iowait lane is not running although io was asked for,

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // fakeProc answers reads of the two files delayAccounting consults.
@@ -89,16 +91,64 @@ func TestKernelAtLeast(t *testing.T) {
 // The wait is summed over the threads: field 42 of /proc/<pid>/stat is the
 // leader's alone, so a process whose I/O ran on any other thread read 0.
 func TestBlkioGrowthSumsThreads(t *testing.T) {
-	prev := map[int]uint64{100: 50, 101: 10, 102: 7, 104: 40}
-	cur := map[int]uint64{
-		100: 55, // leader: +5
-		101: 30, // a worker: +20
-		// 102 exited: its last part-window is gone, nothing to add
-		103: 4, // created since: all of it is new
-		104: 3, // reads lower: a new thread on a reused tid
+	const prevBoot = 10_000 // the first reading, in ticks since boot
+	prev := map[int]threadBlkio{
+		100: {start: 5, blkio: 50},
+		101: {start: 900, blkio: 10},
+		102: {start: 900, blkio: 7},
+		104: {start: 900, blkio: 40},
 	}
-	if got, want := blkioGrowth(prev, cur), uint64(5+20+4+3); got != want {
+	cur := map[int]threadBlkio{
+		100: {start: 5, blkio: 55},   // leader: +5
+		101: {start: 900, blkio: 30}, // a worker: +20
+		// 102 exited: its last part-window is gone, nothing to add
+		103: {start: prevBoot + 20, blkio: 4}, // created since: all of it is new
+		104: {start: prevBoot + 30, blkio: 3}, // a new thread on a reused tid
+	}
+	if got, want := blkioGrowth(prev, cur, prevBoot), uint64(5+20+4+3); got != want {
 		t.Errorf("growth = %d, want %d", got, want)
+	}
+}
+
+// A thread the first reading missed is a baseline, not growth: counting its
+// past wait in one window read thousands of percent (#253). So is a thread on
+// a reused tid that started before the first reading, even reading higher.
+func TestBlkioGrowthMissedThreadIsABaseline(t *testing.T) {
+	const prevBoot = 10_000
+	prev := map[int]threadBlkio{100: {start: 5, blkio: 50}, 104: {start: 900, blkio: 40}}
+	cur := map[int]threadBlkio{
+		100: {start: 5, blkio: 52},           // +2
+		101: {start: 900, blkio: 4000},       // 40s of past wait, missed last time
+		104: {start: 9000, blkio: 900},       // reused before the first reading: missed too
+		105: {start: prevBoot - 1, blkio: 1}, // started within a tick of it: new
+	}
+	if got, want := blkioGrowth(prev, cur, prevBoot), uint64(2+1); got != want {
+		t.Errorf("growth = %d, want %d", got, want)
+	}
+}
+
+// A thread a reading misses keeps its last value while it lives, so its wait
+// is counted when it is seen again, once; one that exited is dropped.
+func TestKeepMissedThreads(t *testing.T) {
+	prev := map[int]threadBlkio{100: {start: 5, blkio: 50}, 101: {start: 900, blkio: 10}, 102: {start: 900, blkio: 7}}
+	cur := map[int]threadBlkio{100: {start: 5, blkio: 52}}
+	keepMissed(prev, cur, func(tid int) bool { return tid == 101 })
+	if got := cur[101]; got != prev[101] {
+		t.Errorf("missed and alive: %+v, want its last reading %+v", got, prev[101])
+	}
+	if _, ok := cur[102]; ok {
+		t.Error("an exited thread was kept")
+	}
+	if cur[100].blkio != 52 {
+		t.Error("a thread read this time was overwritten by its last reading")
+	}
+	// Seen again with 30 more ticks, it adds those 30 and no more.
+	next := map[int]threadBlkio{100: {start: 5, blkio: 52}, 101: {start: 900, blkio: 40}}
+	if got := blkioGrowth(cur, next, 10_000); got != 30 {
+		t.Errorf("growth = %d, want the 30 the missed thread gained", got)
+	}
+	if !threadAlive(os.Getpid(), os.Getpid()) || threadAlive(os.Getpid(), 1<<30) {
+		t.Error("threadAlive does not tell a thread of the process from none")
 	}
 }
 
@@ -151,6 +201,31 @@ func TestIOWaitNoteReachesTheIOProbe(t *testing.T) {
 	}
 }
 
+// With no io lane at all, the probe's record says why the /proc lanes did not
+// run too, after the eBPF lane's own reason. A target whose /proc/<pid>/io is
+// another user's had iowait before #204, and has nothing with accounting off.
+func TestIOWithNoLaneSaysWhy(t *testing.T) {
+	s := &Set{ioWaitOff: "delay accounting is off", ioThroughputOff: "could not read /proc/1/io: permission denied"}
+	s.probes.disabled(SubsystemIO, "--no-ebpf")
+	s.probes.note(SubsystemIO, s.ioProcOff())
+	st := statusMap(t, s.Probes())[SubsystemIO]
+	want := "--no-ebpf; no iowait: delay accounting is off; no throughput: could not read /proc/1/io: permission denied"
+	if st.State != ProbeDisabled || st.Detail != want {
+		t.Errorf("io = %+v, want disabled with %q", st, want)
+	}
+
+	var l probeLog
+	l.note(SubsystemIO, "no iowait: off")
+	if st, _ := l.get(SubsystemIO); st.State != ProbeFailed || st.Detail != "no iowait: off" {
+		t.Errorf("with no record: %+v, want failed with the note", st)
+	}
+	l.active(SubsystemCPU, SourceProc)
+	l.note(SubsystemCPU, "ignored")
+	if st, _ := l.get(SubsystemCPU); st.Detail != "" {
+		t.Errorf("a note changed an active probe: %+v", st)
+	}
+}
+
 // A second caveat on an active probe is added to the first, not put in its
 // place: io's eBPF lane and its iowait lane each have their own.
 func TestCaveatsAccumulate(t *testing.T) {
@@ -175,5 +250,43 @@ func TestFailFilterNamesTheLanesLeft(t *testing.T) {
 	}
 	if !strings.Contains(st.Detail, "no iowait: delay accounting is off") {
 		t.Errorf("detail = %q lost the iowait reason", st.Detail)
+	}
+}
+
+// A thread's starttime and bootTicks are one clock in one unit: a thread
+// started between two readings of bootTicks has a start between them. The
+// new-or-missed rule in blkioGrowth rests on it.
+func TestBootTicksIsStarttimesClock(t *testing.T) {
+	before, err := bootTicks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tidc := make(chan int)
+	done := make(chan struct{})
+	go func() {
+		runtime.LockOSThread() // never unlocked: the thread exits with the goroutine
+		tidc <- unix.Gettid()
+		<-done
+	}()
+	tid := <-tidc
+	defer close(done)
+	after, err := bootTicks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	threads, err := threadBlkioTicks(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, ok := threads[tid]
+	if !ok {
+		t.Fatalf("thread %d not read", tid)
+	}
+	// LockOSThread may reuse an idle thread; only a new one dates the clock.
+	if th.start+1 < before {
+		t.Skipf("the goroutine got a thread started earlier (start %d, before %d)", th.start, before)
+	}
+	if th.start > after {
+		t.Errorf("start %d after the second reading %d: not one clock", th.start, after)
 	}
 }

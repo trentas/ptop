@@ -34,6 +34,27 @@ func TestIOWaitWithoutDelayAccountingSaysWhy(t *testing.T) {
 	}
 }
 
+// The iowait panel gives its own reason when the io probe is not active
+// either: the probe's record is the eBPF lane's attach error, which would send
+// the operator to the wrong fix.
+func TestIOWaitReasonWhenIOIsNotActive(t *testing.T) {
+	set := procOnlySet()
+	set.IOWait = nil
+	m := modelOnSet(t, set)
+	const off = "delay accounting is off (kernel.task_delayacct=0)"
+	m.ioWaitOff = off
+	m.probes = noEBPFProbes()
+	m.probes[collector.SubsystemIO] = collector.ProbeStatus{
+		Name: collector.SubsystemIO, State: collector.ProbeFailed, Detail: "load io: operation not permitted"}
+	if reason, none := m.noSource(srcIOWait); !none || reason != off {
+		t.Errorf("iowait with io failed: %q, want %q", reason, off)
+	}
+	delete(m.probes, collector.SubsystemIO)
+	if reason, none := m.noSource(srcIOWait); !none || reason != off {
+		t.Errorf("iowait with no io record: %q, want %q", reason, off)
+	}
+}
+
 // The anomaly states the wait. A slow device, an fsync storm and a network
 // filesystem all read the same, so it names none of them.
 func TestIOWaitAnomalyClaimsNoCause(t *testing.T) {

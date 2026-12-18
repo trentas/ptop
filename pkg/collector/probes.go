@@ -114,6 +114,31 @@ func (l *probeLog) caveat(name, note string) {
 	}
 }
 
+// note adds to the detail of a probe that is not active: why its other lanes
+// did not run either. With no record yet, the probe failed for that reason.
+func (l *probeLog) note(name, note string) {
+	if note == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.m == nil {
+		l.m = make(map[string]ProbeStatus)
+	}
+	st, ok := l.m[name]
+	switch {
+	case !ok:
+		st = ProbeStatus{Name: name, State: ProbeFailed, Detail: note}
+	case st.State == ProbeActive:
+		return
+	case st.Detail != "":
+		st.Detail += "; " + note
+	default:
+		st.Detail = note
+	}
+	l.m[name] = st
+}
+
 // get returns a probe's current status.
 func (l *probeLog) get(name string) (ProbeStatus, bool) {
 	l.mu.Lock()
