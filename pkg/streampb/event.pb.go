@@ -2085,12 +2085,39 @@ func (x *TLSPayloadEvent) GetData() []byte {
 }
 
 // ─── Memory ─────────────────────────────────────────────────────────────────
+// MemStats is the process's memory, every second. None of it is the heap,
+// which only the heap probe sees (HeapSnapshot). Each field is named for what
+// it measures (#205).
 type MemStats struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RssBytes      uint64                 `protobuf:"varint,1,opt,name=rss_bytes,json=rssBytes,proto3" json:"rss_bytes,omitempty"`
-	HeapBytes     uint64                 `protobuf:"varint,2,opt,name=heap_bytes,json=heapBytes,proto3" json:"heap_bytes,omitempty"`
-	PageFaults    uint64                 `protobuf:"varint,3,opt,name=page_faults,json=pageFaults,proto3" json:"page_faults,omitempty"`
-	AllocsPerS    uint64                 `protobuf:"varint,4,opt,name=allocs_per_s,json=allocsPerS,proto3" json:"allocs_per_s,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	RssBytes uint64                 `protobuf:"varint,1,opt,name=rss_bytes,json=rssBytes,proto3" json:"rss_bytes,omitempty"`
+	// Never the heap: the data segment, as data_bytes, under the name the
+	// mockup gave it. Still sent with that value (0 on macOS).
+	//
+	// Deprecated: Marked as deprecated in event.proto.
+	HeapBytes uint64 `protobuf:"varint,2,opt,name=heap_bytes,json=heapBytes,proto3" json:"heap_bytes,omitempty"`
+	// Cumulative: since the process started on /proc and macOS, since the probe
+	// attached on eBPF.
+	PageFaults uint64 `protobuf:"varint,3,opt,name=page_faults,json=pageFaults,proto3" json:"page_faults,omitempty"`
+	// Never allocations: faults_per_s on /proc and macOS, map_calls_per_s on
+	// eBPF. Still sent with that value.
+	//
+	// Deprecated: Marked as deprecated in event.proto.
+	AllocsPerS uint64 `protobuf:"varint,4,opt,name=allocs_per_s,json=allocsPerS,proto3" json:"allocs_per_s,omitempty"`
+	// The anonymous memory resident (RssAnon): the heap, the stacks and every
+	// private mapping the process has touched. Absent where nothing reads it
+	// (macOS).
+	AnonBytes *uint64 `protobuf:"varint,5,opt,name=anon_bytes,json=anonBytes,proto3,oneof" json:"anon_bytes,omitempty"`
+	// The data segment (VmData): every private writable mapping at its VIRTUAL
+	// size. Go and the JVM reserve address space up front, so on them it is
+	// mostly reservation. Absent on macOS.
+	DataBytes *uint64 `protobuf:"varint,6,opt,name=data_bytes,json=dataBytes,proto3,oneof" json:"data_bytes,omitempty"`
+	// The rate of page_faults. A fault is the first touch of a page, not an
+	// allocation: an allocator reusing freed memory faults nothing, and a mapped
+	// file being read faults a lot.
+	FaultsPerS uint64 `protobuf:"varint,7,opt,name=faults_per_s,json=faultsPerS,proto3" json:"faults_per_s,omitempty"`
+	// mmap and brk calls a second, counted on the eBPF lane. Absent elsewhere.
+	MapCallsPerS  *uint64 `protobuf:"varint,8,opt,name=map_calls_per_s,json=mapCallsPerS,proto3,oneof" json:"map_calls_per_s,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2132,6 +2159,7 @@ func (x *MemStats) GetRssBytes() uint64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in event.proto.
 func (x *MemStats) GetHeapBytes() uint64 {
 	if x != nil {
 		return x.HeapBytes
@@ -2146,9 +2174,38 @@ func (x *MemStats) GetPageFaults() uint64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in event.proto.
 func (x *MemStats) GetAllocsPerS() uint64 {
 	if x != nil {
 		return x.AllocsPerS
+	}
+	return 0
+}
+
+func (x *MemStats) GetAnonBytes() uint64 {
+	if x != nil && x.AnonBytes != nil {
+		return *x.AnonBytes
+	}
+	return 0
+}
+
+func (x *MemStats) GetDataBytes() uint64 {
+	if x != nil && x.DataBytes != nil {
+		return *x.DataBytes
+	}
+	return 0
+}
+
+func (x *MemStats) GetFaultsPerS() uint64 {
+	if x != nil {
+		return x.FaultsPerS
+	}
+	return 0
+}
+
+func (x *MemStats) GetMapCallsPerS() uint64 {
+	if x != nil && x.MapCallsPerS != nil {
+		return *x.MapCallsPerS
 	}
 	return 0
 }
@@ -5198,15 +5255,25 @@ const file_event_proto_rawDesc = "" +
 	"\x03dir\x18\x01 \x01(\tR\x03dir\x12\x0e\n" +
 	"\x02fd\x18\x02 \x01(\x05R\x02fd\x12\x10\n" +
 	"\x03len\x18\x03 \x01(\x05R\x03len\x12\x12\n" +
-	"\x04data\x18\x04 \x01(\fR\x04data\"\x89\x01\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\"\xd9\x02\n" +
 	"\bMemStats\x12\x1b\n" +
-	"\trss_bytes\x18\x01 \x01(\x04R\brssBytes\x12\x1d\n" +
+	"\trss_bytes\x18\x01 \x01(\x04R\brssBytes\x12!\n" +
 	"\n" +
-	"heap_bytes\x18\x02 \x01(\x04R\theapBytes\x12\x1f\n" +
+	"heap_bytes\x18\x02 \x01(\x04B\x02\x18\x01R\theapBytes\x12\x1f\n" +
 	"\vpage_faults\x18\x03 \x01(\x04R\n" +
-	"pageFaults\x12 \n" +
-	"\fallocs_per_s\x18\x04 \x01(\x04R\n" +
-	"allocsPerS\"\xdd\x01\n" +
+	"pageFaults\x12$\n" +
+	"\fallocs_per_s\x18\x04 \x01(\x04B\x02\x18\x01R\n" +
+	"allocsPerS\x12\"\n" +
+	"\n" +
+	"anon_bytes\x18\x05 \x01(\x04H\x00R\tanonBytes\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"data_bytes\x18\x06 \x01(\x04H\x01R\tdataBytes\x88\x01\x01\x12 \n" +
+	"\ffaults_per_s\x18\a \x01(\x04R\n" +
+	"faultsPerS\x12*\n" +
+	"\x0fmap_calls_per_s\x18\b \x01(\x04H\x02R\fmapCallsPerS\x88\x01\x01B\r\n" +
+	"\v_anon_bytesB\r\n" +
+	"\v_data_bytesB\x12\n" +
+	"\x10_map_calls_per_s\"\xdd\x01\n" +
 	"\tHeapEvent\x12\x0e\n" +
 	"\x02op\x18\x01 \x01(\tR\x02op\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x12\n" +
@@ -5658,6 +5725,7 @@ func file_event_proto_init() {
 	}
 	file_event_proto_msgTypes[6].OneofWrappers = []any{}
 	file_event_proto_msgTypes[9].OneofWrappers = []any{}
+	file_event_proto_msgTypes[14].OneofWrappers = []any{}
 	file_event_proto_msgTypes[32].OneofWrappers = []any{}
 	file_event_proto_msgTypes[38].OneofWrappers = []any{}
 	file_event_proto_msgTypes[39].OneofWrappers = []any{}

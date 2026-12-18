@@ -39,7 +39,7 @@ func TestMemCollector_self(t *testing.T) {
 	if s.RSSBytes == 0 {
 		t.Fatalf("self should have non-zero RSS, got %+v", s)
 	}
-	t.Logf("mem: rss=%d faults=%d allocs/s=%d", s.RSSBytes, s.PageFaults, s.AllocsPerS)
+	t.Logf("mem: rss=%d faults=%d faults/s=%d", s.RSSBytes, s.PageFaults, s.FaultsPerS)
 }
 
 func TestThreadsCollector_self(t *testing.T) {

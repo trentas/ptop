@@ -861,16 +861,23 @@ func (h *histAgg) report() *pb.LatencyHistogram {
 
 // ─── Memory ─────────────────────────────────────────────────────────────────
 
+// memAgg leaves MemoryReport.heap_bytes unset: it carried the data segment,
+// and an agent reading the report has the field's name to go on (#205).
 type memAgg struct {
-	span      span
-	rss, heap series
-	faults    mono
+	span            span
+	rss, anon, data series
+	faults          mono
 }
 
 func (m *memAgg) add(ts int64, s *pb.MemStats) {
 	base := m.span.add(ts)
 	m.rss.add(float64(s.GetRssBytes()))
-	m.heap.add(float64(s.GetHeapBytes()))
+	if s.AnonBytes != nil {
+		m.anon.add(float64(s.GetAnonBytes()))
+	}
+	if s.DataBytes != nil {
+		m.data.add(float64(s.GetDataBytes()))
+	}
 	m.faults.see(s.GetPageFaults(), base)
 }
 
@@ -880,7 +887,7 @@ func (m *memAgg) report() *pb.MemoryReport {
 	}
 	return &pb.MemoryReport{
 		Readings: m.span.n, SpanMs: m.span.ms(),
-		RssBytes: m.rss.dist(), HeapBytes: m.heap.dist(),
+		RssBytes: m.rss.dist(), AnonBytes: m.anon.dist(), DataBytes: m.data.dist(),
 		PageFaults: m.faults.delta(),
 	}
 }

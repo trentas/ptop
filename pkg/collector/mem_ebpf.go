@@ -5,8 +5,6 @@ package collector
 import (
 	"fmt"
 	"os"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -15,20 +13,19 @@ import (
 
 // MemEBPFCollector is a hybrid /proc + eBPF collector:
 //
-//   - /proc/<pid>/statm  → RSS, approximate heap (data segment, includes heap+anon)
-//   - eBPF mem_counters  → page_faults, mmap+brk count
+//   - /proc/<pid>/{statm,status} → RSS, its anonymous part, the data segment
+//   - eBPF mem_counters          → page faults, and mmap+brk calls
 //
-// Replaces the "allocs/s = delta(page_faults)" proxy of the /proc-only
-// MemCollector with a real count of mmap+brk syscalls — a metric that
-// reflects actual userspace allocations, not TLB faults.
+// mmap and brk calls are counted, and named for what they are: a mapping of a
+// file is one too, and an allocator reusing memory makes none (#205).
 type MemEBPFCollector struct {
 	tracer *bpf.MemoryTracer
 	pid    int
 	ch     chan interface{}
 	stop   chan struct{}
 
-	mu          sync.Mutex
-	prev        bpf.MemCounters
+	mu           sync.Mutex
+	prev         bpf.MemCounters
 	lastSampleAt time.Time
 }
 
@@ -49,6 +46,13 @@ func (c *MemEBPFCollector) Start(pid int) error {
 	}
 	c.tracer = tracer
 	c.pid = pid
+	// The first read is the baseline: without one the first published rates
+	// are structural zeros (#156).
+	if _, err := c.sample(); err != nil {
+		_ = tracer.Close()
+		c.tracer = nil
+		return fmt.Errorf("memory eBPF: %w", err)
+	}
 	go c.loop()
 	return nil
 }
@@ -81,45 +85,31 @@ func (c *MemEBPFCollector) loop() {
 }
 
 func (c *MemEBPFCollector) sample() (MemStats, error) {
-	// /proc/<pid>/statm: size resident shared text lib data dirty (in pages)
-	statmData, err := os.ReadFile(fmt.Sprintf("/proc/%d/statm", c.pid))
+	s, err := readProcMem(c.pid)
 	if err != nil {
 		return MemStats{}, err
 	}
-	fields := strings.Fields(string(statmData))
-	if len(fields) < 7 {
-		return MemStats{}, fmt.Errorf("malformed /proc/.../statm: %d fields", len(fields))
-	}
-	pageSize := uint64(os.Getpagesize())
-	resident, _ := strconv.ParseUint(fields[1], 10, 64)
-	dataPages, _ := strconv.ParseUint(fields[5], 10, 64)
-
-	// eBPF counters
 	cnt, err := c.tracer.Stats()
 	if err != nil {
 		return MemStats{}, err
 	}
+	s.PageFaults = cnt.PageFaults
+	s.MapCallsKnown = true
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	now := time.Now()
-	var allocsPerS uint64
 	if !c.lastSampleAt.IsZero() {
-		elapsed := now.Sub(c.lastSampleAt).Seconds()
-		if elapsed > 0 {
-			deltaAlloc := (cnt.MmapCount - c.prev.MmapCount) +
-				(cnt.BrkCount - c.prev.BrkCount)
-			allocsPerS = uint64(float64(deltaAlloc) / elapsed)
+		if elapsed := now.Sub(c.lastSampleAt).Seconds(); elapsed > 0 {
+			s.FaultsPerS = uint64(float64(cnt.PageFaults-c.prev.PageFaults) / elapsed)
+			calls := (cnt.MmapCount - c.prev.MmapCount) + (cnt.BrkCount - c.prev.BrkCount)
+			s.MapCallsPerS = uint64(float64(calls) / elapsed)
 		}
 	}
 	c.prev = cnt
 	c.lastSampleAt = now
 
-	return MemStats{
-		RSSBytes:   resident * pageSize,
-		HeapBytes:  dataPages * pageSize, // approximation: data segment ~ heap+anon
-		PageFaults: cnt.PageFaults,
-		AllocsPerS: allocsPerS,
-	}, nil
+	s.AllocsPerS = s.MapCallsPerS // still sent, deprecated (#205)
+	return s, nil
 }

@@ -614,6 +614,27 @@ func TestFdLimit(t *testing.T) {
 	}
 }
 
+// #205: the report names the anonymous memory and the data segment for what
+// they are, and no longer has a "heap" that was the data segment. A lane that
+// reads neither (macOS) leaves both absent, not 0.
+func TestMemoryNamesWhatItMeasures(t *testing.T) {
+	r := build(t, Config{}, probes(),
+		ev(0, &pb.MemStats{RssBytes: 100, AnonBytes: proto.Uint64(60), DataBytes: proto.Uint64(5000), HeapBytes: 5000}),
+		ev(1, &pb.MemStats{RssBytes: 300, AnonBytes: proto.Uint64(250), DataBytes: proto.Uint64(5000), HeapBytes: 5000}),
+	).GetMemory()
+	if r.GetAnonBytes().GetLast() != 250 || r.GetDataBytes().GetMax() != 5000 {
+		t.Errorf("memory = %v, want anon and data under their own names", r)
+	}
+	if r.HeapBytes != nil { //nolint:staticcheck
+		t.Errorf("heap_bytes = %v: it was the data segment, read as the heap", r.HeapBytes) //nolint:staticcheck
+	}
+
+	r = build(t, Config{}, probes(), ev(0, &pb.MemStats{RssBytes: 100}), ev(1, &pb.MemStats{RssBytes: 100})).GetMemory()
+	if r.GetAnonBytes() != nil || r.GetDataBytes() != nil {
+		t.Errorf("memory = %v, want anon and data absent where no reading carried them", r)
+	}
+}
+
 // Ties are broken by name, so two runs over the same events print the same
 // report whatever order a map was walked in.
 func TestReportIsDeterministic(t *testing.T) {

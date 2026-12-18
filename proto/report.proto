@@ -269,14 +269,23 @@ message ThreadSummary {
 
 // ─── Memory ─────────────────────────────────────────────────────────────────
 
-// MemoryReport is the process's memory, from MemStats.
+// MemoryReport is the process's memory, from MemStats. None of it is the
+// heap: that is HeapReport, from the heap probe (#205).
 message MemoryReport {
   uint32 readings = 1;
   uint64 span_ms = 2;
   Distribution rss_bytes = 3;
-  Distribution heap_bytes = 4;
+  // Never set since #205. It held the data segment (data_bytes), which an
+  // agent read as the heap.
+  Distribution heap_bytes = 4 [deprecated = true];
   // Page faults over the span.
   uint64 page_faults = 5;
+  // RssAnon, the anonymous memory resident, per reading. Absent when no
+  // reading carried it (macOS).
+  Distribution anon_bytes = 6;
+  // VmData, the data segment at its virtual size, per reading. Absent when no
+  // reading carried it (macOS).
+  Distribution data_bytes = 7;
 }
 
 // HeapReport is the allocations over the span (#53, #108).

@@ -1412,15 +1412,26 @@ func (x *ThreadSummary) GetWaiting() string {
 	return ""
 }
 
-// MemoryReport is the process's memory, from MemStats.
+// MemoryReport is the process's memory, from MemStats. None of it is the
+// heap: that is HeapReport, from the heap probe (#205).
 type MemoryReport struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Readings  uint32                 `protobuf:"varint,1,opt,name=readings,proto3" json:"readings,omitempty"`
-	SpanMs    uint64                 `protobuf:"varint,2,opt,name=span_ms,json=spanMs,proto3" json:"span_ms,omitempty"`
-	RssBytes  *Distribution          `protobuf:"bytes,3,opt,name=rss_bytes,json=rssBytes,proto3" json:"rss_bytes,omitempty"`
-	HeapBytes *Distribution          `protobuf:"bytes,4,opt,name=heap_bytes,json=heapBytes,proto3" json:"heap_bytes,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Readings uint32                 `protobuf:"varint,1,opt,name=readings,proto3" json:"readings,omitempty"`
+	SpanMs   uint64                 `protobuf:"varint,2,opt,name=span_ms,json=spanMs,proto3" json:"span_ms,omitempty"`
+	RssBytes *Distribution          `protobuf:"bytes,3,opt,name=rss_bytes,json=rssBytes,proto3" json:"rss_bytes,omitempty"`
+	// Never set since #205. It held the data segment (data_bytes), which an
+	// agent read as the heap.
+	//
+	// Deprecated: Marked as deprecated in report.proto.
+	HeapBytes *Distribution `protobuf:"bytes,4,opt,name=heap_bytes,json=heapBytes,proto3" json:"heap_bytes,omitempty"`
 	// Page faults over the span.
-	PageFaults    uint64 `protobuf:"varint,5,opt,name=page_faults,json=pageFaults,proto3" json:"page_faults,omitempty"`
+	PageFaults uint64 `protobuf:"varint,5,opt,name=page_faults,json=pageFaults,proto3" json:"page_faults,omitempty"`
+	// RssAnon, the anonymous memory resident, per reading. Absent when no
+	// reading carried it (macOS).
+	AnonBytes *Distribution `protobuf:"bytes,6,opt,name=anon_bytes,json=anonBytes,proto3" json:"anon_bytes,omitempty"`
+	// VmData, the data segment at its virtual size, per reading. Absent when no
+	// reading carried it (macOS).
+	DataBytes     *Distribution `protobuf:"bytes,7,opt,name=data_bytes,json=dataBytes,proto3" json:"data_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1476,6 +1487,7 @@ func (x *MemoryReport) GetRssBytes() *Distribution {
 	return nil
 }
 
+// Deprecated: Marked as deprecated in report.proto.
 func (x *MemoryReport) GetHeapBytes() *Distribution {
 	if x != nil {
 		return x.HeapBytes
@@ -1488,6 +1500,20 @@ func (x *MemoryReport) GetPageFaults() uint64 {
 		return x.PageFaults
 	}
 	return 0
+}
+
+func (x *MemoryReport) GetAnonBytes() *Distribution {
+	if x != nil {
+		return x.AnonBytes
+	}
+	return nil
+}
+
+func (x *MemoryReport) GetDataBytes() *Distribution {
+	if x != nil {
+		return x.DataBytes
+	}
+	return nil
 }
 
 // HeapReport is the allocations over the span (#53, #108).
@@ -3271,15 +3297,19 @@ const file_report_proto_rawDesc = "" +
 	"\rrunq_wait_pct\x18\x06 \x01(\x01R\vrunqWaitPct\x12!\n" +
 	"\fctx_switches\x18\a \x01(\x04R\vctxSwitches\x12\x14\n" +
 	"\x05state\x18\b \x01(\tR\x05state\x12\x18\n" +
-	"\awaiting\x18\t \x01(\tR\awaiting\"\xce\x01\n" +
+	"\awaiting\x18\t \x01(\tR\awaiting\"\xbe\x02\n" +
 	"\fMemoryReport\x12\x1a\n" +
 	"\breadings\x18\x01 \x01(\rR\breadings\x12\x17\n" +
 	"\aspan_ms\x18\x02 \x01(\x04R\x06spanMs\x122\n" +
-	"\trss_bytes\x18\x03 \x01(\v2\x15.ptop.v1.DistributionR\brssBytes\x124\n" +
+	"\trss_bytes\x18\x03 \x01(\v2\x15.ptop.v1.DistributionR\brssBytes\x128\n" +
 	"\n" +
-	"heap_bytes\x18\x04 \x01(\v2\x15.ptop.v1.DistributionR\theapBytes\x12\x1f\n" +
+	"heap_bytes\x18\x04 \x01(\v2\x15.ptop.v1.DistributionB\x02\x18\x01R\theapBytes\x12\x1f\n" +
 	"\vpage_faults\x18\x05 \x01(\x04R\n" +
-	"pageFaults\"\xb2\x04\n" +
+	"pageFaults\x124\n" +
+	"\n" +
+	"anon_bytes\x18\x06 \x01(\v2\x15.ptop.v1.DistributionR\tanonBytes\x124\n" +
+	"\n" +
+	"data_bytes\x18\a \x01(\v2\x15.ptop.v1.DistributionR\tdataBytes\"\xb2\x04\n" +
 	"\n" +
 	"HeapReport\x12\x12\n" +
 	"\x04lane\x18\x01 \x01(\tR\x04lane\x12#\n" +
@@ -3551,31 +3581,33 @@ var file_report_proto_depIdxs = []int32{
 	5,  // 40: ptop.v1.ThreadsReport.jvm_gc_pauses:type_name -> ptop.v1.LatencyHistogram
 	4,  // 41: ptop.v1.MemoryReport.rss_bytes:type_name -> ptop.v1.Distribution
 	4,  // 42: ptop.v1.MemoryReport.heap_bytes:type_name -> ptop.v1.Distribution
-	4,  // 43: ptop.v1.HeapReport.live_heap_bytes:type_name -> ptop.v1.Distribution
-	41, // 44: ptop.v1.HeapReport.sites:type_name -> ptop.v1.HeapCallSite
-	42, // 45: ptop.v1.SyscallsReport.syscalls:type_name -> ptop.v1.SyscallStat
-	19, // 46: ptop.v1.IoReport.files:type_name -> ptop.v1.IoFile
-	43, // 47: ptop.v1.IoReport.latency_buckets:type_name -> ptop.v1.LatencyBucket
-	4,  // 48: ptop.v1.IoReport.read_bytes_per_s:type_name -> ptop.v1.Distribution
-	4,  // 49: ptop.v1.IoReport.write_bytes_per_s:type_name -> ptop.v1.Distribution
-	4,  // 50: ptop.v1.IoReport.io_wait_pct:type_name -> ptop.v1.Distribution
-	20, // 51: ptop.v1.IoReport.fs:type_name -> ptop.v1.FsEventsReport
-	21, // 52: ptop.v1.FsEventsReport.events:type_name -> ptop.v1.FsEventCount
-	44, // 53: ptop.v1.NetworkReport.conns:type_name -> ptop.v1.NetConn
-	23, // 54: ptop.v1.NetworkReport.error_counts:type_name -> ptop.v1.NetErrorCount
-	25, // 55: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
-	45, // 56: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
-	27, // 57: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
-	29, // 58: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
-	31, // 59: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
-	45, // 60: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
-	4,  // 61: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
-	33, // 62: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
-	63, // [63:63] is the sub-list for method output_type
-	63, // [63:63] is the sub-list for method input_type
-	63, // [63:63] is the sub-list for extension type_name
-	63, // [63:63] is the sub-list for extension extendee
-	0,  // [0:63] is the sub-list for field type_name
+	4,  // 43: ptop.v1.MemoryReport.anon_bytes:type_name -> ptop.v1.Distribution
+	4,  // 44: ptop.v1.MemoryReport.data_bytes:type_name -> ptop.v1.Distribution
+	4,  // 45: ptop.v1.HeapReport.live_heap_bytes:type_name -> ptop.v1.Distribution
+	41, // 46: ptop.v1.HeapReport.sites:type_name -> ptop.v1.HeapCallSite
+	42, // 47: ptop.v1.SyscallsReport.syscalls:type_name -> ptop.v1.SyscallStat
+	19, // 48: ptop.v1.IoReport.files:type_name -> ptop.v1.IoFile
+	43, // 49: ptop.v1.IoReport.latency_buckets:type_name -> ptop.v1.LatencyBucket
+	4,  // 50: ptop.v1.IoReport.read_bytes_per_s:type_name -> ptop.v1.Distribution
+	4,  // 51: ptop.v1.IoReport.write_bytes_per_s:type_name -> ptop.v1.Distribution
+	4,  // 52: ptop.v1.IoReport.io_wait_pct:type_name -> ptop.v1.Distribution
+	20, // 53: ptop.v1.IoReport.fs:type_name -> ptop.v1.FsEventsReport
+	21, // 54: ptop.v1.FsEventsReport.events:type_name -> ptop.v1.FsEventCount
+	44, // 55: ptop.v1.NetworkReport.conns:type_name -> ptop.v1.NetConn
+	23, // 56: ptop.v1.NetworkReport.error_counts:type_name -> ptop.v1.NetErrorCount
+	25, // 57: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
+	45, // 58: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
+	27, // 59: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
+	29, // 60: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
+	31, // 61: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
+	45, // 62: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
+	4,  // 63: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
+	33, // 64: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
+	65, // [65:65] is the sub-list for method output_type
+	65, // [65:65] is the sub-list for method input_type
+	65, // [65:65] is the sub-list for extension type_name
+	65, // [65:65] is the sub-list for extension extendee
+	0,  // [0:65] is the sub-list for field type_name
 }
 
 func init() { file_report_proto_init() }

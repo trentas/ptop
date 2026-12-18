@@ -954,9 +954,10 @@ func (m *Model) seedMockData() {
 	// Memory
 	m.MemStats = collector.MemStats{
 		RSSBytes:   148 * (1 << 20),
-		HeapBytes:  92 * (1 << 20),
+		AnonBytes:  92 * (1 << 20),
+		AnonKnown:  true,
 		PageFaults: 14,
-		AllocsPerS: 320,
+		FaultsPerS: 320,
 	}
 
 	// Threads
@@ -1156,11 +1157,11 @@ func (m *Model) simulate() {
 		if r.Float64() > 0.7 {
 			m.MemStats.RSSBytes += uint64(r.Intn(2 << 20))
 		}
-		m.MemStats.HeapBytes = uint64(clamp(float64(m.MemStats.HeapBytes)+(r.Float64()-0.5)*3*(1<<20), 60*(1<<20), 256*(1<<20)))
+		m.MemStats.AnonBytes = uint64(clamp(float64(m.MemStats.AnonBytes)+(r.Float64()-0.5)*3*(1<<20), 60*(1<<20), 256*(1<<20)))
 		if r.Float64() > 0.8 {
 			m.MemStats.PageFaults++
 		}
-		m.MemStats.AllocsPerS = uint64(clamp(float64(m.MemStats.AllocsPerS)+r.Float64()*8-3, 50, 2000))
+		m.MemStats.FaultsPerS = uint64(clamp(float64(m.MemStats.FaultsPerS)+r.Float64()*8-3, 50, 2000))
 	}
 
 	// Network — latency jitter + oscillating state. We only simulate when

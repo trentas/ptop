@@ -892,9 +892,11 @@ func kvLine(label, value string, color lipgloss.Color, w int) string {
 }
 
 // renderMemMini renders the F1 Memory panel. Without eBPF heap data it shows the
-// classic RSS / Heap / Page-faults / Allocs rows (the mockup's MemPanel). When
-// the heap collector (#53) is active it adds a live-heap sparkline, the real
-// allocation rate, a suspected-leak summary, and the top allocating call sites.
+// four rows of the mockup's MemPanel, named for what they measure (#205): the
+// mockup's "Heap" was the data segment's virtual size and its "Allocs/s" the
+// page-fault rate. When the heap collector (#53) is active it adds a live-heap
+// sparkline, the real allocation rate, a suspected-leak summary, and the top
+// allocating call sites.
 //
 // memKnown is false when the memory subsystem has no source and the panel is
 // kept only for the heap detail: its rows then read "—" (#149).
@@ -902,12 +904,17 @@ func renderMemMini(s collector.MemStats, heap collector.HeapStats, liveHist []fl
 	if len(heap.TopCallSites) == 0 {
 		return strings.Join([]string{
 			memLine("RSS", fmt.Sprintf("%.0f MB", float64(s.RSSBytes)/(1<<20)), ColorCyan, memKnown, w),
-			memLine("Heap", fmt.Sprintf("%.0f MB", float64(s.HeapBytes)/(1<<20)), ColorPurple, memKnown, w),
+			anonLine(s, memKnown, w),
 			memLine("Page faults", fmt.Sprintf("%d", s.PageFaults), ColorAmber, memKnown, w),
-			memLine("Allocs/s", fmt.Sprintf("%d", s.AllocsPerS), ColorGreen, memKnown, w),
+			memLine("Faults/s", fmt.Sprintf("%d", s.FaultsPerS), ColorGreen, memKnown, w),
 		}, "\n")
 	}
 	return renderMemHeap(s, heap, liveHist, memKnown, w, h)
+}
+
+// anonLine is the anonymous part of RSS, or "—" where nothing reads it.
+func anonLine(s collector.MemStats, memKnown bool, w int) string {
+	return memLine("RSS anon", fmt.Sprintf("%.0f MB", float64(s.AnonBytes)/(1<<20)), ColorPurple, memKnown && s.AnonKnown, w)
 }
 
 // memLine is kvLine for a MemStats row, or "—" when nothing measured it.
@@ -933,7 +940,7 @@ func heapLiveShown(heap collector.HeapStats) bool {
 func renderMemHeap(s collector.MemStats, heap collector.HeapStats, liveHist []float64, memKnown bool, w, h int) string {
 	lines := []string{
 		memLine("RSS", fmt.Sprintf("%.0f MB", float64(s.RSSBytes)/(1<<20)), ColorCyan, memKnown, w),
-		memLine("Heap", fmt.Sprintf("%.0f MB", float64(s.HeapBytes)/(1<<20)), ColorPurple, memKnown, w),
+		anonLine(s, memKnown, w),
 	}
 
 	// The headline row is whichever quantity this lane actually measures: the
