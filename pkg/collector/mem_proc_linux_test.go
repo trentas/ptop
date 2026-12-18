@@ -13,8 +13,15 @@ import (
 // #205: the field the TUI called "Heap" was the data segment's virtual size.
 // Mapping 1 GiB and touching 64 MiB of it moves the two quantities apart by
 // a factor of 16, and each field must follow its own.
+//
+// Both readings are the whole test process's, and the rest of it maps and
+// unmaps too. A bound of exactly 1024 MiB read 1007 and 1008 in CI, under
+// -race: the iowait tests just before this one let locked threads go, and
+// each thread that exits unmaps its stack. Those tests now wait for their
+// threads (waitThreadGone), and the data figure keeps a slack, well below the
+// factor of 16 it separates, for whatever else the process does meanwhile.
 func TestProcMemNamesWhatItMeasures(t *testing.T) {
-	const mapped, touched = 1 << 30, 64 << 20
+	const mapped, touched, slack = 1 << 30, 64 << 20, 64 << 20
 	before, err := readProcMem(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
@@ -36,8 +43,8 @@ func TestProcMemNamesWhatItMeasures(t *testing.T) {
 	}
 
 	data := int64(after.DataBytes) - int64(before.DataBytes)
-	if data < mapped || data > mapped+touched {
-		t.Errorf("data segment grew %d MiB, want the 1024 mapped", data>>20)
+	if data < mapped-slack || data > mapped+slack {
+		t.Errorf("data segment grew %d MiB, want the 1024 mapped, ±64", data>>20)
 	}
 	anon := int64(after.AnonBytes) - int64(before.AnonBytes)
 	if anon < touched*7/8 || anon > 4*touched {
