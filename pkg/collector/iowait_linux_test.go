@@ -3,12 +3,14 @@
 package collector
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -182,14 +184,22 @@ func TestThreadBlkioTicksReadsEveryThread(t *testing.T) {
 	var ready, release sync.WaitGroup
 	ready.Add(extra)
 	release.Add(1)
+	tids := make(chan int, extra)
 	for i := 0; i < extra; i++ {
 		go func() {
 			runtime.LockOSThread() // never unlocked: the thread exits with the goroutine
+			tids <- unix.Gettid()
 			ready.Done()
 			release.Wait()
 		}()
 	}
 	ready.Wait()
+	close(tids)
+	t.Cleanup(func() {
+		for tid := range tids {
+			waitThreadGone(t, tid)
+		}
+	})
 	defer release.Done()
 
 	ticks, err := threadBlkioTicks(os.Getpid())
@@ -293,6 +303,7 @@ func TestBootTicksIsStarttimesClock(t *testing.T) {
 		<-done
 	}()
 	tid := <-tidc
+	t.Cleanup(func() { waitThreadGone(t, tid) })
 	defer close(done)
 	after, err := bootTicks()
 	if err != nil {
@@ -312,5 +323,29 @@ func TestBootTicksIsStarttimesClock(t *testing.T) {
 	}
 	if th.start > after {
 		t.Errorf("start %d after the second reading %d: not one clock", th.start, after)
+	}
+}
+
+// waitThreadGone returns once a thread a test locked and let go has exited.
+// The exit is asynchronous, and it unmaps the thread's stack: left to run
+// into the next test, it took 8 MiB or more out of the data segment that
+// TestProcMemNamesWhatItMeasures was measuring. A locked goroutine that exits
+// on the main thread wedges it instead, and that thread stays.
+func waitThreadGone(t *testing.T, tid int) {
+	t.Helper()
+	if tid == os.Getpid() {
+		return
+	}
+	task := fmt.Sprintf("/proc/self/task/%d", tid)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(task); err != nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Logf("thread %d still alive 5s after its goroutine ended", tid)
+			return
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
