@@ -3,9 +3,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +40,7 @@ import (
 func checkReport(g *grader, pid int) {
 	checkReportWindow(g, pid)
 	checkReportTargetExit(g)
+	checkReportFDLimit(g)
 }
 
 // onlySubsystems is the Disable map that leaves exactly keep running, as
@@ -266,6 +269,112 @@ func checkReportTargetExit(g *grader) {
 	dur := time.Duration(w.GetDurationMs()) * time.Millisecond
 	g.check("report", fmt.Sprintf("a window of %v over a target that lives %v", window, lives), dur < ceiling,
 		fmt.Sprintf("< %v", ceiling), dur.String())
+}
+
+// checkReportFDLimit plants a soft RLIMIT_NOFILE and the fds open under it, in
+// a child of its own: lowering this process's limit would fail the eBPF loads
+// that follow. The report must carry the limit and the share of it open
+// (#203), where it had the open count and nothing to compare it with.
+func checkReportFDLimit(g *grader) {
+	const (
+		soft   = 64
+		extra  = 40
+		window = 2 * time.Second
+	)
+	child := peerCmd(fmt.Sprintf("%s%d:%d", fdHoldPeer, soft, extra))
+	stdin, err := child.StdinPipe()
+	if err != nil {
+		g.broken("report", "start the fd holder", err)
+		return
+	}
+	stdout, err := child.StdoutPipe()
+	if err != nil {
+		g.broken("report", "start the fd holder", err)
+		return
+	}
+	if err := child.Start(); err != nil {
+		g.broken("report", "start the fd holder", err)
+		return
+	}
+	defer func() { _ = stdin.Close(); _ = child.Process.Kill(); _ = child.Wait() }()
+	var open int
+	var hard uint64
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if _, serr := fmt.Sscanf(line, "%d %d", &open, &hard); err != nil || serr != nil {
+		g.broken("report", "the fd holder opens its fds", fmt.Errorf("%q: %v %v", line, err, serr))
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cpid := child.Process.Pid
+	feed := collector.StartFeed(ctx, collector.SetConfig{PID: cpid, Disable: onlySubsystems(collector.SubsystemFD)})
+	defer feed.Stop()
+	r, err := serve.Capture(ctx, serve.TargetPID(cpid), feed, nil, serve.CaptureOptions{For: window})
+	if err != nil {
+		g.broken("report", "an fd capture", err)
+		return
+	}
+	fds := r.GetFds()
+	g.check("report", "the fd limit the target runs under", fds.LimitSoft != nil && fds.GetLimitSoft() == soft && fds.GetLimitHard() == hard,
+		fmt.Sprintf("soft %d, hard %d", soft, hard), fmt.Sprintf("soft %v, hard %v", optU64(fds.LimitSoft), optU64(fds.LimitHard)))
+	g.check("report", "the fds open under it", fds.GetOpen().GetMax() == float64(open),
+		fmt.Sprintf("%d, as the holder counts them", open), fmt.Sprint(fds.GetOpen().GetMax()))
+	want := float64(open) / soft * 100
+	g.check("report", "the peak share of the soft limit open", fds.PeakLimitPct != nil && fds.GetPeakLimitPct() == want,
+		fmt.Sprintf("%.2f%%", want), optPct(fds.PeakLimitPct))
+}
+
+func optU64(v *uint64) string {
+	if v == nil {
+		return "absent"
+	}
+	return fmt.Sprint(*v)
+}
+
+func optPct(v *float64) string {
+	if v == nil {
+		return "absent"
+	}
+	return fmt.Sprintf("%.2f%%", *v)
+}
+
+const fdHoldPeer = "fdhold:"
+
+// runFDHolder is the fd case's child: it lowers its soft RLIMIT_NOFILE, opens
+// extra fds, prints how many it has open and its hard limit, and holds them
+// until its stdin closes.
+func runFDHolder(spec string) {
+	var soft uint64
+	var extra int
+	if _, err := fmt.Sscanf(spec, "%d:%d", &soft, &extra); err != nil {
+		os.Exit(1)
+	}
+	var lim unix.Rlimit
+	if unix.Getrlimit(unix.RLIMIT_NOFILE, &lim) != nil {
+		os.Exit(1)
+	}
+	lim.Cur = soft
+	if unix.Setrlimit(unix.RLIMIT_NOFILE, &lim) != nil {
+		os.Exit(1)
+	}
+	held := make([]int, 0, extra)
+	for i := 0; i < extra; i++ {
+		fd, err := unix.Open("/dev/null", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			os.Exit(1)
+		}
+		held = append(held, fd)
+	}
+	in := bufio.NewReader(os.Stdin)
+	ents, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		os.Exit(1)
+	}
+	fmt.Printf("%d %d\n", len(ents)-1, lim.Max) // less the directory being listed
+	_, _ = io.Copy(io.Discard, in)
+	_ = held
+	os.Exit(0)
 }
 
 // plantFileWrites writes n blocks of size bytes to a new file, then closes it.

@@ -1451,14 +1451,28 @@ type fdAgg struct {
 	open     series
 	types    map[string]uint32 // at the last reading
 	events   uint64
+	// The limit at the last reading that carried one, and the highest share
+	// of it open, each reading against its own limit (#203).
+	soft, hard *uint64
+	peakPct    *float64
 }
 
 func (a *fdAgg) add(s *pb.FdSnapshot) {
 	a.readings++
-	a.open.add(float64(len(s.GetFds())))
+	open := len(s.GetFds())
+	a.open.add(float64(open))
 	a.types = make(map[string]uint32)
 	for _, f := range s.GetFds() {
 		a.types[f.GetType()]++
+	}
+	if s.LimitSoft == nil {
+		return
+	}
+	a.soft, a.hard = proto.Uint64(s.GetLimitSoft()), proto.Uint64(s.GetLimitHard())
+	if soft := s.GetLimitSoft(); soft > 0 {
+		if pct := float64(open) / float64(soft) * 100; a.peakPct == nil || pct > *a.peakPct {
+			a.peakPct = proto.Float64(pct)
+		}
 	}
 }
 
@@ -1466,7 +1480,8 @@ func (a *fdAgg) report() *pb.FdReport {
 	if a.readings == 0 {
 		return nil
 	}
-	r := &pb.FdReport{Readings: a.readings, Open: a.open.dist(), Events: a.events}
+	r := &pb.FdReport{Readings: a.readings, Open: a.open.dist(), Events: a.events,
+		LimitSoft: a.soft, LimitHard: a.hard, PeakLimitPct: a.peakPct}
 	names := make([]string, 0, len(a.types))
 	for t := range a.types {
 		names = append(names, t)

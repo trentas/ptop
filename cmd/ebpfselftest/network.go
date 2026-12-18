@@ -57,6 +57,8 @@ func runPeer(spec string) {
 		runCgroupNSChild() // the cgroupns case's child (#193)
 	case spec == "pidns":
 		runPidNSChild() // the pidns case's child (#197)
+	case strings.HasPrefix(spec, fdHoldPeer):
+		runFDHolder(strings.TrimPrefix(spec, fdHoldPeer)) // the report case's fd holder (#203)
 	case spec == "napper":
 		// The unmatched case's busy target (#199): a getppid and a 2ms sleep
 		// at a time, so hundreds of context switches a second.

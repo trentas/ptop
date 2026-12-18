@@ -978,6 +978,13 @@ message FdEntry {
 }
 message FdSnapshot {
   repeated FdEntry fds = 1;
+  // The target's RLIMIT_NOFILE, read with this snapshot (#203). Soft is the
+  // ceiling open, accept and dup run into (EMFILE). Hard is how far the
+  // process may raise soft by itself. Absent when it was not read: macOS has
+  // no public API for another process's limits. 0 is a real limit (no fd can
+  // be opened), and unlimited is RLIM_INFINITY, 18446744073709551615.
+  optional uint64 limit_soft = 2;
+  optional uint64 limit_hard = 3;
 }
 
 // FdEvent is a change notification (openat/close/dup2/...); its timestamp is on

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
@@ -37,6 +39,12 @@ type Hub struct {
 	identMu  sync.Mutex
 	uid, gid uint32
 	cgroupID uint64
+
+	// fdLimit is the RLIMIT_NOFILE the fd collector read for the snapshot it
+	// publishes next (#203); nil once that snapshot has taken it. The bus
+	// drains each collector on a goroutine of its own, so it has a lock.
+	fdLimitMu sync.Mutex
+	fdLimit   *collector.FDLimit
 }
 
 // NewHub builds the hub for one target. set is the running collectors behind it,
@@ -193,9 +201,32 @@ func (h *Hub) handle(v interface{}) {
 	if pc, ok := v.(collector.ProbeChange); ok {
 		h.noteProbeChange(pc)
 	}
+	// The fd collector publishes the limit right before the snapshot it was
+	// read for, and the wire carries the two as one (#203). A snapshot that
+	// arrives without one has none: a limit is never carried on to a later
+	// reading, which would judge that reading against an older limit.
+	if l, ok := v.(collector.FDLimit); ok {
+		h.fdLimitMu.Lock()
+		h.fdLimit = &l
+		h.fdLimitMu.Unlock()
+		return
+	}
 	if ev := toEvent(h.target.PID, h.buildID, v); ev != nil {
+		if fds := ev.GetFds(); fds != nil {
+			h.attachFDLimit(fds)
+		}
 		h.stampIdent(ev)
 		h.broadcast(ev)
+	}
+}
+
+// attachFDLimit gives a snapshot the limit read for it, and forgets it.
+func (h *Hub) attachFDLimit(fds *pb.FdSnapshot) {
+	h.fdLimitMu.Lock()
+	defer h.fdLimitMu.Unlock()
+	if h.fdLimit != nil {
+		fds.LimitSoft, fds.LimitHard = proto.Uint64(h.fdLimit.Soft), proto.Uint64(h.fdLimit.Hard)
+		h.fdLimit = nil
 	}
 }
 

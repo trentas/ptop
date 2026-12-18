@@ -187,3 +187,38 @@ func TestProbeChangeUpdatesTheHandshake(t *testing.T) {
 		t.Errorf("the other probes moved: %v", got)
 	}
 }
+
+// eventsSink keeps what the hub broadcast to it.
+type eventsSink struct{ evs []*pb.Event }
+
+func (s *eventsSink) Emit(ev *pb.Event) { s.evs = append(s.evs, ev) }
+func (s *eventsSink) Close() error      { return nil }
+
+// #203: the fd collector publishes the limit right before the snapshot it was
+// read for, and the wire carries them as one. A snapshot with no limit before
+// it has none, never the one an earlier reading had.
+func TestFDLimitRidesTheNextSnapshot(t *testing.T) {
+	h := NewHub(TargetPID(4242), "", nil)
+	sink := &eventsSink{}
+	h.AddSink(sink)
+
+	h.handle(collector.FDLimit{Soft: 1024, Hard: 524288})
+	h.handle([]collector.FDEntry{{FD: 0}, {FD: 1}})
+	h.handle([]collector.FDEntry{{FD: 0}})
+	h.handle(collector.FDLimit{Soft: 0, Hard: collector.FDLimitUnlimited})
+	h.handle([]collector.FDEntry{})
+
+	if len(sink.evs) != 3 {
+		t.Fatalf("%d events, want the 3 snapshots and nothing for the limits", len(sink.evs))
+	}
+	first, second, third := sink.evs[0].GetFds(), sink.evs[1].GetFds(), sink.evs[2].GetFds()
+	if first.LimitSoft == nil || first.GetLimitSoft() != 1024 || first.GetLimitHard() != 524288 {
+		t.Errorf("first snapshot = %v, want the limit read for it", first)
+	}
+	if second.LimitSoft != nil || second.LimitHard != nil {
+		t.Errorf("second snapshot = %v, want no limit: none was read for it", second)
+	}
+	if third.LimitSoft == nil || third.GetLimitSoft() != 0 || third.GetLimitHard() != collector.FDLimitUnlimited {
+		t.Errorf("third snapshot = %v, want a soft limit of 0 present, and unlimited as RLIM_INFINITY", third)
+	}
+}

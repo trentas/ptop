@@ -4723,8 +4723,15 @@ func (x *FdEntry) GetActive() bool {
 }
 
 type FdSnapshot struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Fds           []*FdEntry             `protobuf:"bytes,1,rep,name=fds,proto3" json:"fds,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Fds   []*FdEntry             `protobuf:"bytes,1,rep,name=fds,proto3" json:"fds,omitempty"`
+	// The target's RLIMIT_NOFILE, read with this snapshot (#203). Soft is the
+	// ceiling open, accept and dup run into (EMFILE). Hard is how far the
+	// process may raise soft by itself. Absent when it was not read: macOS has
+	// no public API for another process's limits. 0 is a real limit (no fd can
+	// be opened), and unlimited is RLIM_INFINITY, 18446744073709551615.
+	LimitSoft     *uint64 `protobuf:"varint,2,opt,name=limit_soft,json=limitSoft,proto3,oneof" json:"limit_soft,omitempty"`
+	LimitHard     *uint64 `protobuf:"varint,3,opt,name=limit_hard,json=limitHard,proto3,oneof" json:"limit_hard,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4764,6 +4771,20 @@ func (x *FdSnapshot) GetFds() []*FdEntry {
 		return x.Fds
 	}
 	return nil
+}
+
+func (x *FdSnapshot) GetLimitSoft() uint64 {
+	if x != nil && x.LimitSoft != nil {
+		return *x.LimitSoft
+	}
+	return 0
+}
+
+func (x *FdSnapshot) GetLimitHard() uint64 {
+	if x != nil && x.LimitHard != nil {
+		return *x.LimitHard
+	}
+	return 0
 }
 
 // FdEvent is a change notification (openat/close/dup2/...); its timestamp is on
@@ -5396,10 +5417,16 @@ const file_event_proto_rawDesc = "" +
 	"\x05flags\x18\x04 \x01(\tR\x05flags\x12\x14\n" +
 	"\x05bytes\x18\x05 \x01(\x04R\x05bytes\x12\x15\n" +
 	"\x06age_ms\x18\x06 \x01(\x03R\x05ageMs\x12\x16\n" +
-	"\x06active\x18\a \x01(\bR\x06active\"0\n" +
+	"\x06active\x18\a \x01(\bR\x06active\"\x96\x01\n" +
 	"\n" +
 	"FdSnapshot\x12\"\n" +
-	"\x03fds\x18\x01 \x03(\v2\x10.ptop.v1.FdEntryR\x03fds\"#\n" +
+	"\x03fds\x18\x01 \x03(\v2\x10.ptop.v1.FdEntryR\x03fds\x12\"\n" +
+	"\n" +
+	"limit_soft\x18\x02 \x01(\x04H\x00R\tlimitSoft\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"limit_hard\x18\x03 \x01(\x04H\x01R\tlimitHard\x88\x01\x01B\r\n" +
+	"\v_limit_softB\r\n" +
+	"\v_limit_hard\"#\n" +
 	"\aFdEvent\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\"\xa6\x02\n" +
 	"\tLockEntry\x12\x14\n" +
@@ -5628,6 +5655,7 @@ func file_event_proto_init() {
 	file_event_proto_msgTypes[32].OneofWrappers = []any{}
 	file_event_proto_msgTypes[38].OneofWrappers = []any{}
 	file_event_proto_msgTypes[39].OneofWrappers = []any{}
+	file_event_proto_msgTypes[44].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
