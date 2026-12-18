@@ -1028,6 +1028,9 @@ type sysRow struct {
 	count, lat mono
 	timed      bool
 	classes    map[string]*sysClass
+	errs       mono
+	errsSeen   bool // the source counts failures
+	unkeyed    mono
 }
 
 type sysClass struct{ count, lat mono }
@@ -1035,10 +1038,12 @@ type sysClass struct{ count, lat mono }
 type sysAgg struct {
 	span span
 	rows map[string]*sysRow
+	errs errAgg
 }
 
 func (a *sysAgg) add(ts int64, s *pb.SyscallSnapshot) {
 	base := a.span.add(ts)
+	a.errs.meta(s)
 	if a.rows == nil {
 		a.rows = make(map[string]*sysRow)
 	}
@@ -1052,6 +1057,14 @@ func (a *sysAgg) add(ts int64, s *pb.SyscallSnapshot) {
 		if st.LatencyNs != nil {
 			r.timed = true
 			r.lat.see(st.GetLatencyNs(), base)
+		}
+		if st.Errors != nil {
+			r.errsSeen = true
+			r.errs.see(st.GetErrors(), base)
+			r.unkeyed.see(st.GetUnkeyedErrors(), base)
+		}
+		for _, f := range st.GetFailures() {
+			a.errs.see(f, base)
 		}
 		for _, fc := range st.GetFdClasses() {
 			c := r.classes[fc.GetFdClass()]
@@ -1086,11 +1099,25 @@ func (a *sysAgg) report(n int) *pb.SyscallsReport {
 		key = func(s *sysRow) float64 { return float64(s.lat.delta()) }
 	}
 	top, rest := ranked(rows, n, key, func(s *sysRow) string { return s.name })
-	var lat, omittedLat uint64
+	var lat, omittedLat, errs, unkeyed uint64
+	errsSeen := false
+	for _, s := range rows {
+		errs += s.errs.delta()
+		unkeyed += s.unkeyed.delta()
+		errsSeen = errsSeen || s.errsSeen
+	}
+	if errsSeen {
+		r.Errors = proto.Uint64(errs)
+		r.Failures = a.errs.report(n, unkeyed)
+	}
 	for _, s := range top {
 		st := &pb.SyscallStat{Name: s.name, Count: s.count.delta()}
 		if s.timed {
 			st.LatencyNs = proto.Uint64(s.lat.delta())
+		}
+		if s.errsSeen {
+			st.Errors = proto.Uint64(s.errs.delta())
+			st.UnkeyedErrors = s.unkeyed.delta()
 		}
 		names := make([]string, 0, len(s.classes))
 		for c := range s.classes {
@@ -1113,6 +1140,78 @@ func (a *sysAgg) report(n int) *pb.SyscallsReport {
 	if timed {
 		r.LatencyNs = proto.Uint64(lat + omittedLat)
 		r.OmittedLatencyNs = proto.Uint64(omittedLat)
+	}
+	return r
+}
+
+// errRow is one failure key over the span. The rest of its stat is the latest
+// reading's: the verdict, family and class are a function of the key, and the
+// first and last failure grow with it.
+type errRow struct {
+	key   string
+	stat  *pb.SyscallErrorStat
+	count mono
+}
+
+// errAgg folds the failed calls (#242). They ride the syscall snapshot, every
+// key uncut, so a key absent from the baseline had not failed yet.
+type errAgg struct {
+	version                  uint32
+	rows                     map[string]*errRow
+	classified, unclassified []string
+}
+
+func (a *errAgg) meta(s *pb.SyscallSnapshot) {
+	a.version = s.GetExpectedTableVersion()
+	a.classified, a.unclassified = s.GetClassifiedFamilies(), s.GetUnclassifiedFamilies()
+}
+
+func (a *errAgg) see(e *pb.SyscallErrorStat, base bool) {
+	if a.rows == nil {
+		a.rows = make(map[string]*errRow)
+	}
+	k := fmt.Sprintf("%s/%d/%s/%v", e.GetSyscall(), e.GetErrno(), e.GetTargetClass(), e.GetNonblocking())
+	r := a.rows[k]
+	if r == nil {
+		r = &errRow{key: k}
+		a.rows[k] = r
+	}
+	r.stat = e
+	r.count.see(e.GetCount(), base)
+}
+
+func (a *errAgg) report(n int, unkeyed uint64) *pb.SyscallErrorsReport {
+	r := &pb.SyscallErrorsReport{
+		ExpectedTableVersion: a.version,
+		UnkeyedCount:         unkeyed,
+		ClassifiedFamilies:   a.classified,
+		UnclassifiedFamilies: a.unclassified,
+	}
+	rows := make([]*errRow, 0, len(a.rows))
+	for _, e := range a.rows {
+		d := e.count.delta()
+		if d == 0 {
+			continue
+		}
+		rows = append(rows, e)
+		switch e.stat.GetVerdict() {
+		case pb.ErrorExpectation_ERROR_EXPECTATION_EXPECTED:
+			r.ExpectedCount += d
+		case pb.ErrorExpectation_ERROR_EXPECTATION_UNEXPECTED:
+			r.UnexpectedCount += d
+		default:
+			r.UndeterminedCount += d
+		}
+	}
+	r.TotalKeys = uint32(len(rows))
+	top, rest := ranked(rows, n, func(e *errRow) float64 { return float64(e.count.delta()) }, func(e *errRow) string { return e.key })
+	for _, e := range top {
+		st := proto.Clone(e.stat).(*pb.SyscallErrorStat)
+		st.Count = e.count.delta()
+		r.Errors = append(r.Errors, st)
+	}
+	for _, e := range rest {
+		r.OmittedCount += e.count.delta()
 	}
 	return r
 }

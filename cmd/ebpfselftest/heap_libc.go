@@ -84,8 +84,15 @@ func libcGrowSteps() int {
 // failure, not a skip: this case is the only grade the libc lane has, and a
 // CI image that lost its compiler would otherwise pass it by vacuity.
 func buildLibcWorkload(dir string) (string, error) {
-	src := filepath.Join(dir, "libcheap.c")
-	if err := os.WriteFile(src, libcHeapSource, 0o600); err != nil {
+	return buildC(dir, "libcheap", libcHeapSource, append([]string{
+		"-O1", "-g", "-fno-builtin", "-fno-omit-frame-pointer", "-fno-inline", "-fno-optimize-sibling-calls",
+	}, libcDefines()...))
+}
+
+// buildC compiles one C source into dir with the first compiler on PATH.
+func buildC(dir, name string, source []byte, flags []string) (string, error) {
+	src := filepath.Join(dir, name+".c")
+	if err := os.WriteFile(src, source, 0o600); err != nil {
 		return "", err
 	}
 	cc := ""
@@ -101,11 +108,8 @@ func buildLibcWorkload(dir string) (string, error) {
 	if cc == "" {
 		return "", errors.New("no C compiler on PATH (tried $CC, cc, gcc, clang)")
 	}
-	bin := filepath.Join(dir, "libcheap")
-	args := append([]string{
-		"-O1", "-g", "-fno-builtin", "-fno-omit-frame-pointer", "-fno-inline", "-fno-optimize-sibling-calls",
-		"-o", bin, src,
-	}, libcDefines()...)
+	bin := filepath.Join(dir, name)
+	args := append(append([]string{}, flags...), "-o", bin, src)
 	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("%s: %w: %s", filepath.Base(cc), err, strings.TrimSpace(string(out)))
 	}

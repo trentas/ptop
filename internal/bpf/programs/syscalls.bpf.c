@@ -5,13 +5,15 @@
 //
 // Maps:
 //   target_pid     ARRAY[1]  struct target_filter (written by the Go loader)
-//   syscall_count  HASH      syscall_id → {count, total_lat_ns}
+//   syscall_count  HASH      syscall_id → {count, total_lat_ns, errors, unkeyed}
 //   enter_ts       HASH      tgid_pid → {ts_ns, arg0, syscall_id}
 //                            correlates enter→exit to compute latency
 //   restarting     LRU_HASH  tgid_pid → a call stopped by a signal that the
 //                            kernel may re-run (restart.bpf.h, #160)
 //   syscall_fdclass HASH     {syscall_id, fd class} → {count, total_lat_ns},
 //                            for the read and write family only (#176)
+//   syscall_errors HASH      {syscall_id, errno, fd class, flags} →
+//                            {count, first_ns, last_ns}: failed calls (#242)
 //
 // Compilation (run by `make gen` on Linux):
 //   clang -O2 -g -target bpf -D__TARGET_ARCH_arm64 \
@@ -51,6 +53,8 @@ struct sys_exit_args {
 struct syscall_stat {
     __u64 count;
     __u64 total_lat_ns;
+    __u64 errors;     // the calls among count that returned an errno (#242)
+    __u64 unkeyed;    // the errors syscall_errors had no room to key
 };
 
 struct enter_data {
@@ -121,9 +125,8 @@ static __always_inline int rw_family(__u32 id)
     }
 }
 
-static __always_inline __u32 fd_class(long fd)
+static __always_inline __u32 file_class(struct file___ptop *f)
 {
-    struct file___ptop *f = fd_file(fd);
     if (!f)
         return FD_CLASS_UNKNOWN;
     unsigned short mode = BPF_CORE_READ(f, f_inode, i_mode);
@@ -142,6 +145,137 @@ static __always_inline __u32 fd_class(long fd)
         return FD_CLASS_OTHER;
     }
 }
+
+static __always_inline __u32 fd_class(long fd)
+{
+    return file_class(fd_file(fd));
+}
+
+// ─── Failed calls (#242) ────────────────────────────────────────────────────
+//
+// An application can swallow an error and log nothing; the kernel still
+// returned it. A failure is counted at the call's final result: after the
+// restart handling (restart.bpf.h), so a call the kernel re-runs is one call,
+// and an in-kernel restart code is never counted.
+//
+// A failed call on an fd says what the fd was: its class, and whether it was
+// non-blocking, since EAGAIN there is a readiness loop and on a blocking fd a
+// timeout. Both are read only when the call failed, so a call that succeeds
+// pays one comparison. The rest of the class (a path, a process, memory) is a
+// function of the syscall, and the collector assigns it.
+
+#define PTOP_MAX_ERRNO             4095
+#define PTOP_ERESTART_RESTARTBLOCK 516
+// O_NONBLOCK is asm-generic's on both architectures ptop builds for.
+#define PTOP_O_NONBLOCK            04000
+
+#define ERR_NONBLOCK 1 // the fd was O_NONBLOCK when the call failed
+
+// fd_family is the set of calls whose first argument is the fd they act on.
+static __always_inline int fd_family(__u32 id)
+{
+    if (rw_family(id))
+        return 1;
+    switch (id) {
+#ifdef __NR_preadv
+    case __NR_preadv:
+#endif
+#ifdef __NR_pwritev
+    case __NR_pwritev:
+#endif
+#ifdef __NR_preadv2
+    case __NR_preadv2:
+#endif
+#ifdef __NR_pwritev2
+    case __NR_pwritev2:
+#endif
+#ifdef __NR_accept
+    case __NR_accept:
+#endif
+#ifdef __NR_accept4
+    case __NR_accept4:
+#endif
+#ifdef __NR_connect
+    case __NR_connect:
+#endif
+#ifdef __NR_bind
+    case __NR_bind:
+#endif
+#ifdef __NR_listen
+    case __NR_listen:
+#endif
+#ifdef __NR_shutdown
+    case __NR_shutdown:
+#endif
+#ifdef __NR_sendto
+    case __NR_sendto:
+#endif
+#ifdef __NR_recvfrom
+    case __NR_recvfrom:
+#endif
+#ifdef __NR_sendmsg
+    case __NR_sendmsg:
+#endif
+#ifdef __NR_recvmsg
+    case __NR_recvmsg:
+#endif
+#ifdef __NR_sendmmsg
+    case __NR_sendmmsg:
+#endif
+#ifdef __NR_recvmmsg
+    case __NR_recvmmsg:
+#endif
+#ifdef __NR_ioctl
+    case __NR_ioctl:
+#endif
+#ifdef __NR_fcntl
+    case __NR_fcntl:
+#endif
+#ifdef __NR_fsync
+    case __NR_fsync:
+#endif
+#ifdef __NR_fdatasync
+    case __NR_fdatasync:
+#endif
+#ifdef __NR_ftruncate
+    case __NR_ftruncate:
+#endif
+#ifdef __NR_getdents64
+    case __NR_getdents64:
+#endif
+#ifdef __NR_lseek
+    case __NR_lseek:
+#endif
+#ifdef __NR_flock
+    case __NR_flock:
+#endif
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+// failed says whether a final result is an errno the program sees. -516
+// (ERESTART_RESTARTBLOCK) is in-kernel: a handler turns it into EINTR at
+// delivery and none re-runs it through restart_syscall, and this probe sees
+// neither, so it is not counted at all.
+static __always_inline int failed(long ret)
+{
+    return ret < 0 && ret >= -PTOP_MAX_ERRNO && ret != -PTOP_ERESTART_RESTARTBLOCK;
+}
+
+struct err_key {
+    __u32 syscall_id;
+    __u16 err;       // the errno, positive
+    __u8  fd_class;  // FD_CLASS_* for the fd family, FD_CLASS_NONE otherwise
+    __u8  flags;     // ERR_*
+};
+
+struct err_stat {
+    __u64 count;
+    __u64 first_ns;  // the first failure since the attach
+    __u64 last_ns;
+};
 
 struct fdclass_key {
     __u32 syscall_id;
@@ -176,6 +310,16 @@ struct {
     __uint(max_entries, 128);
 } syscall_fdclass SEC(".maps");
 
+// Plain hash, not LRU: an eviction would lose a key's count without a trace.
+// Full, it refuses the new key, and the call is counted in its syscall's
+// unkeyed instead.
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, struct err_key);
+    __type(value, struct err_stat);
+    __uint(max_entries, 1024);
+} syscall_errors SEC(".maps");
+
 // LRU: a thread killed inside the call never settles it.
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH);
@@ -195,7 +339,7 @@ static __always_inline int is_target(void)
 // holding the first call: two CPUs ending the same syscall's first calls
 // together both miss the lookup, and with BPF_ANY the second insert replaced
 // the first, losing a call (#251).
-static __always_inline void account_class(__u32 sc_id, __u32 cls, __u64 lat_ns)
+static __always_inline void account_class(__u32 sc_id, __u32 cls, __u64 lat_ns, int err)
 {
     if (cls == FD_CLASS_NONE)
         return;
@@ -210,9 +354,11 @@ static __always_inline void account_class(__u32 sc_id, __u32 cls, __u64 lat_ns)
     }
     __sync_fetch_and_add(&stat->count, 1);
     __sync_fetch_and_add(&stat->total_lat_ns, lat_ns);
+    if (err)
+        __sync_fetch_and_add(&stat->errors, 1);
 }
 
-static __always_inline void account(__u32 sc_id, __u64 lat_ns)
+static __always_inline void account(__u32 sc_id, __u64 lat_ns, int err)
 {
     struct syscall_stat *stat = bpf_map_lookup_elem(&syscall_count, &sc_id);
     if (!stat) {
@@ -224,6 +370,38 @@ static __always_inline void account(__u32 sc_id, __u64 lat_ns)
     }
     __sync_fetch_and_add(&stat->count, 1);
     __sync_fetch_and_add(&stat->total_lat_ns, lat_ns);
+    if (err)
+        __sync_fetch_and_add(&stat->errors, 1);
+}
+
+// account_error keys a failed call. cls is the class the entry found for the
+// read/write family, and the fd is read again here for the rest of the fd
+// family and for its flags. Created at zero with BPF_NOEXIST and looked up
+// again, as every row here is (#251).
+static __always_inline void account_error(__u32 sc_id, long ret, __u32 cls, __u64 arg0, __u64 now)
+{
+    struct err_key k = {.syscall_id = sc_id, .err = (__u16)(-ret)};
+    if (fd_family(sc_id)) {
+        struct file___ptop *f = fd_file((long)arg0);
+        k.fd_class = cls != FD_CLASS_NONE ? cls : file_class(f);
+        if (f && (BPF_CORE_READ(f, f_flags) & PTOP_O_NONBLOCK))
+            k.flags |= ERR_NONBLOCK;
+    }
+    struct err_stat *st = bpf_map_lookup_elem(&syscall_errors, &k);
+    if (!st) {
+        struct err_stat init = {.first_ns = now};
+        bpf_map_update_elem(&syscall_errors, &k, &init, BPF_NOEXIST);
+        st = bpf_map_lookup_elem(&syscall_errors, &k);
+        if (!st) {
+            // account() has created the syscall's row already.
+            struct syscall_stat *row = bpf_map_lookup_elem(&syscall_count, &sc_id);
+            if (row)
+                __sync_fetch_and_add(&row->unkeyed, 1);
+            return;
+        }
+    }
+    __sync_fetch_and_add(&st->count, 1);
+    st->last_ns = now;
 }
 
 SEC("tracepoint/raw_syscalls/sys_enter")
@@ -266,12 +444,13 @@ int handle_sys_exit(struct sys_exit_args *ctx)
     __u32 sc_id = enter->syscall_id;
     __u32 cls = enter->fd_class;
     __u64 start = enter->ts_ns;
+    __u64 arg0 = enter->arg0;
     if (ret_restarts(ctx->ret)) {
         // Not over yet, or over with EINTR: restart.bpf.h.
         struct restart_data r = {
             .ts_ns      = start,
             .end_ns     = now,
-            .arg0       = enter->arg0,
+            .arg0       = arg0,
             .syscall_id = sc_id,
             .fd_class   = cls,
         };
@@ -286,12 +465,17 @@ int handle_sys_exit(struct sys_exit_args *ctx)
     if (sc_id == __NR_rt_sigreturn && ctx->ret == -PTOP_EINTR) {
         struct restart_data *r = bpf_map_lookup_elem(&restarting, &pid_tgid);
         if (r) {
-            account(r->syscall_id, r->end_ns - r->ts_ns);
-            account_class(r->syscall_id, r->fd_class, r->end_ns - r->ts_ns);
+            account(r->syscall_id, r->end_ns - r->ts_ns, 1);
+            account_class(r->syscall_id, r->fd_class, r->end_ns - r->ts_ns, 1);
+            account_error(r->syscall_id, -PTOP_EINTR, r->fd_class, r->arg0, r->end_ns);
             bpf_map_delete_elem(&restarting, &pid_tgid);
         }
     }
-    account(sc_id, now - start);
-    account_class(sc_id, cls, now - start);
+    // rt_sigreturn returns the register it restored, not a result of its own.
+    int err = sc_id != __NR_rt_sigreturn && failed(ctx->ret);
+    account(sc_id, now - start, err);
+    account_class(sc_id, cls, now - start, err);
+    if (err)
+        account_error(sc_id, ctx->ret, cls, arg0, now);
     return 0;
 }

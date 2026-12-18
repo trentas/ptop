@@ -719,3 +719,78 @@ func TestSignalsAreCountedBySender(t *testing.T) {
 		t.Errorf("signals %v, want the kernel's and the process's apart", r.GetSignals())
 	}
 }
+
+// Failed calls (#242) ride the syscall snapshot. Each count is the last
+// reading less the baseline, a key absent from the baseline had not failed,
+// and K+1 keys leave one omitted with the total preserved.
+func TestSyscallFailuresAreTheDifferenceFromTheBaseline(t *testing.T) {
+	u := func(v uint64) *uint64 { return &v }
+	key := func(sc, errno string, n uint32, class string, nonblock bool, verdict pb.ErrorExpectation, count uint64) *pb.SyscallErrorStat {
+		return &pb.SyscallErrorStat{Syscall: sc, ErrnoName: errno, Errno: n, TargetClass: class, Nonblocking: nonblock, Verdict: verdict, Count: count, FirstUnixNano: at(0)}
+	}
+	const (
+		exp = pb.ErrorExpectation_ERROR_EXPECTATION_EXPECTED
+		une = pb.ErrorExpectation_ERROR_EXPECTATION_UNEXPECTED
+		und = pb.ErrorExpectation_ERROR_EXPECTATION_UNDETERMINED
+	)
+	r := build(t, Config{TopN: 2}, probes(),
+		ev(0, &pb.SyscallSnapshot{ExpectedTableVersion: 1, Stats: []*pb.SyscallStat{
+			{Name: "read", Count: 100, Errors: u(40), Failures: []*pb.SyscallErrorStat{key("read", "EAGAIN", 11, "socket", true, exp, 40)}},
+		}}),
+		ev(2, &pb.SyscallSnapshot{ExpectedTableVersion: 1, Stats: []*pb.SyscallStat{
+			{Name: "read", Count: 300, Errors: u(100), Failures: []*pb.SyscallErrorStat{
+				key("read", "EAGAIN", 11, "socket", true, exp, 90),
+				key("read", "EAGAIN", 11, "socket", false, une, 10),
+			}},
+			{Name: "openat", Count: 50, Errors: u(22), UnkeyedErrors: 2, Failures: []*pb.SyscallErrorStat{
+				key("openat", "ENOENT", 2, "unclassified", false, und, 20),
+			}},
+			{Name: "connect", Count: 5, Errors: u(3), Failures: []*pb.SyscallErrorStat{
+				key("connect", "ECONNREFUSED", 111, "socket", false, une, 3),
+			}},
+		}}),
+	).GetSyscalls()
+
+	if r.GetErrors() != 85 {
+		t.Errorf("errors = %d, want 85 (60 + 22 + 3)", r.GetErrors())
+	}
+	f := r.GetFailures()
+	if f.GetExpectedTableVersion() != 1 {
+		t.Fatalf("version %d, want 1", f.GetExpectedTableVersion())
+	}
+	got := f.GetErrors()
+	if len(got) != 2 || got[0].GetSyscall() != "read" || got[0].GetCount() != 50 || got[1].GetSyscall() != "openat" || got[1].GetCount() != 20 {
+		t.Fatalf("errors = %v, want read EAGAIN 50 (90-40) then openat ENOENT 20", got)
+	}
+	// The same syscall and errno on a blocking fd is its own key, and it was
+	// absent from the baseline: it had not failed yet.
+	if f.GetTotalKeys() != 4 || f.GetOmittedCount() != 13 || f.GetUnkeyedCount() != 2 {
+		t.Errorf("keys %d omitted %d unkeyed %d, want 4, 13 (the blocking read's 10, connect's 3) and 2", f.GetTotalKeys(), f.GetOmittedCount(), f.GetUnkeyedCount())
+	}
+	var listed uint64
+	for _, e := range got {
+		listed += e.GetCount()
+	}
+	if listed+f.GetOmittedCount()+f.GetUnkeyedCount() != r.GetErrors() {
+		t.Errorf("listed %d + omitted %d + unkeyed %d != errors %d", listed, f.GetOmittedCount(), f.GetUnkeyedCount(), r.GetErrors())
+	}
+	if f.GetExpectedCount() != 50 || f.GetUnexpectedCount() != 13 || f.GetUndeterminedCount() != 20 {
+		t.Errorf("verdicts %d/%d/%d, want 50/13/20", f.GetExpectedCount(), f.GetUnexpectedCount(), f.GetUndeterminedCount())
+	}
+	for _, st := range r.GetSyscalls() {
+		if len(st.GetFailures()) != 0 {
+			t.Errorf("%s repeats its failures in the report's syscall list", st.GetName())
+		}
+	}
+}
+
+// A source that does not count failures leaves both absent, never 0.
+func TestSyscallFailuresAbsentWhenNotCounted(t *testing.T) {
+	r := build(t, Config{}, probes(),
+		ev(0, &pb.SyscallSnapshot{Stats: []*pb.SyscallStat{{Name: "read", Count: 1}}}),
+		ev(1, &pb.SyscallSnapshot{Stats: []*pb.SyscallStat{{Name: "read", Count: 9}}}),
+	).GetSyscalls()
+	if r.Errors != nil || r.Failures != nil || r.GetSyscalls()[0].Errors != nil {
+		t.Errorf("errors %v failures %v row %v: want all absent", r.Errors, r.Failures, r.GetSyscalls()[0].Errors)
+	}
+}

@@ -1,0 +1,45 @@
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.6
+ptop          feat/242-syscall-errors, eBPF build (-tags=ebpf), three arms:
+                none     no ptop
+                main     the syscalls probe as on main
+                branch   the probe counting failed calls (#242)
+target        a C loop, single-threaded, in one of two modes:
+                ok       getppid(), which succeeds
+                fail     read() on a non-blocking empty socket: EAGAIN
+command       ptop --pid <target> --for 11s --probes syscalls; the target
+              counts its calls each second, seconds 4-9 averaged;
+              probecost -window 6s beside it, from second 3
+
+#242 counts a failed call at sys_exit. A call that succeeds pays one
+comparison. A call that fails is keyed by (syscall, errno, class, flags), and
+a call in the fd family reads the fd table once more there, for the fd's class
+and O_NONBLOCK. `fail` is that worst case at its highest rate: every call
+fails, and every one is in the fd family.
+
+Calls a second (seconds 4-9), and probecost's ns/run (enter, exit):
+
+mode  round      none        main             branch
+ok    1       8284000   2635500  86 83    2564167  91 87
+ok    2       8499333   2597000  86 84    2596833  87 83
+ok    3       8079333   2374500  90 87    2449500  92 89
+fail  1       5419667   2208833 108 87    2097333 107 110
+fail  2       5370333   2221333 107 87    2072667 109 111
+fail  3       3275000   1364000 175 139    799000 282 300
+
+`fail` round 3 is not used: the none arm fell 40% in the same round, so the
+VM was busy, and every figure in it moved. A later run moved every arm by up
+to 2x and is not recorded. An earlier revision of the branch (the unkeyed
+count in a global array; the same success and fd-failure paths) measured
+three clean rounds: ok exit 83-84ns on both arms, fail exit 86-88ns on main
+and 108-111ns on the branch.
+
+- A call that succeeds: sys_exit 83-89ns on both arms, within each round's
+  noise. The rate does not separate from main.
+- A call that fails on an fd: sys_exit +23ns (87 to 110-111), and the
+  target's rate falls 5-7% in a loop that does nothing but fail. At 100k
+  failed calls a second that is ~0.2% of a core.
+- The none column is the cost of the syscalls axis itself, on main and on the
+  branch alike: tracing every call of a target that does nothing else.

@@ -104,7 +104,7 @@ ptop/
 │   │   │   ├── probecost.bpf.h    heap probes count their hits and time their own body (#154)
 │   │   │   ├── fdfile.bpf.h       the file behind an fd, through the task's fd table (#162, #176)
 │   │   │   ├── calib.bpf.c        empty uprobe: the trap cost, calibrated at startup (#154); never a uretprobe on Go
-│   │   │   ├── syscalls.bpf.c     raw_syscalls/sys_{enter,exit}
+│   │   │   ├── syscalls.bpf.c     raw_syscalls/sys_{enter,exit}; failed calls by errno and class (#242)
 │   │   │   ├── cpu.bpf.c          sched_switch → target on-CPU nanoseconds
 │   │   │   ├── cpuprof.bpf.c      perf_event sampler → on-CPU stacks, per function (#125)
 │   │   │   ├── io.bpf.c           read/write + fs semantics, on raw_syscalls (#159); file inode + opens (#162); counts kept in the kernel (#181)
@@ -170,9 +170,10 @@ ptop/
 │   │   ├── stackid.go             wire stack-id namespace + combined resolver (#89)
 │   │   ├── service.go             EventStream gRPC service impl
 │   │   └── mapper.go              collector value → streampb.Event
-│   ├── syscalltbl/                the kernel's syscall tables, pinned (#139)
+│   ├── syscalltbl/                the kernel's syscall tables and errno headers, pinned (#139, #242)
 │   │   ├── amd64.tbl, arm64.tbl   verbatim from the tag named in gen.go
-│   │   └── gen.go                 → pkg/collector/syscall_names_gen.go (`make syscalls`)
+│   │   ├── errno-base.h, errno.h  asm-generic's, verbatim: both architectures number errnos with them
+│   │   └── gen.go                 → syscall_names_gen.go and errno_names_gen.go (`make syscalls`)
 │   └── tui/                       Bubbletea + Lipgloss
 │       ├── model.go               root model: state + msg routing
 │       ├── keys.go                keybindings F1-F7, q, p, /, s, e
@@ -248,6 +249,8 @@ ptop/
 │       ├── sockets.go             inode → host:port via the target's /proc/<pid>/net/* (#140)
 │       ├── syscall_names.go       syscall id → name, table picked by GOARCH (build-tag-free)
 │       ├── syscall_names_gen.go   generated from internal/syscalltbl — do not edit
+│       ├── errno_names_gen.go     errno → name, generated from internal/syscalltbl — do not edit
+│       ├── syscall_errors.go      failed calls: family, class, table of expected errors (#242, build-tag-free)
 │       └── *_test.go, *_stub.go
 │   └── symbol/                    ELF→symbol resolution (addr → func/file:line, #54)
 │       ├── elf.go                 OS-agnostic ELF/gosym core (Module, build-id)
@@ -1238,6 +1241,73 @@ Each fix undone fails its own check:
 - the sender named from the current task names the allocating task;
 - the old seed sees no child's exit;
 - the leader leaving at its own exit loses the OOM kill.
+
+### A failed call is counted at its final result, by what it failed on (#242)
+
+An application can swallow an error and log nothing; the kernel still
+returned it. `syscalls.bpf.c` counts failures at `sys_exit`, after the
+restart handling of #160:
+
+- **The final result only.** A call the kernel re-runs is one call and, if
+  the re-run succeeds, no failure. One a handler ends with EINTR is one EINTR,
+  counted where `rt_sigreturn` settles it. `rt_sigreturn`'s own return is the
+  register it restored, never a failure. -516 (`ERESTART_RESTARTBLOCK`) is
+  not counted: a handler turns it into EINTR at delivery, and this probe sees
+  neither that nor the restart.
+- **Keyed by syscall, errno, fd class and `O_NONBLOCK`**, created at zero and
+  counted into (#251). The class and flags are read at the exit, and only
+  when the call failed, for the calls whose first argument is the fd they act
+  on, so a call that succeeds pays one comparison. EAGAIN on a non-blocking fd
+  is a readiness loop, and on a blocking one a timeout (`SO_RCVTIMEO`): same
+  syscall, errno and class, opposite verdicts.
+- **The rest of the class is the collector's**, by the syscall's name:
+  `process`, `memory`, and `unclassified` for a path (system directory or
+  mounted volume needs #245) and for everything else.
+- **The failures ride their syscall's row** (`SyscallStat.failures`, every key
+  uncut), not a payload of their own. The first version published them beside
+  the row, and the report's window could open or close between the two:
+  20 readings of one, 19 of the other, and the two totals 22,720 failures
+  apart over 10s of a busy Go server.
+- **Nothing is dropped silently.** The kernel keys 1,024 kinds of failure.
+  Full, it refuses the new key and counts the call in its syscall's
+  `unkeyed_errors`. A plain hash, not an LRU, for the same reason as `io_stats`.
+- **The keys are read before the rows.** The kernel counts a failure in the
+  row first, so a row read after its keys is never short of them.
+- **A versioned table judges each key** (`judgeError`,
+  `ExpectedErrorsVersion`): expected, unexpected, or undetermined when the
+  answer needs a class the lane does not give (ENOENT on a lookup). A pair
+  moves only by a commit that says why, and that commit raises the version.
+- **Errnos are named from the kernel's own headers** (`errno_names_gen.go`,
+  #139's rule). The fs events used a hand-picked list of thirteen, which
+  called EBADFD `errno 77`.
+
+The cost is ~23ns at `sys_exit` per failed call on an fd, and nothing a
+success can measure (`bench/results/2026-12-18-aarch64-syscall-errors-cost.txt`).
+On a Go HTTP server under load from another process, 10s held ~390k
+failures, every one in the table: `read` EAGAIN on non-blocking sockets,
+`futex` EAGAIN and ETIMEDOUT, an `epoll_pwait` EINTR.
+
+The selftest's `errors` case runs a C program (`testdata/syserrors.c`) that
+plants each failure a distinct number of times:
+- openat ENOENT and EMFILE;
+- connect ECONNREFUSED;
+- write ENOSPC on a 64 KiB tmpfs;
+- clone EAGAIN at `pids.max` 1, the child born in the cgroup;
+- read EAGAIN, non-blocking and past `SO_RCVTIMEO`;
+- reads interrupted with and without `SA_RESTART`.
+
+It grades each key's count, family, class and verdict, that nothing else
+failed, and each syscall's total. It then runs again with the key table shrunk
+to 3 (`bpf.SyscallErrorKeysForSelftest`) and checks that the overflow is
+counted unkeyed. Each rule undone fails its own check:
+- counting the restart code reads `errno_512` ×11;
+- no `rt_sigreturn` verdict loses the 5 EINTR;
+- `rt_sigreturn` not excluded adds 5 failures of its own;
+- no `O_NONBLOCK` merges the two EAGAIN keys;
+- no unkeyed count loses 26 failures.
+
+Target mode only. Node mode, the `failure` ring class and the trigger wait
+for #214, #234 and #235.
 
 ### A row is created once, then counted into (#251)
 

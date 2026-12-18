@@ -14,7 +14,29 @@ var errSyscallsStub = errors.New("eBPF syscalls not available in this build (req
 type SyscallStat struct {
 	Count      uint64
 	TotalLatNs uint64
+	Errors     uint64
+	Unkeyed    uint64
 }
+
+type SyscallErrorKey struct {
+	SyscallID uint32
+	Errno     uint16
+	FdClass   uint8
+	Flags     uint8
+}
+
+type SyscallErrorStat struct {
+	Count   uint64
+	FirstNs uint64
+	LastNs  uint64
+}
+
+const (
+	SyscallErrNonblock  = 1
+	SyscallErrorKeysMax = 1024
+)
+
+func SyscallErrorKeysForSelftest(uint32) (restore func()) { return func() {} }
 
 type SyscallTracer struct{}
 
@@ -28,6 +50,10 @@ func (t *SyscallTracer) Stats() (map[uint32]SyscallStat, error) {
 
 func (t *SyscallTracer) FdClassStats() (map[uint32]map[string]SyscallStat, error) {
 	return nil, nil
+}
+
+func (t *SyscallTracer) ErrorStats() (map[SyscallErrorKey]SyscallErrorStat, error) {
+	return nil, errSyscallsStub
 }
 
 func (t *SyscallTracer) Close() error {

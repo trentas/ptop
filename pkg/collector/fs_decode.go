@@ -2,7 +2,6 @@ package collector
 
 import (
 	"bytes"
-	"fmt"
 	"time"
 )
 
@@ -30,42 +29,6 @@ func fsOpName(op uint32) string {
 	}
 }
 
-// errnoName maps a positive errno to its symbolic name. Covers the errors that
-// actually show up on the open/unlink/rename paths; anything else falls back to
-// a numeric form so the value is never lost.
-func errnoName(errno int32) string {
-	switch errno {
-	case 0:
-		return ""
-	case 1:
-		return "EPERM"
-	case 2:
-		return "ENOENT"
-	case 13:
-		return "EACCES"
-	case 16:
-		return "EBUSY"
-	case 17:
-		return "EEXIST"
-	case 18:
-		return "EXDEV"
-	case 20:
-		return "ENOTDIR"
-	case 21:
-		return "EISDIR"
-	case 30:
-		return "EROFS"
-	case 36:
-		return "ENAMETOOLONG"
-	case 39:
-		return "ENOTEMPTY"
-	case 40:
-		return "ELOOP"
-	default:
-		return fmt.Sprintf("errno %d", errno)
-	}
-}
-
 // cstr decodes a NUL-terminated C string from a fixed kernel buffer, trimming at
 // the first NUL (or the whole buffer if unterminated).
 func cstr(b []byte) string {
@@ -90,6 +53,6 @@ func decodeFSEvent(ts time.Time, op uint32, ret int32, path, newpath []byte) FSE
 		Path:      cstr(path),
 		NewPath:   cstr(newpath),
 		Errno:     errno,
-		Err:       errnoName(errno),
+		Err:       errnoName(int(errno)),
 	}
 }
