@@ -445,11 +445,34 @@ message TLSPayloadEvent {
 }
 
 // ─── Memory ─────────────────────────────────────────────────────────────────
+// MemStats is the process's memory, every second. None of it is the heap,
+// which only the heap probe sees (HeapSnapshot). Each field is named for what
+// it measures (#205).
 message MemStats {
   uint64 rss_bytes = 1;
-  uint64 heap_bytes = 2;
+  // Never the heap: the data segment, as data_bytes, under the name the
+  // mockup gave it. Still sent with that value (0 on macOS).
+  uint64 heap_bytes = 2 [deprecated = true];
+  // Cumulative since the process started, as the kernel counts them, on every
+  // lane.
   uint64 page_faults = 3;
-  uint64 allocs_per_s = 4;
+  // Never allocations: faults_per_s on /proc and macOS, map_calls_per_s on
+  // eBPF. Still sent with that value.
+  uint64 allocs_per_s = 4 [deprecated = true];
+  // The anonymous memory resident (RssAnon): the heap, the stacks and every
+  // private mapping the process has touched. Absent where nothing reads it
+  // (macOS).
+  optional uint64 anon_bytes = 5;
+  // The data segment (VmData): every private writable mapping at its VIRTUAL
+  // size. Go and the JVM reserve address space up front, so on them it is
+  // mostly reservation. Absent on macOS.
+  optional uint64 data_bytes = 6;
+  // The rate of page_faults. A fault is the first touch of a page, not an
+  // allocation: an allocator reusing freed memory faults nothing, and a mapped
+  // file being read faults a lot.
+  uint64 faults_per_s = 7;
+  // mmap and brk calls a second, counted on the eBPF lane. Absent elsewhere.
+  optional uint64 map_calls_per_s = 8;
 }
 
 // ─── Heap allocations (#53 — libc malloc/free pairing) ──────────────────────

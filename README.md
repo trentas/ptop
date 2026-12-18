@@ -380,7 +380,7 @@ overlay shows which one is active per tab.
 
 - `cpu_proc.go` — `/proc/<pid>/stat` fields 14-15 (utime+stime)
 - `threads_proc.go` — `/proc/<pid>/task/*/stat` + `wchan`
-- `mem_proc.go` — `/proc/<pid>/statm` + page faults
+- `mem_proc.go` — `/proc/<pid>/statm` (RSS, the data segment) + `RssAnon` from `status` + page faults; none of it is the heap (#205)
 - `iowait_proc.go` — field 42 (delayacct_blkio_ticks) of every thread's `/proc/<pid>/task/<tid>/stat`; needs `kernel.task_delayacct=1` (#204)
 - `io_proc.go` — `/proc/<pid>/io`
 - `fds.go` + `sockets.go` — `/proc/<pid>/fd`, and the target's own socket tables

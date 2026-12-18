@@ -36,8 +36,26 @@ func TestToEventCategoriesAndPayloads(t *testing.T) {
 				c := e.GetNetwork().GetConns()
 				return len(c) == 1 && c[0].GetFd() == 7 && c[0].GetType() == "TCP"
 			}},
-		{"memory", collector.MemStats{RSSBytes: 1000, AllocsPerS: 9},
-			pb.Category_CATEGORY_MEMORY, func(e *pb.Event) bool { return e.GetMemory().GetRssBytes() == 1000 }},
+		// #205: each field under its own name, optional where a lane has none,
+		// and the deprecated pair still carrying what it always held.
+		{"memory", collector.MemStats{RSSBytes: 1000, AnonBytes: 600, AnonKnown: true, DataBytes: 5000, DataKnown: true,
+			FaultsPerS: 9, HeapBytes: 5000, AllocsPerS: 9},
+			pb.Category_CATEGORY_MEMORY, func(e *pb.Event) bool {
+				m := e.GetMemory()
+				return m.GetRssBytes() == 1000 && m.AnonBytes != nil && m.GetAnonBytes() == 600 &&
+					m.DataBytes != nil && m.GetDataBytes() == 5000 && m.GetFaultsPerS() == 9 &&
+					m.MapCallsPerS == nil && m.GetHeapBytes() == 5000 && m.GetAllocsPerS() == 9 //nolint:staticcheck
+			}},
+		{"memory_macos", collector.MemStats{RSSBytes: 1000, FaultsPerS: 3},
+			pb.Category_CATEGORY_MEMORY, func(e *pb.Event) bool {
+				m := e.GetMemory()
+				return m.AnonBytes == nil && m.DataBytes == nil && m.MapCallsPerS == nil
+			}},
+		{"memory_ebpf", collector.MemStats{RSSBytes: 1000, MapCallsPerS: 0, MapCallsKnown: true},
+			pb.Category_CATEGORY_MEMORY, func(e *pb.Event) bool {
+				m := e.GetMemory()
+				return m.MapCallsPerS != nil && m.GetMapCallsPerS() == 0
+			}},
 		{"heap_snapshot", collector.HeapStats{
 			LiveHeapBytes: 4096, AllocRate: 12.5, SuspectedLeakBytes: 1024,
 			TopCallSites: []collector.HeapCallSite{{CallSite: 0xabc, AddrHex: "0xabc",

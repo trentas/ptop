@@ -213,7 +213,7 @@ ptop/
 │       ├── threads_proc.go        /proc/<pid>/task/*/stat + wchan
 │       ├── threads_ebpf.go        sched_switch → on/off/run-queue % per thread
 │       ├── threads_window.go      per-thread windows; threads the tracer has not seen (#150)
-│       ├── mem_proc.go            /proc/<pid>/statm + faults
+│       ├── mem_proc.go            statm + RssAnon + faults, each named for what it is (#205)
 │       ├── mem_ebpf.go            kprobe + syscall tracepoints
 │       ├── heap_ebpf.go           libc malloc/free pairing, or the Go lane (#53)
 │       ├── heap_agg.go            call-site ranking + app-frame picking (build-tag-free)

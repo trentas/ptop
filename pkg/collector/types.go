@@ -280,10 +280,39 @@ type TLSPayload struct {
 
 // ─── Memory ───────────────────────────────────────────────────────────────────
 
+// MemStats is the process's memory, every second. None of it is the heap,
+// which only the heap probe sees (HeapStats): each field is named for what it
+// measures (#205).
 type MemStats struct {
-	RSSBytes   uint64
-	HeapBytes  uint64
+	RSSBytes uint64
+	// AnonBytes is the anonymous memory resident (RssAnon): the heap, the
+	// stacks and every private mapping the process has touched. AnonKnown is
+	// false where nothing reads it (macOS).
+	AnonBytes uint64
+	AnonKnown bool
+	// DataBytes is the data segment (VmData): every private writable mapping
+	// at its VIRTUAL size. Go and the JVM reserve address space up front, so on
+	// them it is mostly reservation. DataKnown is false on macOS.
+	DataBytes uint64
+	DataKnown bool
+	// PageFaults is cumulative since the process started, as the kernel
+	// counts them (minflt + majflt), on every lane.
 	PageFaults uint64
+	// FaultsPerS is the rate of PageFaults. A fault is the first touch of a
+	// page, not an allocation: an allocator reusing freed memory faults
+	// nothing, and a mapped file being read faults a lot.
+	FaultsPerS uint64
+	// MapCallsPerS is mmap and brk calls a second, counted on the eBPF lane
+	// only (MapCallsKnown).
+	MapCallsPerS  uint64
+	MapCallsKnown bool
+
+	// Deprecated: HeapBytes was never the heap. It is DataBytes, under the
+	// name the mockup gave it, and still carries that value (#205).
+	HeapBytes uint64
+	// Deprecated: AllocsPerS was never allocations. It is FaultsPerS on
+	// /proc and macOS and MapCallsPerS on eBPF, and still carries that
+	// value (#205).
 	AllocsPerS uint64
 }
 

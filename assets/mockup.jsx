@@ -345,7 +345,7 @@ function NetPanel({ events, showTraffic }) {
 function MemPanel({ stats }) {
   return (
     <div style={{ padding:"6px 10px", display:"flex", flexDirection:"column", gap:6 }}>
-      {[{ label:"RSS", value:`${stats.rss.toFixed(0)} MB`, color:COLORS.cyan },{ label:"Heap", value:`${stats.heap.toFixed(0)} MB`, color:COLORS.purple },{ label:"Page faults", value:stats.pageFaults, color:COLORS.amber },{ label:"Allocs/s", value:stats.allocs, color:COLORS.green }].map(({label,value,color})=>(
+      {[{ label:"RSS", value:`${stats.rss.toFixed(0)} MB`, color:COLORS.cyan },{ label:"RSS anon", value:`${stats.heap.toFixed(0)} MB`, color:COLORS.purple },{ label:"Page faults", value:stats.pageFaults, color:COLORS.amber },{ label:"Faults/s", value:stats.allocs, color:COLORS.green }].map(({label,value,color})=>(
         <div key={label} style={{ display:"flex", justifyContent:"space-between", fontSize:10 }}><span style={{ color:COLORS.muted }}>{label}</span><span style={{ color }}>{value}</span></div>
       ))}
     </div>

@@ -12,12 +12,12 @@ import (
 //
 // Fields mapping (vs the Linux /proc collector):
 //   - RSSBytes:   ProcPidTaskInfo.ResidentSize — direct equivalent.
-//   - HeapBytes:  unavailable without task_for_pid() (restricted on macOS).
-//                 VirtualSize is the only public scalar but on Go programs
-//                 it's ~hundreds of GB due to Go's arena reservation; would
-//                 mislead more than inform. Left as 0.
+//   - AnonBytes, DataBytes: unavailable without task_for_pid() (restricted on
+//                 macOS), so AnonKnown and DataKnown stay false and both read
+//                 "—" (#205). VirtualSize is the only public scalar, and on Go
+//                 programs it is hundreds of GB of arena reservation.
 //   - PageFaults: ProcPidTaskInfo.FaultCount — cumulative since process start.
-//   - AllocsPerS: page-fault growth rate (same proxy the Linux collector uses).
+//   - FaultsPerS: its growth rate, as on Linux's /proc lane.
 
 type MemCollector struct {
 	pid  int
@@ -76,11 +76,11 @@ func (c *MemCollector) sample() (MemStats, error) {
 	defer c.mu.Unlock()
 
 	now := time.Now()
-	var allocsPerS uint64
+	var faultsPerS uint64
 	if !c.lastAt.IsZero() {
 		elapsed := now.Sub(c.lastAt).Seconds()
 		if elapsed > 0 && totalFaults >= c.lastFaults {
-			allocsPerS = uint64(float64(totalFaults-c.lastFaults) / elapsed)
+			faultsPerS = uint64(float64(totalFaults-c.lastFaults) / elapsed)
 		}
 	}
 	c.lastFaults = totalFaults
@@ -88,8 +88,8 @@ func (c *MemCollector) sample() (MemStats, error) {
 
 	return MemStats{
 		RSSBytes:   info.ResidentSize,
-		HeapBytes:  0,
 		PageFaults: totalFaults,
-		AllocsPerS: allocsPerS,
+		FaultsPerS: faultsPerS,
+		AllocsPerS: faultsPerS, // still sent, deprecated (#205)
 	}, nil
 }

@@ -116,10 +116,21 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 	case collector.MemStats:
 		ev.TsUnixNano = nowNano()
 		ev.Category = pb.Category_CATEGORY_MEMORY
-		ev.Payload = &pb.Event_Memory{Memory: &pb.MemStats{
-			RssBytes: x.RSSBytes, HeapBytes: x.HeapBytes,
-			PageFaults: x.PageFaults, AllocsPerS: x.AllocsPerS,
-		}}
+		m := &pb.MemStats{
+			RssBytes: x.RSSBytes, PageFaults: x.PageFaults, FaultsPerS: x.FaultsPerS,
+			// Deprecated, still sent with the values they always held (#205).
+			HeapBytes: x.HeapBytes, AllocsPerS: x.AllocsPerS, //nolint:staticcheck
+		}
+		if x.AnonKnown {
+			m.AnonBytes = proto.Uint64(x.AnonBytes)
+		}
+		if x.DataKnown {
+			m.DataBytes = proto.Uint64(x.DataBytes)
+		}
+		if x.MapCallsKnown {
+			m.MapCallsPerS = proto.Uint64(x.MapCallsPerS)
+		}
+		ev.Payload = &pb.Event_Memory{Memory: m}
 
 	case collector.HeapStats:
 		ev.TsUnixNano = tsNano(x.Timestamp)
