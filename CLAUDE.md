@@ -221,7 +221,7 @@ ptop/
 │       ├── tls_ebpf.go            libssl uprobe → TLS payload (#55, opt-in --tls)
 │       ├── gopause_ebpf.go        GoPauses every second (#175)
 │       ├── jvmpause_ebpf.go       JVMPauses every second; a lane that did not attach is nil (#189)
-│       ├── iowait_proc.go         /proc/<pid>/stat field 42
+│       ├── iowait_proc.go         field 42 of every thread's stat; fails when the kernel accounts nothing (#204)
 │       ├── io_proc.go             /proc/<pid>/io throughput
 │       ├── io_ebpf.go             io probe loop: ring records, then the maps, every window (#181)
 │       ├── io_agg_linux.go        the kernel's per-file counts → rows; a key's lives told apart by gen (#181)

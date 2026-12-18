@@ -86,10 +86,6 @@ func (l *probeLog) active(name, source string) {
 	l.set(ProbeStatus{Name: name, State: ProbeActive, Source: source})
 }
 
-// caveat qualifies a probe already recorded as ACTIVE. It does not go through
-// set, which refuses to touch an active status: the caveat belongs to the very
-// lane that succeeded. Anything but an active probe is left alone — its Detail
-// already says why it is not running.
 // transition records a change of state after startup, overriding an active
 // probe: the one way a probe stops being active (#154).
 func (l *probeLog) transition(st ProbeStatus) {
@@ -101,10 +97,18 @@ func (l *probeLog) transition(st ProbeStatus) {
 	l.m[st.Name] = st
 }
 
+// caveat qualifies a probe already recorded as ACTIVE. It does not go through
+// set, which refuses to touch an active status: the caveat belongs to the very
+// lane that succeeded. Anything but an active probe is left alone — its Detail
+// already says why it is not running. A second caveat is added to the first:
+// io's lanes each have one (#204).
 func (l *probeLog) caveat(name, note string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if st, ok := l.m[name]; ok && st.State == ProbeActive {
+		if st.Detail != "" {
+			note = st.Detail + "; " + note
+		}
 		st.Detail = note
 		l.m[name] = st
 	}

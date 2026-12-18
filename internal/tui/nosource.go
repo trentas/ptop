@@ -87,9 +87,13 @@ func (m Model) probeReason(probe string, ps panelSource) string {
 	}
 	// The probe runs, but not the lane this panel needs: io is active on /proc
 	// (throughput, iowait) while the per-file view is eBPF-only. When the eBPF
-	// lane ran and was withdrawn (#199), the probe's caveat says why.
+	// lane ran and was withdrawn (#199), the probe's caveat says why. Its other
+	// caveats are about the iowait lane, not this one.
+	if ps == srcIOWait && m.ioWaitOff != "" {
+		return m.ioWaitOff
+	}
 	if ps == srcIOFiles {
-		if st.Detail != "" {
+		if strings.Contains(st.Detail, collector.FilterBlindPrefix) {
 			return st.Detail
 		}
 		if m.cfg.NoEBPF {

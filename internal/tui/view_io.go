@@ -297,7 +297,9 @@ func renderIOAnomalies(m Model, w, h int) string {
 		lines = append(lines, RedStyle.Render("⚠ high fsync freq → /data/db"))
 	}
 	if m.has(srcIOWait) && s.IOWaitPct > 15 && room() {
-		lines = append(lines, RedStyle.Render(fmt.Sprintf("⚠ I/O wait %.1f%% → disk saturated", s.IOWaitPct)))
+		// The wait is all the number says: one slow device, an fsync storm
+		// and a network filesystem all read the same (#204).
+		lines = append(lines, RedStyle.Render(fmt.Sprintf("⚠ I/O wait %.1f%%: blocked on block I/O", s.IOWaitPct)))
 	}
 	if m.demo && room() {
 		lines = append(lines, AmberStyle.Render("⚠ /proc/self/status: polling (×12/s)"))
