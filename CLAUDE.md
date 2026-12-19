@@ -110,7 +110,7 @@ ptop/
 │   │   │   ├── io.bpf.c           read/write + fs semantics, on raw_syscalls (#159); file inode + opens (#162); counts kept in the kernel (#181)
 │   │   │   ├── network.bpf.c      sock tracepoints + tcp kprobes; socket ownership by evidence (#135); who opened it (#195)
 │   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150)
-│   │   │   ├── memory.bpf.c       mmap/brk/page-fault
+│   │   │   ├── memory.bpf.c       mmap/munmap/brk on raw_syscalls (#264); page faults
 │   │   │   ├── heap.bpf.c         libc malloc/free uprobes → lifetime + leak
 │   │   │   ├── goalloc.bpf.c      runtime.mallocgc uprobe → Go alloc sites, byte-sampled (#108)
 │   │   │   ├── gopause.bpf.c      entry uprobes on the Go runtime's stop/restart the world → exact STW pauses (#175)
@@ -119,7 +119,7 @@ ptop/
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read uprobes → plaintext (#55)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241)
-│   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect + SELinux AVC (#59)
+│   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
 │   │   ├── available.go           runtime feature flag (build-tag based)
 │   │   ├── target.go              target resolver: pid-namespace + cgroup (shared)
 │   │   ├── target_spec.go         bpf.Target + cgroup path/level/id helpers (#94)
@@ -1209,9 +1209,17 @@ why: the kernel had skipped them, 3 to 20 runs in ~7k, as *recursion misses*.
   syscalls probe, which hooks `raw_syscalls` already and is in the default
   set, it is within the noise. With futex alone it is +25 to +47ns per host
   syscall.
-- **Still on per-syscall events:** `memory` (mmap, munmap, brk) and `security`
-  (PROT_EXEC mmap and mprotect). They skip runs the same way on 7.2+, and
-  neither has a planted case to show it yet.
+- **`memory` and `security` moved too (#264).** They were the last probes on
+  per-syscall events: mmap, munmap and brk, and PROT_EXEC mmap and mprotect.
+  The selftest's `mapcalls` case releases 16 threads together 100 times, each
+  making one of every call. On `main`'s probes, memory read 1591–1598 mmaps
+  for 1600 and security 1450–1490 exec mmaps, with 120–155 skipped runs.
+  Security's program reserves a ring record and walks the stack, so a run is
+  preempted more often. On raw_syscalls, 1600 of each, no skipped run. With
+  syscalls, io and futex on, the two cost ~15ns a host syscall
+  (`bench/results/2026-12-18-aarch64-memory-security-raw-syscalls-cost.txt`).
+  Both refuse a 32-bit target in pid mode. No probe is left on a
+  `syscalls:sys_*` event; a new one has to answer #261 first.
 
 `futexrace` now also grades the kernel's own count: the futex programs'
 `recursion_misses` over the case must be 0 (`recursionMisses`, read from the

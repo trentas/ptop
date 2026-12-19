@@ -3,9 +3,19 @@
 // memory.bpf.c — memory counters for the target PID:
 //
 //   - kprobe handle_mm_fault          → page faults (cross-arch)
-//   - tracepoint sys_enter_mmap       → mmap allocations
-//   - tracepoint sys_enter_munmap     → munmap deallocations
-//   - tracepoint sys_enter_brk        → heap growth (sbrk-style)
+//   - raw_syscalls/sys_enter, by number:
+//       mmap                          → mmap allocations
+//       munmap                        → munmap deallocations
+//       brk                           → heap growth (sbrk-style)
+//
+// Why raw_syscalls and not syscalls:sys_enter_{mmap,munmap,brk} (#264):
+//   from kernel 7.2 a per-syscall event runs its program preemptible, with a
+//   recursion slot per program and CPU, and a run preempted inside it makes
+//   every other thread's call on that CPU skip the program (#261). Sixteen
+//   threads released together on four CPUs lost 2 to 9 mmaps in 1600.
+//   raw_syscalls runs its programs with preemption off. The number is tested
+//   first; the numbers are the 64-bit table's, so the loader refuses a 32-bit
+//   target in pid mode (memory.go).
 //
 // Why kprobe handle_mm_fault and not the exceptions:page_fault_user tracepoint?
 //   exceptions:page_fault_user is x86-only (lives in arch/x86/). handle_mm_fault
@@ -26,6 +36,7 @@
 #include <linux/ptrace.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
+#include <asm/unistd.h>
 #include "target.bpf.h"
 
 char LICENSE[] SEC("license") = "GPL";
@@ -73,35 +84,30 @@ int BPF_KPROBE(kp_handle_mm_fault)
     return 0;
 }
 
-SEC("tracepoint/syscalls/sys_enter_mmap")
-int tp_sys_enter_mmap(void *ctx)
+// raw_syscalls/sys_enter layout: common header (8B), the syscall number and
+// its six arguments.
+struct sys_enter_args {
+    unsigned long long _pad;
+    long id;
+    unsigned long args[6];
+};
+
+SEC("tracepoint/raw_syscalls/sys_enter")
+int handle_mem_sys_enter(struct sys_enter_args *ctx)
 {
+    long id = ctx->id;
+    if (id != __NR_mmap && id != __NR_munmap && id != __NR_brk)
+        return 0;
     if (!is_mem_target())
         return 0;
     struct mem_counters *c = get_counters();
-    if (c)
+    if (!c)
+        return 0;
+    if (id == __NR_mmap)
         __sync_fetch_and_add(&c->mmap_count, 1);
-    return 0;
-}
-
-SEC("tracepoint/syscalls/sys_enter_munmap")
-int tp_sys_enter_munmap(void *ctx)
-{
-    if (!is_mem_target())
-        return 0;
-    struct mem_counters *c = get_counters();
-    if (c)
+    else if (id == __NR_munmap)
         __sync_fetch_and_add(&c->munmap_count, 1);
-    return 0;
-}
-
-SEC("tracepoint/syscalls/sys_enter_brk")
-int tp_sys_enter_brk(void *ctx)
-{
-    if (!is_mem_target())
-        return 0;
-    struct mem_counters *c = get_counters();
-    if (c)
+    else
         __sync_fetch_and_add(&c->brk_count, 1);
     return 0;
 }
