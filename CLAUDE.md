@@ -758,6 +758,19 @@ because it raised the score without being right. So:
   C compiler is a failure of the case, not a skip: it is the libc lane's only
   grade.
 
+- **Wait for readings, not for time.** A collector's reading can be seconds
+  late: the futex collector's first one symbolizes its sites, measured at
+  0.43s to 6.4s on a busy host, and a 1.2s settle closed the `restart` case's
+  window before any lock was read. `collectReadings` waits for the readings
+  that follow the plant, and fails past a bound.
+- **A count of per-occurrence events is graded at the tracer** when the
+  question is the kernel's. The collector's queue sheds them when its reader
+  falls behind (#121): `mapcalls` read security 251 short with no run skipped.
+- **The selftest is its own target, so its own I/O is the target's.** Under
+  load the io collector's fdinfo reads, preempted, land in the latency
+  histogram beside the planted reads. A bound on the histogram has to account
+  for them from evidence, as `io` does, not assume them away.
+
 What it found on its way in: a raw futex wait from Go named
 `syscall.Syscall6` as its lock (`isLockInfraFunc` now steps over the syscall
 wrappers); #159, where the io probe loses writes and fs events made on any

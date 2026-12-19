@@ -79,6 +79,61 @@ func collect(c collector.Collector, pid int, settle time.Duration, workload func
 	return vals, nil
 }
 
+// collectReadings is collect with the settle counted in readings, not time:
+// after workload returns it waits for n values that keep accepts, up to
+// timeout, and fails past it. A fixed settle assumes the collector publishes
+// on time. The futex collector's first reading symbolizes its sites, which
+// parses this binary: measured at 0.43s to 6.4s, so a reading due at 1s came
+// after a 1.2s settle had closed the window, and the restart case read no lock
+// at all. The second reading after the workload is one whose map read came
+// after it, wherever the first one's did.
+func collectReadings(c collector.Collector, pid, n int, timeout time.Duration, keep func(any) bool, workload func()) ([]any, error) {
+	if err := c.Start(pid); err != nil {
+		return nil, err
+	}
+	ch := c.Subscribe()
+	var (
+		mu   sync.Mutex
+		vals []any
+	)
+	done, drained := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(drained)
+		for {
+			select {
+			case v := <-ch:
+				mu.Lock()
+				vals = append(vals, v)
+				mu.Unlock()
+			case <-done:
+				return
+			}
+		}
+	}()
+	workload()
+	mu.Lock()
+	from := len(vals)
+	mu.Unlock()
+	got := 0
+	for end := time.Now().Add(timeout); got < n && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		mu.Lock()
+		got = 0
+		for _, v := range vals[from:] {
+			if keep(v) {
+				got++
+			}
+		}
+		mu.Unlock()
+	}
+	close(done)
+	<-drained
+	c.Stop()
+	if got < n {
+		return vals, fmt.Errorf("%d of %d readings after the workload within %v", got, n, timeout)
+	}
+	return vals, nil
+}
+
 // quietThread runs f on a thread of its own with every signal blocked, and
 // restores the mask before releasing the thread.
 //
@@ -878,6 +933,7 @@ func checkIO(g *grader, pid int) {
 	pipePath := fmt.Sprintf("pipe:[%d]", st.Ino) // what /proc/<pid>/fd links it as
 
 	var pinErr, reuseErr, churnErr error
+	var readTook []time.Duration // each planted read, by the program's own clock
 	reusedFD := -1
 	var reusedNames []string
 	c := collector.NewIOEBPFCollector()
@@ -905,7 +961,9 @@ func checkIO(g *grader, pid int) {
 		quietThread(func() {
 			buf := make([]byte, 1)
 			for i := 0; i < reads; i++ {
+				t0 := time.Now()
 				_, _ = unix.Read(fds[0], buf)
+				readTook = append(readTook, time.Since(t0))
 			}
 		})
 		<-done
@@ -997,11 +1055,36 @@ func checkIO(g *grader, pid int) {
 	if g.check("io", "the pipe has a row, by its /proc path", found, pipePath, rowFound(found)) {
 		g.check("io", "reads on it", row.Reads == reads, fmt.Sprint(reads), fmt.Sprint(row.Reads))
 	}
-	// The histogram is the whole process's, so other reads could land in it;
-	// nothing else this process does blocks for 5-20ms, which makes the
-	// planted reads the whole of that bucket.
+	// The histogram is the whole process's, and the process is ptop: its io
+	// collector reads /proc/self/fdinfo thousands of times here, and on a busy
+	// host a read preempted for 5ms lands in the bucket too (31 for 30 beside
+	// six CPU burners, the extra one an fdinfo read). So the bucket holds at
+	// least the planted reads the program's own clock put in 5-20ms (the
+	// kernel times the same call from inside it), and at most every planted
+	// read past 5ms plus what the other reads could put there: each read in
+	// the bucket took 5ms or more, so their summed latency over 5ms bounds how
+	// many. A read the host held past 20ms is the host's, not a miss.
+	var inBucket, past5 int
+	for _, d := range readTook {
+		if d >= 5*time.Millisecond {
+			past5++
+			if d < 20*time.Millisecond {
+				inBucket++
+			}
+		}
+	}
+	var otherNs float64
+	for p, f := range lastRows(vals) {
+		if p != pipePath {
+			otherNs += f.LatencyMs * 1e6 * float64(f.Reads+f.Writes)
+		}
+	}
+	others := int(otherNs / float64(5*time.Millisecond))
+	in := int(buckets["5-20ms"].Read)
 	g.check("io", fmt.Sprintf("reads in the 5-20ms bucket (%d planted at %v)", reads, ioDelay),
-		buckets["5-20ms"].Read == reads, fmt.Sprint(reads), readHistogram(buckets))
+		len(readTook) == reads && in >= inBucket && in <= past5+others,
+		fmt.Sprintf("%d to %d (%d in it by the program's clock, %d other reads at most)", inBucket, past5+others, inBucket, others),
+		readHistogram(buckets))
 
 	for _, cpu := range cpus {
 		w := writes[writePath(dir, cpu)]

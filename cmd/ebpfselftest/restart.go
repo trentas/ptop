@@ -176,12 +176,19 @@ func plantFutex() (interrupted, error) {
 func checkRestart(g *grader, pid int) {
 	// under runs plant with SIGUSR1 stripped of SA_RESTART, under a collector
 	// that publishes at least once in settle after it.
+	// readings, when set, waits for that many readings the collector
+	// publishes after the plant, instead of the settle alone.
+	var readings func(any) bool
 	under := func(c collector.Collector, settle time.Duration, plant func() error) ([]any, error) {
 		var vals []any
 		var plantErr error
 		err := withoutRestart(unix.SIGUSR1, func() {
 			var cerr error
-			vals, cerr = collect(c, pid, settle, func() { plantErr = plant() })
+			if readings != nil {
+				vals, cerr = collectReadings(c, pid, 2, 15*time.Second, readings, func() { plantErr = plant() })
+			} else {
+				vals, cerr = collect(c, pid, settle, func() { plantErr = plant() })
+			}
 			if cerr != nil {
 				plantErr = cerr
 			}
@@ -255,7 +262,10 @@ func checkRestart(g *grader, pid int) {
 	}
 
 	// futex: untimed FUTEX_WAIT, graded on the word's row in the lock graph.
-	vals, err = under(collector.NewFutexEBPFCollector(nil), 1200*time.Millisecond, func() (err error) { // publishes every 1s
+	// Its first reading can be seconds late (collectReadings), so the window
+	// waits for readings rather than for time.
+	readings = func(v any) bool { _, ok := v.([]collector.LockEntry); return ok }
+	vals, err = under(collector.NewFutexEBPFCollector(nil), 0, func() (err error) {
 		planted, err = plantFutex()
 		return err
 	})
@@ -285,6 +295,19 @@ func checkRestart(g *grader, pid int) {
 		g.check("restart", fmt.Sprintf("futex: the word's mean latency over its %d waits and %d wakes is the program's own", planted.calls, restartCycles),
 			closeTo(got, mean), fmt.Sprintf("%v ±5%%", mean.Round(10*time.Microsecond)), got.Round(10*time.Microsecond).String())
 	}
+}
+
+// lastRows is each file's last io row: rows are cumulative.
+func lastRows(vals []any) map[string]collector.IOFileStats {
+	rows := make(map[string]collector.IOFileStats)
+	for _, v := range vals {
+		if s, ok := v.(collector.IOEBPFSnapshot); ok {
+			for _, f := range s.TopFiles {
+				rows[f.Path] = f
+			}
+		}
+	}
+	return rows
 }
 
 // ioPipeRow is the io collector's last row for one pipe: rows are cumulative.
