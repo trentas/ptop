@@ -518,6 +518,7 @@ func setCount(m proto.Message, n uint64) {
 type hostAgg struct {
 	span  span
 	steal series
+	pace  struct{ loop, syscall series }
 	thr   struct {
 		n                        uint32
 		periods, throttled, usec mono
@@ -559,6 +560,10 @@ func (h *hostAgg) add(ts int64, s *pb.HostSample) {
 	if s.StealPct != nil {
 		h.steal.add(s.GetStealPct())
 	}
+	if p := s.GetPace(); p != nil {
+		h.pace.loop.add(p.GetLoopNsMedian())
+		h.pace.syscall.add(p.GetSyscallNsMedian())
+	}
 	if t := s.GetThrottling(); t != nil {
 		h.thr.n++
 		first := h.thr.n == 1
@@ -580,7 +585,8 @@ func (h *hostAgg) report() *pb.HostReport {
 	if h.span.n == 0 {
 		return nil
 	}
-	r := &pb.HostReport{Readings: h.span.n, SpanMs: h.span.ms(), StealPct: h.steal.dist(), Limits: h.limits}
+	r := &pb.HostReport{Readings: h.span.n, SpanMs: h.span.ms(), StealPct: h.steal.dist(), Limits: h.limits,
+		PaceLoopNs: h.pace.loop.dist(), PaceSyscallNs: h.pace.syscall.dist()}
 	if h.thr.n >= 2 {
 		r.Throttling = &pb.CpuThrottling{
 			NrPeriods:     h.thr.periods.delta(),

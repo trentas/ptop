@@ -153,6 +153,12 @@ message HostReport {
   // The limits at the last reading. A resize mid-window shows as a difference
   // from target.limits.
   CgroupLimits limits = 6;
+  // The host's pace over the span (#273): each reading's median across its
+  // CPUs, in ns. Absent when no reading carried a pace. Two windows at
+  // different paces ran on a different machine, as far as every speed number
+  // is concerned.
+  Distribution pace_loop_ns = 7;
+  Distribution pace_syscall_ns = 8;
 }
 
 // PressureReport is the target cgroup's PSI stall time over the span.

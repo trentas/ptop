@@ -1,0 +1,356 @@
+//go:build linux && ebpf
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/trentas/ptop/pkg/collector"
+)
+
+// ─── hostpace: a slower machine is not a slower process (#273) ──────────────
+//
+// The host collector times a fixed dependent sequence on each CPU the target
+// may run on and keeps the fastest of a few rounds. The case pins a sleeping
+// target to one CPU and plants two answers on that CPU:
+//
+//   - a CPU-bound thread beside the target on every other sample, and beside
+//     both, the same work 64 of the collector's rounds long, timed by the
+//     thread's CPU clock, which the hog cannot touch. The pace must be that
+//     work's time per step, within 10%: a pace that counted the hog's turns
+//     would read up to twice it. A 20ms run of the work beside the hog must take 1.5x its
+//     CPU time in wall time, which shows the hog shared the CPU, and what a
+//     reading over a long span would have called it.
+//   - where the CPU has cpufreq, its minimum and then its maximum frequency:
+//     the pace must move by the frequency ratio, within 10%.
+//
+// The issue asked for the pace beside a hog within 10% of the idle pace. That
+// holds only where a CPU's speed does not follow its load. On the arm64
+// Parallels guest a busy vCPU read 11.6us a round, steady, and an idle one,
+// woken by the pacer, read a median of 17 to 42us: the host runs a busy vCPU
+// on a fast core and an idle one wherever. The pace is right both times,
+// since a target's burst finds the CPU the same way, so the idle samples are
+// reported, not graded. The reference is timed beside the hog, where the CPU
+// stays in one state for both readings.
+
+const (
+	paceCaseEvery   = 100 * time.Millisecond
+	paceCaseSamples = 80 // alternating idle and hog
+	paceRefSteps    = 64 * 8192 // the planted reference: 64 of the collector's rounds
+	paceTolerance   = 0.10
+)
+
+func checkHostPace(g *grader, _ int) {
+	method := collector.ReadHostInfo().PaceMethod
+	if method == nil {
+		g.broken("hostpace", "the handshake names the method", errors.New("no pace method on Linux"))
+		return
+	}
+	g.check("hostpace", "the handshake names the method", method.Steps > 0 && method.Rounds > 0,
+		"steps and rounds", fmt.Sprintf("%+v", *method))
+
+	var self unix.CPUSet
+	if err := unix.SchedGetaffinity(0, &self); err != nil {
+		g.broken("hostpace", "read the selftest's CPUs", err)
+		return
+	}
+	cpu := -1
+	for i := 0; i < len(self)*64; i++ {
+		if self.IsSet(i) {
+			cpu = i
+		}
+	}
+	child := exec.Command("sleep", "600")
+	if err := child.Start(); err != nil {
+		g.broken("hostpace", "start the target", err)
+		return
+	}
+	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
+	var one unix.CPUSet
+	one.Set(cpu)
+	if err := unix.SchedSetaffinity(child.Process.Pid, &one); err != nil {
+		g.broken("hostpace", "pin the target", err)
+		return
+	}
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(runtime.NumCPU() + 4))
+	// A sample every 100ms: on a host whose pace changes from one round to
+	// the next, a median of 8 samples moved by 10% from run to run, and 40
+	// hold.
+	defer collector.HostIntervalForSelftest(paceCaseEvery)()
+
+	s := collector.NewSet(collector.SetConfig{PID: child.Process.Pid, NoEBPF: true, Disable: onlySubsystems()})
+	defer s.Stop()
+	if s.Host == nil {
+		g.broken("hostpace", "start the host collector", errors.New("not started"))
+		return
+	}
+	samples := s.Host.Subscribe()
+	next := func() (*collector.HostPace, error) {
+		select {
+		case v := <-samples:
+			if p := v.(collector.HostSample).Pace; p != nil {
+				return p, nil
+			}
+			return nil, errors.New("a sample without a pace")
+		case <-time.After(3 * time.Second):
+			return nil, errors.New("no host sample in 3s")
+		}
+	}
+	drain := func() {
+		for {
+			select {
+			case <-samples:
+			default:
+				return
+			}
+		}
+	}
+
+	first, err := next()
+	if !g.check("hostpace", "the first sample carries the pace", err == nil, "a pace", fmt.Sprint(err)) {
+		return
+	}
+	g.check("hostpace", "it measures the CPUs the target may run on", first.CPUsEligible == 1 && first.CPUsMeasured == 1,
+		"1 of 1", fmt.Sprintf("%d of %d", first.CPUsMeasured, first.CPUsEligible))
+
+	var idle, hogged, ref []float64
+	var stretch float64
+	var hog *paceHog
+	defer func() {
+		if hog != nil {
+			hog.stop()
+		}
+	}()
+	for i := 0; i < paceCaseSamples; i++ {
+		p, err := next()
+		if err != nil {
+			g.broken("hostpace", "read the samples", err)
+			return
+		}
+		if hog == nil {
+			idle = append(idle, p.LoopNsMedian)
+			if hog, err = startPaceHog(cpu); err != nil {
+				g.broken("hostpace", "start the hog", err)
+				return
+			}
+			drain() // a sample queued now was measured before the hog
+			if stretch == 0 {
+				if stretch, err = wallStretch(cpu); err != nil {
+					g.broken("hostpace", "time a long run beside the hog", err)
+					return
+				}
+				// A collection beside the hog, on purpose: the hog's loop has to
+				// be stoppable for it (see paceHog), and a heap this small would
+				// otherwise collect beside it only by chance.
+				runtime.GC()
+			}
+			continue
+		}
+		hogged = append(hogged, p.LoopNsMedian)
+		r, err := pacedReference(cpu)
+		if err != nil {
+			g.broken("hostpace", "time the planted reference", err)
+			return
+		}
+		ref = append(ref, r/(p.LoopNsMedian/float64(method.Steps)))
+		hog.stop()
+		hog = nil
+		drain() // a sample queued now was measured beside the hog
+	}
+	mr := medianOf(ref)
+	g.note("hostpace", "CPU %d: idle %.0f ns a round (fastest %.0f), beside a hog %.0f (fastest %.0f); a 20ms run beside the hog took %.2fx its CPU time",
+		cpu, medianOf(idle), slices.Min(idle), medianOf(hogged), slices.Min(hogged), stretch)
+	if stretch < 1.5 {
+		g.broken("hostpace", "the hog shares the target's CPU",
+			fmt.Errorf("a 20ms run beside it took %.2fx its CPU time, want >= 1.5", stretch))
+		return
+	}
+	g.check("hostpace", fmt.Sprintf("contention is not pace: beside a hog, the pace is the work's CPU time (median of %d)", len(ref)),
+		within(mr, 1, paceTolerance), "1.00 ±10%", fmt.Sprintf("%.3f", mr))
+
+	paceFrequency(g, cpu, next, drain)
+}
+
+// paceFrequency forces the target's CPU to its lowest frequency and then its
+// highest, and grades the pace against the ratio. It restores the CPU's
+// limits on the way out. A CPU without cpufreq (most VMs) is a condition of
+// the host.
+func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error), drain func()) {
+	const claim = "the pace moves by the frequency ratio"
+	dir := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq", cpu)
+	read := func(name string) (int, error) {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return 0, err
+		}
+		return strconv.Atoi(strings.TrimSpace(string(b)))
+	}
+	write := func(name string, khz int) error {
+		return os.WriteFile(filepath.Join(dir, name), []byte(strconv.Itoa(khz)), 0)
+	}
+	lo, errLo := read("cpuinfo_min_freq")
+	hi, errHi := read("cpuinfo_max_freq")
+	origMin, errMin := read("scaling_min_freq")
+	origMax, errMax := read("scaling_max_freq")
+	if err := errors.Join(errLo, errHi, errMin, errMax); err != nil {
+		g.skip("hostpace", claim, fmt.Sprintf("no cpufreq on CPU %d (%v)", cpu, err))
+		return
+	}
+	if lo >= hi {
+		g.skip("hostpace", claim, fmt.Sprintf("CPU %d runs at one frequency, %d kHz", cpu, lo))
+		return
+	}
+	// Each write keeps scaling_min_freq <= scaling_max_freq: widen, then narrow.
+	set := func(minKHz, maxKHz int) error {
+		return errors.Join(write("scaling_min_freq", lo), write("scaling_max_freq", maxKHz), write("scaling_min_freq", minKHz))
+	}
+	defer func() {
+		if err := set(origMin, origMax); err != nil {
+			fmt.Fprintf(os.Stderr, "hostpace: restoring CPU %d's frequency limits: %v\n", cpu, err)
+		}
+	}()
+	at := func(khz int) (pace, cur float64, err error) {
+		if err := set(khz, khz); err != nil {
+			return 0, 0, err
+		}
+		time.Sleep(300 * time.Millisecond)
+		drain() // samples measured before the write
+		var paces, curs []float64
+		for k := 0; k < 20; k++ {
+			p, err := next()
+			if err != nil {
+				return 0, 0, err
+			}
+			paces = append(paces, p.LoopNsMedian)
+			if c, err := read("scaling_cur_freq"); err == nil {
+				curs = append(curs, float64(c))
+			}
+		}
+		cur = float64(khz)
+		if len(curs) > 0 {
+			cur = medianOf(curs)
+		}
+		return medianOf(paces), cur, nil
+	}
+	slowPace, slowKHz, err := at(lo)
+	if err == nil {
+		var fastPace, fastKHz float64
+		if fastPace, fastKHz, err = at(hi); err == nil {
+			want, got := fastKHz/slowKHz, slowPace/fastPace
+			g.check("hostpace", claim, within(got/want, 1, paceTolerance),
+				fmt.Sprintf("%.2f (%.0f / %.0f MHz)", want, fastKHz/1000, slowKHz/1000),
+				fmt.Sprintf("%.2f (%.0f / %.0f ns)", got, slowPace, fastPace))
+			return
+		}
+	}
+	g.broken("hostpace", claim, err)
+}
+
+func within(v, want, tol float64) bool { return v >= want*(1-tol) && v <= want*(1+tol) }
+
+func medianOf(v []float64) float64 {
+	s := append([]float64(nil), v...)
+	sort.Float64s(s)
+	if n := len(s); n%2 == 0 {
+		return (s[n/2-1] + s[n/2]) / 2
+	}
+	return s[len(s)/2]
+}
+
+var paceCaseSink uint64
+
+// paceChain is the collector's sequence: n dependent xorshift64 steps.
+//
+//go:noinline
+func paceChain(x uint64, n int) uint64 {
+	for i := 0; i < n; i++ {
+		x ^= x << 13
+		x ^= x >> 7
+		x ^= x << 17
+	}
+	return x
+}
+
+// pacedReference is the CPU time of one step of the sequence on cpu, from a
+// run paceRefSteps long: the fastest of three. Beside a hog it is still the
+// work's own time, since the thread's clock stops while it waits.
+func pacedReference(cpu int) (float64, error) {
+	best := time.Duration(1 << 62)
+	err := onCPU(cpu, func() {
+		for r := 0; r < 3; r++ {
+			t0 := threadCPU()
+			paceCaseSink ^= paceChain(uint64(t0)|1, paceRefSteps)
+			best = min(best, threadCPU()-t0)
+		}
+	})
+	return float64(best.Nanoseconds()) / paceRefSteps, err
+}
+
+// wallStretch is a 20ms run of the sequence on cpu, wall time over CPU time.
+func wallStretch(cpu int) (float64, error) {
+	var stretch float64
+	err := onCPU(cpu, func() {
+		w0, c0 := time.Now(), threadCPU()
+		for threadCPU()-c0 < 20*time.Millisecond {
+			paceCaseSink ^= paceChain(uint64(w0.UnixNano())|1, 8192)
+		}
+		stretch = float64(time.Since(w0)) / float64(threadCPU()-c0)
+	})
+	return stretch, err
+}
+
+// paceHog is a CPU-bound thread pinned beside the target. It is not a
+// quietThread: paceChain is a leaf the compiler gives no preemption check, so
+// with signals blocked the hog's loop cannot be stopped for a GC, and the
+// stop-the-world waits for it forever while the case waits for the GC. The
+// full suite hung that way, the hog the one thread running. Its thread is
+// never handed back, so its affinity ends with it.
+type paceHog struct {
+	quit atomic.Bool
+	done chan error
+}
+
+func startPaceHog(cpu int) (*paceHog, error) {
+	h := &paceHog{done: make(chan error, 1)}
+	started := make(chan struct{})
+	go func() {
+		runtime.LockOSThread() // never unlocked
+		var set unix.CPUSet
+		set.Set(cpu)
+		if err := unix.SchedSetaffinity(0, &set); err != nil {
+			h.done <- err
+			return
+		}
+		close(started)
+		x := uint64(1)
+		for !h.quit.Load() {
+			x = paceChain(x, 1000)
+		}
+		paceCaseSink ^= x
+		h.done <- nil
+	}()
+	select {
+	case <-started:
+		return h, nil
+	case err := <-h.done:
+		return nil, err
+	}
+}
+
+func (h *paceHog) stop() {
+	h.quit.Store(true)
+	<-h.done
+}

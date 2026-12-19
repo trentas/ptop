@@ -105,6 +105,7 @@ func suite() []selfCase {
 		{"errors", "failed syscalls counted by syscall, errno and target class, judged by the table of expected errors; a re-run call is one call, an EINTR one failure; a full key table counts the rest (#242)", checkSyscallErrors},
 		{"exits", "a child's exit status, signal and core dump as its parent's wait() reads them; a grace window; an OOM kill at its own and at an ancestor's limit, sent by the kernel (#241)", checkExits},
 		{"saturation", "a burner capped at 20% CPU is throttled and stalls; lifting the cap shows mid-capture (#151, #153)", checkSaturation},
+		{"hostpace", "a slower machine is not a slower process: the pace is the work's CPU time, and contention does not move it (#273)", checkHostPace},
 		{"net", "socket ownership and bytes, against a peer in another process (#135, #142)", checkNetwork},
 		{"netorigin", "connections the target opened and accepted, idle and busy each way, are told apart on the wire, by origin and by endpoint (#195)", checkNetOrigin},
 		{"blind", "a probe switched off says disabled, one that cannot attach says failed (#112)", checkBlind},

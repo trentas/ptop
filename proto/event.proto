@@ -906,6 +906,40 @@ message HostSample {
   // between two samples, and a sample dropped under backpressure loses no time.
   CpuThrottling throttling = 3;
   CgroupPressure pressure = 4;
+  // How fast the CPUs the target may run on executed a fixed piece of work
+  // at this sample (#273). Absent when it could not be measured: unknown,
+  // never zero.
+  HostPace pace = 5;
+}
+
+// HostPace tells a slower machine from a slower process (#273). A host that
+// moves a guest's vCPUs between core types or frequencies, scales its own
+// frequency, or runs out of burst credit slows every speed number at once,
+// with steal at 0. Two captures of one binary at different paces differ in
+// every latency without a line of code changing.
+//
+// A thread pinned in turn to each CPU the target may run on (its affinity,
+// else the cgroup's cpuset, else every online CPU) times a fixed piece of
+// work and keeps its fastest round, which filters out preemption and
+// contention: waiting for a CPU is the run queue's reading, not this one.
+// TargetInfo.host.pace_method names the method; compare two paces only under
+// one method, and raw ns only within one hardware class.
+message HostPace {
+  // The dependent sequence, one round: the median of the CPUs' fastest
+  // rounds, and the slowest CPU's.
+  double loop_ns_median = 1;
+  double loop_ns_max = 2;
+  // One trivial syscall: the cost of entering and leaving the kernel. Each
+  // CPU's is its fastest round's mean per call. It includes what the probes
+  // on raw_syscalls add to every syscall on the host, ptop's own included, so
+  // compare it between captures with one probe set.
+  double syscall_ns_median = 3;
+  double syscall_ns_max = 4;
+  // CPUs measured in this sample, out of the CPUs the target may run on. Past
+  // pace_method.max_cpus a sample measures a subset, rotating, spread across
+  // the list.
+  uint32 cpus_measured = 5;
+  uint32 cpus_eligible = 6;
 }
 
 // CpuThrottling is the target cgroup's CPU bandwidth accounting from cpu.stat,

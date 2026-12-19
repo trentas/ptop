@@ -103,6 +103,21 @@ message HostInfo {
   // serial and UUID beside them are not read.
   string dmi_vendor = 5;
   string dmi_product = 6;
+  // How HostSample.pace is measured (#273). Two paces compare only under one
+  // method. Absent where ptop does not measure the pace (macOS).
+  HostPaceMethod pace_method = 7;
+}
+
+// HostPaceMethod names how the pace is measured: per CPU, `rounds` rounds of
+// `steps` steps of the sequence, then `syscalls` calls of the syscall; the
+// fastest round of each counts.
+message HostPaceMethod {
+  string sequence = 1; // "xorshift64": each step needs the last one's result
+  uint32 steps = 2;
+  string syscall = 3; // "getpid"; empty when no syscall is timed
+  uint32 syscalls = 4; // calls a round
+  uint32 rounds = 5;
+  uint32 max_cpus = 6; // CPUs a sample measures at most; more rotate
 }
 
 // HostCpu identifies the CPU as /proc/cpuinfo reports it for the first

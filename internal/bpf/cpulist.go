@@ -16,6 +16,12 @@ import (
 // An empty string yields no ids and no error (a valid answer for
 // /sys/devices/system/cpu/offline on a machine with none).
 func parseCPUList(s string) ([]int, error) {
+	return ParseCPUList(s)
+}
+
+// ParseCPUList is parseCPUList for callers outside the package: the host
+// pace reads a cgroup's cpuset.cpus.effective with it (#273).
+func ParseCPUList(s string) ([]int, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return nil, nil

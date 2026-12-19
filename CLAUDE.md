@@ -240,7 +240,9 @@ ptop/
 │       ├── proccontext_linux.go   /proc ns + cgroup + uid/gid context (#60)
 │       ├── proccontext.go         container-id / cgroup / ns-inode parsers (build-tag-free)
 │       ├── host.go                host context types + cpuinfo/steal parsers (#153, build-tag-free)
-│       ├── host_linux.go          ReadHostInfo, cgroup limits, HostCollector (steal, limits, throttling, PSI each second)
+│       ├── host_linux.go          ReadHostInfo, cgroup limits, HostCollector (steal, limits, throttling, PSI, pace each second)
+│       ├── hostpace.go            the host's pace: method, per-sample summary, rotation past 8 CPUs (#273, build-tag-free)
+│       ├── hostpace_linux.go      the process's one pacer: a pinned thread timing each CPU, readings shared (#273)
 │       ├── cost.go                CostCollector: the heap probe's estimated cost + ptop's CPU, every second (#154)
 │       ├── filtercheck.go         a target filter that matches nothing fails its probes: /proc switches vs the filter's witness (#199)
 │       ├── proclifecycle_ebpf.go  sched fork/exec/exit → exec lineage subtree (#60)
@@ -772,6 +774,12 @@ because it raised the score without being right. So:
   wait then ends in EINTR and is re-issued, which is one more real call.
   Unprotected, an exact count holds only when no signal happened to arrive. The
   `restart` case plants its signals on purpose (#160).
+- **A spinning planted thread does not block signals.** SIGURG is also how
+  the runtime stops a loop that makes no call it can check: a small leaf
+  function gets no preemption check. `hostpace`'s hog first ran as a
+  `quietThread` calling one, and the first GC beside it waited for it
+  forever. The full suite hung there with the hog the one thread running. The
+  case now plants a `runtime.GC()` beside the hog.
 
 - **A planted C allocation must be one the compiler cannot drop.** The libc
   lane's target is a C program (`testdata/libcheap.c`, compiled at run time:
@@ -1473,6 +1481,58 @@ Before the fix, CI read:
 `threads.bpf.c`'s `get_or_create_state` keeps `BPF_ANY`. It has no second
 creator: a task's switch-out and its next switch-in never overlap, and
 `sched_wakeup` only looks the row up.
+
+### A slower machine is not a slower process (#273)
+
+A host that moves a guest's vCPUs between core types or frequencies slows
+every speed number at once, with steal at 0. On the arm64 Parallels guest the
+target's on-CPU time doubled across consecutive windows with the same counts,
+and so did every syscall's latency. A consumer read a doubled `write` latency
+as a regression in the code. `HostSample.pace` is what tells the two apart.
+
+- **A fixed piece of work, per CPU.** `HostCollector` asks the process's one
+  pacer to time it on each CPU the target may run on: its affinity, else the
+  cgroup's `cpuset.cpus.effective`, else every online CPU. The pacer is a
+  thread pinned to each in turn. It times 8,192 dependent xorshift64 steps,
+  then 32 `getpid` calls, in 4 rounds, and the fastest round counts. Waiting
+  for a CPU is the run queue's reading, not this one.
+- **On the wire:** the median and the maximum over the CPUs, and how many were
+  measured of how many the target may use. It is absent, never zero: a CPU
+  ptop cannot pin to has no reading, and none at all is no pace. The method
+  rides the handshake (`HostInfo.pace_method`), because two paces compare only
+  under one. The report carries each reading's median as a distribution.
+- **`getpid`, not `getppid`.** The selftest is its own target and plants exact
+  `getppid` counts, and the pacer's calls would land in them.
+- **One pacer per process.** A reading serves every collector for half an
+  interval, so N targets on one CPU pay once. Past 8 CPUs a sample measures
+  every stride-th, rotating: each sample spans the list, P cores and E cores
+  alike, and every CPU is measured once a turn.
+- **User space only**, so it runs under `--no-ebpf`. The syscall figure
+  includes what ptop's probes on raw_syscalls add to every syscall on the
+  host: compare it between captures with one probe set.
+- **The pace follows load wherever the CPU's speed does.** On the guest, a busy
+  vCPU read 11.6µs a round, steady, and an idle one, woken by the pacer, a
+  median of 20.7µs: the host runs a busy vCPU on a fast core. A target's
+  burst finds the CPU the same way, so that is the pace being right. The
+  issue's "a hog moves it less than 10%" holds only where speed does not
+  follow load. The selftest grades the part that is contention.
+- **The cost** is 92–151µs of ptop's CPU per CPU per sample, 0.009–0.015% of
+  each CPU, moving with the pace itself
+  (`bench/results/2026-12-19-aarch64-host-pace-cost.txt`). It counts against
+  #220's budget when that lands, and sheds first.
+
+The selftest's `hostpace` case pins a sleeping target to one CPU and samples
+every 100ms (`collector.HostIntervalForSelftest`). At one sample a second,
+a median of 8 moved by 10% from run to run on the guest. Its checks:
+- the first sample carries a pace, over the 1 CPU the target may run on;
+- beside a hog on that CPU, every other sample, the pace equals the same
+  work's thread CPU time, 64 rounds long, timed beside the hog: 0.96–0.97 over
+  40 samples. A 20ms run of the work beside the hog takes ~2x its CPU time in
+  wall time, which shows the hog shared the CPU. A pace timed over one 6ms
+  wall-clock round reads 0.65 and fails;
+- where the CPU has cpufreq, the pace must move by the ratio of its minimum
+  and maximum frequency, within 10%. No host here has cpufreq: that part has
+  never run.
 
 ### A capture report is the stream, digested (#156)
 

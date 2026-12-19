@@ -1,0 +1,34 @@
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.6
+ptop          feat/273-host-pace
+what          the host pace (#273): what one HostSample's pace costs ptop,
+              which is also time the measured CPUs do not run the target
+command       go test ./pkg/collector/ -run '^$' -bench PaceSample -benchtime 400x
+              (BenchmarkPaceSample: the pacer measures every online CPU,
+              400 times back to back; process CPU from getrusage)
+
+The pace is a fixed-rate cost, once a second per CPU measured, so it is
+measured directly (bench/README.md: the second instrument's case), not as a
+benchmark delta on a target. Per CPU a sample is one sched_setaffinity, then
+4 rounds of 8,192 dependent xorshift64 steps and 32 getpid calls.
+
+The guest's pace itself changed between the two runs (the host moves its
+vCPUs between core types), and the cost moves with it:
+
+run    host state          cpu-us/sample   cpu-us per CPU   wall-us/sample
+1      slow (~20us/round)  563-603         141-151          1539-1841
+2      fast (~11.6us)      369-370         92.25-92.5       379-397
+
+- Per CPU: 92-151us of each second, 0.009-0.015% of that CPU.
+- Per sample on this host (4 CPUs): 0.04-0.06% of one core of ptop's CPU.
+- Past 8 CPUs a sample measures 8, rotating, so a sample costs at most
+  0.07-0.12% of one core whatever the host's size.
+- Several targets on one host share a CPU's reading for half an interval,
+  so N targets do not pay N times.
+- The wall time beyond the CPU time is the migration between CPUs, in which
+  the pacer runs nothing.
+
+The figure counts against the --node budget of #220 when that lands, and the
+pace sheds first.
