@@ -683,6 +683,12 @@ type caveated interface {
 	Caveat() string
 }
 
+// uprobeAttached is an eBPF collector whose programs are uprobes: it says
+// which path they took (#218), since the capability each needs differs.
+type uprobeAttached interface {
+	UprobeAttach() string
+}
+
 // markActive records an eBPF probe as active, with the collector's caveat when
 // it has one. Without the caveat an attached probe that missed part of its
 // subject reads exactly like one that saw all of it, and its zeros read as
@@ -693,6 +699,9 @@ func (s *Set) markActive(name string, c any) {
 		if note := cv.Caveat(); note != "" {
 			s.probes.caveat(name, note)
 		}
+	}
+	if ua, ok := c.(uprobeAttached); ok {
+		s.probes.attach(name, ua.UprobeAttach())
 	}
 }
 

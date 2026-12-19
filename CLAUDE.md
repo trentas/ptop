@@ -134,6 +134,9 @@ ptop/
 │   │   ├── helperguard.go         which helpers each compiled program calls; user reads behind the filter (#211)
 │   │   ├── helpers.allow          the helpers each program may call: CI's list, published per release
 │   │   ├── uprobe_caps.go         uprobe attach errors that name the capability
+│   │   ├── uprobe_attach.go       every uprobe: the multi link first, the perf path behind it (#218)
+│   │   ├── uprobe_mode.go         the path a tracer's uprobes took, as ProbeStatus.Attach (build-tag-free)
+│   │   ├── uprobe_multi_probe.go  --caps: a multi link attached to ptop itself, CAP_SYS_ADMIN cleared (#218)
 │   │   ├── caps_stub.go           non-Linux stub
 │   │   ├── caps_test.go, capgates_test.go
 │   │   ├── cpu.go                 on-CPU time tracer (sched_switch)
@@ -2085,8 +2088,9 @@ captures needs to know which ptop made each. Unknown is empty, never
 
 ## Security notes
 
-- eBPF requires `CAP_BPF + CAP_PERFMON` (or root) to load *anything*, and three
-  more capabilities to load *everything* — see "Five capabilities, not two"
+- eBPF requires `CAP_BPF + CAP_PERFMON` (or root) to load *anything*, and two
+  more capabilities to load *everything* — three where the kernel refuses the
+  uprobe multi link without `CAP_SYS_ADMIN` (#218) — see "Five capabilities, not two"
   below. `bpf.GetCapStatus()` / `Diagnose()` produce a structured error before
   the TUI starts — never silently fall through to a non-functional state.
 - In `--no-ebpf` mode, all collectors fall back to `/proc` — useful when
@@ -2174,10 +2178,12 @@ says the process did not allocate (#117). `internal/bpf/capgates.go` is the
 whole story; the short version is that three different mechanisms decide it,
 and only the first looks like a capability question:
 
-- **A uprobe** is created through the dynamic `perf_uprobe` PMU in
-  `perf_event_open(2)`, whose gate is `CAP_SYS_ADMIN`. **`CAP_PERFMON` does not
-  satisfy it.** Both heap lanes and the TLS lane attach that way, so without it
-  they do not — and `heap` is the only axis carrying `func` and `file:line`.
+- **A uprobe** on the perf path is created through the dynamic `perf_uprobe`
+  PMU in `perf_event_open(2)`, whose gate is `CAP_SYS_ADMIN`. **`CAP_PERFMON`
+  does not satisfy it.** On a kernel that takes the uprobe multi link (#218,
+  below), the uprobe probes do not take that path and need no
+  `CAP_SYS_ADMIN`; elsewhere both heap lanes, TLS, gopause and jvmpause need
+  it — and `heap` is the only axis carrying `func` and `file:line`.
 - **A kprobe-type program** is loaded with the running kernel's version stamped
   into it, and cilium/ebpf reads that version out of the vDSO through
   `/proc/self/mem` (`internal/vdso.go` upstream). The collectors affected fail
@@ -2271,5 +2277,51 @@ which hides the `/proc/self/mem` half entirely; put a plain binary in between
 root. That is a real trade and the docs state it as one — the point is that
 someone reading only this repo could not previously reach the working
 configuration, or know it was needed.
+
+### A uprobe without CAP_SYS_ADMIN: the multi link (#218)
+
+The perf path's gate is kernel policy: `perf_uprobe_event_init()` went back to
+`capable(CAP_SYS_ADMIN)` in 6.16. A `BPF_TRACE_UPROBE_MULTI` link (6.6+)
+attaches through `bpf(BPF_LINK_CREATE)`, which checks no capability of its
+own. `docs/uprobe-multi-caps.md` measured every kind of uprobe ptop attaches
+that way on 7.0 and 7.3 without `CAP_SYS_ADMIN`, at the perf path's cost.
+
+- **Every uprobe tries the multi link first** (`uprobeLinker`,
+  `uprobe_attach.go`): heap's two lanes, tls, gopause, jvmpause and the trap
+  calibration. A site the link refuses is tried on the perf path, and once the
+  perf path takes one, later sites skip the link. A site neither takes
+  returns the perf error with the link's beside it.
+- **A second copy of the programs.** The kernel refuses a program loaded for
+  the multi link on a perf link, and the reverse. So the link runs a copy of the
+  tracer's uprobe programs, loaded with `AttachTraceUprobeMulti` into a
+  collection whose every map is the tracer's (`MapReplacements`). The loader's
+  setup is done once and serves both.
+- **Never from the version.** Upstream may gate the link too, for the reason it
+  gated the PMU. ptop attaches only at function entries, kernel-managed returns
+  and USDT sites, which is the safe side of that argument.
+- **The probe set says which path** (`ProbeStatus.Attach`, `ProbeInfo.attach`):
+  `uprobe_multi`, `perf_uprobe`, or both. It is not `source`, which is part of
+  the comparison key. Both paths end in the same trap.
+- **`--caps` measures it** (`probeUprobeMulti`): an empty program on a ptop
+  function, attached from a thread with `CAP_SYS_ADMIN` cleared from its
+  effective set. A root `--caps` then answers for a setcap'd ptop, not for
+  root. The thread is never handed back: its goroutine exits locked. Where it
+  attached, `CAP_SYS_ADMIN` gates nothing and the grant printed is four
+  capabilities (`RecommendedSetcapUprobeMulti`).
+
+The selftest's `uprobemulti` case attaches gopause to its own runtime four
+ways, each from a thread of its own, and plants 10 forced GC cycles (20
+pauses):
+- with every capability: the multi link, 20;
+- with `CAP_SYS_ADMIN` cleared: the multi link, 20;
+- with the link off (`bpf.DisableUprobeMultiForSelftest`): the perf path, 20;
+- with both: refused, `permission denied`, naming the link. This control
+  shows the cleared capability is what the perf path needs.
+
+The `heap`, `goalloc` and `jvmpause` cases check their probe took the link
+(`checkAttachPath`), so a lane that fell back would not pass as root and fail
+without the capability. End to end on 7.3, as uid 1000, setcap'd with the four:
+heap (libc and Go) and gopause run on the link, where `main` failed all three
+with `permission denied`.
 
 See [`SECURITY.md`](SECURITY.md) for vulnerability reporting.

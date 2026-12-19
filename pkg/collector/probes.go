@@ -53,6 +53,11 @@ type ProbeStatus struct {
 	// the probe attached and still could not see (#140) — and empty when there is
 	// none. Prose, not a key.
 	Detail string
+	// Attach is how an ACTIVE uprobe probe's uprobes reached the kernel (#218):
+	// bpf.UprobeAttachMulti, needing no CAP_SYS_ADMIN, or bpf.UprobeAttachPerf,
+	// needing it. Empty for a probe with no uprobe. Not part of the comparison
+	// key, unlike Source: both paths end in the same trap.
+	Attach string
 }
 
 // probeLog accumulates one ProbeStatus per subsystem as NewSet walks them.
@@ -110,6 +115,19 @@ func (l *probeLog) caveat(name, note string) {
 			note = st.Detail + "; " + note
 		}
 		st.Detail = note
+		l.m[name] = st
+	}
+}
+
+// attach records how an active probe's uprobes attached (#218).
+func (l *probeLog) attach(name, mode string) {
+	if mode == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if st, ok := l.m[name]; ok && st.State == ProbeActive {
+		st.Attach = mode
 		l.m[name] = st
 	}
 }

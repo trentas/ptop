@@ -48,6 +48,7 @@ type HeapEBPFCollector struct {
 	tracer   *bpf.HeapTracer    // libc lane; nil on the Go lane
 	goTracer *bpf.GoAllocTracer // Go lane; nil on the libc lane
 	lane     string             // HeapLaneLibc | HeapLaneGo
+	attach   string             // the lane tracer's AttachMode (#218)
 	sym      *symbol.Symbolizer // nil if /proc maps couldn't be parsed
 	syms     *symbol.Debuginfod // optional off-ELF symbol source (#119); nil = local ELF only
 	ch       chan interface{}
@@ -139,12 +140,14 @@ func (c *HeapEBPFCollector) Start(pid int) error {
 	switch {
 	case err == nil:
 		c.goTracer, c.lane = goTracer, HeapLaneGo
+		c.attach = goTracer.AttachMode()
 	case errors.Is(err, bpf.ErrNotGo):
 		tracer, lerr := bpf.OpenHeapTracer(pid)
 		if lerr != nil {
 			return fmt.Errorf("heap eBPF: %w", lerr)
 		}
 		c.tracer, c.lane = tracer, HeapLaneLibc
+		c.attach = tracer.AttachMode()
 	default:
 		return fmt.Errorf("heap eBPF (go lane): %w", err)
 	}
@@ -576,3 +579,6 @@ func (c *HeapEBPFCollector) ProbeCost() (bpf.ProbeCostCounters, error) {
 	}
 	return c.tracer.Cost()
 }
+
+// UprobeAttach is the path the probe's uprobes took (#218), read at Start.
+func (c *HeapEBPFCollector) UprobeAttach() string { return c.attach }

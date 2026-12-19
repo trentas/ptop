@@ -14,6 +14,7 @@ import (
 // nothing — the GoPauses contract.
 type JVMPauseEBPFCollector struct {
 	tracer         *bpf.JVMPauseTracer
+	attach         string // the tracer's AttachMode, kept past Stop
 	safepoints, gc bool
 	ch             chan interface{}
 	stop           chan struct{}
@@ -32,6 +33,7 @@ func (c *JVMPauseEBPFCollector) Start(pid int) error {
 		return err
 	}
 	c.tracer = t
+	c.attach = t.AttachMode()
 	c.safepoints, c.gc = t.Lanes()
 	go c.loop()
 	return nil
@@ -90,3 +92,6 @@ func (c *JVMPauseEBPFCollector) Stop() {
 }
 
 func (c *JVMPauseEBPFCollector) Subscribe() <-chan interface{} { return c.ch }
+
+// UprobeAttach is the path the probe's uprobes took (#218), read at Start.
+func (c *JVMPauseEBPFCollector) UprobeAttach() string { return c.attach }

@@ -200,6 +200,33 @@ func TestActiveProbeWithoutCaveatHasNoDetail(t *testing.T) {
 	}
 }
 
+// uprobeFake is a uprobe collector that attached by the given path (#218).
+type uprobeFake struct{ mode string }
+
+func (c uprobeFake) UprobeAttach() string { return c.mode }
+
+// The path a uprobe probe took reaches its status, and stays out of Source:
+// the two paths are the same measurement, and Source is a comparison key.
+func TestActiveUprobeProbeSaysWhichPathItTook(t *testing.T) {
+	s := &Set{}
+	s.markActive(SubsystemHeap, uprobeFake{mode: "uprobe_multi"})
+	s.markActive(SubsystemSyscalls, struct{}{}) // no uprobe
+	m := statusMap(t, s.Probes())
+	if st := m[SubsystemHeap]; st.State != ProbeActive || st.Source != "eBPF" || st.Attach != "uprobe_multi" {
+		t.Errorf("heap = %+v, want active via eBPF, attached uprobe_multi", st)
+	}
+	if st := m[SubsystemSyscalls]; st.Attach != "" {
+		t.Errorf("syscalls attaches no uprobe, but its status says %q", st.Attach)
+	}
+
+	// A failed probe attached nothing, whatever path it tried.
+	s.probes.set(ProbeStatus{Name: SubsystemTLS, State: ProbeFailed, Detail: "no libssl"})
+	s.probes.attach(SubsystemTLS, "perf_uprobe")
+	if st := statusMap(t, s.Probes())[SubsystemTLS]; st.Attach != "" {
+		t.Errorf("a failed probe carries attach %q", st.Attach)
+	}
+}
+
 func TestCaveatDoesNotOverwriteAFailure(t *testing.T) {
 	// A failed probe's Detail is the attach error; a caveat is about what an
 	// ACTIVE probe missed and has no business replacing it.

@@ -22,6 +22,8 @@ type CapStatus struct {
 	ProcSelfMemReadable bool
 	TracefsPath         string
 	TracefsReadable     bool
+	UprobeMulti         bool
+	UprobeMultiErr      string
 }
 
 func GetCapStatus() CapStatus {

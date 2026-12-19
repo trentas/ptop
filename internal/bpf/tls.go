@@ -47,9 +47,19 @@ type TLSEventRecord struct {
 // (SSL_write/SSL_read/SSL_set_fd), exposing Next() to deliver parsed payload
 // events. Capture is bounded by maxBytes (0 = metadata only).
 type TLSTracer struct {
-	coll  *ebpf.Collection
-	links []link.Link
-	rb    *ringbuf.Reader
+	coll    *ebpf.Collection
+	links   []link.Link
+	rb      *ringbuf.Reader
+	uprobes *uprobeLinker
+}
+
+// AttachMode is the path the uprobes took (#218): UprobeAttachMulti,
+// UprobeAttachPerf, or UprobeAttachMixed.
+func (t *TLSTracer) AttachMode() string {
+	if t == nil {
+		return ""
+	}
+	return t.uprobes.mode()
 }
 
 // OpenTLSTracer resolves the target's libssl, writes the target filter + the
@@ -122,32 +132,23 @@ func OpenTLSTracer(pid, maxBytes int) (*TLSTracer, error) {
 		return nil, fmt.Errorf("open libssl %s: %w", libsslPath, err)
 	}
 
-	opts := &link.UprobeOptions{PID: pid}
-	probes := []struct {
-		sym, prog string
-		ret       bool
-	}{
-		{"SSL_write", "uprobe_ssl_write", false},
-		{"SSL_read", "uprobe_ssl_read", false},
-		{"SSL_read", "uretprobe_ssl_read", true},
-		{"SSL_set_fd", "uprobe_ssl_set_fd", false},
+	probes := []uprobeSite{
+		{sym: "SSL_write", prog: "uprobe_ssl_write"},
+		{sym: "SSL_read", prog: "uprobe_ssl_read"},
+		{sym: "SSL_read", prog: "uretprobe_ssl_read", ret: true},
+		{sym: "SSL_set_fd", prog: "uprobe_ssl_set_fd"},
 	}
+	var names []string
+	for _, p := range probes {
+		names = append(names, p.prog)
+	}
+	t.uprobes = newUprobeLinker(spec, coll, ex, pid, names...)
 	var haveWrite, haveRead bool
 	// As in heap.go: the loop tolerates individual failures, so the first one
 	// has to be kept or the verdict below carries no reason at all.
 	var attachErr error
 	for _, p := range probes {
-		prog := coll.Programs[p.prog]
-		if prog == nil {
-			t.Close()
-			return nil, fmt.Errorf("program %s missing", p.prog)
-		}
-		var l link.Link
-		if p.ret {
-			l, err = ex.Uretprobe(p.sym, prog, opts)
-		} else {
-			l, err = ex.Uprobe(p.sym, prog, opts)
-		}
+		l, err := t.uprobes.attach(p)
 		if err != nil {
 			// Tolerate a missing symbol (BoringSSL/version drift); we only
 			// need one of SSL_write/SSL_read to be useful.
@@ -221,6 +222,7 @@ func (t *TLSTracer) Close() error {
 		_ = l.Close()
 	}
 	t.links = nil
+	t.uprobes.close()
 	if t.coll != nil {
 		t.coll.Close()
 		t.coll = nil

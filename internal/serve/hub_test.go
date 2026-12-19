@@ -222,3 +222,11 @@ func TestFDLimitRidesTheNextSnapshot(t *testing.T) {
 		t.Errorf("third snapshot = %v, want a soft limit of 0 present, and unlimited as RLIM_INFINITY", third)
 	}
 }
+
+// The path a uprobe probe took reaches the wire (#218).
+func TestProbeInfoCarriesTheAttachPath(t *testing.T) {
+	got := probeInfo(collector.ProbeStatus{Name: "heap", State: collector.ProbeActive, Source: "eBPF", Attach: "uprobe_multi"})
+	if got.GetAttach() != "uprobe_multi" || got.GetSource() != "eBPF" || got.GetState() != pb.ProbeState_PROBE_STATE_ACTIVE {
+		t.Errorf("probeInfo = %v, want active via eBPF, attach uprobe_multi", got)
+	}
+}

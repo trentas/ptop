@@ -114,6 +114,56 @@ func TestOutlookDACAloneLeavesJustTheUprobePMU(t *testing.T) {
 	}
 }
 
+// A kernel that takes the uprobe multi link without CAP_SYS_ADMIN (#218), as
+// measured, needs no CAP_SYS_ADMIN for any uprobe probe: the four that
+// TestOutlookDACAloneLeavesJustTheUprobePMU blocks all run, the gate names
+// nothing, and the grant this host is told to make leaves it out.
+func TestOutlookUprobeMultiNeedsNoSysAdmin(t *testing.T) {
+	s := fullyPrivileged()
+	s.HasSysAdmin, s.UprobeMulti = false, true
+	if got := blockedCollectors(s, true); len(got) != 0 {
+		t.Fatalf("blocked = %v, want none", got)
+	}
+	for _, g := range s.Gates() {
+		if g.Cap == "CAP_SYS_ADMIN" && len(g.Subsystems) != 0 {
+			t.Errorf("CAP_SYS_ADMIN gates %v on a kernel that took the multi link", g.Subsystems)
+		}
+	}
+	out := s.CapReport()
+	if !strings.Contains(out, RecommendedSetcapUprobeMulti) || strings.Contains(out, RecommendedSetcap) {
+		t.Errorf("the report should grant the set without cap_sys_admin:\n%s", out)
+	}
+	if !strings.Contains(out, "gates nothing here") {
+		t.Errorf("the report should say CAP_SYS_ADMIN gates nothing here:\n%s", out)
+	}
+	if adv := startupAdvisory(s, true, nil); adv != "" {
+		t.Errorf("nothing is blocked, so no advisory; got:\n%s", adv)
+	}
+}
+
+// A kernel that refused the multi link keeps CAP_SYS_ADMIN on every uprobe
+// probe, and says why the link did not do instead.
+func TestOutlookUprobeMultiRefusedKeepsSysAdmin(t *testing.T) {
+	s := fullyPrivileged()
+	s.HasSysAdmin = false
+	s.UprobeMultiErr = "bpf_link_uprobe_multi not supported (requires >= v6.6)"
+	got := blockedCollectors(s, true)
+	if want := "gopause,heap,jvmpause,tls"; strings.Join(got, ",") != want {
+		t.Fatalf("blocked = %v, want %v", got, want)
+	}
+	if b := outlookFor(t, s)["heap"].Blocker; !strings.Contains(b, "CAP_SYS_ADMIN") || !strings.Contains(b, s.UprobeMultiErr) {
+		t.Errorf("heap's blocker should name CAP_SYS_ADMIN and why the link did not attach: %q", b)
+	}
+	for _, g := range s.Gates() {
+		if g.Cap == "CAP_SYS_ADMIN" && strings.Join(g.Subsystems, ",") != "gopause,heap,jvmpause,tls" {
+			t.Errorf("CAP_SYS_ADMIN gates %v, want every uprobe probe", g.Subsystems)
+		}
+	}
+	if adv := startupAdvisory(s, true, nil); !strings.Contains(adv, RecommendedSetcap) {
+		t.Errorf("the advisory should grant the whole set, cap_sys_admin included:\n%s", adv)
+	}
+}
+
 // The CPU attribution sampler (#125) attaches through neither of the two
 // mechanisms the README's old setcap breaks: SEC("perf_event") loads as
 // BPF_PROG_TYPE_PERF_EVENT, so cilium/ebpf does not stamp the kernel version

@@ -62,3 +62,6 @@ func (*HeapTracer) InterruptNext()                       {}
 func (*HeapTracer) Cost() (ProbeCostCounters, error) {
 	return ProbeCostCounters{}, errHeapStub
 }
+
+// AttachMode is empty: nothing attaches in this build.
+func (t *HeapTracer) AttachMode() string { return "" }

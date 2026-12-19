@@ -228,6 +228,7 @@ func checkLibcHeap(g *grader, _ int) {
 		fmt.Sprintf("lane %q, live measured %v", last.Lane, last.LiveMeasured)) {
 		return
 	}
+	checkAttachPath(g, "heap", c.UprobeAttach())
 
 	// ── the churn, alone on the heap ──
 	planted := float64(churned) / churnTook.Seconds()

@@ -14,6 +14,7 @@ import (
 // nothing — the RunqLatency contract.
 type GoPauseEBPFCollector struct {
 	tracer *bpf.GoPauseTracer
+	attach string // the tracer's AttachMode, kept past Stop
 	ch     chan interface{}
 	stop   chan struct{}
 	done   chan struct{}
@@ -31,6 +32,7 @@ func (c *GoPauseEBPFCollector) Start(pid int) error {
 		return err
 	}
 	c.tracer = t
+	c.attach = t.AttachMode()
 	go c.loop()
 	return nil
 }
@@ -73,3 +75,6 @@ func (c *GoPauseEBPFCollector) Stop() {
 }
 
 func (c *GoPauseEBPFCollector) Subscribe() <-chan interface{} { return c.ch }
+
+// UprobeAttach is the path the probe's uprobes took (#218), read at Start.
+func (c *GoPauseEBPFCollector) UprobeAttach() string { return c.attach }

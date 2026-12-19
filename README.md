@@ -66,8 +66,10 @@ replace this section soon.
 
 - Linux, kernel **5.8+** (BTF + ring buffer + `CAP_BPF`)
 - `amd64` or `arm64`
-- For full mode: root, or the binary with all five capabilities below —
-  `cap_bpf,cap_perfmon,cap_sys_admin,cap_dac_read_search,cap_sys_ptrace+ep`
+- For full mode: root, or the binary with the capabilities below. On a kernel
+  that takes the uprobe multi link without it (6.6+; measured on 7.0 and 7.3),
+  four: `cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_ptrace+ep`. Otherwise
+  five, with `cap_sys_admin`. `ptop --caps` says which one this kernel is.
 - For building from source: Go (the version in `go.mod`; Go 1.21+ fetches it
   by itself), `clang`, `libbpf-dev`, `bpftool`
 
@@ -271,12 +273,34 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 
 ### Permissions
 
-The recommended setup is to grant capabilities once and run unprivileged:
+The recommended setup is to grant capabilities once and run unprivileged.
+The set depends on the kernel, so ask the binary first:
+
+```bash
+sudo ./bin/ptop --caps          # its last lines are the setcap this kernel needs
+```
+
+On a kernel that takes the uprobe multi link without `CAP_SYS_ADMIN` (6.6+,
+measured on 7.0 and 7.3), four capabilities run every probe:
+
+```bash
+sudo setcap cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_ptrace+ep ./bin/ptop
+./bin/ptop --pid <PID>
+```
+
+On one that does not, the uprobe probes (`heap`, `--tls`, `gopause`,
+`jvmpause`) need the fifth:
 
 ```bash
 sudo setcap cap_bpf,cap_perfmon,cap_sys_admin,cap_dac_read_search,cap_sys_ptrace+ep ./bin/ptop
-./bin/ptop --pid <PID>
 ```
+
+`--caps` decides by attaching a uprobe multi link to ptop itself from a thread
+without `CAP_SYS_ADMIN`, never by the kernel's version: upstream gated the perf
+path in 6.16 and may gate this one too. ptop tries the multi link first and the
+perf path after it, and the probe set says which one each probe took
+(`ProbeInfo.attach`, #218). Both end in the same uprobe trap, and measured the
+same cost (`docs/uprobe-multi-caps.md`).
 
 `cap_bpf,cap_perfmon` — what this README taught until v1.4 — is **not** the
 full set. It loads, and then silently runs about three quarters of the probe
@@ -300,7 +324,7 @@ What each capability buys, and what its absence costs:
 |---|---|---|
 | `cap_bpf` | nothing loads | creates maps and loads programs (`bpf(2)`) |
 | `cap_perfmon` | nothing attaches | opens the perf events tracepoints and kprobes hang off |
-| `cap_sys_admin` | **no `heap`** (and no `--tls`) | the dynamic `perf_uprobe` PMU in `perf_event_open(2)` is gated on it, and **`CAP_PERFMON` does not satisfy that gate**. Both heap lanes attach by uprobe, and heap is the only axis carrying `func` and `file:line` |
+| `cap_sys_admin` | nothing, on a kernel that takes the uprobe multi link without it. Elsewhere **no `heap`**, `gopause`, `jvmpause` or `--tls` | the dynamic `perf_uprobe` PMU in `perf_event_open(2)` is gated on it, and **`CAP_PERFMON` does not satisfy that gate**. A `BPF_TRACE_UPROBE_MULTI` link (6.6+) checks no capability of its own, and ptop takes it first. The heap lanes attach by uprobe, and heap is the only axis carrying `func` and `file:line` |
 | `cap_dac_read_search` | **most of the set**: every tracepoint collector, plus `memory`, `network`, `heap` and `--tls` | see below — the `setcap` above is itself the cause. Two reads it restores: `<tracefs>/events/…/id`, which every tracepoint attach needs, and `/proc/self/mem`, which every `kprobe`- *and* `uprobe`-type program's load needs |
 | `cap_sys_ptrace` | **nothing at all**, for a target owned by another user | pid-mode targeting stats `/proc/<pid>/ns/pid` to resolve the target's pid namespace, so *every* eBPF collector fails its filter — not just the uprobe and symbolization paths that read `/proc/<pid>/{exe,maps,map_files,root}`. All ptrace-mode reads |
 
@@ -330,10 +354,11 @@ without `cap_sys_ptrace` attach everything — so omitting it costs nothing if
 ptop only ever watches your own processes.
 
 **`cap_sys_admin` is close to root**, and in a container sharing the host pid
-namespace it *is* root. Grant it deliberately, and say so to whoever owns the
-host. Running without it is a legitimate choice — `--caps` is then the record
-of what you gave up, and `--disable heap` makes the omission explicit rather
-than incidental.
+namespace it *is* root. On a kernel that takes the uprobe multi link, leave it
+out. Elsewhere, grant it deliberately, and say so to whoever owns the host.
+Running without it is a legitimate choice — `--caps` is then the record of what
+you gave up, and `--disable heap` makes the omission explicit rather than
+incidental.
 
 Running as root grants all five and is the simplest thing that works:
 

@@ -24,9 +24,19 @@ const (
 // GoPauseTracer times a Go target's stop-the-world pauses (#175). See
 // programs/gopause.bpf.c for why two entry uprobes and no uretprobe.
 type GoPauseTracer struct {
-	coll   *ebpf.Collection
-	totals *ebpf.Map
-	links  []link.Link
+	coll    *ebpf.Collection
+	totals  *ebpf.Map
+	links   []link.Link
+	uprobes *uprobeLinker
+}
+
+// AttachMode is the path the uprobes took (#218): UprobeAttachMulti,
+// UprobeAttachPerf, or UprobeAttachMixed.
+func (t *GoPauseTracer) AttachMode() string {
+	if t == nil {
+		return ""
+	}
+	return t.uprobes.mode()
 }
 
 // OpenGoPauseTracer attaches to the target's runtime. Returns ErrNotGo when the
@@ -80,22 +90,15 @@ func OpenGoPauseTracer(pid int) (*GoPauseTracer, error) {
 	// The stop first would leave a window where a pause starts unseen and its
 	// end finds no start; the restart first leaves only ends with no start,
 	// which the program drops. So the end attaches before the start.
-	for _, p := range []struct {
-		prog, sym string
-		off       uint64
-	}{
-		{"uprobe_go_start_the_world", goStartTheWorldSymbol, startOff},
-		{"uprobe_go_stop_the_world", goStopTheWorldSymbol, stopOff},
+	t.uprobes = newUprobeLinker(spec, coll, ex, pid, "uprobe_go_start_the_world", "uprobe_go_stop_the_world")
+	for _, s := range []uprobeSite{
+		{prog: "uprobe_go_start_the_world", sym: goStartTheWorldSymbol, off: startOff},
+		{prog: "uprobe_go_stop_the_world", sym: goStopTheWorldSymbol, off: stopOff},
 	} {
-		prog := coll.Programs[p.prog]
-		if prog == nil {
-			t.Close()
-			return nil, fmt.Errorf("program %s missing", p.prog)
-		}
-		l, err := ex.Uprobe(p.sym, prog, &link.UprobeOptions{PID: pid, Address: p.off})
+		l, err := t.uprobes.attach(s)
 		if err != nil {
 			t.Close()
-			return nil, uprobeAttachError(fmt.Sprintf("attach uprobe %s at file offset %#x", p.sym, p.off), err)
+			return nil, uprobeAttachError("attach "+s.String(), err)
 		}
 		t.links = append(t.links, l)
 	}
@@ -159,6 +162,7 @@ func (t *GoPauseTracer) Close() error {
 		_ = l.Close()
 	}
 	t.links = nil
+	t.uprobes.close()
 	if t.coll != nil {
 		t.coll.Close()
 		t.coll = nil

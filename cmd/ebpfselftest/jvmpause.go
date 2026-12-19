@@ -161,6 +161,7 @@ func checkJVMPauses(g *grader, self int) {
 	// The JDK this runs on carries both lanes; one missing here is that lane's
 	// only grade gone, so it fails rather than grading what is left.
 	g.check("jvmpause", "both lanes attach (safepoints and gc)", c.Caveat() == "", "no caveat", strconv.Quote(c.Caveat()))
+	checkAttachPath(g, "jvmpause", c.UprobeAttach())
 
 	ch := c.Subscribe()
 	sample := func(after time.Time) (collector.JVMPauses, error) {

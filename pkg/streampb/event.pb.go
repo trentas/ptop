@@ -4558,7 +4558,15 @@ type ProbeInfo struct {
 	// a caveat: what it attached and still could not see, such as connections
 	// that predate the capture and could not be seeded (#140); empty when there
 	// is none. Operator-facing prose; do not parse it.
-	Detail        string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
+	Detail string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
+	// How an ACTIVE probe's uprobes reached the kernel (#218):
+	// "uprobe_multi" (a BPF_TRACE_UPROBE_MULTI link, which needs no
+	// CAP_SYS_ADMIN), "perf_uprobe" (the perf_uprobe PMU in perf_event_open(2),
+	// which does), or "uprobe_multi+perf_uprobe" when the kernel took the multi
+	// link for some sites and not others. Empty for a probe with no uprobe (heap,
+	// tls, gopause, jvmpause have them). Not part of the comparison key, unlike
+	// source: both paths end in the same uprobe trap, and measured the same cost.
+	Attach        string `protobuf:"bytes,5,opt,name=attach,proto3" json:"attach,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4617,6 +4625,13 @@ func (x *ProbeInfo) GetSource() string {
 func (x *ProbeInfo) GetDetail() string {
 	if x != nil {
 		return x.Detail
+	}
+	return ""
+}
+
+func (x *ProbeInfo) GetAttach() string {
+	if x != nil {
+		return x.Attach
 	}
 	return ""
 }
@@ -6267,12 +6282,13 @@ const file_event_proto_rawDesc = "" +
 	"\x05avg60\x18\x02 \x01(\x01R\x05avg60\x12\x16\n" +
 	"\x06avg300\x18\x03 \x01(\x01R\x06avg300\x12\x1d\n" +
 	"\n" +
-	"total_usec\x18\x04 \x01(\x04R\ttotalUsec\"z\n" +
+	"total_usec\x18\x04 \x01(\x04R\ttotalUsec\"\x92\x01\n" +
 	"\tProbeInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12)\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x13.ptop.v1.ProbeStateR\x05state\x12\x16\n" +
 	"\x06source\x18\x03 \x01(\tR\x06source\x12\x16\n" +
-	"\x06detail\x18\x04 \x01(\tR\x06detail\"q\n" +
+	"\x06detail\x18\x04 \x01(\tR\x06detail\x12\x16\n" +
+	"\x06attach\x18\x05 \x01(\tR\x06attach\"q\n" +
 	"\vCaptureCost\x12%\n" +
 	"\fptop_cpu_pct\x18\x01 \x01(\x01H\x00R\n" +
 	"ptopCpuPct\x88\x01\x01\x12*\n" +
