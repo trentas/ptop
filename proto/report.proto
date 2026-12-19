@@ -72,6 +72,9 @@ message CaptureReport {
   // A section whose probe is listed undercounts by those values. Empty when
   // nothing was shed.
   repeated CollectorShed shed = 20;
+  // Where the threads' asleep time went over the span (#228). Absent when
+  // the offcpu probe did not run.
+  OffCpuReport off_cpu = 21;
 }
 
 // WindowEnd is how a capture window ended.
@@ -258,6 +261,45 @@ message ThreadsReport {
   // The collections among them (#189), between HotSpot's gc__begin and
   // gc__end. Absent when the lane did not run.
   LatencyHistogram jvm_gc_pauses = 9;
+}
+
+// OffCpuReport is where the target's asleep time went over the span (#228):
+// the last OffCpu reading less the first. LOCK has a total and no site: the
+// lock section has those, and the two are not to be added.
+message OffCpuReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  // Threads per reading.
+  Distribution threads = 3;
+  repeated OffCpuReasonSummary reasons = 4;
+  // Ranked by sum_ns over the span.
+  repeated OffCpuSite sites = 5;
+  // Distinct sites the span's readings listed, and the waits and time over
+  // the span of those not in sites.
+  uint32 total_sites = 6;
+  uint64 omitted_count = 7;
+  uint64 omitted_ns = 8;
+  // Readings whose own list the collector had already cut. While 0, every
+  // figure in sites is exact and total_sites is a census.
+  uint32 truncated_readings = 9;
+  // Waits due a site that had none, over the span (OffCpu.partial).
+  bool partial = 10;
+  uint64 stack_lost_count = 11;
+  uint64 stack_lost_ns = 12;
+  uint64 site_overflow_count = 13;
+  uint64 site_overflow_ns = 14;
+  uint32 reasons_version = 15;
+}
+
+// OffCpuReasonSummary is one reason over the span.
+message OffCpuReasonSummary {
+  OffCpuReason reason = 1;
+  // The waits that ended in the span, by length.
+  LatencyHistogram waits = 2;
+  // The reason's time over the span, open waits included.
+  uint64 sum_ns = 3;
+  // The part of it from threads asleep since before the probe attached.
+  uint64 since_attach_ns = 4;
 }
 
 // ThreadSummary is one thread over the readings it appeared in.

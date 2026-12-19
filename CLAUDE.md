@@ -102,14 +102,16 @@ ptop/
 │   │   │   ├── target.bpf.h       shared target filter: pid namespace, or cgroup subtree (#94, #193)
 │   │   │   ├── restart.bpf.h      a call the kernel re-runs after a signal is one call (#160)
 │   │   │   ├── probecost.bpf.h    heap probes count their hits and time their own body (#154)
-│   │   │   ├── fdfile.bpf.h       the file behind an fd, through the task's fd table (#162, #176)
+│   │   │   ├── fdfile.bpf.h       the file behind an fd, through the task's fd table, and its class (#162, #176, #228)
 │   │   │   ├── calib.bpf.c        empty uprobe: the trap cost, calibrated at startup (#154); never a uretprobe on Go
 │   │   │   ├── syscalls.bpf.c     raw_syscalls/sys_{enter,exit}; failed calls by errno and class (#242)
 │   │   │   ├── cpu.bpf.c          sched_switch → target on-CPU nanoseconds
 │   │   │   ├── cpuprof.bpf.c      perf_event sampler → on-CPU stacks, per function (#125)
 │   │   │   ├── io.bpf.c           read/write + fs semantics, on raw_syscalls (#159); file inode + opens (#162); counts kept in the kernel (#181); a full ring's drops counted (#270)
 │   │   │   ├── network.bpf.c      sock tracepoints + tcp kprobes; socket ownership by evidence (#135); who opened it (#195)
-│   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150)
+│   │   │   ├── threads.bpf.h      tid_state and the offcpu classifier's hand-off, shared with offcpu.bpf.c (#228)
+│   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150); charges each sleep to its class (#228)
+│   │   │   ├── offcpu.bpf.c       tail-called at a sleep: the syscall, the fd's class, iowait, the user stack (#228)
 │   │   │   ├── memory.bpf.c       mmap/munmap/brk on raw_syscalls (#264); page faults
 │   │   │   ├── heap.bpf.c         libc malloc/free uprobes → lifetime + leak
 │   │   │   ├── goalloc.bpf.c      runtime.mallocgc uprobe → Go alloc sites, byte-sampled (#108)
@@ -149,6 +151,8 @@ ptop/
 │   │   ├── heap.go                libc allocator uprobe loader (#53)
 │   │   ├── tls.go                 libssl uprobe loader → TLS plaintext (#55)
 │   │   ├── threads.go             sched_switch loader; Totals() adds the open interval
+│   │   ├── offcpu.go              the classifier, loaded into the threads tracer's tail-call slot (#228)
+│   │   ├── offcpu_spec.go         the class layout and the readings (build-tag-free)
 │   │   ├── futex.go               futex wait/wake loader + contention stacks
 │   │   ├── signal.go              signal_generate loader (#58)
 │   │   ├── proc.go                sched fork/exec/exit loader → exec lineage (#60)
@@ -220,6 +224,8 @@ ptop/
 │       ├── threads_proc.go        /proc/<pid>/task/*/stat + wchan
 │       ├── threads_ebpf.go        sched_switch → on/off/run-queue % per thread
 │       ├── threads_window.go      per-thread windows; threads the tracer has not seen (#150)
+│       ├── offcpu.go              reasons by a versioned table, site picking, the fold (build-tag-free, #228)
+│       ├── offcpu_ebpf.go         OffCPU every second; threads asleep since before the attach, from /proc (#228)
 │       ├── mem_proc.go            statm + RssAnon + faults, each named for what it is (#205)
 │       ├── mem_ebpf.go            kprobe + syscall tracepoints
 │       ├── heap_ebpf.go           libc malloc/free pairing, or the Go lane (#53)
@@ -1481,6 +1487,103 @@ Before the fix, CI read:
 `threads.bpf.c`'s `get_or_create_state` keeps `BPF_ANY`. It has no second
 creator: a task's switch-out and its next switch-in never overlap, and
 `sched_wakeup` only looks the row up.
+
+### Where the asleep time went (#228)
+
+The threads axis said how long a thread was asleep (`off_cpu_pct`), not on
+what. `offcpu` charges every asleep interval of the target's threads to a
+reason and a call site, and publishes `OffCpu`. Reasons: lock, disk, net, poll,
+sleep, fault, other.
+
+- **It rides the threads program.** At the switch-out of a target thread going
+  to sleep, `threads.bpf.c` tail-calls `offcpu_classify` (`offcpu.bpf.c`,
+  through a `PROG_ARRAY`). The classifier writes the class and a stack id into
+  the thread's `tid_state` entry. Its own object, because it reads the task
+  through CO-RE and walks the user stack, and threads needs neither: threads
+  stays BTF-free, and with offcpu off it pays one array lookup a switch.
+- **A wait is charged where the asleep interval closes,** at the three points
+  where `off_cpu_ns_total` closes it: the wakeup, the switch-in, and the
+  switch-out that finds an interval it never saw end. So the reasons add up to
+  the threads' asleep time, and run-queue time, preemption included, is never
+  in them.
+- **The class is the syscall, not the kernel frames.** The syscall comes from
+  the sleeping thread's saved registers (`bpf_task_pt_regs`): `syscallno` and
+  `orig_x0` on arm64, `orig_ax` when `ax` is still `-ENOSYS` on x86. Beside it:
+  - the fd's class for the read/write family (`fdfile.bpf.h`), so a socket read
+    is net and a pipe read is other;
+  - the kernel's own `in_iowait`, which `io_schedule` sets for a file read, a
+    sync and a fault on a file alike;
+  - uninterruptible, and stopped.
+  A table in Go (`offCPUReason`, `OffCPUReasonsVersion`) turns the class into
+  a reason. The other candidate, the top kernel frames at the switch-out, was
+  measured against it (`bench/results/2026-12-19-aarch64-offcpu-cost.txt`).
+  It costs a kernel stack walk on every sleep (+77 to +97ns on top), and its
+  names are not an ABI: the futex wait is `futex_do_wait` on 7.3, and was
+  `futex_wait_queue_me`, then `futex_wait_queue`. Classifying by frames would
+  bring back a curated table per kernel, which #139 retired.
+- **The stack is the user stack at the switch-out, the only moment there is.**
+  The woken side cannot be hooked: `finish_task_switch` is inlined (arm64,
+  7.3). A user stack cannot be walked across tasks either (`EOPNOTSUPP`). So no
+  duration threshold can bound the walk, since the wait's length is unknown
+  when it is taken. Every classified sleep walks, except two:
+  - a futex wait: the lock probe owns those sites, and LOCK is a total here.
+    Adding the two would count each wait twice;
+  - a stop.
+- **A stack map has no chaining.** A stack whose bucket holds another is
+  refused, its wait is counted lost, and the reading is `partial`. It is never
+  given the other stack's id. The map is sized like heap's and cpuprof's
+  (16384 entries) so the few dozen stacks a process waits in rarely collide.
+- **Open waits count up to the reading,** as #150's open intervals do. A
+  reading takes the ended waits first, then the open ones: a wait that ends in
+  between is in neither and shows up in the next reading. Never in both, so a
+  high-water mark downstream never keeps a count that was not there.
+- **A thread asleep since before the attach is read from `/proc`.** The kernel
+  never saw it go to sleep. `task/<tid>/syscall` gives the syscall and its
+  first argument, and the fd's link gives the class. Its time goes to its
+  reason's `since_attach_ns`, with no histogram and no site.
+- **Sites fold by the first frame past the machinery** (`pickOffCPUSite`).
+  That skips libc and the loader by module, and the Go runtime, `syscall.`,
+  `golang.org/x/sys/unix.` and `internal/poll.` by name. A Go netpoller parked
+  in `epoll_pwait` is all runtime, so it has no call site, only a stack id.
+- **What it cannot say:** an idle wait and a blocked request look the same. A
+  worker parked in `epoll_wait` for work is a long poll wait. The time is raw,
+  by reason and site, with the thread count beside it.
+- **Pid mode only.** A 32-bit target is refused, as io and futex refuse one: the
+  syscall is matched by the 64-bit table's numbers.
+- **The cost** is per sleep of a target thread, charged to the target. A
+  sleep with a stack costs ~110ns: ~90 at the switch-out, ~20 at the charge.
+  A futex sleep costs ~20ns. That is ~1% of a core at 100k sleeps a second;
+  a ctx-switch storm sleeping ~550k times a second lost 4-5% of its round
+  trips. Off, threads costs what it did on main (109-118 against 113-114ns a
+  switch). On by default; `--disable offcpu` drops it, and `--for` runs it
+  unless `--probes` leaves it out.
+
+The selftest's `offcpu` case plants each wait on a thread of its own, in a
+function of its own, with random lengths:
+- nanosleep (sleep), a socket read (net), an epoll_wait on an eventfd (poll)
+  and a futex wait (lock), each woken by another thread;
+- a cold `pread` (disk, through the fd's class), a cold `splice` (disk, through
+  the I/O wait flag alone) and a touch of a cold mapping (fault), on a
+  directory backed by a disk;
+- two burners pinned to one CPU;
+- a socket read blocked since before the attach.
+
+It grades each site's count and reason. A wait that sleeps once by
+construction is graded against the rounds, the rest against the thread's own
+count of voluntary switches (`RUSAGE_THREAD`), which is exactly its switch-outs
+asleep. Around `syscall.Syscall` that count also holds the runtime's own park
+when sysmon took the P (13 for 12 socket reads), hence raw syscalls there.
+The time lies between the delays asked for and the thread's own clock. A
+second tracer reads `classes ≤ closed asleep ≤ classes` twice, exactly. A
+two-entry stack map must make a reading partial. Each rule undone fails its
+own check:
+- no charge at the wakeup: every planted site, and the sums (0 against 6s);
+- preemption classified and charged: the burners read 696 faults, every site
+  twice its count, and the sums;
+- a stack for futex waits: a lock site appears;
+- `in_iowait` ignored: the splice reads other;
+- no `/proc` for the unseen sleeper: its net time reads 0;
+- lost stacks not counted: no partial.
 
 ### A slower machine is not a slower process (#273)
 

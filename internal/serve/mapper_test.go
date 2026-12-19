@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -488,5 +489,52 @@ func TestMapNetConnIdentityOriginAndFD(t *testing.T) {
 	}
 	if c[3].Fd == nil || c[3].GetFd() != 0 {
 		t.Errorf("a known fd 0 must reach the wire as 0, got %v", c[3].Fd)
+	}
+}
+
+// The collector's reasons and the wire's are one list in one order (#228): a
+// reason added to one and not the other maps to UNSPECIFIED, which reads as a
+// wait the classifier never saw.
+func TestOffCPUReasonsMatchTheWire(t *testing.T) {
+	for r := collector.OffCPUUnclassified; r <= collector.OffCPUOther; r++ {
+		got := offCPUReason(r)
+		if int32(got) != int32(r) {
+			t.Errorf("%s maps to %s (%d), want wire value %d", r, got, got, r)
+		}
+		name := strings.ToLower(strings.TrimPrefix(got.String(), "OFF_CPU_REASON_"))
+		if r != collector.OffCPUUnclassified && name != r.String() {
+			t.Errorf("%s maps to %s", r, got)
+		}
+	}
+	if n := len(pb.OffCpuReason_name); n != int(collector.OffCPUOther)+1 {
+		t.Errorf("the wire has %d reasons, the collector %d", n, collector.OffCPUOther+1)
+	}
+}
+
+// A site with no frame to name it has no call site on the wire, and its stack
+// id is tagged with the offcpu source so ResolveStack routes it.
+func TestToEventOffCPU(t *testing.T) {
+	ev := toEvent(1, "", collector.OffCPU{
+		Threads: 2,
+		Reasons: []collector.OffCPUReasonStat{{Reason: collector.OffCPUPoll, Count: 1, SumNs: 5}},
+		Sites: []collector.OffCPUSite{
+			{Reason: collector.OffCPUPoll, Syscall: "epoll_pwait", StackID: 4, Addr: 0x40, Count: 1, SumNs: 5},
+			{Reason: collector.OffCPUNet, Syscall: "read", FDClass: "socket", StackID: 9, Func: "main.handle", Module: "/srv/app", Offset: 0x70},
+		},
+		TotalSites: 2, Partial: true,
+	})
+	o := ev.GetOffCpu()
+	if ev.GetCategory() != pb.Category_CATEGORY_THREAD || o == nil {
+		t.Fatalf("event = %v, want an OffCpu payload in THREAD", ev)
+	}
+	if o.GetReasonsVersion() != collector.OffCPUReasonsVersion || !o.GetPartial() || o.GetThreads() != 2 {
+		t.Errorf("off_cpu = %v", o)
+	}
+	s0, s1 := o.GetSites()[0], o.GetSites()[1]
+	if s0.GetCallSite() != nil || s0.GetStackId() != uint64(StackSourceOffCPU)<<32|4 {
+		t.Errorf("unnamed site = %v, want no call site and a tagged stack id", s0)
+	}
+	if s1.GetCallSite().GetFunc() != "main.handle" || s1.GetFdClass() != "socket" || s1.GetReason() != pb.OffCpuReason_OFF_CPU_REASON_NET {
+		t.Errorf("named site = %v", s1)
 	}
 }

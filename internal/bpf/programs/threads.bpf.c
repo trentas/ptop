@@ -12,8 +12,9 @@
 // Maps:
 //   threads_target_pid  ARRAY[1]   struct target_filter (written by Go)
 //   root2ns             LRU_HASH   root-ns tid → namespace-local tid
-//   tid_state           HASH       ns-local tid → struct thread_state
+//   tid_state           HASH       ns-local tid → struct thread_state (threads.bpf.h)
 //   runq_hist           PERCPU_ARRAY[1]  log2(µs) histogram of run-queue waits (#151)
+//   offcpu_*            the offcpu probe's, used only while it runs (#228): see below
 //
 // PID-namespace handling:
 //   sched_switch delivers prev_pid/next_pid as ROOT-namespace TIDs, but
@@ -53,21 +54,9 @@
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 #include "target.bpf.h"
+#include "threads.bpf.h"
 
 char LICENSE[] SEC("license") = "GPL";
-
-// Stable layout of the sched:sched_switch tracepoint.
-// /sys/kernel/debug/tracing/events/sched/sched_switch/format
-struct sched_switch_args {
-    unsigned long long _pad;     // common_type/flags/preempt_count/pid (8B)
-    char prev_comm[16];          // offset 8
-    int prev_pid;                // offset 24
-    int prev_prio;               // offset 28
-    long prev_state;             // offset 32
-    char next_comm[16];          // offset 40
-    int next_pid;                // offset 56
-    int next_prio;               // offset 60
-};
 
 // prev_state as sched_switch reports it (the event's print fmt in
 // /sys/kernel/tracing/events/sched/sched_switch/format): the task state bits
@@ -106,23 +95,6 @@ struct runq_hist {
 #define OFF_RUNNABLE 1
 #define OFF_EXITED   2
 
-// Field order matters, and it is the CPU tracer's rule (#108): the totals come
-// first and the program writes a stamp BEFORE the total it closes into. A map
-// lookup that copies in address order then reads a total before the stamps, so
-// it cannot see an interval in a total and still open on its stamp — that read
-// would count it twice. Nothing guarantees the copy order, or the store order
-// on arm64, so the collector also keeps a per-thread high-water mark: a torn
-// read moves a slice into the next window, it never counts it twice in sum.
-struct thread_state {
-    __u64 on_cpu_ns_total;
-    __u64 off_cpu_ns_total;    // asleep (S, D, T...)
-    __u64 runq_ns_total;       // runnable, waiting for a CPU after a preemption
-    __u64 ctx_switches;
-    __u64 last_on_cpu_ns;      // the later of the two stamps is the open interval
-    __u64 last_off_cpu_ns;
-    __u64 off_kind;            // OFF_* for the interval that began at last_off_cpu_ns
-};
-
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
@@ -148,12 +120,105 @@ struct {
     __uint(max_entries, 8192);
 } root2ns SEC(".maps");
 
+// ─── Off-CPU time by what the thread waits on (#228) ────────────────────────
+//
+// While the offcpu probe runs, every asleep interval of a target thread is
+// charged, when it ends, to the class of wait it was (threads.bpf.h) and, when
+// the classifier took one, to its user stack. The interval ends where
+// off_cpu_ns_total closes it: at the wakeup, or at the switch-in when no wakeup
+// was seen. So the classes add up to the asleep total, and run-queue time,
+// preemption included, never enters them.
+//
+// The classifier is offcpu.bpf.c's offcpu_classify, tail-called from the
+// switch-out of a target thread that goes to sleep. It is its own object: it
+// reads the task through CO-RE, which needs the kernel's BTF, and walks the
+// user stack, and the threads probe needs neither. With the probe off,
+// offcpu_cfg says so and the switch path does what it did before.
+//
+// The stack is taken at the switch-out, where the thread is current: a stack
+// of a thread that is not current cannot be walked in user space, and the
+// kernel function that runs in the woken thread's context after the switch
+// (finish_task_switch) is inlined on some builds, arm64 7.3's among them.
+// So a wait's length is not known when its stack is taken.
+//
+//   offcpu_cfg      ARRAY[1]       enabled, written by the Go side
+//   offcpu_progs    PROG_ARRAY[1]  the classifier
+//   offcpu_classes  HASH           class → count, time, log2(µs) histogram, and
+//                                  the waits whose stack was lost or did not fit
+//   offcpu_sites    HASH           (class, stack id) → count, time
+//   offcpu_zero     ARRAY[1]       zeroes, to create an offcpu_classes entry from
+
+#define OFFCPU_BUCKETS 32
+
+// OFFCPU_CLASS_FULL is where a wait goes when offcpu_classes is full. The Go
+// side creates it before the probe runs; no real class sets bits 23-30.
+#define OFFCPU_CLASS_FULL 0xffffffffu
+
+struct offcpu_config {
+    __u32 enabled;
+};
+
+struct offcpu_stat {
+    __u64 count;
+    __u64 sum_ns;
+    __u64 bucket[OFFCPU_BUCKETS];
+    __u64 lost_count;      // a stack was due and the walk failed
+    __u64 lost_ns;
+    __u64 overflow_count;  // a stack was taken and offcpu_sites was full
+    __u64 overflow_ns;
+};
+
+struct offcpu_site_key {
+    __u32 cls;
+    __s32 stack;
+};
+
+struct offcpu_site {
+    __u64 count;
+    __u64 sum_ns;
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __type(key, __u32);
+    __type(value, struct offcpu_config);
+    __uint(max_entries, 1);
+} offcpu_cfg SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_PROG_ARRAY);
+    __type(key, __u32);
+    __type(value, __u32);
+    __uint(max_entries, 1);
+} offcpu_progs SEC(".maps");
+
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __type(key, __u32);
-    __type(value, struct thread_state);
-    __uint(max_entries, 8192);
-} tid_state SEC(".maps");
+    __type(value, struct offcpu_stat);
+    __uint(max_entries, 512);
+} offcpu_classes SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, struct offcpu_site_key);
+    __type(value, struct offcpu_site);
+    __uint(max_entries, 4096);
+} offcpu_sites SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __type(key, __u32);
+    __type(value, struct offcpu_stat);
+    __uint(max_entries, 1);
+} offcpu_zero SEC(".maps");
+
+static __always_inline int offcpu_on(void)
+{
+    __u32 key = 0;
+    struct offcpu_config *c = bpf_map_lookup_elem(&offcpu_cfg, &key);
+    return c && c->enabled;
+}
 
 // Get-or-create entry in tid_state. Returns ptr (always non-null on success).
 // On update failure (pathological case), returns NULL.
@@ -209,10 +274,70 @@ static __always_inline void charge_off(struct thread_state *s, __u64 kind, __u64
         __sync_fetch_and_add(&s->off_cpu_ns_total, ns);
 }
 
+// offcpu_stat_of is a class's entry, created at zero the first time (#251:
+// created once, then counted into, so two CPUs creating it together lose
+// nothing), or the full map's entry when there is no room for it.
+static __always_inline struct offcpu_stat *offcpu_stat_of(__u32 cls)
+{
+    struct offcpu_stat *st = bpf_map_lookup_elem(&offcpu_classes, &cls);
+    if (st)
+        return st;
+    __u32 key = 0;
+    struct offcpu_stat *zero = bpf_map_lookup_elem(&offcpu_zero, &key);
+    if (zero)
+        bpf_map_update_elem(&offcpu_classes, &cls, zero, BPF_NOEXIST);
+    st = bpf_map_lookup_elem(&offcpu_classes, &cls);
+    if (st)
+        return st;
+    __u32 full = OFFCPU_CLASS_FULL;
+    return bpf_map_lookup_elem(&offcpu_classes, &full);
+}
+
+// charge_wait charges an asleep interval of ns, which just ended, to the class
+// and stack the classifier recorded when it began.
+static __always_inline void charge_wait(struct thread_state *s, __u64 ns)
+{
+    __u32 cls = s->off_class;
+    __s32 stack = s->off_stack;
+    struct offcpu_stat *st = offcpu_stat_of(cls);
+    if (!st)
+        return;
+    __u64 us = ns / 1000;
+    __u32 b = us ? log2_u64(us) : 0;
+    if (b >= OFFCPU_BUCKETS)
+        b = OFFCPU_BUCKETS - 1;
+    __sync_fetch_and_add(&st->count, 1);
+    __sync_fetch_and_add(&st->sum_ns, ns);
+    __sync_fetch_and_add(&st->bucket[b], 1);
+    if (cls == 0 || stack == OFFCPU_STACK_NONE)
+        return;
+    if (stack < 0) {
+        __sync_fetch_and_add(&st->lost_count, 1);
+        __sync_fetch_and_add(&st->lost_ns, ns);
+        return;
+    }
+    struct offcpu_site_key k = {.cls = cls, .stack = stack};
+    struct offcpu_site *site = bpf_map_lookup_elem(&offcpu_sites, &k);
+    if (!site) {
+        struct offcpu_site zero = {};
+        bpf_map_update_elem(&offcpu_sites, &k, &zero, BPF_NOEXIST);
+        site = bpf_map_lookup_elem(&offcpu_sites, &k);
+    }
+    if (!site) {
+        __sync_fetch_and_add(&st->overflow_count, 1);
+        __sync_fetch_and_add(&st->overflow_ns, ns);
+        return;
+    }
+    __sync_fetch_and_add(&site->count, 1);
+    __sync_fetch_and_add(&site->sum_ns, ns);
+}
+
 SEC("tracepoint/sched/sched_switch")
 int handle_sched_switch(struct sched_switch_args *ctx)
 {
     __u64 now = bpf_ktime_get_ns();
+    int offcpu = offcpu_on();
+    __u32 classify = 0; // the ns tid of a thread going to sleep, for the classifier
 
     // prev == current at sched_switch. If it belongs to the target process,
     // cache its root→ns TID mapping and close the slice it just ended.
@@ -244,8 +369,18 @@ int handle_sched_switch(struct sched_switch_args *ctx)
                 // has been counting the open off interval; keep it there
                 // rather than take back what was already reported.
                 charge_off(s, was, now - off);
+                if (offcpu && was == OFF_ASLEEP)
+                    charge_wait(s, now - off);
             }
             __sync_fetch_and_add(&s->ctx_switches, 1);
+            // The interval that begins here is unclassified until the
+            // classifier, called last, says what it waits on.
+            if (offcpu) {
+                s->off_class = 0;
+                s->off_stack = OFFCPU_STACK_NONE;
+                if (kind == OFF_ASLEEP)
+                    classify = ns_tid;
+            }
         }
     }
 
@@ -263,7 +398,19 @@ int handle_sched_switch(struct sched_switch_args *ctx)
                 charge_off(s, was, now - off);
                 if (was == OFF_RUNNABLE)
                     record_runq(now - off);
+                else if (offcpu && was == OFF_ASLEEP)
+                    charge_wait(s, now - off);
             }
+        }
+    }
+
+    // Last, since a tail call does not return: an empty slot falls through.
+    if (classify) {
+        __u32 key = 0;
+        struct offcpu_pending *p = bpf_map_lookup_elem(&offcpu_pending, &key);
+        if (p) {
+            p->ns_tid = classify;
+            bpf_tail_call(ctx, &offcpu_progs, 0);
         }
     }
     return 0;
@@ -291,5 +438,7 @@ int handle_sched_wakeup(struct sched_wakeup_args *ctx)
     s->last_off_cpu_ns = now;
     s->off_kind = OFF_RUNNABLE;
     __sync_fetch_and_add(&s->off_cpu_ns_total, now - off);
+    if (offcpu_on())
+        charge_wait(s, now - off);
     return 0;
 }

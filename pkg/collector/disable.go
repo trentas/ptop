@@ -36,8 +36,12 @@ const (
 	// separate from SubsystemCPU on purpose: it is a second probe with its own
 	// cost, answering WHERE rather than HOW MUCH, and an operator has to be
 	// able to switch one off without losing the other.
-	SubsystemCPUProf   = "cpuprof"
-	SubsystemThreads   = "threads"
+	SubsystemCPUProf = "cpuprof"
+	SubsystemThreads = "threads"
+	// SubsystemOffCPU is where the threads' asleep time went, by reason and
+	// call site (#228). Its own subsystem because it is its own cost: a
+	// classifier and a user stack walk at every sleep of a target thread.
+	SubsystemOffCPU    = "offcpu"
 	SubsystemMemory    = "memory"
 	SubsystemHeap      = "heap"
 	SubsystemSyscalls  = "syscalls"
@@ -68,6 +72,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemNetwork: true, SubsystemFutex: true, SubsystemSignals: true,
 	SubsystemLifecycle: true, SubsystemSecurity: true, SubsystemTLS: true,
 	SubsystemFD: true, SubsystemGoPause: true, SubsystemJVMPause: true,
+	SubsystemOffCPU: true,
 }
 
 // ParseDisable turns a comma-separated subsystem list into the set

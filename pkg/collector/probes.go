@@ -212,7 +212,7 @@ func (l *probeLog) statuses() []ProbeStatus {
 var ebpfOnlySubsystems = []string{
 	SubsystemCPUProf, SubsystemSyscalls, SubsystemNetwork, SubsystemFutex,
 	SubsystemHeap, SubsystemSignals, SubsystemLifecycle, SubsystemSecurity,
-	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause,
+	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause, SubsystemOffCPU,
 }
 
 // cgroupUnsupported names the subsystems a cgroup subtree structurally cannot
@@ -223,6 +223,7 @@ var ebpfOnlySubsystems = []string{
 var cgroupUnsupported = map[string]string{
 	SubsystemMemory:    "cgroup scope: RSS comes from /proc/<pid>/statm and a subtree has no single pid",
 	SubsystemThreads:   "cgroup scope: thread enumeration comes from /proc/<pid>/task and a subtree has no single pid",
+	SubsystemOffCPU:    "cgroup scope: it rides the threads probe, and sites are resolved against one process's memory map",
 	SubsystemHeap:      "cgroup scope: the allocator uprobe attaches into one process's mapped libc",
 	SubsystemTLS:       "cgroup scope: the libssl uprobe attaches into one process's mapped libssl",
 	SubsystemSignals:   "cgroup scope: the signal probe filters on a global pid of its own",
@@ -241,7 +242,7 @@ var cgroupUnsupported = map[string]string{
 // in target.bpf.h: every eBPF probe but signals and lifecycle, which filter on a
 // global pid of their own. The filter check fails them together (#199).
 var filterSubsystems = []string{
-	SubsystemCPU, SubsystemCPUProf, SubsystemThreads, SubsystemMemory, SubsystemHeap,
+	SubsystemCPU, SubsystemCPUProf, SubsystemThreads, SubsystemOffCPU, SubsystemMemory, SubsystemHeap,
 	SubsystemSyscalls, SubsystemIO, SubsystemNetwork, SubsystemFutex, SubsystemSecurity,
 	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause,
 }

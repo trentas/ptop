@@ -1,8 +1,9 @@
 package bpf
 
-// ThreadState mirrors `struct thread_state` in programs/threads.bpf.c 1:1:
-// 7 × u64, in the same order (the order is part of how a read avoids counting
-// an interval twice; see the struct's comment there).
+// ThreadState mirrors `struct thread_state` in programs/threads.bpf.h 1:1:
+// 7 × u64, then the offcpu class and stack (#228), in the same order (the
+// order is part of how a read avoids counting an interval twice; see the
+// struct's comment there).
 type ThreadState struct {
 	OnCpuNsTotal  uint64
 	OffCpuNsTotal uint64 // asleep (S, D, T...)
@@ -11,6 +12,17 @@ type ThreadState struct {
 	LastOnCpuNs   uint64
 	LastOffCpuNs  uint64
 	OffKind       uint64 // offAsleep, offRunnable or offExited
+	OffClass      uint32 // the open asleep interval's OffCPUClass; 0 unclassified
+	OffStack      int32  // its user stack id, or OffCPUStackNone / OffCPUStackLost
+}
+
+// openAsleep is how long the thread's open asleep interval has lasted at at,
+// and false when it has none open.
+func (s ThreadState) openAsleep(at uint64) (uint64, bool) {
+	if s.LastOffCpuNs == 0 || s.LastOffCpuNs <= s.LastOnCpuNs || s.OffKind != offAsleep || at <= s.LastOffCpuNs {
+		return 0, false
+	}
+	return at - s.LastOffCpuNs, true
 }
 
 // The kinds of off interval, as threads.bpf.c writes them in off_kind.

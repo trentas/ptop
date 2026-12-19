@@ -232,6 +232,9 @@ var ebpfCollectors = []struct {
 	{"cpu", attachTracepoint, true},
 	{"cpuprof", attachPerfEvent, false},
 	{"threads", attachTracepoint, true},
+	// The classifier is tail-called from the threads probe's sched_switch
+	// program (#228): it attaches nothing of its own.
+	{"offcpu", attachTracepoint, false},
 	{"memory", attachTracepoint | attachKprobe, true},
 	{"io", attachTracepoint, true},
 	{"network", attachTracepoint | attachKprobe, false},

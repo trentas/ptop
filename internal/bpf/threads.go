@@ -14,16 +14,35 @@ import (
 
 // ThreadsTracer loads threads.bpf.o, attaches sched:sched_switch and
 // sched:sched_wakeup, and exposes Totals() to read tid_state (keyed by the
-// target's namespace-local TIDs) and RunqHistogram().
+// target's namespace-local TIDs) and RunqHistogram(). With the offcpu probe
+// (#228) it also loads offcpu.bpf.o, the classifier its sched_switch program
+// tail-calls, and exposes OffCPU().
 type ThreadsTracer struct {
 	coll     *ebpf.Collection
 	links    []link.Link
 	stateMap *ebpf.Map
 	histMap  *ebpf.Map
 	root2ns  *ebpf.Map // written only when the filter matched a switch-out
+
+	offcpu    *ebpf.Collection // the classifier; nil when the probe is off or failed
+	offcpuErr error            // why the classifier did not load, when it was asked for
+}
+
+// ThreadsOptions says what a ThreadsTracer loads beyond the threads probe.
+type ThreadsOptions struct {
+	// OffCPU loads the offcpu classifier and has the threads program charge
+	// every asleep interval to what it waited on (#228). The classifier is
+	// running before the tracepoints attach, so no wait the threads program
+	// sees begin goes unclassified. A classifier that fails to load leaves the
+	// threads probe running: OffCPUErr says why.
+	OffCPU bool
 }
 
 func OpenThreadsTracer(target Target) (*ThreadsTracer, error) {
+	return OpenThreadsTracerWith(target, ThreadsOptions{})
+}
+
+func OpenThreadsTracerWith(target Target, opts ThreadsOptions) (*ThreadsTracer, error) {
 	if err := target.validate(); err != nil {
 		return nil, err
 	}
@@ -71,6 +90,18 @@ func OpenThreadsTracer(target Target) (*ThreadsTracer, error) {
 	if t.root2ns == nil {
 		t.Close()
 		return nil, errors.New("root2ns map missing")
+	}
+
+	// The classifier reads the syscall a thread slept in by the 64-bit table's
+	// numbers, so a 32-bit target is refused, as io and futex refuse one. The
+	// threads probe itself reads no syscall and runs either way.
+	if opts.OffCPU {
+		if !target.IsCgroup() {
+			t.offcpuErr = refuseCompatTarget(target.PID, "offcpu")
+		}
+		if t.offcpuErr == nil {
+			t.offcpuErr = t.loadOffCPU()
+		}
 	}
 
 	// sched_wakeup ends a sleep where it ends, so the wait for a CPU after it
@@ -160,6 +191,23 @@ func (t *ThreadsTracer) Totals() (map[uint32]ThreadTotals, error) {
 	return out, nil
 }
 
+// ClosedAsleepNs is the asleep time charged so far, every known thread's,
+// without the intervals still open: what the offcpu classes add up to (#228),
+// since the kernel charges both at the same points. The selftest grades that.
+func (t *ThreadsTracer) ClosedAsleepNs() (uint64, error) {
+	if t == nil || t.stateMap == nil {
+		return 0, errors.New("tracer not initialized")
+	}
+	var sum uint64
+	var k uint32
+	var v ThreadState
+	iter := t.stateMap.Iterate()
+	for iter.Next(&k, &v) {
+		sum += v.OffCpuNsTotal
+	}
+	return sum, iter.Err()
+}
+
 // RunqHistogram sums the per-CPU run-queue histogram: every wait for a CPU
 // the target's threads finished since the attach (#151).
 func (t *ThreadsTracer) RunqHistogram() (RunqHist, error) {
@@ -205,6 +253,10 @@ func (t *ThreadsTracer) Close() error {
 		t.coll.Close()
 		t.coll = nil
 		t.stateMap = nil
+	}
+	if t.offcpu != nil {
+		t.offcpu.Close()
+		t.offcpu = nil
 	}
 	return nil
 }

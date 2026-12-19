@@ -50,6 +50,9 @@ var memoryBPFObj []byte
 //go:embed programs/obj/arm64/network.bpf.o
 var networkBPFObj []byte
 
+//go:embed programs/obj/arm64/offcpu.bpf.o
+var offcpuBPFObj []byte
+
 //go:embed programs/obj/arm64/proc.bpf.o
 var procBPFObj []byte
 

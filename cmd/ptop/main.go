@@ -440,6 +440,9 @@ func stackResolverFor(set *collector.Set) serve.StackResolver {
 	if set.CPUProfEBPF != nil {
 		resolvers[serve.StackSourceCPUProf] = set.CPUProfEBPF
 	}
+	if set.OffCPUEBPF != nil {
+		resolvers[serve.StackSourceOffCPU] = set.OffCPUEBPF
+	}
 	return serve.CombineStackResolvers(resolvers)
 }
 

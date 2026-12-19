@@ -115,6 +115,7 @@ message Event {
     GoPauses go_pauses = 37; // #175 — a Go target's stop-the-world pauses, by length
     JvmPauses jvm_pauses = 38; // #189 — a HotSpot JVM's safepoints and GC pauses, by length
     OomKillEvent oom_kill = 39; // #241 — the OOM killer chose a task of the target's subtree
+    OffCpu off_cpu = 40; // #228 — where the threads' asleep time went, by reason and call site
   }
 }
 
@@ -739,6 +740,106 @@ message PauseHistogram {
 // Cumulative, so a consumer takes the difference between two snapshots for a
 // window and percentiles from the buckets, and a dropped snapshot loses
 // nothing. eBPF-only.
+// OffCpu is where the target's threads spent their time asleep, by what they
+// waited on and where (#228). Category THREAD. Cumulative since the probe
+// started: a consumer takes the difference between two readings for a
+// window, and a dropped reading loses nothing. eBPF-only, pid mode only.
+//
+// Asleep is the threads probe's off-CPU (ThreadInfo.off_cpu_pct): from the
+// switch-out of a thread going to sleep to its wakeup. Run-queue time,
+// preemption included, is never in it, and the reasons add up to it.
+//
+// What this cannot say: an idle wait and a blocked request look the same. A
+// worker parked in epoll_wait waiting for work is a long POLL wait. The time
+// is raw, by (reason, call site), with the thread count beside it; normalising
+// by the load is the consumer's.
+message OffCpu {
+  // Threads the target has at the reading.
+  uint32 threads = 1;
+  // One entry per reason with any time.
+  repeated OffCpuReasonStat reasons = 2;
+  // Ranked by sum_ns, cut to the list cap. A futex wait has no site: LOCK
+  // here is the total, and the lock probe (LockSnapshot) has its sites. Do
+  // not add the two.
+  repeated OffCpuSite sites = 3;
+  // Every site before the cut, and the waits and time of those cut.
+  uint32 total_sites = 4;
+  uint64 omitted_count = 5;
+  uint64 omitted_ns = 6;
+  // Some waits that were due a site have none: their stack walk failed or the
+  // stack map was full (stack_lost_*), or the site table was full
+  // (site_overflow_*). Their time is still in their reason. While false, the
+  // sites of every reason but LOCK hold all of its time except
+  // since_attach_ns.
+  bool partial = 7;
+  uint64 stack_lost_count = 8;
+  uint64 stack_lost_ns = 9;
+  uint64 site_overflow_count = 10;
+  uint64 site_overflow_ns = 11;
+  // The version of the table that gives a wait its reason. Reasons compare
+  // between captures only under one version.
+  uint32 reasons_version = 12;
+}
+
+// OffCpuReason is what an asleep thread waited on, from the syscall it slept
+// in, the fd a read or write waited on, and the kernel's own I/O wait flag.
+enum OffCpuReason {
+  // A wait the classifier did not see begin.
+  OFF_CPU_REASON_UNSPECIFIED = 0;
+  // A futex: the lock probe has the sites.
+  OFF_CPU_REASON_LOCK = 1;
+  // A sleep the kernel accounts as I/O wait, a sync, or a file read in D.
+  OFF_CPU_REASON_DISK = 2;
+  // A socket call, or a read or write on a socket.
+  OFF_CPU_REASON_NET = 3;
+  // poll, select or epoll: no one resource to name.
+  OFF_CPU_REASON_POLL = 4;
+  // nanosleep, clock_nanosleep.
+  OFF_CPU_REASON_SLEEP = 5;
+  // A sleep outside any syscall: a page fault, reclaim.
+  OFF_CPU_REASON_FAULT = 6;
+  // Anything else: a pipe, a stop, a child, a signal.
+  OFF_CPU_REASON_OTHER = 7;
+}
+
+// OffCpuReasonStat is one reason's waits.
+message OffCpuReasonStat {
+  OffCpuReason reason = 1;
+  // Waits that ended.
+  uint64 count = 2;
+  // Their time, and the waits still open counted up to the reading.
+  uint64 sum_ns = 3;
+  // The waits that ended, by length: bucket i counts [2^i, 2^(i+1)) µs,
+  // bucket 0 also those under 1 µs, the last everything longer. Empty when
+  // none ended.
+  repeated uint64 buckets = 4;
+  // The part of sum_ns from threads asleep since before the probe attached,
+  // read from /proc: the kernel never saw them go to sleep, so they have no
+  // histogram and no site.
+  uint64 since_attach_ns = 5;
+}
+
+// OffCpuSite is one place the target waited, for one reason: the first frame
+// of the user stack past the syscall wrappers and the runtime. call_site is
+// absent when the stack held nothing else (a Go netpoller parked in
+// epoll_pwait is all runtime); stack_id still resolves the whole stack.
+message OffCpuSite {
+  OffCpuReason reason = 1;
+  // The syscall it slept in; empty for a page fault.
+  string syscall = 2;
+  // The class of the fd a read or write waited on (socket, file, pipe,
+  // anon, char, other, unknown); empty for any other wait.
+  string fd_class = 3;
+  StackFrame call_site = 4;
+  // The site's busiest stack, for EventStreamService.ResolveStack. Pass it
+  // back verbatim. 0 means no stack.
+  uint64 stack_id = 5;
+  // Waits that ended here, and their time with the open ones up to the
+  // reading.
+  uint64 count = 6;
+  uint64 sum_ns = 7;
+}
+
 message RunqLatency {
   // 32 buckets: bucket i counts the waits of [2^i, 2^(i+1)) µs, bucket 0 also
   // those under 1 µs, and the last everything longer.
