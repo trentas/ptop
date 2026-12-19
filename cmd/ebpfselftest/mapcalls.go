@@ -7,17 +7,25 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/trentas/ptop/internal/bpf"
-	"github.com/trentas/ptop/pkg/collector"
 )
 
 // ─── mapcalls: every mapping call counted, none skipped (#264) ─────────────
+
+// security.bpf.c's record kinds and ops (sec_event).
+const (
+	secKindExecMap = 0
+	secOpMmap      = 0
+	secOpMprotect  = 1
+)
 
 //go:embed testdata/mapcalls.c
 var mapCallsSource []byte
@@ -35,10 +43,13 @@ const (
 // together on a few CPUs are what made a per-syscall event's program skip runs
 // from kernel 7.2 (#261), and both probes sat on per-syscall events.
 //
-// The memory probe's counters are read from its tracer, before the go and
-// after the done: the collector publishes them as rates, and a skipped run is
-// lost in the kernel. Security events are graded as the collector publishes
-// them, one per mapping. Both probes' programs must report no skipped run.
+// Both probes are graded at their tracers, because a skipped run is lost in
+// the kernel: memory's counters read before the go and after the done (the
+// collector publishes rates), security's records off its ring. The collector
+// was the first grade, and 1 run in 4 of the full suite read up to 251 exec
+// mappings short with no run skipped: its queue sheds per-occurrence events
+// when the reader falls behind (#121), which is not this case's question.
+// Both probes' programs must report no skipped run.
 func checkMapCalls(g *grader, _ int) {
 	dir, err := os.MkdirTemp("", "ptop-mapcalls-")
 	if err != nil {
@@ -112,60 +123,77 @@ func checkMapCalls(g *grader, _ int) {
 		return
 	}
 	defer mem.Close()
-	sec, err := startGather(collector.NewSecurityEBPFCollector(nil), child)
+	sec, err := bpf.OpenSecurityTracer(bpf.TargetPID(child))
 	if err != nil {
 		g.broken("mapcalls", "attach security", err)
 		return
 	}
+	var mmaps, mprotects atomic.Uint64
+	read := make(chan error, 1)
+	go func() {
+		for {
+			rec, err := sec.Next()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					err = nil
+				}
+				read <- err
+				return
+			}
+			if rec.Kind != secKindExecMap {
+				continue
+			}
+			switch rec.Op {
+			case secOpMmap:
+				mmaps.Add(1)
+			case secOpMprotect:
+				mprotects.Add(1)
+			}
+		}
+	}()
+	stopSec := func() error {
+		_ = sec.Close()
+		return <-read
+	}
 	before, err := mem.Stats()
 	if err != nil {
-		sec.stop()
+		_ = stopSec()
 		g.broken("mapcalls", "read memory's counters", err)
 		return
 	}
 	if _, err := stdin.Write([]byte("g")); err != nil {
-		sec.stop()
+		_ = stopSec()
 		g.broken("mapcalls", "release the workload", err)
 		return
 	}
 	if err := line("done"); err != nil {
-		sec.stop()
+		_ = stopSec()
 		g.broken("mapcalls", "the workload's end", err)
 		return
 	}
 	after, err := mem.Stats()
 	if err != nil {
-		sec.stop()
+		_ = stopSec()
 		g.broken("mapcalls", "read memory's counters", err)
 		return
 	}
 	misses, err := recursionMisses(since) // every program the two probes loaded
 	if err != nil {
-		sec.stop()
+		_ = stopSec()
 		g.broken("mapcalls", "read the probes' run statistics", err)
 		return
 	}
 
 	want := uint64(mapCallThreads * mapCallRounds)
-	execMaps := func(vals []any) (mmaps, mprotects uint64) {
-		for _, v := range vals {
-			if e, ok := v.(collector.SecurityEvent); ok && e.Kind == "exec-map" {
-				switch e.Op {
-				case "mmap":
-					mmaps++
-				case "mprotect":
-					mprotects++
-				}
-			}
-		}
-		return mmaps, mprotects
-	}
 	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if m, p := execMaps(sec.snapshot()); m >= want && p >= want {
+		if mmaps.Load() >= want && mprotects.Load() >= want {
 			break // the ring drains behind the plant
 		}
 	}
-	vals := sec.stop()
+	if err := stopSec(); err != nil {
+		g.broken("mapcalls", "read security's ring", err)
+		return
+	}
 
 	count := func(name string, got uint64) {
 		g.check("mapcalls", fmt.Sprintf("memory: %s calls, %d threads released together %d times", name, mapCallThreads, mapCallRounds),
@@ -174,7 +202,7 @@ func checkMapCalls(g *grader, _ int) {
 	count("mmap", after.MmapCount-before.MmapCount)
 	count("munmap", after.MunmapCount-before.MunmapCount)
 	count("brk", after.BrkCount-before.BrkCount)
-	m, p := execMaps(vals)
+	m, p := mmaps.Load(), mprotects.Load()
 	g.check("mapcalls", "security: an exec mapping per planted mmap(PROT_EXEC)", m == want,
 		fmt.Sprintf("exactly %d", want), fmt.Sprint(m))
 	g.check("mapcalls", "security: an exec mapping per planted mprotect(PROT_EXEC)", p == want,

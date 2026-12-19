@@ -179,13 +179,6 @@ func (g *gather) waitFor(d time.Duration, ok func(any) bool) bool {
 	return false
 }
 
-// snapshot is what was gathered so far.
-func (g *gather) snapshot() []any {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return append([]any(nil), g.vals...)
-}
-
 func (g *gather) stop() []any {
 	time.Sleep(300 * time.Millisecond) // the ring is drained as it fills; let the last records land
 	g.c.Stop()
