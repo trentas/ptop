@@ -327,7 +327,7 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_PROCESS
 		hs := &pb.HostSample{Limits: limitsWire(x.Limits), Throttling: throttlingWire(x.Throttling),
-			Pressure: pressureWire(x.Pressure)}
+			Pressure: pressureWire(x.Pressure), Pace: paceWire(x.Pace)}
 		if x.StealKnown {
 			hs.StealPct = &x.StealPct
 		}

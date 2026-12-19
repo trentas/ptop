@@ -861,6 +861,15 @@ lowered `cpu.max`, moves every CPU number and most latencies without a line of
 code changing. Two things change while a capture runs: steal on a VM, and limits
 under an in-place pod resize. So a `HostSample` event carries them every second.
 
+A machine can also get slower as a whole, with steal at 0: a host moving a
+guest's vCPUs between core types, frequency scaling, a burstable instance out of
+credit. Every speed number moves together, and two captures of one binary
+differ without a line of code changing. So the sample carries the host's
+**pace** (#273). A thread pinned to each CPU the target may run on times a
+fixed dependent sequence and one trivial syscall, and keeps the fastest of 4
+rounds. The sample carries the median and the slowest CPU, and the handshake
+names the method (`host.pace_method`): compare two paces only under one method.
+
 The same sample carries the target cgroup's **saturation** (#151):
 - `throttling`: the CPU bandwidth counters from `cpu.stat` (`nr_periods`, `nr_throttled`, `throttled_usec`);
 - `pressure`: PSI for cpu, memory and io (`some` and `full`, avg10/60/300 and the stalled total).
@@ -908,7 +917,7 @@ envelope):
 | `PROCESS` | `ProcContext` | namespace + cgroup + uid/gid (container/execution context) |
 | `THREAD` | `RunqLatency` | every wait for a CPU the target's threads finished, by length (log2 µs histogram, cumulative) (#151) |
 | `PROCESS` | `CaptureCost` | the heap probe's estimated cost to the target and ptop's own CPU, every second, with the estimate's basis (#154) |
-| `PROCESS` | `HostSample` | host steal per second; the target cgroup's limits re-read (#153), its CPU throttling and its PSI for cpu, memory and io (#151) |
+| `PROCESS` | `HostSample` | host steal per second; the target cgroup's limits re-read (#153), its CPU throttling and its PSI for cpu, memory and io (#151); the host's pace (#273) |
 | `PROCESS` | `ProcLifecycleEvent` | exec lineage: fork/exec/exit across the descendant subtree |
 | `SECURITY` | `SecurityEvent` | runtime PROT_EXEC mappings (JIT/RWX), SELinux LSM denials |
 

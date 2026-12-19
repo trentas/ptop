@@ -592,6 +592,29 @@ func TestHostSaturationOverTheSpan(t *testing.T) {
 	}
 }
 
+// #273: the pace over the span is each reading's median, and a reading
+// without one is not a zero.
+func TestHostPaceOverTheSpan(t *testing.T) {
+	paced := func(loop, call float64) *pb.HostSample {
+		return &pb.HostSample{Pace: &pb.HostPace{LoopNsMedian: loop, LoopNsMax: 2 * loop, SyscallNsMedian: call}}
+	}
+	r := build(t, Config{}, probes(),
+		ev(0, paced(11625, 112)),
+		ev(1, &pb.HostSample{}),
+		ev(2, paced(20750, 228)),
+	).GetHost()
+	if l := r.GetPaceLoopNs(); l.GetN() != 2 || l.GetMin() != 11625 || l.GetMax() != 20750 {
+		t.Errorf("loop pace = %v, want the two medians", l)
+	}
+	if c := r.GetPaceSyscallNs(); c.GetN() != 2 || c.GetMin() != 112 || c.GetMax() != 228 {
+		t.Errorf("syscall pace = %v", c)
+	}
+	r = build(t, Config{}, probes(), ev(0, &pb.HostSample{}), ev(1, &pb.HostSample{})).GetHost()
+	if r.PaceLoopNs != nil || r.PaceSyscallNs != nil {
+		t.Errorf("no reading carried a pace, yet the report has %v / %v", r.PaceLoopNs, r.PaceSyscallNs)
+	}
+}
+
 func TestMemory(t *testing.T) {
 	r := build(t, Config{}, probes(),
 		ev(0, &pb.MemStats{RssBytes: 100, PageFaults: 1000}),

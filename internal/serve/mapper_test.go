@@ -188,10 +188,19 @@ func TestToEventCategoriesAndPayloads(t *testing.T) {
 			}},
 		{"host, first sample", collector.HostSample{Timestamp: time.Unix(4, 0)},
 			pb.Category_CATEGORY_PROCESS, func(e *pb.Event) bool {
-				// No previous sample: steal is absent, not 0; no cgroup read: no limits.
+				// No previous sample: steal is absent, not 0; no cgroup read: no
+				// limits; no pace measured: no pace.
 				h := e.GetHost()
 				return h != nil && h.StealPct == nil && h.GetLimits() == nil &&
-					h.GetThrottling() == nil && h.GetPressure() == nil
+					h.GetThrottling() == nil && h.GetPressure() == nil && h.GetPace() == nil
+			}},
+		{"host, pace", collector.HostSample{Timestamp: time.Unix(4, 0), Pace: &collector.HostPace{
+			LoopNsMedian: 11625, LoopNsMax: 20750, SyscallNsMedian: 112, SyscallNsMax: 228,
+			CPUsMeasured: 8, CPUsEligible: 64}},
+			pb.Category_CATEGORY_PROCESS, func(e *pb.Event) bool {
+				p := e.GetHost().GetPace()
+				return p.GetLoopNsMedian() == 11625 && p.GetLoopNsMax() == 20750 && p.GetSyscallNsMedian() == 112 &&
+					p.GetSyscallNsMax() == 228 && p.GetCpusMeasured() == 8 && p.GetCpusEligible() == 64
 			}},
 		{"io_wait", collector.IOWaitSample{Pct: 12.5, Timestamp: time.Unix(2, 0)},
 			pb.Category_CATEGORY_IO, func(e *pb.Event) bool { return e.GetIoWait().GetPct() == 12.5 }},

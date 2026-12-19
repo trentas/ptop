@@ -37,7 +37,25 @@ func hostWire(h collector.HostInfo) *pb.HostInfo {
 			out.Cpu.CoreTypes = append(out.Cpu.CoreTypes, &pb.CoreType{Name: ct.Name, Cpus: uint32(ct.CPUs)})
 		}
 	}
+	if m := h.PaceMethod; m != nil {
+		out.PaceMethod = &pb.HostPaceMethod{
+			Sequence: m.Sequence, Steps: uint32(m.Steps), Syscall: m.Syscall,
+			Syscalls: uint32(m.SyscallsPerRound), Rounds: uint32(m.Rounds), MaxCpus: uint32(m.MaxCPUs),
+		}
+	}
 	return out
+}
+
+// paceWire renders a sample's pace (#273), nil when it was not measured.
+func paceWire(p *collector.HostPace) *pb.HostPace {
+	if p == nil {
+		return nil
+	}
+	return &pb.HostPace{
+		LoopNsMedian: p.LoopNsMedian, LoopNsMax: p.LoopNsMax,
+		SyscallNsMedian: p.SyscallNsMedian, SyscallNsMax: p.SyscallNsMax,
+		CpusMeasured: uint32(p.CPUsMeasured), CpusEligible: uint32(p.CPUsEligible),
+	}
 }
 
 func limitsWire(l collector.CgroupLimits) *pb.CgroupLimits {

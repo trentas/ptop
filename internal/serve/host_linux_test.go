@@ -30,6 +30,11 @@ func TestHandshakeCarriesTheHost(t *testing.T) {
 	if h.GetVirtualization() == nil {
 		t.Error("no virtualization verdict, not even unknown")
 	}
+	// #273: two paces compare only under one method, so the handshake names it.
+	if m := h.GetPaceMethod(); m.GetSequence() != "xorshift64" || m.GetSteps() == 0 || m.GetRounds() == 0 ||
+		m.GetSyscall() != "getpid" || m.GetSyscalls() == 0 || m.GetMaxCpus() == 0 {
+		t.Errorf("pace method = %v", m)
+	}
 
 	cg, err := collector.CgroupOf(os.Getpid())
 	if err != nil {

@@ -27,12 +27,14 @@ type HostInfo struct {
 	Hypervisor    string // /sys/hypervisor/type, else the DMI vendor of a virtualized host
 	DMIVendor     string // /sys/class/dmi/id/sys_vendor
 	DMIProduct    string // /sys/class/dmi/id/product_name
+	// How HostSample.Pace is measured (#273); nil where it is not.
+	PaceMethod *PaceMethod
 }
 
 // IsZero reports whether nothing at all was read.
 func (h HostInfo) IsZero() bool {
 	return h.KernelRelease == "" && h.Machine == "" && h.CPU.IsZero() && h.Virt == VirtUnknown &&
-		h.Hypervisor == "" && h.DMIVendor == "" && h.DMIProduct == ""
+		h.Hypervisor == "" && h.DMIVendor == "" && h.DMIProduct == "" && h.PaceMethod == nil
 }
 
 // HostCPU identifies the CPU as /proc/cpuinfo reports it for the first
@@ -91,6 +93,9 @@ type HostSample struct {
 	// it. nil is unreadable: no cpu controller for the cgroup, PSI off.
 	Throttling *CPUThrottling
 	Pressure   CgroupPressure
+	// The pace of the CPUs the target may run on (#273); nil when it could
+	// not be measured.
+	Pace *HostPace
 }
 
 // CPUThrottling is cpu.stat's bandwidth accounting, cumulative.

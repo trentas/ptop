@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -17,7 +18,7 @@ import (
 
 // ReadHostInfo reads the host's hardware class from /proc and /sys (#153).
 func ReadHostInfo() HostInfo {
-	var h HostInfo
+	h := HostInfo{PaceMethod: hostPaceMethod}
 	var u unix.Utsname
 	if unix.Uname(&u) == nil {
 		h.KernelRelease = unix.ByteSliceToString(u.Release[:])
@@ -90,8 +91,28 @@ func readTrim(path string) string {
 // hostInterval is the CPU axis's window, so steal lines up with on-CPU time.
 const hostInterval = time.Second
 
+// hostEvery is hostInterval, but for the selftest (HostIntervalForSelftest).
+var hostEvery atomic.Int64
+
+func hostTick() time.Duration {
+	if d := hostEvery.Load(); d > 0 {
+		return time.Duration(d)
+	}
+	return hostInterval
+}
+
+// HostIntervalForSelftest makes the host collectors started after it sample
+// every d. The selftest's pace case needs 80 samples where a capture needs
+// one a second: on a host whose pace changes from one round to the next, a
+// median of 8 moves by 10% from run to run.
+func HostIntervalForSelftest(d time.Duration) (restore func()) {
+	hostEvery.Store(int64(d))
+	return func() { hostEvery.Store(0) }
+}
+
 // HostCollector publishes a HostSample every hostInterval: host steal and the
-// target cgroup's limits (#153). /proc and /sys only, so it runs in --no-ebpf
+// target cgroup's limits (#153), and the pace of the CPUs the target may run
+// on (#273). /proc, /sys and user space only, so it runs in --no-ebpf
 // mode too. In pid mode the cgroup is re-resolved every sample, since a process
 // can be moved; in cgroup mode it is the target.
 type HostCollector struct {
@@ -103,6 +124,9 @@ type HostCollector struct {
 
 	prevSteal, prevTotal uint64
 	havePrev             bool
+
+	paced    bool // holds the process's pacer (#273)
+	paceNext int  // the rotation's next offset, past paceMaxCPUs CPUs
 }
 
 func NewHostCollector() *HostCollector {
@@ -114,6 +138,8 @@ func (c *HostCollector) Start(pid int) error {
 		return fmt.Errorf("process %d cgroup unreadable: %w", pid, err)
 	}
 	c.pid = pid
+	acquirePacer()
+	c.paced = true
 	go c.loop()
 	return nil
 }
@@ -128,16 +154,25 @@ func (c *HostCollector) StartCgroup(spec string) error {
 	if c.cgroup = CgroupBelowRoot(path); c.cgroup == "" {
 		return fmt.Errorf("cgroup %s is outside %s", path, cgroupRoot)
 	}
+	acquirePacer()
+	c.paced = true
 	go c.loop()
 	return nil
 }
 
-func (c *HostCollector) Stop()                         { c.once.Do(func() { close(c.stop) }) }
+func (c *HostCollector) Stop() {
+	c.once.Do(func() {
+		close(c.stop)
+		if c.paced {
+			releasePacer()
+		}
+	})
+}
 func (c *HostCollector) Subscribe() <-chan interface{} { return c.ch }
 
 func (c *HostCollector) loop() {
 	publish(c.ch, c.sample())
-	t := time.NewTicker(hostInterval)
+	t := time.NewTicker(hostTick())
 	defer t.Stop()
 	for {
 		select {
@@ -167,7 +202,19 @@ func (c *HostCollector) sample() HostSample {
 		s.Limits = ReadCgroupLimits(cg)
 		s.Throttling, s.Pressure = readCgroupSaturationAt(cgroupRoot, cg)
 	}
+	s.Pace = c.pace()
 	return s
+}
+
+// pace measures the CPUs the target may run on, or a rotating subset of them.
+func (c *HostCollector) pace() *HostPace {
+	cpus := paceCPUs(c.pid, c.cgroup)
+	if len(cpus) == 0 {
+		return nil
+	}
+	var window []int
+	window, c.paceNext = paceWindow(cpus, c.paceNext)
+	return paceOf(paceFor(window), len(cpus))
 }
 
 // readCgroupSaturationAt reads a cgroup's throttling and PSI (#151). Each is
