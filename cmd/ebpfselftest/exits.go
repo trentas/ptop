@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/trentas/ptop/internal/bpf"
 	"github.com/trentas/ptop/pkg/collector"
 )
@@ -37,7 +39,9 @@ import (
 //              each signal (this process; the child's own SIGUSR1 is self)
 //   oom        64 MiB memory.max on the child's own cgroup, then on its
 //              parent's: the kill, whose limit, the victim's memory, and a
-//              SIGKILL the kernel sent, naming nobody
+//              SIGKILL the kernel sent, naming nobody. Then, with the
+//              collector's records held, the victim reaped before its OOM
+//              record is read, and its cgroup first read after the kill (#265)
 
 const exitsPeer = "exits:"
 
@@ -219,6 +223,8 @@ func checkExits(g *grader, pid int) {
 	checkGrace(g, pid)
 	checkOOM(g, pid, false)
 	checkOOM(g, pid, true)
+	checkOOMOrder(g, pid, false)
+	checkOOMOrder(g, pid, true)
 }
 
 // oneExit grades that a child's process exit was recorded once, with the
@@ -361,6 +367,66 @@ func orNone(s string) string {
 	return s
 }
 
+// oomCgroups makes the cgroups an OOM case runs its child in: top with a 64 MiB
+// limit and no swap, and with ancestor a child cgroup of it, unlimited. dir is
+// the child's cgroup, open for CLONE_INTO_CGROUP; cleanup closes it and
+// removes what was made. ok is false when the case was skipped or broken.
+func oomCgroups(g *grader, claim string, ancestor bool) (top string, dir *os.File, cleanup func(), ok bool) {
+	ctrl, err := os.ReadFile("/sys/fs/cgroup/cgroup.subtree_control")
+	if err != nil || !hasField(string(ctrl), "memory") {
+		g.skip("exits", claim, "the memory controller is not handed to /sys/fs/cgroup's children")
+		return "", nil, nil, false
+	}
+	top = fmt.Sprintf("/ptop-selftest-oom-%d", os.Getpid())
+	leaf := top
+	if ancestor {
+		leaf = top + "/ctr"
+	}
+	var made []string
+	cleanup = func() {
+		if dir != nil {
+			_ = dir.Close()
+		}
+		for i := len(made) - 1; i >= 0; i-- {
+			_ = os.Remove(made[i])
+		}
+	}
+	fail := func(err error) (string, *os.File, func(), bool) {
+		g.broken("exits", claim, err)
+		cleanup()
+		return "", nil, nil, false
+	}
+	write := func(cg, file, v string) error {
+		return os.WriteFile(filepath.Join("/sys/fs/cgroup", cg, file), []byte(v), 0)
+	}
+	for _, cg := range []string{top, leaf} {
+		if cg == top && len(made) > 0 {
+			continue
+		}
+		d := filepath.Join("/sys/fs/cgroup", cg)
+		if err := os.Mkdir(d, 0o755); err != nil {
+			return fail(err)
+		}
+		made = append(made, d)
+	}
+	if ancestor {
+		if err := write(top, "cgroup.subtree_control", "+memory"); err != nil {
+			return fail(fmt.Errorf("hand memory to the child cgroup: %w", err))
+		}
+	}
+	if err := write(top, "memory.max", strconv.Itoa(oomLimit)); err != nil {
+		return fail(err)
+	}
+	// No swap to fall back on: the limit is reached, not postponed.
+	if err := write(top, "memory.swap.max", "0"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fail(err)
+	}
+	if dir, err = os.Open(filepath.Join("/sys/fs/cgroup", leaf)); err != nil {
+		return fail(err)
+	}
+	return top, dir, cleanup, true
+}
+
 // checkOOM plants an OOM kill at a 64 MiB limit: on the child's own cgroup, or
 // on its parent's with the child's cgroup unlimited (a pod's limit, against a
 // container's).
@@ -369,58 +435,11 @@ func checkOOM(g *grader, pid int, ancestor bool) {
 	if ancestor {
 		claim = "oom at an ancestor's limit"
 	}
-	ctrl, err := os.ReadFile("/sys/fs/cgroup/cgroup.subtree_control")
-	if err != nil || !hasField(string(ctrl), "memory") {
-		g.skip("exits", claim, "the memory controller is not handed to /sys/fs/cgroup's children")
+	top, dir, cleanup, ok := oomCgroups(g, claim, ancestor)
+	if !ok {
 		return
 	}
-	top := fmt.Sprintf("/ptop-selftest-oom-%d", os.Getpid())
-	leaf := top
-	if ancestor {
-		leaf = top + "/ctr"
-	}
-	var made []string
-	defer func() {
-		for i := len(made) - 1; i >= 0; i-- {
-			_ = os.Remove(made[i])
-		}
-	}()
-	write := func(cg, file, v string) error {
-		return os.WriteFile(filepath.Join("/sys/fs/cgroup", cg, file), []byte(v), 0)
-	}
-	for _, cg := range []string{top, leaf} {
-		if cg == top && len(made) > 0 {
-			continue
-		}
-		dir := filepath.Join("/sys/fs/cgroup", cg)
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			g.broken("exits", claim, err)
-			return
-		}
-		made = append(made, dir)
-	}
-	if ancestor {
-		if err := write(top, "cgroup.subtree_control", "+memory"); err != nil {
-			g.broken("exits", claim, fmt.Errorf("hand memory to the child cgroup: %w", err))
-			return
-		}
-	}
-	if err := write(top, "memory.max", strconv.Itoa(oomLimit)); err != nil {
-		g.broken("exits", claim, err)
-		return
-	}
-	// No swap to fall back on: the limit is reached, not postponed.
-	if err := write(top, "memory.swap.max", "0"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		g.broken("exits", claim, err)
-		return
-	}
-
-	dir, err := os.Open(filepath.Join("/sys/fs/cgroup", leaf))
-	if err != nil {
-		g.broken("exits", claim, err)
-		return
-	}
-	defer dir.Close()
+	defer cleanup()
 	life, err := startGather(collector.NewProcLifecycleEBPFCollector(), pid)
 	if err != nil {
 		g.broken("exits", claim, err)
@@ -514,4 +533,138 @@ func checkOOM(g *grader, pid int, ancestor bool) {
 	g.check("signals", claim+": the kernel sent the SIGKILL, and no task is named",
 		kill.Sender == collector.SignalSenderKernel && kill.SenderPID == 0 && kill.SenderComm == "",
 		"kernel, pid 0, no comm", fmt.Sprintf("%s, pid %d, comm %q", kill.Sender, kill.SenderPID, kill.SenderComm))
+}
+
+// checkOOMOrder plants an OOM kill at the child's own cgroup's limit, in one of
+// the two orders a loaded host makes by chance, held with
+// collector.HoldLifecycleForSelftest (#265):
+//
+//	reaped  the victim is reaped before the collector reads its OOM record:
+//	        no /proc entry is left, and the cgroup its exec showed names it.
+//	        The target's cgroup stood in before, and read "global".
+//	late    the collector reads the child's fork after the kill: the fresh
+//	        cgroup's first reading already holds the rise, and cannot clear
+//	        it. Unknown, never global.
+func checkOOMOrder(g *grader, pid int, late bool) {
+	claim := "oom, the victim reaped before its record is read"
+	if late {
+		claim = "oom, its cgroup first read after the kill"
+	}
+	top, dir, cleanup, ok := oomCgroups(g, claim, false)
+	if !ok {
+		return
+	}
+	defer cleanup()
+	life, err := startGather(collector.NewProcLifecycleEBPFCollector(), pid)
+	if err != nil {
+		g.broken("exits", claim, err)
+		return
+	}
+	var hold func()
+	defer func() {
+		if hold != nil {
+			hold()
+		}
+	}()
+	if late {
+		hold = collector.HoldLifecycleForSelftest() // the fork, the exec and the OOM
+	}
+	c, err := startExitsChild("oom", dir)
+	if err != nil {
+		life.stop()
+		g.broken("exits", claim, err)
+		return
+	}
+	child := c.cmd.Process.Pid
+	defer func() { _ = c.cmd.Process.Kill() }()
+	abort := func(err error) {
+		if hold != nil {
+			hold()
+		}
+		_ = c.cmd.Process.Kill()
+		_, _ = c.wait(time.Second)
+		life.stop()
+		g.broken("exits", claim, err)
+	}
+	if !late {
+		if !life.waitFor(5*time.Second, func(v any) bool {
+			e, ok := v.(collector.ProcLifecycleEvent)
+			return ok && e.Kind == "exec" && int(e.PID) == child
+		}) {
+			abort(errors.New("the child's exec was not seen"))
+			return
+		}
+		hold = collector.HoldLifecycleForSelftest() // the OOM
+	}
+	c.release()
+	var ws syscall.WaitStatus
+	if late {
+		// Dead and not reaped: its /proc entry still names its cgroup, so the
+		// fork record reads the cgroup's counter after the kill.
+		if err := waitDead(child, 30*time.Second); err != nil {
+			abort(err)
+			return
+		}
+	} else if ws, err = c.wait(30 * time.Second); err != nil {
+		abort(err)
+		return
+	}
+	hold()
+	hold = nil
+	if !life.waitFor(5*time.Second, func(v any) bool {
+		k, ok := v.(collector.OOMKill)
+		return ok && int(k.PID) == child
+	}) {
+		abort(errors.New("no OOM kill of the child was published"))
+		return
+	}
+	if late {
+		if ws, err = c.wait(5 * time.Second); err != nil {
+			abort(err)
+			return
+		}
+	}
+	vals := life.stop()
+	if !ws.Signaled() || ws.Signal() != syscall.SIGKILL {
+		g.broken("exits", claim, fmt.Errorf("the child was not killed: %s", statusString(ws)))
+		return
+	}
+	var kills []collector.OOMKill
+	for _, v := range vals {
+		if k, ok := v.(collector.OOMKill); ok && int(k.PID) == child {
+			kills = append(kills, k)
+		}
+	}
+	if !g.check("exits", claim+": one OOM kill of the child", len(kills) == 1, "1", strconv.Itoa(len(kills))) {
+		return
+	}
+	k := kills[0]
+	scope := string(k.Scope)
+	if k.Scope == collector.OOMScopeUnknown {
+		scope = "unknown"
+	}
+	got := fmt.Sprintf("%s %s %d", scope, k.LimitCgroup, k.LimitBytes)
+	if late {
+		g.check("exits", claim+": whose limit is unknown, never global",
+			k.Scope == collector.OOMScopeUnknown && k.LimitCgroup == "", "unknown", got)
+		return
+	}
+	g.check("exits", claim+": whose limit, from the cgroup its exec showed",
+		k.Scope == collector.OOMScopeCgroup && k.LimitCgroup == top && k.LimitBytes == oomLimit,
+		fmt.Sprintf("%s %s %d", collector.OOMScopeCgroup, top, oomLimit), got)
+}
+
+// waitDead waits up to d for pid to die, without reaping it.
+func waitDead(pid int, d time.Duration) error {
+	done := make(chan error, 1)
+	go func() {
+		var info unix.Siginfo
+		done <- unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(d):
+		return fmt.Errorf("pid %d did not die within %v", pid, d)
+	}
 }

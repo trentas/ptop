@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/trentas/ptop/internal/bpf"
@@ -21,7 +23,6 @@ type ProcLifecycleEBPFCollector struct {
 	ch     chan interface{}
 	stop   chan struct{}
 
-	pid   int       // the target, in ptop's pid namespace
 	oom   *oomJudge // whose limit an OOM kill enforced (#241)
 	dedup exitDedup // one process exit per process
 }
@@ -40,10 +41,10 @@ func (c *ProcLifecycleEBPFCollector) Start(pid int) error {
 		return fmt.Errorf("proc lifecycle eBPF: %w", err)
 	}
 	c.tracer = tracer
-	c.pid = pid
 	c.oom = newOOMJudge(cgroupRoot)
 	if cg, err := CgroupOf(pid); err == nil {
 		c.oom.baseline(cg)
+		c.oom.tasks[int32(pid)] = cg
 	}
 	// tracer is passed explicitly (not read from the field) so Stop()'s
 	// `c.tracer = nil` can't race this goroutine; Close() shuts the ring-buffer
@@ -71,6 +72,26 @@ func (c *ProcLifecycleEBPFCollector) Caveat() string {
 	return "not attached: " + strings.Join(c.tracer.Missing, ", ")
 }
 
+// lifecycleHold, while set, makes every lifecycle collector wait before it
+// processes its next record. The selftest plants with it the orders a loaded
+// host makes by chance: a victim reaped, or a cgroup's counter raised, before
+// the collector reads the record (#265).
+var lifecycleHold atomic.Pointer[chan struct{}]
+
+// HoldLifecycleForSelftest holds the lifecycle collectors' records from now
+// until release is called. Records keep arriving in the ring meanwhile.
+func HoldLifecycleForSelftest() (release func()) {
+	ch := make(chan struct{})
+	lifecycleHold.Store(&ch)
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			lifecycleHold.Store(nil)
+			close(ch)
+		})
+	}
+}
+
 // readLoop drains the lifecycle ring buffer, decoding each record into a
 // ProcLifecycleEvent and publishing it. It exits on io.EOF (tracer closed). A
 // garbled record is logged-by-skip. Sends are non-blocking: under backpressure
@@ -87,6 +108,13 @@ func (c *ProcLifecycleEBPFCollector) readLoop(tracer *bpf.ProcTracer) {
 			}
 			continue // transient (short/garbled record) — keep reading
 		}
+		if h := lifecycleHold.Load(); h != nil {
+			select {
+			case <-*h:
+			case <-c.stop:
+				return
+			}
+		}
 		now := time.Now()
 		if rec.Kind == procKindOOM {
 			publish(c.ch, c.oomKill(now, rec))
@@ -94,10 +122,15 @@ func (c *ProcLifecycleEBPFCollector) readLoop(tracer *bpf.ProcTracer) {
 		}
 		if rec.Kind == procKindFork || rec.Kind == procKindExec {
 			// A task of the subtree in a cgroup of its own: read its chain
-			// now, so an OOM in it later has a reading to compare with.
+			// now, so an OOM in it later has a reading to compare with, and
+			// remember where it was, for a victim reaped before its OOM
+			// record is read (#265).
 			if cg, err := CgroupOf(int(rec.PID)); err == nil {
-				c.oom.baselineNew(cg)
+				c.oom.sawTask(rec.PID, cg)
 			}
+		}
+		if rec.Kind == procKindExit {
+			c.oom.forgetTask(rec.PID)
 		}
 		ev := decodeProcLifecycle(now, rec.Kind, rec.PID, rec.PPID,
 			rec.Comm[:], rec.Filename[:])
@@ -112,14 +145,15 @@ func (c *ProcLifecycleEBPFCollector) readLoop(tracer *bpf.ProcTracer) {
 }
 
 // oomKill judges an OOM record against the cgroup files. The victim's cgroup
-// is read from its /proc entry, which is still there: the kill is not yet
-// delivered. Should the victim be gone, the target's cgroup stands in.
+// is read from its /proc entry, there until the victim is reaped, which a
+// collector behind its ring can miss. Then the cgroup its fork or exec showed
+// stands in, and failing that nothing does. The target's cgroup used to, and a
+// victim in a cgroup of its own read "global" (#265).
 func (c *ProcLifecycleEBPFCollector) oomKill(now time.Time, rec bpf.ProcRecord) OOMKill {
-	cg, err := CgroupOf(int(rec.PID))
-	if err != nil {
-		cg, _ = CgroupOf(c.pid)
+	var k OOMKill
+	if cg, firstHand, ok := c.oom.victimCgroup(rec.PID, CgroupOf); ok {
+		k = c.oom.judge(cg, firstHand)
 	}
-	k := c.oom.judge(cg)
 	k.Timestamp = now
 	k.PID = rec.PID
 	k.Comm = cstr(rec.Comm[:])
