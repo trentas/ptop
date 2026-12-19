@@ -40,7 +40,7 @@ type ioAgg struct {
 	closed map[ioLife]time.Time
 	files  map[string]*ioFileAgg
 	hist   [2][bpf.IOBuckets]uint64 // the kernel's cumulative histogram, as last read
-	lost   bpf.IOTotals             // its lost_* counts, as last read
+	lost   bpf.IOTotals             // its lost_* and ring_lost_* counts, as last read
 	round  uint64                   // map reads so far
 }
 
@@ -214,6 +214,10 @@ func (a *ioAgg) snapshot(t bpf.IOTotals, haveTotals bool) IOEBPFSnapshot {
 		grow(&a.lost.LostWrites, t.LostWrites)
 		grow(&a.lost.LostBytes, t.LostBytes)
 		grow(&a.lost.LostLatNs, t.LostLatNs)
+		grow(&a.lost.RingLost.Opens, t.RingLost.Opens)
+		grow(&a.lost.RingLost.FirstCalls, t.RingLost.FirstCalls)
+		grow(&a.lost.RingLost.Closes, t.RingLost.Closes)
+		grow(&a.lost.RingLost.FSEvents, t.RingLost.FSEvents)
 	}
 
 	files := make([]IOFileStats, 0, len(a.files)+1)
@@ -239,7 +243,10 @@ func (a *ioAgg) snapshot(t bpf.IOTotals, haveTotals bool) IOEBPFSnapshot {
 			LatencyMs: meanMs(a.lost.LostLatNs, n),
 		})
 	}
-	return IOEBPFSnapshot{TopFiles: files, Buckets: buckets}
+	rl := a.lost.RingLost
+	return IOEBPFSnapshot{TopFiles: files, Buckets: buckets, RingLost: IORingLost{
+		Opens: rl.Opens, FirstCalls: rl.FirstCalls, Closes: rl.Closes, FSEvents: rl.FSEvents,
+	}}
 }
 
 func meanMs(sumNs, n uint64) float64 {

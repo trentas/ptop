@@ -787,6 +787,22 @@ message IoSnapshot {
   double io_wait_pct = 7;
   repeated IoFileStats top_files = 8;
   repeated LatencyBucket latency_buckets = 9;
+  // The records the eBPF lane's rings had no room for, cumulative since the
+  // probe attached like top_files (#270). Absent from a ptop that did not
+  // count them; present, its zeros are measurements.
+  IoRingLost ring_lost = 10;
+}
+
+// IoRingLost counts the records the io probe's rings had no room for, by
+// kind (#270). A reader starved of CPU lets a ring fill. No read or write is
+// lost with a record, but a file can lose its name: its calls then land on a
+// row named "fd=N", and opens + first_calls bound how many files did. A lost
+// fs event is lost: FSEvent counts are short by fs_events.
+message IoRingLost {
+  uint64 opens = 1; // an open: the path that names its file
+  uint64 first_calls = 2; // a file's first call: names one no open was seen for
+  uint64 closes = 3; // a file's final counts, read from the kernel's map instead
+  uint64 fs_events = 4; // a denial, delete or rename
 }
 
 // ─── Filesystem semantics (#57) ─────────────────────────────────────────────

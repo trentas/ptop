@@ -201,6 +201,10 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.Payload = &pb.Event_Io{Io: &pb.IoSnapshot{
 			TopFiles:       fileStats(x.TopFiles),
 			LatencyBuckets: latencyBuckets(x.Buckets),
+			RingLost: &pb.IoRingLost{
+				Opens: x.RingLost.Opens, FirstCalls: x.RingLost.FirstCalls,
+				Closes: x.RingLost.Closes, FsEvents: x.RingLost.FSEvents,
+			},
 		}}
 
 	case collector.FSEvent:

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -88,6 +90,29 @@ type IOTotals struct {
 	LostWrites uint64
 	LostBytes  uint64
 	LostLatNs  uint64
+	// Records io_events or fs_events had no room for (#270).
+	RingLost IORingLost
+}
+
+// IORingLost counts the records the io probe's rings had no room for, by kind,
+// cumulative since the probe loaded (#270). No call's count is lost with one.
+type IORingLost struct {
+	Opens      uint64 // an open's name: the file's calls can read "fd=N"
+	FirstCalls uint64 // a key's first call: so can a file the probe saw no open for
+	Closes     uint64 // a key's final counts: read from io_stats instead
+	FSEvents   uint64 // a denial, delete or rename: lost
+}
+
+// ioRingBytes, when non-zero, is the size the next io tracers give both rings.
+var ioRingBytes atomic.Uint32
+
+// ShrinkIORingsForSelftest makes every io tracer opened from now on hold its
+// rings to one page each, until restore is called. The selftest's ioring case
+// is its one caller: an unloaded reader keeps up with a 1MB ring, so the count
+// of what a full ring drops would otherwise go ungraded.
+func ShrinkIORingsForSelftest() (restore func()) {
+	ioRingBytes.Store(uint32(os.Getpagesize()))
+	return func() { ioRingBytes.Store(0) }
 }
 
 // ioRecordSize is sizeof(struct io_record); an open carries ioPathMax more
@@ -147,6 +172,13 @@ func OpenIOTracer(target Target) (*IOTracer, error) {
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(ioBPFObj))
 	if err != nil {
 		return nil, fmt.Errorf("parse io BPF object: %w", err)
+	}
+	if n := ioRingBytes.Load(); n != 0 {
+		for _, name := range []string{"io_events", "fs_events"} {
+			if m := spec.Maps[name]; m != nil {
+				m.MaxEntries = n
+			}
+		}
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {
@@ -338,6 +370,10 @@ func (t *IOTracer) Totals() (IOTotals, error) {
 		sum.LostWrites += c.LostWrites
 		sum.LostBytes += c.LostBytes
 		sum.LostLatNs += c.LostLatNs
+		sum.RingLost.Opens += c.RingLost.Opens
+		sum.RingLost.FirstCalls += c.RingLost.FirstCalls
+		sum.RingLost.Closes += c.RingLost.Closes
+		sum.RingLost.FSEvents += c.RingLost.FSEvents
 	}
 	return sum, nil
 }

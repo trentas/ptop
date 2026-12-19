@@ -1224,8 +1224,11 @@ type ioRow struct {
 }
 
 type ioAgg struct {
-	span     span
-	rows     map[string]*ioRow
+	span span
+	rows map[string]*ioRow
+	// ring is ring_lost's four counters, from the first reading that carried
+	// them (#270).
+	ring     *[4]mono
 	labels   []string
 	buckets  map[string]*[2]float64 // label → read, write
 	readBps  series
@@ -1251,6 +1254,15 @@ func (a *ioAgg) add(ts int64, s *pb.IoSnapshot) {
 		r.bytes.see(f.GetBytes(), base)
 		r.lat.see(nanos(f.GetLatencyMs(), f.GetReads()+f.GetWrites()), base)
 	}
+	if rl := s.GetRingLost(); rl != nil {
+		first := a.ring == nil
+		if first {
+			a.ring = &[4]mono{}
+		}
+		for i, v := range []uint64{rl.GetOpens(), rl.GetFirstCalls(), rl.GetCloses(), rl.GetFsEvents()} {
+			a.ring[i].see(v, base || first)
+		}
+	}
 	for _, b := range s.GetLatencyBuckets() {
 		c := a.buckets[b.GetLabel()]
 		if c == nil {
@@ -1275,6 +1287,11 @@ func (b *Builder) ioReport(target *pb.TargetInfo, n int) *pb.IoReport {
 		Readings: a.span.n, SpanMs: a.span.ms(),
 		ReadBytesPerS: a.readBps.dist(), WriteBytesPerS: a.writeBps.dist(), IoWaitPct: a.wait.dist(),
 		Fs: fs,
+	}
+	if g := a.ring; g != nil {
+		r.RingLost = &pb.IoRingLost{
+			Opens: g[0].delta(), FirstCalls: g[1].delta(), Closes: g[2].delta(), FsEvents: g[3].delta(),
+		}
 	}
 	rows := make([]*ioRow, 0, len(a.rows))
 	for _, f := range a.rows {

@@ -58,7 +58,17 @@ type IOTotals struct {
 	LostWrites uint64
 	LostBytes  uint64
 	LostLatNs  uint64
+	RingLost   IORingLost
 }
+
+type IORingLost struct {
+	Opens      uint64
+	FirstCalls uint64
+	Closes     uint64
+	FSEvents   uint64
+}
+
+func ShrinkIORingsForSelftest() (restore func()) { return func() {} }
 
 type IOTracer struct{}
 

@@ -297,6 +297,31 @@ func TestIoFilesAndBuckets(t *testing.T) {
 	}
 }
 
+// The ring's losses are counters since the probe attached, so the report
+// carries what they gained after the baseline, and leaves them out when the
+// stream never carried them (#270).
+func TestIoRingLost(t *testing.T) {
+	ring := func(o, f, c, e uint64) *pb.IoRingLost {
+		return &pb.IoRingLost{Opens: o, FirstCalls: f, Closes: c, FsEvents: e}
+	}
+	r := build(t, Config{}, probes(collector.SubsystemIO),
+		ev(0, &pb.IoSnapshot{RingLost: ring(100, 10, 5, 7)}),
+		ev(0.5, &pb.IoSnapshot{RingLost: ring(130, 12, 5, 9)}),
+		ev(1, &pb.IoSnapshot{RingLost: ring(160, 15, 6, 9)}),
+	).GetIo()
+	got := r.GetRingLost()
+	if got == nil || got.GetOpens() != 60 || got.GetFirstCalls() != 5 || got.GetCloses() != 1 || got.GetFsEvents() != 2 {
+		t.Errorf("ring_lost = %v, want 60/5/1/2: the last reading less the baseline", got)
+	}
+
+	r = build(t, Config{}, probes(collector.SubsystemIO),
+		ev(0, &pb.IoSnapshot{}), ev(1, &pb.IoSnapshot{}),
+	).GetIo()
+	if r.GetRingLost() != nil {
+		t.Errorf("ring_lost = %v from a stream that never carried it, want absent", r.GetRingLost())
+	}
+}
+
 func TestNetwork(t *testing.T) {
 	conn := func(local, remote string, tx, rx uint64) *pb.NetConn {
 		return &pb.NetConn{Type: "TCP", Local: local, Remote: remote, State: "ESTABLISHED", TxBytes: tx, RxBytes: rx}

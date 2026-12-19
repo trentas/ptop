@@ -85,6 +85,13 @@
 //   A call io_stats has no room for still counts in the histogram, and in
 //   io_totals' lost_* fields, which the collector publishes as a row of its
 //   own. It is never dropped silently.
+//
+//   Nor is a record a ring had no room for (#270): io_totals counts each by
+//   kind (ring_lost_*), and the collector publishes them. A reader starved of
+//   CPU fills the 1MB ring at about 3,500 opens. No count is lost with a
+//   record: a key whose close record is lost stays in io_stats, where the
+//   collector reads and retires it. A lost open or first-call record can lose
+//   the file's name, and its calls then read "fd=N"; a lost fs event is lost.
 
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
@@ -156,6 +163,11 @@ struct io_totals {
     __u64 lost_writes;
     __u64 lost_bytes;
     __u64 lost_lat_ns;
+    // Records io_events or fs_events had no room for (#270).
+    __u64 ring_lost_open;
+    __u64 ring_lost_seen;
+    __u64 ring_lost_close;
+    __u64 ring_lost_fs;
 };
 
 // The header of every io_events record, 32 bytes. Keep in sync with
@@ -225,6 +237,28 @@ struct {
     __uint(max_entries, 1 << 20); // 1MB
 } io_events SEC(".maps");
 
+// Which ring_lost_* a failed reserve counts in.
+#define RING_LOST_OPEN  0
+#define RING_LOST_SEEN  1
+#define RING_LOST_CLOSE 2
+#define RING_LOST_FS    3
+
+// ring_lost counts a record a ring had no room for (#270). It runs only when a
+// reserve fails, so a record that fits pays nothing for it.
+static __always_inline void ring_lost(int kind)
+{
+    __u32 zero = 0;
+    struct io_totals *t = bpf_map_lookup_elem(&io_totals, &zero);
+    if (!t)
+        return;
+    switch (kind) {
+    case RING_LOST_OPEN:  t->ring_lost_open++;  break;
+    case RING_LOST_SEEN:  t->ring_lost_seen++;  break;
+    case RING_LOST_CLOSE: t->ring_lost_close++; break;
+    default:              t->ring_lost_fs++;    break;
+    }
+}
+
 static __always_inline int is_io_target(void)
 {
     return pid_is_target(&io_target_pid);
@@ -248,8 +282,10 @@ static __always_inline __u32 lat_bucket(__u64 ns)
 static __always_inline void emit_seen(const struct io_key *k, __u64 gen)
 {
     struct io_record *r = bpf_ringbuf_reserve(&io_events, sizeof(*r), 0);
-    if (!r)
-        return; // the collector names it when it reads the map instead
+    if (!r) {
+        ring_lost(RING_LOST_SEEN); // named when the collector reads the map
+        return;
+    }
     r->kind = REC_SEEN;
     r->tgid = k->tgid;
     r->fd   = k->fd;
@@ -326,8 +362,10 @@ static __always_inline void close_io(__u32 fd)
     if (!s)
         return;
     struct io_close_record *r = bpf_ringbuf_reserve(&io_events, sizeof(*r), 0);
-    if (!r)
-        return; // left in place: the collector reads it there and retires it
+    if (!r) {
+        ring_lost(RING_LOST_CLOSE); // left in place: read there and retired
+        return;
+    }
     r->h.kind = REC_CLOSE;
     r->h.tgid = key.tgid;
     r->h.fd   = fd;
@@ -344,8 +382,10 @@ static __always_inline void close_io(__u32 fd)
 static __always_inline void emit_open(__u32 fd, __s32 dfd, __u64 path, __u32 tgid)
 {
     struct io_open_record *o = bpf_ringbuf_reserve(&io_events, sizeof(*o), 0);
-    if (!o)
+    if (!o) {
+        ring_lost(RING_LOST_OPEN);
         return;
+    }
     o->h.kind  = REC_OPEN;
     o->h.tgid  = tgid;
     o->h.fd    = fd;
@@ -519,8 +559,10 @@ static __always_inline void fs_exit(long ret)
     }
 
     struct fs_event *e = bpf_ringbuf_reserve(&fs_events, sizeof(*e), 0);
-    if (!e)
+    if (!e) {
+        ring_lost(RING_LOST_FS);
         return;
+    }
     e->ts_ns      = bpf_ktime_get_ns();
     e->tgid       = (__u32)(pid_tgid >> 32);
     e->ret        = (__s32)ret;
