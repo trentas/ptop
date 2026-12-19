@@ -1,0 +1,69 @@
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.6
+ptop          fix/264-per-syscall-events, eBPF build (-tags=ebpf), two arms:
+                main     memory on syscalls:sys_enter_{mmap,munmap,brk},
+                         security on syscalls:sys_enter_{mmap,mprotect}
+                branch   both on raw_syscalls/sys_enter, matched by number
+                         (#264)
+target        a C loop, single-threaded, calling getppid(): no mapping call at
+              all, so on main the memory and security programs never run for it
+command       ptop --pid <target> --for 11s --probes memory,security
+              ptop --pid <target> --for 11s --probes syscalls,io,futex,memory,security
+              the target counts its calls each second, seconds 4-9 averaged
+
+On raw_syscalls the two programs run for every syscall on the host, and
+return at once unless it is one of theirs. On main they ran only for mapping
+calls. This measures what every other syscall pays for that.
+
+1. Calls a second, kernel.bpf_stats_enabled=0, nothing else measuring.
+
+memory,security alone (none = no ptop):
+
+arm          r1        r2        r3        r4
+none     7156000   7102333   6083500   7223666
+main     6414666   6413000   4974166   6037500
+branch   5347500   5210666   5109000   4973333
+
+- +31, +36 and +35ns per host syscall in rounds 1, 2 and 4 (156 to 187,
+  156 to 192, 166 to 201ns a call). Round 3's main arm was slowed by the
+  host and reads the other way. raw_syscalls was not hooked before.
+
+syscalls,io,futex,memory,security, the arms alternating which runs first:
+
+arm          r1       r2       r3       r4       r5       r6       r7       r8
+main     2220833  1561000  1591833  1592666  1395000  2225833  1542666  1602000
+branch   1701166  1599833  1539000  1530166  1475833  1573333  1470833  1600000
+
+- Medians 1592250 and 1556166 calls a second: 628 and 643ns a call, +15ns.
+  Rounds 1 and 6 of main stand out; the other six pairs are within 4% of
+  each other, either way round. Beside the probes that hook raw_syscalls
+  already, and are in the default set, the two programs add a run each to a
+  record the kernel builds anyway.
+
+2. Each program's runs and ns a run, a 5s window, kernel.bpf_stats_enabled=1
+   (which itself adds two clock reads to every run), branch arm, all five
+   probes:
+
+program                       r1            r2            r3
+handle_mem_sys_enter     33.7ns        35.1ns        42.7ns
+handle_sec_sys_enter     29.0ns        30.9ns        35.4ns
+futex enter / exit   29.4 / 29.7   30.8 / 32.2   36.5 / 35.1
+io enter / exit      33.1 / 33.0   31.3 / 32.3   42.0 / 41.9
+syscalls enter/exit 150.6 / 149.1 158.1 / 153.7 207.7 / 195.1
+
+(5.06M, 4.99M and 3.96M runs each, every program the same count.) The two
+new programs cost what the other number-testing programs on raw_syscalls
+cost; memory tests three numbers, security two. The syscalls programs count
+every call, the target's included, so they are not comparable.
+
+Why it moved (#264, #261): from 7.2 a per-syscall event runs its program
+preemptible, with a recursion slot per program and CPU, and a run preempted
+inside it makes every other thread's call on that CPU skip the program. The
+selftest's mapcalls case (16 threads released together, 100 times, each
+making one mmap(PROT_EXEC), mprotect(PROT_EXEC), munmap and brk) read on
+main, 3 runs: memory 1591, 1598 and 1596 mmaps for 1600; security 1470,
+1490 and 1450 exec mmaps and 1564, 1577 and 1571 exec mprotects for 1600;
+120 to 155 skipped runs of the mmap programs and 23 to 36 of security's
+mprotect program. On the branch, 1600 of each and no skipped run, 3 of 3.

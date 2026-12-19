@@ -38,9 +38,10 @@ type SecurityRecord struct {
 	StackID      int32
 }
 
-// SecurityTracer loads security.bpf.o, attaches the mmap/mprotect (PROT_EXEC)
-// and SELinux AVC tracepoints filtered to the target, and exposes Next() +
-// ResolveStack() for the exec-map call site.
+// SecurityTracer loads security.bpf.o, attaches the PROT_EXEC mmap/mprotect
+// program (raw_syscalls/sys_enter, by number: #264) and the SELinux AVC
+// tracepoint, filtered to the target, and exposes Next() + ResolveStack() for
+// the exec-map call site.
 type SecurityTracer struct {
 	coll      *ebpf.Collection
 	links     []link.Link
@@ -51,6 +52,11 @@ type SecurityTracer struct {
 func OpenSecurityTracer(target Target) (*SecurityTracer, error) {
 	if err := target.validate(); err != nil {
 		return nil, err
+	}
+	if !target.IsCgroup() {
+		if err := refuseCompatTarget(target.PID, "security"); err != nil {
+			return nil, err
+		}
 	}
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("rlimit: %w", err)
@@ -81,7 +87,6 @@ func OpenSecurityTracer(target Target) (*SecurityTracer, error) {
 		return nil, fmt.Errorf("set sec_target_pid: %w", err)
 	}
 
-	// exec-map probes are the core; attach both, fail only if NEITHER attaches.
 	attach := func(group, name, prog string) bool {
 		p := coll.Programs[prog]
 		if p == nil {
@@ -94,11 +99,12 @@ func OpenSecurityTracer(target Target) (*SecurityTracer, error) {
 		t.links = append(t.links, l)
 		return true
 	}
-	okMmap := attach("syscalls", "sys_enter_mmap", "tp_sys_enter_mmap")
-	okMprot := attach("syscalls", "sys_enter_mprotect", "tp_sys_enter_mprotect")
-	if !okMmap && !okMprot {
+	// The exec-map program is the core: mmap and mprotect, matched by number
+	// on raw_syscalls. From 7.2 a per-syscall event's program can be skipped
+	// without a trace (#261, #264).
+	if !attach("raw_syscalls", "sys_enter", "handle_sec_sys_enter") {
 		t.Close()
-		return nil, errors.New("attach mmap/mprotect tracepoints: neither attached")
+		return nil, errors.New("attach raw_syscalls/sys_enter: failed")
 	}
 	// LSM (SELinux AVC) is best-effort: absent on non-SELinux kernels.
 	attach("avc", "selinux_audited", "tp_selinux_audited")

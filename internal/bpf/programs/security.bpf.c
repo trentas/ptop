@@ -2,15 +2,26 @@
 //
 // security.bpf.c — security-audit signals for the target PID (#59):
 //
-//   - runtime executable mappings: tracepoint sys_enter_mmap / sys_enter_mprotect
-//     where prot includes PROT_EXEC (code mapped executable after start —
-//     dlopen, JIT, or RWX injection), with the originating user call site.
+//   - runtime executable mappings: mmap and mprotect on raw_syscalls/sys_enter,
+//     matched by number, where prot includes PROT_EXEC (code mapped executable
+//     after start — dlopen, JIT, or RWX injection), with the originating user
+//     call site.
 //   - LSM decisions (best-effort): tracepoint avc/selinux_audited — SELinux
 //     denials. Attached non-fatally; absent on non-SELinux kernels (the issue
 //     allows graceful degradation).
 //
-// All three run in the target's PROCESS context, so the shared ns-aware
+// All of them run in the target's PROCESS context, so the shared ns-aware
 // pid_is_target() filter applies (like memory.bpf.c) — no global-pid handling.
+//
+// Why raw_syscalls and not syscalls:sys_enter_{mmap,mprotect} (#264):
+//   from kernel 7.2 a per-syscall event runs its program preemptible, with a
+//   recursion slot per program and CPU, and a run preempted inside it makes
+//   every other thread's call on that CPU skip the program (#261). Nothing
+//   reported the loss: sixteen threads released together on four CPUs lost
+//   110 to 150 exec mmaps in 1600, and 23 to 36 exec mprotects. raw_syscalls
+//   runs its programs with preemption off. The number is tested first; the
+//   numbers are the 64-bit table's, so the loader refuses a 32-bit target in
+//   pid mode (security.go).
 //
 // Maps:
 //   sec_target_pid  ARRAY[1]      struct target_filter (written by the Go loader)
@@ -19,6 +30,7 @@
 
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
+#include <asm/unistd.h>
 #include "target.bpf.h"
 
 char LICENSE[] SEC("license") = "GPL";
@@ -34,26 +46,13 @@ char LICENSE[] SEC("license") = "GPL";
 
 #define SEC_STACK_DEPTH 32
 
-// sys_enter_mmap: addr, len, prot, flags, fd, off (each a long after the
-// 8-byte common header + the 8-byte __syscall_nr slot). Stable layout.
-struct sys_enter_mmap_args {
+// raw_syscalls/sys_enter layout: common header (8B), the syscall number and
+// its six arguments. mmap(addr, len, prot, flags, fd, off) and
+// mprotect(addr, len, prot) both take prot third.
+struct sys_enter_args {
     unsigned long long _pad;
     long id;
-    unsigned long addr;
-    unsigned long len;
-    unsigned long prot;
-    unsigned long flags;
-    unsigned long fd;
-    unsigned long off;
-};
-
-// sys_enter_mprotect: addr, len, prot.
-struct sys_enter_mprotect_args {
-    unsigned long long _pad;
-    long id;
-    unsigned long addr;
-    unsigned long len;
-    unsigned long prot;
+    unsigned long args[6];
 };
 
 // avc/selinux_audited (SELinux): requested/denied/audited perm masks + result,
@@ -110,7 +109,7 @@ static __always_inline int is_sec_target(void)
 }
 
 // emit_exec_map publishes a PROT_EXEC mapping event, capturing the user call
-// stack from ctx. ctx is void* so both tracepoint handlers can share it.
+// stack from ctx.
 static __always_inline void emit_exec_map(void *ctx, __u32 op, __u64 addr,
                                           __u64 len, __u32 prot, __u32 flags)
 {
@@ -129,28 +128,24 @@ static __always_inline void emit_exec_map(void *ctx, __u32 op, __u64 addr,
     bpf_ringbuf_submit(e, 0);
 }
 
-SEC("tracepoint/syscalls/sys_enter_mmap")
-int tp_sys_enter_mmap(struct sys_enter_mmap_args *ctx)
+SEC("tracepoint/raw_syscalls/sys_enter")
+int handle_sec_sys_enter(struct sys_enter_args *ctx)
 {
+    long id = ctx->id;
+    if (id != __NR_mmap && id != __NR_mprotect)
+        return 0;
+    if (!(ctx->args[2] & PROT_EXEC))
+        return 0;
     if (!is_sec_target())
         return 0;
-    if (!(ctx->prot & PROT_EXEC))
-        return 0;
-    emit_exec_map(ctx, OP_MMAP, ctx->addr, ctx->len,
-                  (__u32)ctx->prot, (__u32)ctx->flags);
-    return 0;
-}
-
-SEC("tracepoint/syscalls/sys_enter_mprotect")
-int tp_sys_enter_mprotect(struct sys_enter_mprotect_args *ctx)
-{
-    if (!is_sec_target())
-        return 0;
-    if (!(ctx->prot & PROT_EXEC))
-        return 0;
-    // mprotect changes an existing mapping; we can't tell anon from the args,
-    // so flags=0 (the collector reports anon only for mmap).
-    emit_exec_map(ctx, OP_MPROTECT, ctx->addr, ctx->len, (__u32)ctx->prot, 0);
+    if (id == __NR_mmap)
+        emit_exec_map(ctx, OP_MMAP, ctx->args[0], ctx->args[1],
+                      (__u32)ctx->args[2], (__u32)ctx->args[3]);
+    else
+        // mprotect changes an existing mapping; we can't tell anon from the
+        // args, so flags=0 (the collector reports anon only for mmap).
+        emit_exec_map(ctx, OP_MPROTECT, ctx->args[0], ctx->args[1],
+                      (__u32)ctx->args[2], 0);
     return 0;
 }
 

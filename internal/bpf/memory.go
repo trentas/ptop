@@ -22,8 +22,9 @@ type MemCounters struct {
 	BrkCount    uint64
 }
 
-// MemoryTracer loads memory.bpf.o, attaches kprobe handle_mm_fault +
-// sys_enter_{mmap,munmap,brk} tracepoints, and exposes Stats() to read counters.
+// MemoryTracer loads memory.bpf.o, attaches kprobe handle_mm_fault and one
+// raw_syscalls/sys_enter program that counts mmap, munmap and brk by number
+// (#264), and exposes Stats() to read counters.
 type MemoryTracer struct {
 	coll  *ebpf.Collection
 	links []link.Link
@@ -33,6 +34,11 @@ type MemoryTracer struct {
 func OpenMemoryTracer(target Target) (*MemoryTracer, error) {
 	if err := target.validate(); err != nil {
 		return nil, err
+	}
+	if !target.IsCgroup() {
+		if err := refuseCompatTarget(target.PID, "memory"); err != nil {
+			return nil, err
+		}
 	}
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("rlimit: %w", err)
@@ -81,25 +87,19 @@ func OpenMemoryTracer(target Target) (*MemoryTracer, error) {
 		}
 	}
 
-	// Syscall tracepoints — should always work on Linux >= 4.x.
-	tracepoints := []struct{ group, name, prog string }{
-		{"syscalls", "sys_enter_mmap", "tp_sys_enter_mmap"},
-		{"syscalls", "sys_enter_munmap", "tp_sys_enter_munmap"},
-		{"syscalls", "sys_enter_brk", "tp_sys_enter_brk"},
+	// mmap, munmap and brk, matched by number on raw_syscalls: from 7.2 a
+	// per-syscall event's program can be skipped without a trace (#261, #264).
+	p := coll.Programs["handle_mem_sys_enter"]
+	if p == nil {
+		t.Close()
+		return nil, errors.New("program handle_mem_sys_enter missing")
 	}
-	for _, tp := range tracepoints {
-		p := coll.Programs[tp.prog]
-		if p == nil {
-			t.Close()
-			return nil, fmt.Errorf("program %s missing", tp.prog)
-		}
-		l, err := link.Tracepoint(tp.group, tp.name, p, nil)
-		if err != nil {
-			t.Close()
-			return nil, fmt.Errorf("attach %s/%s: %w", tp.group, tp.name, err)
-		}
-		t.links = append(t.links, l)
+	l, err := link.Tracepoint("raw_syscalls", "sys_enter", p, nil)
+	if err != nil {
+		t.Close()
+		return nil, fmt.Errorf("attach raw_syscalls/sys_enter: %w", err)
 	}
+	t.links = append(t.links, l)
 
 	return t, nil
 }

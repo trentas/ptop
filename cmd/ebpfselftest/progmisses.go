@@ -22,9 +22,10 @@ func lastProgramID() ebpf.ProgramID {
 
 // recursionMisses sums, per program name, the runs the kernel skipped because
 // the program was already running on that CPU (#261), over the programs
-// loaded after id since. A name matches whole, as cilium/ebpf reads it from the
-// program's BTF, or cut to the kernel's 15 characters where there is none. A
-// name with no program loaded since has no key.
+// loaded after id since: those named, or with no names every one. A name
+// matches whole, as cilium/ebpf reads it from the program's BTF, or cut to the
+// kernel's 15 characters where there is none. A name with no program loaded
+// since has no key.
 func recursionMisses(since ebpf.ProgramID, names ...string) (map[string]uint64, error) {
 	byName := make(map[string]string, 2*len(names))
 	for _, n := range names {
@@ -45,7 +46,11 @@ func recursionMisses(since ebpf.ProgramID, names ...string) (map[string]uint64, 
 		}
 		info, ierr := p.Info()
 		if ierr == nil {
-			if name, ok := byName[info.Name]; ok {
+			name, ok := byName[info.Name]
+			if len(names) == 0 {
+				name, ok = info.Name, true
+			}
+			if ok {
 				st, serr := p.Stats()
 				if serr != nil {
 					p.Close()
