@@ -186,6 +186,7 @@ func runServer(ctx context.Context, lis net.Listener, creds credentials.Transpor
 		if err != nil {
 			return fmt.Errorf("serve: jsonl export: %w", err)
 		}
+		js.watchShed(sinkHub.shed)
 		sinkHub.AddSink(js)
 		// RemoveSink before Close so no Emit races the channel close.
 		defer func() { sinkHub.RemoveSink(js); _ = js.Close() }()

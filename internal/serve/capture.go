@@ -110,6 +110,7 @@ func Capture(ctx context.Context, target Target, feed *collector.Feed, resolver 
 		if err != nil {
 			return nil, fmt.Errorf("serve: jsonl export: %w", err)
 		}
+		js.watchShed(hub.shed)
 		hub.AddSink(js)
 		defer func() { hub.RemoveSink(js); _ = js.Close() }()
 		fmt.Fprintf(os.Stderr, "[ptop] also exporting events to %s\n", opts.JSONLPath)
@@ -123,6 +124,7 @@ func Capture(ctx context.Context, target Target, feed *collector.Feed, resolver 
 	defer detach()
 	hub.Start(hubCtx, feed.Bus)
 	start := time.Now()
+	shedFrom := feed.Set.Shed()
 	hub.reportProbes()
 	fmt.Fprintf(os.Stderr, "[ptop] capturing %s for %v\n", target, opts.For)
 	if opts.Started != nil {
@@ -142,7 +144,11 @@ func Capture(ctx context.Context, target Target, feed *collector.Feed, resolver 
 	end := time.Now()
 	hub.RemoveSink(b)
 
-	return b.Report(info, report.Window{Start: start, End: end, Requested: opts.For, How: how}), nil
+	rep := b.Report(info, report.Window{Start: start, End: end, Requested: opts.For, How: how})
+	// What the collectors shed during the window (#272): the report is built
+	// from the events that reached the hub, and these never did.
+	rep.Shed = shedDelta(shedFrom, feed.Set.Shed())
+	return rep, nil
 }
 
 // watchInterval is how often WatchPID looks. An exit is reported up to this

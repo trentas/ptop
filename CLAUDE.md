@@ -169,6 +169,7 @@ ptop/
 │   │   ├── host.go                the machine and the target cgroup's limits in the handshake (#153)
 │   │   ├── sink.go                Sink iface: gRPC subscriber + JSONL writer (and the report builder)
 │   │   ├── shed.go                which event a full sink queue gives up (#108)
+│   │   ├── collectorshed.go       what the collectors shed, on the stream and in the report (#272)
 │   │   ├── registry.go            fixed target vs targets on demand, refcounted (#72)
 │   │   ├── stackid.go             wire stack-id namespace + combined resolver (#89)
 │   │   ├── service.go             EventStream gRPC service impl
@@ -211,7 +212,7 @@ ptop/
 │       ├── set.go                 source-priority selection + lifecycle (Set)
 │       ├── probes.go              per-subsystem outcome: active/disabled/failed (#112)
 │       ├── bus.go                 single fan-out: Set → N consumers (Feed, #71)
-│       ├── shed.go                snapshot vs per-occurrence rate class (#108)
+│       ├── shed.go                snapshot vs per-occurrence rate class (#108); what publish sheds, counted (#272)
 │       ├── source_{linux,darwin}.go  platform source labels (Source*)
 │       ├── cpu_proc.go            /proc/<pid>/stat utime+stime
 │       ├── cpu_ebpf.go            eBPF on-CPU time → CPU%
@@ -442,10 +443,34 @@ kernel aggregate — was thrown away on the way out, before the bus reserve
 upstream could protect anything. Measured against a C target allocating ~700k
 times a second (#121): every heap snapshot carried a call site and an alloc
 rate, and the consumer received fifteen consecutive snapshots with neither.
-The one gap left at this hop is that the shed value is not yet counted — the bus
-and the sink report theirs, the collector does not. **A new collector value type defaults to the snapshot class**, so
+**A new collector value type defaults to the snapshot class**, so
 adding one cannot silently starve it; add it to `isPerOccurrenceValue` /
 `isPerOccurrence` only if it really is emitted per occurrence.
+
+**What a collector sheds is counted too (#272).** It was the one hop that
+counted nothing: the bus and the sinks reported their drops, and a collector
+did not. Two selftest cases read events short with nothing to say why:
+`mapcalls` (security, up to 251 of 1,600) and `ioring` (unlinks, 1 to 91 of
+500).
+- **Where it is counted.** `publish` counts a value it sheds, by channel and
+  by type, only on that path. `Set.Shed` sums them per probe.
+- **Who sees it.** The hub polls every 500ms, when anything shed. Each sink
+  puts the counts on its stream as `StreamMeta.shed`, ahead of the next event,
+  as it does its own drops: the gRPC subscriber and the JSONL export. A
+  report carries what was shed during its window (`CaptureReport.shed`), and
+  the TUI's `?` overlay carries it on its feed row.
+- **What fills a collector's queue.** The bus reads it, and its handlers run
+  inline, so a slow handler fills it.
+- **The payload name comes from the mapper.** A shed is named by the Event
+  payload its values would have been, found by mapping a zero value, so it
+  cannot drift from `toEvent`.
+- **Graded by the selftest's `shed` case.** It holds a bus handler while 500
+  unlinks are planted in an io capture. Every unlink must be in the report's
+  fs section, in its shed, or dropped off the ring, and the JSONL export must
+  carry the same shed. It reads 49 + 451 + 0 every run. With `publish`
+  counting nothing, it reads 49 of 500.
+- **A new collector field on `Set` needs a name in `named()`.**
+  `TestSetNamesEveryCollector` fails otherwise.
 
 ### A percentage of CPU is a time, so measure the time
 
@@ -766,6 +791,8 @@ because it raised the score without being right. So:
 - **A count of per-occurrence events is graded at the tracer** when the
   question is the kernel's. The collector's queue sheds them when its reader
   falls behind (#121): `mapcalls` read security 251 short with no run skipped.
+  The shed is counted now (#272), but a grade of the kernel still should not
+  depend on how busy the selftest's own reader was.
 - **The selftest is its own target, so its own I/O is the target's.** Under
   load the io collector's fdinfo reads, preempted, land in the latency
   histogram beside the planted reads. A bound on the histogram has to account
@@ -1042,7 +1069,8 @@ CPU, then grades that:
 It then unlinks 500 files with the fs ring unread, and each must be a record
 on the fs ring or a counted drop. With a reader running, CI's runners kept up
 with one page and nothing was graded. That part is graded at the tracer,
-because past the ring the collector's queue sheds fs events uncounted (#272).
+because past the ring the collector's queue can shed fs events too. #272
+counts those, and the `shed` case grades them.
 With the counter removed, both checks fail: 2,469 `fd=N` writes against 0
 counted, and 7 unlinks of 500 with 0 dropped.
 

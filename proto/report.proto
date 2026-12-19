@@ -67,6 +67,11 @@ message CaptureReport {
   LifecycleReport lifecycle = 17;
   SecurityReport security = 18;
   FdReport fds = 19;
+  // What the collectors shed from their own queues during the window (#272),
+  // every probe and payload that shed anything: their consumer fell behind.
+  // A section whose probe is listed undercounts by those values. Empty when
+  // nothing was shed.
+  repeated CollectorShed shed = 20;
 }
 
 // WindowEnd is how a capture window ended.

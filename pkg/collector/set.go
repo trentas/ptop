@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -871,6 +873,7 @@ func (s *Set) Stop() {
 	if s.SecurityEBPF != nil {
 		s.SecurityEBPF.Stop()
 	}
+	s.forgetShed()
 }
 
 // Collectors returns every started collector as a Collector. Used by consumers
@@ -920,6 +923,96 @@ func (s *Set) Collectors() []Collector {
 	add(s.ProcLifecycleEBPF, s.ProcLifecycleEBPF != nil)
 	held(s.SecurityEBPF, s.SecurityEBPF != nil)
 	return cs
+}
+
+// namedCollector is a started collector with the probe it serves.
+type namedCollector struct {
+	probe string
+	c     Collector
+}
+
+// named returns every started collector with its probe's name: the Subsystem*
+// name, or the context collectors' own. Nil fields are skipped, as in
+// Collectors.
+func (s *Set) named() []namedCollector {
+	var out []namedCollector
+	add := func(probe string, c Collector, ok bool) {
+		if ok {
+			out = append(out, namedCollector{probe, c})
+		}
+	}
+	add(SubsystemFD, s.FD, s.FD != nil)
+	add(SubsystemCPU, s.CPUProc, s.CPUProc != nil)
+	add(SubsystemCPU, s.CPUEBPF, s.CPUEBPF != nil)
+	add(SubsystemThreads, s.ThreadsProc, s.ThreadsProc != nil)
+	add(SubsystemThreads, s.ThreadsEBPF, s.ThreadsEBPF != nil)
+	add(SubsystemMemory, s.MemProc, s.MemProc != nil)
+	add(SubsystemMemory, s.MemEBPF, s.MemEBPF != nil)
+	add(SubsystemHeap, s.HeapEBPF, s.HeapEBPF != nil)
+	add(SubsystemCPUProf, s.CPUProfEBPF, s.CPUProfEBPF != nil)
+	add(SubsystemGoPause, s.GoPauseEBPF, s.GoPauseEBPF != nil)
+	add(SubsystemJVMPause, s.JVMPauseEBPF, s.JVMPauseEBPF != nil)
+	add(SubsystemIO, s.IOWait, s.IOWait != nil)
+	add(SubsystemIO, s.IOThroughput, s.IOThroughput != nil)
+	add(SubsystemIO, s.IOEBPF, s.IOEBPF != nil)
+	add(SubsystemSyscalls, s.SyscallsEBPF, s.SyscallsEBPF != nil)
+	add(SubsystemNetwork, s.NetworkEBPF, s.NetworkEBPF != nil)
+	add(SubsystemFutex, s.FutexEBPF, s.FutexEBPF != nil)
+	add(SubsystemSignals, s.SignalEBPF, s.SignalEBPF != nil)
+	add(SubsystemTLS, s.TLSEBPF, s.TLSEBPF != nil)
+	add(SubsystemLifecycle, s.ProcLifecycleEBPF, s.ProcLifecycleEBPF != nil)
+	add(SubsystemSecurity, s.SecurityEBPF, s.SecurityEBPF != nil)
+	add("context", s.ProcContext, s.ProcContext != nil)
+	add("host", s.Host, s.Host != nil)
+	add("cost", s.Cost, s.Cost != nil)
+	add("filtercheck", s.FilterCheck, s.FilterCheck != nil)
+	return out
+}
+
+// Shed is what the Set's collectors shed from their own queues, by probe and
+// value type, cumulative since they started (#272), in a stable order. A
+// collector sheds when the one reading its channel falls behind: the bus,
+// whose handlers run inline, so a slow handler is what fills it.
+func (s *Set) Shed() []ShedCount {
+	if s == nil {
+		return nil
+	}
+	by := make(map[string]map[reflect.Type]uint64)
+	for _, n := range s.named() {
+		ch := n.c.Subscribe()
+		if ch == nil {
+			continue
+		}
+		m := by[n.probe]
+		if m == nil {
+			m = make(map[reflect.Type]uint64)
+			by[n.probe] = m
+		}
+		shedOf(ch, m)
+	}
+	var out []ShedCount
+	for probe, m := range by {
+		for t, n := range m {
+			out = append(out, ShedCount{Probe: probe, Type: t, Count: n})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Probe != out[j].Probe {
+			return out[i].Probe < out[j].Probe
+		}
+		return out[i].Type.String() < out[j].Type.String()
+	})
+	return out
+}
+
+// forgetShed drops the tallies of every collector's channel, once the Set has
+// stopped.
+func (s *Set) forgetShed() {
+	for _, n := range s.named() {
+		if ch := n.c.Subscribe(); ch != nil {
+			forgetShed(ch)
+		}
+	}
 }
 
 // Mock* report whether a subsystem has no real collector and must be

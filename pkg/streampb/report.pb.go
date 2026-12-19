@@ -123,22 +123,27 @@ type CaptureReport struct {
 	// change was the filter's, not the target's.
 	ProbeChanges []*ProbeTransition `protobuf:"bytes,3,rep,name=probe_changes,json=probeChanges,proto3" json:"probe_changes,omitempty"`
 	// The target's execution context, from the last reading in the window (#60).
-	Context       *ProcContext      `protobuf:"bytes,4,opt,name=context,proto3" json:"context,omitempty"`
-	Host          *HostReport       `protobuf:"bytes,5,opt,name=host,proto3" json:"host,omitempty"`
-	Cost          *CostReport       `protobuf:"bytes,6,opt,name=cost,proto3" json:"cost,omitempty"`
-	Cpu           *CpuReport        `protobuf:"bytes,7,opt,name=cpu,proto3" json:"cpu,omitempty"`
-	CpuProfile    *CpuProfileReport `protobuf:"bytes,8,opt,name=cpu_profile,json=cpuProfile,proto3" json:"cpu_profile,omitempty"`
-	Threads       *ThreadsReport    `protobuf:"bytes,9,opt,name=threads,proto3" json:"threads,omitempty"`
-	Memory        *MemoryReport     `protobuf:"bytes,10,opt,name=memory,proto3" json:"memory,omitempty"`
-	Heap          *HeapReport       `protobuf:"bytes,11,opt,name=heap,proto3" json:"heap,omitempty"`
-	Syscalls      *SyscallsReport   `protobuf:"bytes,12,opt,name=syscalls,proto3" json:"syscalls,omitempty"`
-	Io            *IoReport         `protobuf:"bytes,13,opt,name=io,proto3" json:"io,omitempty"`
-	Network       *NetworkReport    `protobuf:"bytes,14,opt,name=network,proto3" json:"network,omitempty"`
-	Locks         *LocksReport      `protobuf:"bytes,15,opt,name=locks,proto3" json:"locks,omitempty"`
-	Signals       *SignalsReport    `protobuf:"bytes,16,opt,name=signals,proto3" json:"signals,omitempty"`
-	Lifecycle     *LifecycleReport  `protobuf:"bytes,17,opt,name=lifecycle,proto3" json:"lifecycle,omitempty"`
-	Security      *SecurityReport   `protobuf:"bytes,18,opt,name=security,proto3" json:"security,omitempty"`
-	Fds           *FdReport         `protobuf:"bytes,19,opt,name=fds,proto3" json:"fds,omitempty"`
+	Context    *ProcContext      `protobuf:"bytes,4,opt,name=context,proto3" json:"context,omitempty"`
+	Host       *HostReport       `protobuf:"bytes,5,opt,name=host,proto3" json:"host,omitempty"`
+	Cost       *CostReport       `protobuf:"bytes,6,opt,name=cost,proto3" json:"cost,omitempty"`
+	Cpu        *CpuReport        `protobuf:"bytes,7,opt,name=cpu,proto3" json:"cpu,omitempty"`
+	CpuProfile *CpuProfileReport `protobuf:"bytes,8,opt,name=cpu_profile,json=cpuProfile,proto3" json:"cpu_profile,omitempty"`
+	Threads    *ThreadsReport    `protobuf:"bytes,9,opt,name=threads,proto3" json:"threads,omitempty"`
+	Memory     *MemoryReport     `protobuf:"bytes,10,opt,name=memory,proto3" json:"memory,omitempty"`
+	Heap       *HeapReport       `protobuf:"bytes,11,opt,name=heap,proto3" json:"heap,omitempty"`
+	Syscalls   *SyscallsReport   `protobuf:"bytes,12,opt,name=syscalls,proto3" json:"syscalls,omitempty"`
+	Io         *IoReport         `protobuf:"bytes,13,opt,name=io,proto3" json:"io,omitempty"`
+	Network    *NetworkReport    `protobuf:"bytes,14,opt,name=network,proto3" json:"network,omitempty"`
+	Locks      *LocksReport      `protobuf:"bytes,15,opt,name=locks,proto3" json:"locks,omitempty"`
+	Signals    *SignalsReport    `protobuf:"bytes,16,opt,name=signals,proto3" json:"signals,omitempty"`
+	Lifecycle  *LifecycleReport  `protobuf:"bytes,17,opt,name=lifecycle,proto3" json:"lifecycle,omitempty"`
+	Security   *SecurityReport   `protobuf:"bytes,18,opt,name=security,proto3" json:"security,omitempty"`
+	Fds        *FdReport         `protobuf:"bytes,19,opt,name=fds,proto3" json:"fds,omitempty"`
+	// What the collectors shed from their own queues during the window (#272),
+	// every probe and payload that shed anything: their consumer fell behind.
+	// A section whose probe is listed undercounts by those values. Empty when
+	// nothing was shed.
+	Shed          []*CollectorShed `protobuf:"bytes,20,rep,name=shed,proto3" json:"shed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -302,6 +307,13 @@ func (x *CaptureReport) GetSecurity() *SecurityReport {
 func (x *CaptureReport) GetFds() *FdReport {
 	if x != nil {
 		return x.Fds
+	}
+	return nil
+}
+
+func (x *CaptureReport) GetShed() []*CollectorShed {
+	if x != nil {
+		return x.Shed
 	}
 	return nil
 }
@@ -3459,7 +3471,7 @@ var File_report_proto protoreflect.FileDescriptor
 
 const file_report_proto_rawDesc = "" +
 	"\n" +
-	"\freport.proto\x12\aptop.v1\x1a\vevent.proto\x1a\rservice.proto\"\x93\a\n" +
+	"\freport.proto\x12\aptop.v1\x1a\vevent.proto\x1a\rservice.proto\"\xbf\a\n" +
 	"\rCaptureReport\x12+\n" +
 	"\x06target\x18\x01 \x01(\v2\x13.ptop.v1.TargetInfoR\x06target\x12.\n" +
 	"\x06window\x18\x02 \x01(\v2\x16.ptop.v1.CaptureWindowR\x06window\x12=\n" +
@@ -3481,7 +3493,8 @@ const file_report_proto_rawDesc = "" +
 	"\asignals\x18\x10 \x01(\v2\x16.ptop.v1.SignalsReportR\asignals\x126\n" +
 	"\tlifecycle\x18\x11 \x01(\v2\x18.ptop.v1.LifecycleReportR\tlifecycle\x123\n" +
 	"\bsecurity\x18\x12 \x01(\v2\x17.ptop.v1.SecurityReportR\bsecurity\x12#\n" +
-	"\x03fds\x18\x13 \x01(\v2\x11.ptop.v1.FdReportR\x03fds\"\xda\x01\n" +
+	"\x03fds\x18\x13 \x01(\v2\x11.ptop.v1.FdReportR\x03fds\x12*\n" +
+	"\x04shed\x18\x14 \x03(\v2\x16.ptop.v1.CollectorShedR\x04shed\"\xda\x01\n" +
 	"\rCaptureWindow\x12&\n" +
 	"\x0fstart_unix_nano\x18\x01 \x01(\x03R\rstartUnixNano\x12\"\n" +
 	"\rend_unix_nano\x18\x02 \x01(\x03R\vendUnixNano\x12!\n" +
@@ -3839,21 +3852,22 @@ var file_report_proto_goTypes = []any{
 	(*FdTypeCount)(nil),         // 35: ptop.v1.FdTypeCount
 	(*TargetInfo)(nil),          // 36: ptop.v1.TargetInfo
 	(*ProcContext)(nil),         // 37: ptop.v1.ProcContext
-	(*ProbeInfo)(nil),           // 38: ptop.v1.ProbeInfo
-	(*CpuThrottling)(nil),       // 39: ptop.v1.CpuThrottling
-	(*CgroupLimits)(nil),        // 40: ptop.v1.CgroupLimits
-	(*CpuSite)(nil),             // 41: ptop.v1.CpuSite
-	(StackScope)(0),             // 42: ptop.v1.StackScope
-	(*HeapCallSite)(nil),        // 43: ptop.v1.HeapCallSite
-	(*SyscallStat)(nil),         // 44: ptop.v1.SyscallStat
-	(*SyscallErrorStat)(nil),    // 45: ptop.v1.SyscallErrorStat
-	(*LatencyBucket)(nil),       // 46: ptop.v1.LatencyBucket
-	(*IoRingLost)(nil),          // 47: ptop.v1.IoRingLost
-	(*NetConn)(nil),             // 48: ptop.v1.NetConn
-	(*StackFrame)(nil),          // 49: ptop.v1.StackFrame
-	(SignalSender)(0),           // 50: ptop.v1.SignalSender
-	(*OomKillEvent)(nil),        // 51: ptop.v1.OomKillEvent
-	(*ExitStatus)(nil),          // 52: ptop.v1.ExitStatus
+	(*CollectorShed)(nil),       // 38: ptop.v1.CollectorShed
+	(*ProbeInfo)(nil),           // 39: ptop.v1.ProbeInfo
+	(*CpuThrottling)(nil),       // 40: ptop.v1.CpuThrottling
+	(*CgroupLimits)(nil),        // 41: ptop.v1.CgroupLimits
+	(*CpuSite)(nil),             // 42: ptop.v1.CpuSite
+	(StackScope)(0),             // 43: ptop.v1.StackScope
+	(*HeapCallSite)(nil),        // 44: ptop.v1.HeapCallSite
+	(*SyscallStat)(nil),         // 45: ptop.v1.SyscallStat
+	(*SyscallErrorStat)(nil),    // 46: ptop.v1.SyscallErrorStat
+	(*LatencyBucket)(nil),       // 47: ptop.v1.LatencyBucket
+	(*IoRingLost)(nil),          // 48: ptop.v1.IoRingLost
+	(*NetConn)(nil),             // 49: ptop.v1.NetConn
+	(*StackFrame)(nil),          // 50: ptop.v1.StackFrame
+	(SignalSender)(0),           // 51: ptop.v1.SignalSender
+	(*OomKillEvent)(nil),        // 52: ptop.v1.OomKillEvent
+	(*ExitStatus)(nil),          // 53: ptop.v1.ExitStatus
 }
 var file_report_proto_depIdxs = []int32{
 	36, // 0: ptop.v1.CaptureReport.target:type_name -> ptop.v1.TargetInfo
@@ -3875,64 +3889,65 @@ var file_report_proto_depIdxs = []int32{
 	29, // 16: ptop.v1.CaptureReport.lifecycle:type_name -> ptop.v1.LifecycleReport
 	32, // 17: ptop.v1.CaptureReport.security:type_name -> ptop.v1.SecurityReport
 	34, // 18: ptop.v1.CaptureReport.fds:type_name -> ptop.v1.FdReport
-	0,  // 19: ptop.v1.CaptureWindow.end:type_name -> ptop.v1.WindowEnd
-	38, // 20: ptop.v1.ProbeTransition.probe:type_name -> ptop.v1.ProbeInfo
-	4,  // 21: ptop.v1.HostReport.steal_pct:type_name -> ptop.v1.Distribution
-	39, // 22: ptop.v1.HostReport.throttling:type_name -> ptop.v1.CpuThrottling
-	7,  // 23: ptop.v1.HostReport.pressure:type_name -> ptop.v1.PressureReport
-	40, // 24: ptop.v1.HostReport.limits:type_name -> ptop.v1.CgroupLimits
-	8,  // 25: ptop.v1.PressureReport.cpu:type_name -> ptop.v1.StallTime
-	8,  // 26: ptop.v1.PressureReport.memory:type_name -> ptop.v1.StallTime
-	8,  // 27: ptop.v1.PressureReport.io:type_name -> ptop.v1.StallTime
-	4,  // 28: ptop.v1.CostReport.ptop_cpu_pct:type_name -> ptop.v1.Distribution
-	10, // 29: ptop.v1.CostReport.probes:type_name -> ptop.v1.ProbeCostReport
-	4,  // 30: ptop.v1.ProbeCostReport.estimate_pct:type_name -> ptop.v1.Distribution
-	4,  // 31: ptop.v1.ProbeCostReport.target_share_pct:type_name -> ptop.v1.Distribution
-	4,  // 32: ptop.v1.CpuReport.usage_pct:type_name -> ptop.v1.Distribution
-	41, // 33: ptop.v1.CpuProfileReport.sites:type_name -> ptop.v1.CpuSite
-	42, // 34: ptop.v1.CpuProfileReport.stack_scope:type_name -> ptop.v1.StackScope
-	4,  // 35: ptop.v1.ThreadsReport.count:type_name -> ptop.v1.Distribution
-	14, // 36: ptop.v1.ThreadsReport.threads:type_name -> ptop.v1.ThreadSummary
-	5,  // 37: ptop.v1.ThreadsReport.runq_latency:type_name -> ptop.v1.LatencyHistogram
-	5,  // 38: ptop.v1.ThreadsReport.go_pauses:type_name -> ptop.v1.LatencyHistogram
-	5,  // 39: ptop.v1.ThreadsReport.jvm_safepoints:type_name -> ptop.v1.LatencyHistogram
-	5,  // 40: ptop.v1.ThreadsReport.jvm_gc_pauses:type_name -> ptop.v1.LatencyHistogram
-	4,  // 41: ptop.v1.MemoryReport.rss_bytes:type_name -> ptop.v1.Distribution
-	4,  // 42: ptop.v1.MemoryReport.heap_bytes:type_name -> ptop.v1.Distribution
-	4,  // 43: ptop.v1.MemoryReport.anon_bytes:type_name -> ptop.v1.Distribution
-	4,  // 44: ptop.v1.MemoryReport.data_bytes:type_name -> ptop.v1.Distribution
-	4,  // 45: ptop.v1.HeapReport.live_heap_bytes:type_name -> ptop.v1.Distribution
-	43, // 46: ptop.v1.HeapReport.sites:type_name -> ptop.v1.HeapCallSite
-	44, // 47: ptop.v1.SyscallsReport.syscalls:type_name -> ptop.v1.SyscallStat
-	18, // 48: ptop.v1.SyscallsReport.failures:type_name -> ptop.v1.SyscallErrorsReport
-	45, // 49: ptop.v1.SyscallErrorsReport.errors:type_name -> ptop.v1.SyscallErrorStat
-	20, // 50: ptop.v1.IoReport.files:type_name -> ptop.v1.IoFile
-	46, // 51: ptop.v1.IoReport.latency_buckets:type_name -> ptop.v1.LatencyBucket
-	4,  // 52: ptop.v1.IoReport.read_bytes_per_s:type_name -> ptop.v1.Distribution
-	4,  // 53: ptop.v1.IoReport.write_bytes_per_s:type_name -> ptop.v1.Distribution
-	4,  // 54: ptop.v1.IoReport.io_wait_pct:type_name -> ptop.v1.Distribution
-	21, // 55: ptop.v1.IoReport.fs:type_name -> ptop.v1.FsEventsReport
-	47, // 56: ptop.v1.IoReport.ring_lost:type_name -> ptop.v1.IoRingLost
-	22, // 57: ptop.v1.FsEventsReport.events:type_name -> ptop.v1.FsEventCount
-	48, // 58: ptop.v1.NetworkReport.conns:type_name -> ptop.v1.NetConn
-	24, // 59: ptop.v1.NetworkReport.error_counts:type_name -> ptop.v1.NetErrorCount
-	26, // 60: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
-	49, // 61: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
-	28, // 62: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
-	50, // 63: ptop.v1.SignalCount.sender:type_name -> ptop.v1.SignalSender
-	31, // 64: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
-	30, // 65: ptop.v1.LifecycleReport.process_exit_list:type_name -> ptop.v1.ProcessExit
-	51, // 66: ptop.v1.LifecycleReport.oom_kills:type_name -> ptop.v1.OomKillEvent
-	52, // 67: ptop.v1.ProcessExit.exit:type_name -> ptop.v1.ExitStatus
-	33, // 68: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
-	49, // 69: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
-	4,  // 70: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
-	35, // 71: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
-	72, // [72:72] is the sub-list for method output_type
-	72, // [72:72] is the sub-list for method input_type
-	72, // [72:72] is the sub-list for extension type_name
-	72, // [72:72] is the sub-list for extension extendee
-	0,  // [0:72] is the sub-list for field type_name
+	38, // 19: ptop.v1.CaptureReport.shed:type_name -> ptop.v1.CollectorShed
+	0,  // 20: ptop.v1.CaptureWindow.end:type_name -> ptop.v1.WindowEnd
+	39, // 21: ptop.v1.ProbeTransition.probe:type_name -> ptop.v1.ProbeInfo
+	4,  // 22: ptop.v1.HostReport.steal_pct:type_name -> ptop.v1.Distribution
+	40, // 23: ptop.v1.HostReport.throttling:type_name -> ptop.v1.CpuThrottling
+	7,  // 24: ptop.v1.HostReport.pressure:type_name -> ptop.v1.PressureReport
+	41, // 25: ptop.v1.HostReport.limits:type_name -> ptop.v1.CgroupLimits
+	8,  // 26: ptop.v1.PressureReport.cpu:type_name -> ptop.v1.StallTime
+	8,  // 27: ptop.v1.PressureReport.memory:type_name -> ptop.v1.StallTime
+	8,  // 28: ptop.v1.PressureReport.io:type_name -> ptop.v1.StallTime
+	4,  // 29: ptop.v1.CostReport.ptop_cpu_pct:type_name -> ptop.v1.Distribution
+	10, // 30: ptop.v1.CostReport.probes:type_name -> ptop.v1.ProbeCostReport
+	4,  // 31: ptop.v1.ProbeCostReport.estimate_pct:type_name -> ptop.v1.Distribution
+	4,  // 32: ptop.v1.ProbeCostReport.target_share_pct:type_name -> ptop.v1.Distribution
+	4,  // 33: ptop.v1.CpuReport.usage_pct:type_name -> ptop.v1.Distribution
+	42, // 34: ptop.v1.CpuProfileReport.sites:type_name -> ptop.v1.CpuSite
+	43, // 35: ptop.v1.CpuProfileReport.stack_scope:type_name -> ptop.v1.StackScope
+	4,  // 36: ptop.v1.ThreadsReport.count:type_name -> ptop.v1.Distribution
+	14, // 37: ptop.v1.ThreadsReport.threads:type_name -> ptop.v1.ThreadSummary
+	5,  // 38: ptop.v1.ThreadsReport.runq_latency:type_name -> ptop.v1.LatencyHistogram
+	5,  // 39: ptop.v1.ThreadsReport.go_pauses:type_name -> ptop.v1.LatencyHistogram
+	5,  // 40: ptop.v1.ThreadsReport.jvm_safepoints:type_name -> ptop.v1.LatencyHistogram
+	5,  // 41: ptop.v1.ThreadsReport.jvm_gc_pauses:type_name -> ptop.v1.LatencyHistogram
+	4,  // 42: ptop.v1.MemoryReport.rss_bytes:type_name -> ptop.v1.Distribution
+	4,  // 43: ptop.v1.MemoryReport.heap_bytes:type_name -> ptop.v1.Distribution
+	4,  // 44: ptop.v1.MemoryReport.anon_bytes:type_name -> ptop.v1.Distribution
+	4,  // 45: ptop.v1.MemoryReport.data_bytes:type_name -> ptop.v1.Distribution
+	4,  // 46: ptop.v1.HeapReport.live_heap_bytes:type_name -> ptop.v1.Distribution
+	44, // 47: ptop.v1.HeapReport.sites:type_name -> ptop.v1.HeapCallSite
+	45, // 48: ptop.v1.SyscallsReport.syscalls:type_name -> ptop.v1.SyscallStat
+	18, // 49: ptop.v1.SyscallsReport.failures:type_name -> ptop.v1.SyscallErrorsReport
+	46, // 50: ptop.v1.SyscallErrorsReport.errors:type_name -> ptop.v1.SyscallErrorStat
+	20, // 51: ptop.v1.IoReport.files:type_name -> ptop.v1.IoFile
+	47, // 52: ptop.v1.IoReport.latency_buckets:type_name -> ptop.v1.LatencyBucket
+	4,  // 53: ptop.v1.IoReport.read_bytes_per_s:type_name -> ptop.v1.Distribution
+	4,  // 54: ptop.v1.IoReport.write_bytes_per_s:type_name -> ptop.v1.Distribution
+	4,  // 55: ptop.v1.IoReport.io_wait_pct:type_name -> ptop.v1.Distribution
+	21, // 56: ptop.v1.IoReport.fs:type_name -> ptop.v1.FsEventsReport
+	48, // 57: ptop.v1.IoReport.ring_lost:type_name -> ptop.v1.IoRingLost
+	22, // 58: ptop.v1.FsEventsReport.events:type_name -> ptop.v1.FsEventCount
+	49, // 59: ptop.v1.NetworkReport.conns:type_name -> ptop.v1.NetConn
+	24, // 60: ptop.v1.NetworkReport.error_counts:type_name -> ptop.v1.NetErrorCount
+	26, // 61: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
+	50, // 62: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
+	28, // 63: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
+	51, // 64: ptop.v1.SignalCount.sender:type_name -> ptop.v1.SignalSender
+	31, // 65: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
+	30, // 66: ptop.v1.LifecycleReport.process_exit_list:type_name -> ptop.v1.ProcessExit
+	52, // 67: ptop.v1.LifecycleReport.oom_kills:type_name -> ptop.v1.OomKillEvent
+	53, // 68: ptop.v1.ProcessExit.exit:type_name -> ptop.v1.ExitStatus
+	33, // 69: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
+	50, // 70: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
+	4,  // 71: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
+	35, // 72: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
+	73, // [73:73] is the sub-list for method output_type
+	73, // [73:73] is the sub-list for method input_type
+	73, // [73:73] is the sub-list for extension type_name
+	73, // [73:73] is the sub-list for extension extendee
+	0,  // [0:73] is the sub-list for field type_name
 }
 
 func init() { file_report_proto_init() }

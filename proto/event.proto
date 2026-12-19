@@ -973,6 +973,23 @@ enum ProbeState {
   PROBE_STATE_UNSUPPORTED = 4;
 }
 
+// CollectorShed counts the values a probe's collectors shed from their own
+// queues before the stream saw them (#272). The reader of those queues fell
+// behind, and per-occurrence values give way first (#121): fs events,
+// security events, signals, timeline events. The probe's section undercounts
+// by them. Distinct from StreamMeta.dropped, which counts what one subscriber
+// missed after the stream.
+message CollectorShed {
+  // The probe set's name ("io", "security", "heap"), or a context
+  // collector's ("context", "host", "cost", "filtercheck").
+  string probe = 1;
+  // The Event payload field the values would have been ("fs_event",
+  // "security", "heap_event"), or the collector's own type name for a value
+  // the stream does not carry.
+  string payload = 2;
+  uint64 count = 3;
+}
+
 // ProbeInfo is one collector's outcome for the target of this stream.
 message ProbeInfo {
   // Subsystem name, spelled as --disable accepts it: cpu, threads, memory,

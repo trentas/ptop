@@ -93,6 +93,20 @@ type jsonlSink struct {
 	ch      chan *pb.Event
 	done    chan struct{}
 	dropped uint64
+	// shed reads the collectors' sheds (#272), once watchShed has set it.
+	shed atomic.Pointer[func() (uint64, []*pb.CollectorShed)]
+}
+
+// watchShed makes the file record what the hub's collectors shed, as a meta
+// ahead of the next event whenever it changed.
+func (s *jsonlSink) watchShed(f func() (uint64, []*pb.CollectorShed)) { s.shed.Store(&f) }
+
+// shedNow is the collectors' sheds and their version, or 0 and nil unwatched.
+func (s *jsonlSink) shedNow() (uint64, []*pb.CollectorShed) {
+	if f := s.shed.Load(); f != nil {
+		return (*f)()
+	}
+	return 0, nil
 }
 
 func newJSONLSink(path string, target *pb.TargetInfo) (*jsonlSink, error) {
@@ -160,16 +174,24 @@ func (s *jsonlSink) Emit(ev *pb.Event) {
 func (s *jsonlSink) run() {
 	defer close(s.done)
 
-	var reported uint64
+	var reported, shedSeen uint64
+	// notice writes a meta when the drop counter or the collectors' sheds
+	// (#272) moved since the last one.
+	notice := func() bool {
+		cur := atomic.LoadUint64(&s.dropped)
+		ver, shed := s.shedNow()
+		if cur == reported && ver == shedSeen {
+			return true
+		}
+		reported, shedSeen = cur, ver
+		return s.writeLine(metaResponse(&pb.StreamMeta{Dropped: cur, Shed: shed}))
+	}
 	for ev := range s.ch {
 		// Same policy as the gRPC path (see service.Subscribe): when the drop
 		// counter has advanced, a meta goes out ahead of the next event, so the
 		// gap is recorded where it happened.
-		if cur := atomic.LoadUint64(&s.dropped); cur != reported {
-			reported = cur
-			if !s.writeLine(metaResponse(&pb.StreamMeta{Dropped: cur})) {
-				return
-			}
+		if !notice() {
+			return
 		}
 		if !s.writeLine(eventResponse(ev)) {
 			return
@@ -177,9 +199,7 @@ func (s *jsonlSink) run() {
 	}
 
 	// Drops after the last event still belong in the file.
-	if cur := atomic.LoadUint64(&s.dropped); cur != reported {
-		s.writeLine(metaResponse(&pb.StreamMeta{Dropped: cur}))
-	}
+	notice()
 }
 
 // writeLine reports whether the writer is still usable: a value that cannot be
