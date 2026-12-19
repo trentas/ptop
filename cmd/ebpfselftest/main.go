@@ -99,6 +99,7 @@ func suite() []selfCase {
 		{"budget", "--overhead-budget detaches the heap probe after three windows over it, says so, and leaves nothing spinning (#154)", checkBudget},
 		{"io", "blocking reads land in their latency bucket; writes and unlinks are seen on every CPU (#159)", checkIO},
 		{"ioring", "a record the io rings had no room for is counted, and explains every write named \"fd=N\" (#270)", checkIORing},
+		{"shed", "a value a collector's queue sheds behind a slow consumer is counted, in the report and the export (#272)", checkShed},
 		{"iowait", "no iowait without delay accounting; with it, a reader's wait on a thread that is not the leader, against its own clock (#204)", checkIOWait},
 		{"restart", "a read or futex wait the kernel re-runs after a signal counts once; one that returned EINTR counts apart (#160, #164)", checkRestart},
 		{"errors", "failed syscalls counted by syscall, errno and target class, judged by the table of expected errors; a re-run call is one call, an EINTR one failure; a full key table counts the rest (#242)", checkSyscallErrors},

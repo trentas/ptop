@@ -45,6 +45,11 @@ type Hub struct {
 	// drains each collector on a goroutine of its own, so it has a lock.
 	fdLimitMu sync.Mutex
 	fdLimit   *collector.FDLimit
+
+	// shedSrc is the running collectors, read for what they shed (#272); nil
+	// when the hub has no Set.
+	shedSrc   shedSource
+	shedState shedState
 }
 
 // NewHub builds the hub for one target. set is the running collectors behind it,
@@ -57,6 +62,7 @@ func NewHub(target Target, buildID string, set *collector.Set) *Hub {
 		probes:  probeInfos(set),
 		host:    hostWire(collector.ReadHostInfo()),
 		sinks:   make(map[Sink]struct{}),
+		shedSrc: shedSourceOf(set),
 	}
 }
 
@@ -188,6 +194,7 @@ func (h *Hub) Start(ctx context.Context, bus *collector.Bus) {
 		<-ctx.Done()
 		bus.RemoveHandler(handler)
 	}()
+	go h.pollShed(ctx)
 }
 
 // handle maps one published collector value onto the stream and broadcasts it.

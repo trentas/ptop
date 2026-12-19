@@ -1,5 +1,11 @@
 package collector
 
+import (
+	"reflect"
+	"sync"
+	"sync/atomic"
+)
+
 // Fair shedding on the bus: which value a full subscription queue gives up
 // (#108). internal/serve does the same thing one layer down, on the mapped
 // stream events; the reasoning is written out there.
@@ -25,16 +31,83 @@ package collector
 // reads as a process that did not allocate.
 //
 // Returns false when v was shed, so a caller that counts drops can.
+//
+// A value shed is counted (#272), per channel and per value type, and Set.Shed
+// reads the counts per probe. The count is only taken on the way out, so a
+// value that fits pays nothing for it.
 func publish(ch chan interface{}, v interface{}) bool {
 	if isPerOccurrenceValue(v) && len(ch) >= perOccurrenceLimitOf(cap(ch)) {
+		countShed(ch, v)
 		return false
 	}
 	select {
 	case ch <- v:
 		return true
 	default:
+		countShed(ch, v)
 		return false
 	}
+}
+
+// shedTallies holds what publish shed, by channel (#272). An entry is made by
+// a channel's first shed and removed when its collector's Set stops, so a
+// server that watched many targets holds nothing for the ones that are gone.
+//
+// The key is the receive-only view, the one Subscribe hands out: an interface
+// holding chan T and one holding <-chan T are different keys for one channel.
+var shedTallies sync.Map // <-chan interface{} → *shedTally
+
+// shedGen moves on every shed anywhere. A reader that saw it unchanged has
+// nothing new to read.
+var shedGen atomic.Uint64
+
+type shedTally struct {
+	mu     sync.Mutex
+	byType map[reflect.Type]uint64
+}
+
+func countShed(ch chan interface{}, v interface{}) {
+	var key <-chan interface{} = ch
+	t, ok := shedTallies.Load(key)
+	if !ok {
+		t, _ = shedTallies.LoadOrStore(key, &shedTally{byType: make(map[reflect.Type]uint64)})
+	}
+	st := t.(*shedTally)
+	st.mu.Lock()
+	st.byType[reflect.TypeOf(v)]++
+	st.mu.Unlock()
+	shedGen.Add(1)
+}
+
+// shedOf adds what ch shed to into, by value type.
+func shedOf(ch <-chan interface{}, into map[reflect.Type]uint64) {
+	t, ok := shedTallies.Load(ch)
+	if !ok {
+		return
+	}
+	st := t.(*shedTally)
+	st.mu.Lock()
+	for typ, n := range st.byType {
+		into[typ] += n
+	}
+	st.mu.Unlock()
+}
+
+// forgetShed drops ch's tally.
+func forgetShed(ch <-chan interface{}) { shedTallies.Delete(ch) }
+
+// ShedGeneration moves whenever any collector sheds a value: a cheap test of
+// whether Set.Shed can have changed.
+func ShedGeneration() uint64 { return shedGen.Load() }
+
+// ShedCount is how many values of one type a probe's collectors shed from
+// their own queues, cumulative since they started (#272). Their consumer fell
+// behind, and per-occurrence values give way first (#121), so the probe's
+// section undercounts by them.
+type ShedCount struct {
+	Probe string       // a Subsystem* name, or "context", "host", "cost", "filtercheck"
+	Type  reflect.Type // the values' type: collector.FSEvent, []collector.LockEntry, …
+	Count uint64
 }
 
 // perOccurrenceLimitOf is the share of a queue of size n that an

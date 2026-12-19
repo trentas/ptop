@@ -202,6 +202,14 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 						Render(fmt.Sprintf(" · dropped %d", d))
 				}
 			}
+			// What the collectors shed before the bus (#272): every consumer
+			// misses those, this view included.
+			if m.feed != nil {
+				if n, probes := shedSummary(m.feed.Set.Shed()); n > 0 {
+					line += lipgloss.NewStyle().Foreground(ColorAmber).Background(ColorPanel).
+						Render(fmt.Sprintf(" · collectors shed %d (%s)", n, probes))
+				}
+			}
 			return line
 		}(),
 	}
@@ -295,4 +303,17 @@ func renderFilterInput(m Model, w int) string {
 	pad := lipgloss.NewStyle().Background(barBg).Render(strings.Repeat(" ", gap))
 	edge := lipgloss.NewStyle().Background(barBg).Render(" ")
 	return edge + prompt + value + cursor + pad + hint + edge
+}
+
+// shedSummary totals what the collectors shed and names the probes that shed.
+func shedSummary(counts []collector.ShedCount) (uint64, string) {
+	var n uint64
+	var probes []string
+	for _, c := range counts {
+		n += c.Count
+		if len(probes) == 0 || probes[len(probes)-1] != c.Probe {
+			probes = append(probes, c.Probe)
+		}
+	}
+	return n, strings.Join(probes, ",")
 }

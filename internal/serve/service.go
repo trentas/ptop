@@ -80,16 +80,20 @@ func (svc *eventStreamService) Subscribe(req *pb.SubscribeRequest, stream pb.Eve
 	}
 
 	ctx := stream.Context()
-	var lastDropped uint64
+	var lastDropped, lastShed uint64
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case resp := <-sub.ch:
-			if cur := atomic.LoadUint64(&sub.dropped); cur != lastDropped {
-				lastDropped = cur
+			// A notice goes out ahead of the event when this subscriber's
+			// drops or the collectors' sheds (#272) moved since the last one.
+			cur := atomic.LoadUint64(&sub.dropped)
+			shedVer, shed := hub.shed()
+			if cur != lastDropped || shedVer != lastShed {
+				lastDropped, lastShed = cur, shedVer
 				meta := &pb.SubscribeResponse{
-					Kind: &pb.SubscribeResponse_Meta{Meta: &pb.StreamMeta{Dropped: cur}},
+					Kind: &pb.SubscribeResponse_Meta{Meta: &pb.StreamMeta{Dropped: cur, Shed: shed}},
 				}
 				if err := stream.Send(meta); err != nil {
 					return err

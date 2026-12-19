@@ -208,6 +208,11 @@ message StreamMeta {
   uint64 dropped = 1;
   // Set on the handshake meta only; nil on backpressure notices.
   TargetInfo target = 2;
+  // What the collectors shed before the stream (#272), cumulative since they
+  // started, every probe and payload that shed anything. A notice carrying it
+  // goes out ahead of the next event whenever it changed; dropped rides along
+  // with its current value.
+  repeated CollectorShed shed = 3;
 }
 
 // SubscribeResponse is one item in the stream: either a captured Event or a

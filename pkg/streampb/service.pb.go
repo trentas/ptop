@@ -954,7 +954,12 @@ type StreamMeta struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Dropped uint64                 `protobuf:"varint,1,opt,name=dropped,proto3" json:"dropped,omitempty"`
 	// Set on the handshake meta only; nil on backpressure notices.
-	Target        *TargetInfo `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	Target *TargetInfo `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	// What the collectors shed before the stream (#272), cumulative since they
+	// started, every probe and payload that shed anything. A notice carrying it
+	// goes out ahead of the next event whenever it changed; dropped rides along
+	// with its current value.
+	Shed          []*CollectorShed `protobuf:"bytes,3,rep,name=shed,proto3" json:"shed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -999,6 +1004,13 @@ func (x *StreamMeta) GetDropped() uint64 {
 func (x *StreamMeta) GetTarget() *TargetInfo {
 	if x != nil {
 		return x.Target
+	}
+	return nil
+}
+
+func (x *StreamMeta) GetShed() []*CollectorShed {
+	if x != nil {
+		return x.Shed
 	}
 	return nil
 }
@@ -1279,11 +1291,12 @@ const file_service_proto_rawDesc = "" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x1d\n" +
 	"\n" +
-	"build_date\x18\x03 \x01(\tR\tbuildDate\"S\n" +
+	"build_date\x18\x03 \x01(\tR\tbuildDate\"\x7f\n" +
 	"\n" +
 	"StreamMeta\x12\x18\n" +
 	"\adropped\x18\x01 \x01(\x04R\adropped\x12+\n" +
-	"\x06target\x18\x02 \x01(\v2\x13.ptop.v1.TargetInfoR\x06target\"n\n" +
+	"\x06target\x18\x02 \x01(\v2\x13.ptop.v1.TargetInfoR\x06target\x12*\n" +
+	"\x04shed\x18\x03 \x03(\v2\x16.ptop.v1.CollectorShedR\x04shed\"n\n" +
 	"\x11SubscribeResponse\x12&\n" +
 	"\x05event\x18\x01 \x01(\v2\x0e.ptop.v1.EventH\x00R\x05event\x12)\n" +
 	"\x04meta\x18\x02 \x01(\v2\x13.ptop.v1.StreamMetaH\x00R\x04metaB\x06\n" +
@@ -1338,8 +1351,9 @@ var file_service_proto_goTypes = []any{
 	(Category)(0),                // 16: ptop.v1.Category
 	(*ProbeInfo)(nil),            // 17: ptop.v1.ProbeInfo
 	(*CgroupLimits)(nil),         // 18: ptop.v1.CgroupLimits
-	(*Event)(nil),                // 19: ptop.v1.Event
-	(*StackFrame)(nil),           // 20: ptop.v1.StackFrame
+	(*CollectorShed)(nil),        // 19: ptop.v1.CollectorShed
+	(*Event)(nil),                // 20: ptop.v1.Event
+	(*StackFrame)(nil),           // 21: ptop.v1.StackFrame
 }
 var file_service_proto_depIdxs = []int32{
 	16, // 0: ptop.v1.SubscribeRequest.categories:type_name -> ptop.v1.Category
@@ -1358,18 +1372,19 @@ var file_service_proto_depIdxs = []int32{
 	10, // 13: ptop.v1.TargetBuild.vcs:type_name -> ptop.v1.BuildSetting
 	9,  // 14: ptop.v1.GoModule.replace:type_name -> ptop.v1.GoModule
 	3,  // 15: ptop.v1.StreamMeta.target:type_name -> ptop.v1.TargetInfo
-	19, // 16: ptop.v1.SubscribeResponse.event:type_name -> ptop.v1.Event
-	12, // 17: ptop.v1.SubscribeResponse.meta:type_name -> ptop.v1.StreamMeta
-	20, // 18: ptop.v1.ResolveStackResponse.frames:type_name -> ptop.v1.StackFrame
-	2,  // 19: ptop.v1.EventStreamService.Subscribe:input_type -> ptop.v1.SubscribeRequest
-	14, // 20: ptop.v1.EventStreamService.ResolveStack:input_type -> ptop.v1.ResolveStackRequest
-	13, // 21: ptop.v1.EventStreamService.Subscribe:output_type -> ptop.v1.SubscribeResponse
-	15, // 22: ptop.v1.EventStreamService.ResolveStack:output_type -> ptop.v1.ResolveStackResponse
-	21, // [21:23] is the sub-list for method output_type
-	19, // [19:21] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	19, // 16: ptop.v1.StreamMeta.shed:type_name -> ptop.v1.CollectorShed
+	20, // 17: ptop.v1.SubscribeResponse.event:type_name -> ptop.v1.Event
+	12, // 18: ptop.v1.SubscribeResponse.meta:type_name -> ptop.v1.StreamMeta
+	21, // 19: ptop.v1.ResolveStackResponse.frames:type_name -> ptop.v1.StackFrame
+	2,  // 20: ptop.v1.EventStreamService.Subscribe:input_type -> ptop.v1.SubscribeRequest
+	14, // 21: ptop.v1.EventStreamService.ResolveStack:input_type -> ptop.v1.ResolveStackRequest
+	13, // 22: ptop.v1.EventStreamService.Subscribe:output_type -> ptop.v1.SubscribeResponse
+	15, // 23: ptop.v1.EventStreamService.ResolveStack:output_type -> ptop.v1.ResolveStackResponse
+	22, // [22:24] is the sub-list for method output_type
+	20, // [20:22] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_service_proto_init() }
