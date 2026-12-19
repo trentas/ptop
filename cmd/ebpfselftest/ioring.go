@@ -37,13 +37,13 @@ import (
 //
 // The unlinks are graded at the tracer, as mapcalls grades security's: past
 // the ring, the collector's queue sheds fs events when its reader falls
-// behind, and that hop counts nothing yet. Graded through the collector, 4
+// behind, and that hop counts nothing yet (#272). Graded through the collector, 4
 // runs of 11 read 1 to 91 unlinks short; in the one run that logged the
 // queue's sheds, the 2 missing were the 2 it shed.
 
 const (
 	ioRingFiles   = 4000 // written once each, from ioRingThreads at once
-	ioRingUnlinks = 500  // from one thread, after the writes
+	ioRingUnlinks = 500  // after the writes, with the fs ring's reader stopped
 )
 
 var fdRow = regexp.MustCompile(`^fd=\d+$`)
@@ -149,7 +149,7 @@ func checkIORing(g *grader, pid int) {
 		g.broken("ioring", "unlinks under an io tracer with its rings shrunk", err)
 		return
 	}
-	g.note("ioring", "%d unlinks from one thread: %d on the fs ring, %d dropped", ioRingUnlinks, deleted, dropped)
+	g.note("ioring", "%d unlinks, the fs ring unread: %d on it, %d dropped", ioRingUnlinks, deleted, dropped)
 	if dropped == 0 && deleted == ioRingUnlinks {
 		g.broken("ioring", "fill the shrunk fs ring", fmt.Errorf("every unlink fit on the ring: nothing to grade"))
 		return
@@ -160,13 +160,25 @@ func checkIORing(g *grader, pid int) {
 
 // plantIORingUnlinks unlinks the first ioRingUnlinks files under an io tracer
 // with its rings shrunk, and returns the deletes read off its fs ring and the
-// fs events it counted as dropped.
+// fs events it counted as dropped. Nothing reads the ring until the unlinks
+// are done: that is the starved reader, by construction. With a reader
+// running, CI's runners kept up with one unlinking thread and the page never
+// filled.
 func plantIORingUnlinks(path func(int) string) (deleted, dropped uint64, err error) {
 	t, err := bpf.OpenIOTracer(bpf.TargetPID(os.Getpid()))
 	if err != nil {
 		return 0, 0, err
 	}
 	defer t.Close()
+	var plantErr error
+	quietThread(func() {
+		for i := 0; i < ioRingUnlinks; i++ {
+			if err := unix.Unlinkat(unix.AT_FDCWD, path(i), 0); err != nil {
+				plantErr = err
+				return
+			}
+		}
+	})
 	var seen atomic.Uint64
 	read := make(chan struct{})
 	go func() {
@@ -187,15 +199,6 @@ func plantIORingUnlinks(path func(int) string) (deleted, dropped uint64, err err
 			}
 		}
 	}()
-	var plantErr error
-	quietThread(func() {
-		for i := 0; i < ioRingUnlinks; i++ {
-			if err := unix.Unlinkat(unix.AT_FDCWD, path(i), 0); err != nil {
-				plantErr = err
-				return
-			}
-		}
-	})
 	var tot bpf.IOTotals
 	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		if tot, err = t.Totals(); err != nil {

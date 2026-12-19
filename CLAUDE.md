@@ -1039,11 +1039,12 @@ CPU, then grades that:
 - no named file holds a write that is not its own;
 - the `fd=N` writes are no more than the names the ring lost.
 
-It then unlinks 500 files, and each must be a record on the fs ring or a
-counted drop. That part is graded at the tracer, because past the ring the
-collector's queue sheds fs events uncounted, which is #121's open gap.
+It then unlinks 500 files with the fs ring unread, and each must be a record
+on the fs ring or a counted drop. With a reader running, CI's runners kept up
+with one page and nothing was graded. That part is graded at the tracer,
+because past the ring the collector's queue sheds fs events uncounted (#272).
 With the counter removed, both checks fail: 2,469 `fd=N` writes against 0
-counted, and 432 unlinks of 500 with 0 dropped.
+counted, and 7 unlinks of 500 with 0 dropped.
 
 ### A total charged when an interval ends reads a long one as zero (#150)
 
