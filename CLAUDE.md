@@ -107,7 +107,7 @@ ptop/
 │   │   │   ├── syscalls.bpf.c     raw_syscalls/sys_{enter,exit}; failed calls by errno and class (#242)
 │   │   │   ├── cpu.bpf.c          sched_switch → target on-CPU nanoseconds
 │   │   │   ├── cpuprof.bpf.c      perf_event sampler → on-CPU stacks, per function (#125)
-│   │   │   ├── io.bpf.c           read/write + fs semantics, on raw_syscalls (#159); file inode + opens (#162); counts kept in the kernel (#181)
+│   │   │   ├── io.bpf.c           read/write + fs semantics, on raw_syscalls (#159); file inode + opens (#162); counts kept in the kernel (#181); a full ring's drops counted (#270)
 │   │   │   ├── network.bpf.c      sock tracepoints + tcp kprobes; socket ownership by evidence (#135); who opened it (#195)
 │   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150)
 │   │   │   ├── memory.bpf.c       mmap/munmap/brk on raw_syscalls (#264); page faults
@@ -1004,6 +1004,14 @@ record and the wakeup of its reader.
   eviction would lose a key's counts without a trace. Full, it refuses the new
   key, and the call still counts in the histogram and in a row named
   `collector.IOLostPath`.
+- **Neither is a ring record (#270).** A reader starved of CPU lets a ring
+  fill, and the 1MB one holds about 3,500 opens. A failed reserve counts in
+  `io_totals` by kind (`ring_lost_*`), which runs only on a failure. The
+  counts ride the snapshot (`IoSnapshot.ring_lost`) and the report. No call's
+  count rides a record: a lost close leaves its key in `io_stats`, which the
+  collector reads. A lost open or first call can lose a file's name, which
+  reads `fd=N`, so `opens + first_calls` bound those files. A lost fs event is
+  lost, and `fs_events` says how many.
 - **The map is read before the ring is drained**, so the drain delivers the
   open naming any key in the read. The drain has a 50ms budget. Until one
   catches up, a key the ring has not announced waits for the next read: named
@@ -1023,6 +1031,20 @@ writes lost). So does one that deletes the key without the record (every closed
 file's writes lost). The orderings a planted workload cannot force (a close
 record after a map read of the same life, a second life of a key, a torn read,
 a key read before its records) are pinned by `io_agg_linux_test.go`.
+
+The `ioring` case shrinks both rings to one page
+(`bpf.ShrinkIORingsForSelftest`). It writes 4,000 files from two threads per
+CPU, then grades that:
+- every write is counted, named or `fd=N`;
+- no named file holds a write that is not its own;
+- the `fd=N` writes are no more than the names the ring lost.
+
+It then unlinks 500 files with the fs ring unread, and each must be a record
+on the fs ring or a counted drop. With a reader running, CI's runners kept up
+with one page and nothing was graded. That part is graded at the tracer,
+because past the ring the collector's queue sheds fs events uncounted (#272).
+With the counter removed, both checks fail: 2,469 `fd=N` writes against 0
+counted, and 7 unlinks of 500 with 0 dropped.
 
 ### A total charged when an interval ends reads a long one as zero (#150)
 

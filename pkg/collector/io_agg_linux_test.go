@@ -153,6 +153,26 @@ func TestIOAggLostRow(t *testing.T) {
 	}
 }
 
+// The ring's losses ride every snapshot, cumulative (#270). A read that
+// caught a counter lower keeps the higher one, and a window whose totals
+// could not be read repeats the last.
+func TestIOAggRingLost(t *testing.T) {
+	a := newIOAgg(os.Getpid())
+	rl := func(o, f, c, e uint64) bpf.IOTotals {
+		return bpf.IOTotals{RingLost: bpf.IORingLost{Opens: o, FirstCalls: f, Closes: c, FSEvents: e}}
+	}
+	want := IORingLost{Opens: 4, FirstCalls: 3, Closes: 2, FSEvents: 1}
+	if got := a.snapshot(rl(4, 3, 2, 1), true).RingLost; got != want {
+		t.Errorf("ring lost %+v, want %+v", got, want)
+	}
+	if got := a.snapshot(rl(4, 2, 2, 1), true).RingLost; got != want {
+		t.Errorf("after a lower read: %+v, want %+v", got, want)
+	}
+	if got := a.snapshot(bpf.IOTotals{}, false).RingLost; got != want {
+		t.Errorf("with no totals read: %+v, want %+v", got, want)
+	}
+}
+
 // A key idle for ioIdleRetire is handed back for retirement, and what it held
 // is added once.
 func TestIOAggRetiresIdleKeys(t *testing.T) {

@@ -200,9 +200,12 @@ func TestToEventCategoriesAndPayloads(t *testing.T) {
 		{"io_snapshot", collector.IOEBPFSnapshot{
 			TopFiles: []collector.IOFileStats{{Path: "/x", Reads: 2}},
 			Buckets:  []collector.LatencyBucket{{Label: "1ms", Read: 1}},
+			RingLost: collector.IORingLost{Opens: 3, FirstCalls: 4, Closes: 5, FSEvents: 6},
 		}, pb.Category_CATEGORY_IO, func(e *pb.Event) bool {
 			io := e.GetIo()
-			return len(io.GetTopFiles()) == 1 && io.GetTopFiles()[0].GetPath() == "/x" && len(io.GetLatencyBuckets()) == 1
+			rl := io.GetRingLost()
+			return len(io.GetTopFiles()) == 1 && io.GetTopFiles()[0].GetPath() == "/x" && len(io.GetLatencyBuckets()) == 1 &&
+				rl.GetOpens() == 3 && rl.GetFirstCalls() == 4 && rl.GetCloses() == 5 && rl.GetFsEvents() == 6
 		}},
 		{"fds", []collector.FDEntry{{FD: 5, Type: "socket", Active: true}},
 			pb.Category_CATEGORY_FD, func(e *pb.Event) bool {

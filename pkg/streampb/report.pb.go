@@ -1954,7 +1954,12 @@ type IoReport struct {
 	WriteBytesPerS *Distribution `protobuf:"bytes,11,opt,name=write_bytes_per_s,json=writeBytesPerS,proto3" json:"write_bytes_per_s,omitempty"`
 	IoWaitPct      *Distribution `protobuf:"bytes,12,opt,name=io_wait_pct,json=ioWaitPct,proto3" json:"io_wait_pct,omitempty"`
 	// Denials, deletes and renames over the window (#57).
-	Fs            *FsEventsReport `protobuf:"bytes,13,opt,name=fs,proto3" json:"fs,omitempty"`
+	Fs *FsEventsReport `protobuf:"bytes,13,opt,name=fs,proto3" json:"fs,omitempty"`
+	// The records the probe's rings had no room for over the span (#270),
+	// present when the stream carried the counts. "fd=N" files lost their name
+	// that way, at most opens + first_calls of them; fs undercounts by
+	// fs_events. Every read and write is still in files and latency_buckets.
+	RingLost      *IoRingLost `protobuf:"bytes,14,opt,name=ring_lost,json=ringLost,proto3" json:"ring_lost,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2076,6 +2081,13 @@ func (x *IoReport) GetIoWaitPct() *Distribution {
 func (x *IoReport) GetFs() *FsEventsReport {
 	if x != nil {
 		return x.Fs
+	}
+	return nil
+}
+
+func (x *IoReport) GetRingLost() *IoRingLost {
+	if x != nil {
+		return x.RingLost
 	}
 	return nil
 }
@@ -3625,7 +3637,7 @@ const file_report_proto_rawDesc = "" +
 	"\x12undetermined_count\x18\b \x01(\x04R\x11undeterminedCount\x12/\n" +
 	"\x13classified_families\x18\t \x03(\tR\x12classifiedFamilies\x123\n" +
 	"\x15unclassified_families\x18\n" +
-	" \x03(\tR\x14unclassifiedFamilies\"\xc9\x04\n" +
+	" \x03(\tR\x14unclassifiedFamilies\"\xfb\x04\n" +
 	"\bIoReport\x12\x1a\n" +
 	"\breadings\x18\x01 \x01(\rR\breadings\x12\x17\n" +
 	"\aspan_ms\x18\x02 \x01(\x04R\x06spanMs\x12%\n" +
@@ -3641,7 +3653,8 @@ const file_report_proto_rawDesc = "" +
 	" \x01(\v2\x15.ptop.v1.DistributionR\rreadBytesPerS\x12@\n" +
 	"\x11write_bytes_per_s\x18\v \x01(\v2\x15.ptop.v1.DistributionR\x0ewriteBytesPerS\x125\n" +
 	"\vio_wait_pct\x18\f \x01(\v2\x15.ptop.v1.DistributionR\tioWaitPct\x12'\n" +
-	"\x02fs\x18\r \x01(\v2\x17.ptop.v1.FsEventsReportR\x02fs\"\x93\x01\n" +
+	"\x02fs\x18\r \x01(\v2\x17.ptop.v1.FsEventsReportR\x02fs\x120\n" +
+	"\tring_lost\x18\x0e \x01(\v2\x13.ptop.v1.IoRingLostR\bringLost\"\x93\x01\n" +
 	"\x06IoFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x14\n" +
@@ -3835,11 +3848,12 @@ var file_report_proto_goTypes = []any{
 	(*SyscallStat)(nil),         // 44: ptop.v1.SyscallStat
 	(*SyscallErrorStat)(nil),    // 45: ptop.v1.SyscallErrorStat
 	(*LatencyBucket)(nil),       // 46: ptop.v1.LatencyBucket
-	(*NetConn)(nil),             // 47: ptop.v1.NetConn
-	(*StackFrame)(nil),          // 48: ptop.v1.StackFrame
-	(SignalSender)(0),           // 49: ptop.v1.SignalSender
-	(*OomKillEvent)(nil),        // 50: ptop.v1.OomKillEvent
-	(*ExitStatus)(nil),          // 51: ptop.v1.ExitStatus
+	(*IoRingLost)(nil),          // 47: ptop.v1.IoRingLost
+	(*NetConn)(nil),             // 48: ptop.v1.NetConn
+	(*StackFrame)(nil),          // 49: ptop.v1.StackFrame
+	(SignalSender)(0),           // 50: ptop.v1.SignalSender
+	(*OomKillEvent)(nil),        // 51: ptop.v1.OomKillEvent
+	(*ExitStatus)(nil),          // 52: ptop.v1.ExitStatus
 }
 var file_report_proto_depIdxs = []int32{
 	36, // 0: ptop.v1.CaptureReport.target:type_name -> ptop.v1.TargetInfo
@@ -3898,26 +3912,27 @@ var file_report_proto_depIdxs = []int32{
 	4,  // 53: ptop.v1.IoReport.write_bytes_per_s:type_name -> ptop.v1.Distribution
 	4,  // 54: ptop.v1.IoReport.io_wait_pct:type_name -> ptop.v1.Distribution
 	21, // 55: ptop.v1.IoReport.fs:type_name -> ptop.v1.FsEventsReport
-	22, // 56: ptop.v1.FsEventsReport.events:type_name -> ptop.v1.FsEventCount
-	47, // 57: ptop.v1.NetworkReport.conns:type_name -> ptop.v1.NetConn
-	24, // 58: ptop.v1.NetworkReport.error_counts:type_name -> ptop.v1.NetErrorCount
-	26, // 59: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
-	48, // 60: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
-	28, // 61: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
-	49, // 62: ptop.v1.SignalCount.sender:type_name -> ptop.v1.SignalSender
-	31, // 63: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
-	30, // 64: ptop.v1.LifecycleReport.process_exit_list:type_name -> ptop.v1.ProcessExit
-	50, // 65: ptop.v1.LifecycleReport.oom_kills:type_name -> ptop.v1.OomKillEvent
-	51, // 66: ptop.v1.ProcessExit.exit:type_name -> ptop.v1.ExitStatus
-	33, // 67: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
-	48, // 68: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
-	4,  // 69: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
-	35, // 70: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
-	71, // [71:71] is the sub-list for method output_type
-	71, // [71:71] is the sub-list for method input_type
-	71, // [71:71] is the sub-list for extension type_name
-	71, // [71:71] is the sub-list for extension extendee
-	0,  // [0:71] is the sub-list for field type_name
+	47, // 56: ptop.v1.IoReport.ring_lost:type_name -> ptop.v1.IoRingLost
+	22, // 57: ptop.v1.FsEventsReport.events:type_name -> ptop.v1.FsEventCount
+	48, // 58: ptop.v1.NetworkReport.conns:type_name -> ptop.v1.NetConn
+	24, // 59: ptop.v1.NetworkReport.error_counts:type_name -> ptop.v1.NetErrorCount
+	26, // 60: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
+	49, // 61: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
+	28, // 62: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
+	50, // 63: ptop.v1.SignalCount.sender:type_name -> ptop.v1.SignalSender
+	31, // 64: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
+	30, // 65: ptop.v1.LifecycleReport.process_exit_list:type_name -> ptop.v1.ProcessExit
+	51, // 66: ptop.v1.LifecycleReport.oom_kills:type_name -> ptop.v1.OomKillEvent
+	52, // 67: ptop.v1.ProcessExit.exit:type_name -> ptop.v1.ExitStatus
+	33, // 68: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
+	49, // 69: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
+	4,  // 70: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
+	35, // 71: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
+	72, // [72:72] is the sub-list for method output_type
+	72, // [72:72] is the sub-list for method input_type
+	72, // [72:72] is the sub-list for extension type_name
+	72, // [72:72] is the sub-list for extension extendee
+	0,  // [0:72] is the sub-list for field type_name
 }
 
 func init() { file_report_proto_init() }

@@ -393,6 +393,11 @@ message IoReport {
   Distribution io_wait_pct = 12;
   // Denials, deletes and renames over the window (#57).
   FsEventsReport fs = 13;
+  // The records the probe's rings had no room for over the span (#270),
+  // present when the stream carried the counts. "fd=N" files lost their name
+  // that way, at most opens + first_calls of them; fs undercounts by
+  // fs_events. Every read and write is still in files and latency_buckets.
+  IoRingLost ring_lost = 14;
 }
 
 // IoFile is one file's reads and writes over the span.

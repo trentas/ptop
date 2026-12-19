@@ -10,6 +10,20 @@ package collector
 type IOEBPFSnapshot struct {
 	TopFiles []IOFileStats
 	Buckets  []LatencyBucket
+	// RingLost is cumulative since the probe attached, like TopFiles.
+	RingLost IORingLost
+}
+
+// IORingLost counts the records the io probe's rings had no room for (#270).
+// A reader starved of CPU lets them fill. No call's count is lost with a
+// record, but a file can lose its name: its calls then read "fd=N", and
+// Opens + FirstCalls bound how many files did. A lost fs event is lost, so
+// the fs events undercount by FSEvents.
+type IORingLost struct {
+	Opens      uint64 // an open: the path that names its file
+	FirstCalls uint64 // a file's first call: names one the probe saw no open for
+	Closes     uint64 // a file's final counts, read from the kernel's map instead
+	FSEvents   uint64 // a denial, delete or rename
 }
 
 // IOLostPath names the TopFiles row of the calls the io probe counted but could
