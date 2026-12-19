@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -84,6 +85,40 @@ type CapStatus struct {
 	// it is 0700 root:root on most distributions.
 	TracefsPath     string
 	TracefsReadable bool
+
+	// UprobeMulti is whether a BPF_TRACE_UPROBE_MULTI link attached without
+	// CAP_SYS_ADMIN, measured by attaching one to this process from a thread
+	// that does not hold it (#218). With it, the uprobe probes need no
+	// CAP_SYS_ADMIN on this kernel. UprobeMultiErr is why it did not attach.
+	// Both are empty when it could not be measured: no CAP_BPF, or the kernel
+	// version unreadable, each of which blocks the probes on its own.
+	UprobeMulti    bool
+	UprobeMultiErr string
+}
+
+// uprobeMultiMeasured holds the measurement: the kernel and this process's
+// capabilities do not change under it, and it loads a program.
+var uprobeMultiMeasured struct {
+	sync.Once
+	ok  bool
+	err string
+}
+
+// measureUprobeMulti fills the UprobeMulti fields, once per process, when a
+// program can be loaded at all.
+func (s *CapStatus) measureUprobeMulti() {
+	if !Available || !s.CanLoadBPF() || !s.KernelSupportsBPF() || (!s.IsRoot && !s.ProcSelfMemReadable) {
+		return
+	}
+	m := &uprobeMultiMeasured
+	m.Do(func() {
+		if err := probeUprobeMulti(); err != nil {
+			m.err = err.Error()
+			return
+		}
+		m.ok = true
+	})
+	s.UprobeMulti, s.UprobeMultiErr = m.ok, m.err
 }
 
 // GetCapStatus returns a snapshot of the process's privileges. It never fails:
@@ -111,6 +146,7 @@ func GetCapStatus() CapStatus {
 			s.UnprivBPFDisabled = v
 		}
 	}
+	s.measureUprobeMulti()
 	return s
 }
 

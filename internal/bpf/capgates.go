@@ -65,6 +65,19 @@ import (
 // It is one string so the README, Diagnose and CapReport cannot drift apart.
 const RecommendedSetcap = "setcap cap_bpf,cap_perfmon,cap_sys_admin,cap_dac_read_search,cap_sys_ptrace+ep"
 
+// RecommendedSetcapUprobeMulti is the same grant without CAP_SYS_ADMIN, which
+// is the whole set on a kernel that takes the uprobe multi link (#218).
+const RecommendedSetcapUprobeMulti = "setcap cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_ptrace+ep"
+
+// recommendedSetcap is the grant this host needs: without CAP_SYS_ADMIN when
+// the uprobe multi link was measured to attach without it.
+func (s CapStatus) recommendedSetcap() string {
+	if s.UprobeMulti {
+		return RecommendedSetcapUprobeMulti
+	}
+	return RecommendedSetcap
+}
+
 // CanLoadBPF is true if the process has enough privileges to load eBPF
 // programs (root OR CAP_BPF + CAP_PERFMON). Doesn't consider kernel
 // version — only capabilities.
@@ -117,6 +130,44 @@ type CapGate struct {
 	Conditional string
 }
 
+// uprobeSubsystems is every collector that attaches a uprobe.
+func uprobeSubsystems() []string {
+	var out []string
+	for _, c := range ebpfCollectors {
+		if c.how&attachUprobe != 0 {
+			out = append(out, c.name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// sysAdminGate is CAP_SYS_ADMIN's row. Only the uprobe probes need it, and
+// only on the perf path: where the uprobe multi link attached without it, it
+// gates nothing (#218).
+func sysAdminGate(s CapStatus) CapGate {
+	g := CapGate{Cap: "CAP_SYS_ADMIN", Token: "cap_sys_admin", Held: s.IsRoot || s.HasSysAdmin}
+	if s.UprobeMulti {
+		g.Why = "not needed on this kernel: a uprobe multi link (BPF_TRACE_UPROBE_MULTI, 6.6+) attached " +
+			"without it, as measured now, and the uprobe probes take that link first. Held, it is what the " +
+			"perf_uprobe fallback needs, should a later kernel gate the link"
+		return g
+	}
+	g.Subsystems = uprobeSubsystems()
+	g.Why = "creating the dynamic perf_uprobe PMU in perf_event_open(2) is gated on CAP_SYS_ADMIN, which " +
+		"CAP_PERFMON does not satisfy, and this kernel did not take the uprobe multi link without it" +
+		uprobeMultiWhy(s) + "; heap is the only axis carrying func and file:line"
+	return g
+}
+
+// uprobeMultiWhy is the measured reason the uprobe multi link did not attach.
+func uprobeMultiWhy(s CapStatus) string {
+	if s.UprobeMultiErr == "" {
+		return ""
+	}
+	return " (" + s.UprobeMultiErr + ")"
+}
+
 // allEBPFSubsystems is every collector with an eBPF lane. A capability that
 // gates the pid filter gates all of them, and listing them by hand would rot.
 func allEBPFSubsystems() []string {
@@ -142,11 +193,7 @@ func (s CapStatus) Gates() []CapGate {
 			Cap: "CAP_PERFMON", Token: "cap_perfmon", Held: root || s.HasPerfmon, Fatal: true,
 			Why: "opens the perf events tracepoints and kprobes attach to, and permits the in-kernel reads the programs do",
 		},
-		{
-			Cap: "CAP_SYS_ADMIN", Token: "cap_sys_admin", Held: root || s.HasSysAdmin,
-			Subsystems: []string{"heap", "tls"},
-			Why:        "creating the dynamic perf_uprobe PMU in perf_event_open(2) is gated on CAP_SYS_ADMIN, which CAP_PERFMON does not satisfy; heap is the only axis carrying func and file:line",
-		},
+		sysAdminGate(s),
 		{
 			Cap: "CAP_DAC_READ_SEARCH", Token: "cap_dac_read_search", Held: root || s.HasDACReadSearch,
 			Subsystems: allEBPFSubsystems(),
@@ -246,8 +293,8 @@ func outlook(s CapStatus, ebpfEmbedded bool) []CollectorOutlook {
 		// recovers nothing.
 		case c.how&(attachKprobe|attachUprobe) != 0 && !s.ProcSelfMemReadable:
 			o.WillRun, o.Blocker = false, "/proc/self/mem unreadable — CAP_DAC_READ_SEARCH (kprobe- and uprobe-type programs are loaded with the kernel version read from it)"
-		case c.how&attachUprobe != 0 && !s.IsRoot && !s.HasSysAdmin:
-			o.WillRun, o.Blocker = false, "CAP_SYS_ADMIN (uprobe PMU in perf_event_open)"
+		case c.how&attachUprobe != 0 && !s.IsRoot && !s.HasSysAdmin && !s.UprobeMulti:
+			o.WillRun, o.Blocker = false, "CAP_SYS_ADMIN (uprobe PMU in perf_event_open; the uprobe multi link did not attach without it"+uprobeMultiWhy(s)+")"
 		case c.how&attachTracepoint != 0 && !s.TracefsReadable:
 			o.WillRun, o.Blocker = false, tracefsBlocker(s)
 		}
@@ -335,7 +382,7 @@ func startupAdvisory(s CapStatus, ebpfEmbedded bool, notAsked map[string]bool) s
 	}
 	fmt.Fprintln(&b, "       Their axes publish as zeros, which is not the same as the target not doing it.")
 	fmt.Fprintln(&b, "       `ptop --caps` explains each one; the full grant is:")
-	fmt.Fprintf(&b, "         sudo %s <binary>\n", RecommendedSetcap)
+	fmt.Fprintf(&b, "         sudo %s <binary>\n", s.recommendedSetcap())
 	return b.String()
 }
 
@@ -437,8 +484,14 @@ func ptraceCaveat(s CapStatus) string {
 func trailer(s CapStatus) string {
 	var b strings.Builder
 	fmt.Fprintln(&b, "to grant the whole set:")
-	fmt.Fprintf(&b, "  sudo %s ./bin/ptop\n", RecommendedSetcap)
+	fmt.Fprintf(&b, "  sudo %s ./bin/ptop\n", s.recommendedSetcap())
 	fmt.Fprintln(&b, "")
+	if s.UprobeMulti {
+		fmt.Fprintln(&b, "  This kernel took a uprobe multi link without CAP_SYS_ADMIN, so the set leaves")
+		fmt.Fprintln(&b, "  it out. A kernel that refuses the link (before 6.6, or one that gates it later)")
+		fmt.Fprintln(&b, "  needs it back for heap, tls, gopause and jvmpause: run --caps on each kernel.")
+		return b.String()
+	}
 	fmt.Fprintln(&b, "  CAP_SYS_ADMIN is close to root in practice, and in a container sharing the")
 	fmt.Fprintln(&b, "  host pid namespace it is root. Grant it deliberately, and say so to whoever")
 	fmt.Fprintln(&b, "  owns the host — or run without it and read this report to know what you lost.")
@@ -472,6 +525,9 @@ func osVerdict() string {
 func gateScope(g CapGate) string {
 	if g.Fatal {
 		return "required — gates every collector"
+	}
+	if len(g.Subsystems) == 0 {
+		return "gates nothing here"
 	}
 	scope := "gates: " + strings.Join(g.Subsystems, ", ")
 	if len(g.Subsystems) == len(ebpfCollectors) {

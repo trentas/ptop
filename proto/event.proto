@@ -974,6 +974,14 @@ message ProbeInfo {
   // that predate the capture and could not be seeded (#140); empty when there
   // is none. Operator-facing prose; do not parse it.
   string detail = 4;
+  // How an ACTIVE probe's uprobes reached the kernel (#218):
+  // "uprobe_multi" (a BPF_TRACE_UPROBE_MULTI link, which needs no
+  // CAP_SYS_ADMIN), "perf_uprobe" (the perf_uprobe PMU in perf_event_open(2),
+  // which does), or "uprobe_multi+perf_uprobe" when the kernel took the multi
+  // link for some sites and not others. Empty for a probe with no uprobe (heap,
+  // tls, gopause, jvmpause have them). Not part of the comparison key, unlike
+  // source: both paths end in the same uprobe trap, and measured the same cost.
+  string attach = 5;
 }
 
 // CaptureCost is what this capture costs over one window (#154), every second.

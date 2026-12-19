@@ -31,9 +31,10 @@ func uprobeCapHint() string {
 	switch {
 	case s.IsRoot:
 		return ""
-	case !s.HasSysAdmin:
+	case !s.HasSysAdmin && !s.UprobeMulti:
 		return "this process has no CAP_SYS_ADMIN: the perf_uprobe PMU that perf_event_open(2) " +
-			"creates for a uprobe is gated on it, and CAP_PERFMON does not satisfy it — run `ptop --caps`"
+			"creates for a uprobe is gated on it, and CAP_PERFMON does not satisfy it; this kernel " +
+			"did not take the uprobe multi link, which needs no CAP_SYS_ADMIN, either — run `ptop --caps`"
 	case !s.HasSysPtrace:
 		return "this process has no CAP_SYS_PTRACE: attaching reads the target's " +
 			"/proc/<pid>/{exe,maps,map_files}, which needs ptrace-mode access when the target " +

@@ -91,6 +91,7 @@ func suite() []selfCase {
 		{"syscallrace", "a syscall's row created by calls ending on several CPUs at once counts every one (#251)", checkSyscallRace},
 		{"goalloc", "two call sites at a known rate and ratio, and the census adds up (#108, #109)", checkGoAlloc},
 		{"heap", "a C program's malloc, calloc and realloc sites: named, live bytes to the byte, the census adds up (#53, #109)", checkLibcHeap},
+		{"uprobemulti", "gopause attached on the uprobe multi link, with and without CAP_SYS_ADMIN, and on the perf path behind it; the probe set says which (#218)", checkUprobeMulti},
 		{"gopause", "forced GC cycles stop the world twice each, timed; a non-Go target is unsupported (#175)", checkGoPauses},
 		{"jvmpause", "a JVM's forced full GCs are each a safepoint and a collection, counted and timed against the JVM's own counters; a non-JVM target is unsupported (#189)", checkJVMPauses},
 		{"threads", "a sleep still going on counts in its window; a preempted thread waits in the run queue, not off-CPU (#150)", checkThreads},

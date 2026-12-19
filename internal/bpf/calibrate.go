@@ -73,14 +73,13 @@ func CalibrateUprobeTraps() (UprobeTrapCost, error) {
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	opts := &link.UprobeOptions{PID: os.Getpid(), Address: off}
 
+	// The same path the probes take (#218): both end in the same trap, and on a
+	// host without CAP_SYS_ADMIN the multi link is the only one there is.
+	up := newUprobeLinker(spec, coll, ex, os.Getpid(), "calib_entry")
+	defer up.close()
 	bare := timeCalls()
-	p := coll.Programs["calib_entry"]
-	if p == nil {
-		return UprobeTrapCost{}, errors.New("program calib_entry missing")
-	}
-	l, err := ex.Uprobe("calibrationTarget", p, opts)
+	l, err := up.attach(uprobeSite{prog: "calib_entry", sym: "calibrationTarget", off: off})
 	if err != nil {
 		return UprobeTrapCost{}, uprobeAttachError("attach calibration probe", err)
 	}

@@ -752,6 +752,7 @@ func checkGoAlloc(g *grader, pid int) {
 		"lane "+collector.HeapLaneGo, "lane "+fmt.Sprintf("%q", last.Lane)) {
 		return
 	}
+	checkAttachPath(g, "goalloc", c.UprobeAttach())
 
 	// The rate is exact on this lane — totals are counted, only the per-site
 	// split is sampled — so the band is the pacing jitter plus the rest of this

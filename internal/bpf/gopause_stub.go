@@ -16,3 +16,6 @@ var ErrNotGo = errors.New("target is not a Go binary")
 func OpenGoPauseTracer(int) (*GoPauseTracer, error)   { return nil, errGoPauseStub }
 func (t *GoPauseTracer) Totals() (PauseTotals, error) { return PauseTotals{}, errGoPauseStub }
 func (t *GoPauseTracer) Close() error                 { return nil }
+
+// AttachMode is empty: nothing attaches in this build.
+func (t *GoPauseTracer) AttachMode() string { return "" }

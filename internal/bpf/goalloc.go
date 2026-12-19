@@ -91,12 +91,22 @@ type GoAllocTracer struct {
 	accumMap    *ebpf.Map
 	costMap     *ebpf.Map // probe_cost (#154)
 	sampleBytes uint64
+	uprobes     *uprobeLinker
 
 	// exe is the target executable as parsed to find mallocgc. Held, not
 	// used: while it is alive, pkg/symbol's image cache hands the same parse to
 	// the symbolizers that resolve this process's frames next, instead of each
 	// of them parsing a large Go binary's line table again (#137).
 	exe *symbol.Module
+}
+
+// AttachMode is the path the uprobes took (#218): UprobeAttachMulti,
+// UprobeAttachPerf, or UprobeAttachMixed.
+func (t *GoAllocTracer) AttachMode() string {
+	if t == nil {
+		return ""
+	}
+	return t.uprobes.mode()
 }
 
 // Totals returns how many allocations the target has made and how many bytes
@@ -208,12 +218,6 @@ func OpenGoAllocTracer(pid int, sampleBytes uint64) (*GoAllocTracer, error) {
 	}
 	t.sampleBytes = sampleBytes
 
-	prog := coll.Programs["uprobe_go_mallocgc"]
-	if prog == nil {
-		t.Close()
-		return nil, errors.New("program uprobe_go_mallocgc missing")
-	}
-
 	ex, err := link.OpenExecutable(exePath)
 	if err != nil {
 		t.Close()
@@ -223,10 +227,8 @@ func OpenGoAllocTracer(pid int, sampleBytes uint64) (*GoAllocTracer, error) {
 	// its resolver reads .symtab/.dynsym only, which a release build stripped
 	// with -ldflags="-s -w" does not have. goMallocFileOffset falls back to
 	// .gopclntab, which survives stripping.
-	l, err := ex.Uprobe(goMallocSymbol, prog, &link.UprobeOptions{
-		PID:     pid,
-		Address: mallocOff,
-	})
+	t.uprobes = newUprobeLinker(spec, coll, ex, pid, "uprobe_go_mallocgc")
+	l, err := t.uprobes.attach(uprobeSite{prog: "uprobe_go_mallocgc", sym: goMallocSymbol, off: mallocOff})
 	if err != nil {
 		t.Close()
 		return nil, uprobeAttachError(
@@ -352,6 +354,7 @@ func (t *GoAllocTracer) Close() error {
 		_ = l.Close()
 	}
 	t.links = nil
+	t.uprobes.close()
 	if t.coll != nil {
 		t.coll.Close()
 		t.coll = nil

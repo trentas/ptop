@@ -116,7 +116,7 @@ func probeInfos(set *collector.Set) []*pb.ProbeInfo {
 }
 
 func probeInfo(st collector.ProbeStatus) *pb.ProbeInfo {
-	return &pb.ProbeInfo{Name: st.Name, State: probeStates[st.State], Source: st.Source, Detail: st.Detail}
+	return &pb.ProbeInfo{Name: st.Name, State: probeStates[st.State], Source: st.Source, Detail: st.Detail, Attach: st.Attach}
 }
 
 // probeCategories maps a subsystem to the category its events carry, so a

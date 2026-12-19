@@ -43,12 +43,22 @@ const (
 // lanes: every safepoint, and every collection. See programs/jvmpause.bpf.c.
 // A lane that could not attach reads zero from Totals; Lanes says which did.
 type JVMPauseTracer struct {
-	coll   *ebpf.Collection
-	totals *ebpf.Map
-	links  []link.Link
+	coll    *ebpf.Collection
+	totals  *ebpf.Map
+	links   []link.Link
+	uprobes *uprobeLinker
 
 	safepoints, gc bool
 	caveat         string
+}
+
+// AttachMode is the path the uprobes took (#218): UprobeAttachMulti,
+// UprobeAttachPerf, or UprobeAttachMixed.
+func (t *JVMPauseTracer) AttachMode() string {
+	if t == nil {
+		return ""
+	}
+	return t.uprobes.mode()
 }
 
 // jvmSite is one place a lane's program goes: a file offset in libjvm.so, and
@@ -120,11 +130,22 @@ func OpenJVMPauseTracer(pid int) (*JVMPauseTracer, error) {
 		t.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
+	var progs []string
+	seen := map[string]bool{}
+	for _, ln := range lanes {
+		for _, s := range ln.sites {
+			if !seen[s.prog] {
+				seen[s.prog] = true
+				progs = append(progs, s.prog)
+			}
+		}
+	}
+	t.uprobes = newUprobeLinker(spec, coll, ex, pid, progs...)
 	for i := range lanes {
 		if lanes[i].why != "" {
 			continue
 		}
-		links, err := t.attachLane(ex, pid, lanes[i].sites)
+		links, err := t.attachLane(lanes[i].sites)
 		if err != nil {
 			lanes[i].why = err.Error()
 			continue
@@ -156,7 +177,7 @@ func OpenJVMPauseTracer(pid int) (*JVMPauseTracer, error) {
 // end with no begin is dropped by the program. A lane attaches whole or not at
 // all — a probe hooked at some of its sites would under-count without saying
 // so — so a failure detaches what the lane had attached.
-func (t *JVMPauseTracer) attachLane(ex *link.Executable, pid int, sites []jvmSite) ([]link.Link, error) {
+func (t *JVMPauseTracer) attachLane(sites []jvmSite) ([]link.Link, error) {
 	var links []link.Link
 	fail := func(err error) ([]link.Link, error) {
 		for _, l := range links {
@@ -169,13 +190,10 @@ func (t *JVMPauseTracer) attachLane(ex *link.Executable, pid int, sites []jvmSit
 			if s.isEnd != pass {
 				continue
 			}
-			prog := t.coll.Programs[s.prog]
-			if prog == nil {
-				return fail(fmt.Errorf("program %s missing", s.prog))
-			}
-			l, err := ex.Uprobe(s.name, prog, &link.UprobeOptions{PID: pid, Address: s.off, RefCtrOffset: s.refCtr})
+			site := uprobeSite{prog: s.prog, sym: s.name, off: s.off, refCtr: s.refCtr}
+			l, err := t.uprobes.attach(site)
 			if err != nil {
-				return fail(uprobeAttachError(fmt.Sprintf("attach uprobe %s at file offset %#x", s.name, s.off), err))
+				return fail(uprobeAttachError("attach "+site.String(), err))
 			}
 			links = append(links, l)
 		}
@@ -325,6 +343,7 @@ func (t *JVMPauseTracer) Close() error {
 		_ = l.Close()
 	}
 	t.links = nil
+	t.uprobes.close()
 	if t.coll != nil {
 		t.coll.Close()
 		t.coll = nil

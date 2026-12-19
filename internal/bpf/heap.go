@@ -92,8 +92,18 @@ type HeapTracer struct {
 	callsiteMap *ebpf.Map
 	stacksMap   *ebpf.Map
 	costMap     *ebpf.Map // probe_cost (#154)
+	uprobes     *uprobeLinker
 
 	libcLo, libcHi uint64 // target VA range of the mapped libc
+}
+
+// AttachMode is the path the uprobes took (#218): UprobeAttachMulti,
+// UprobeAttachPerf, or UprobeAttachMixed.
+func (t *HeapTracer) AttachMode() string {
+	if t == nil {
+		return ""
+	}
+	return t.uprobes.mode()
 }
 
 func OpenHeapTracer(pid int) (*HeapTracer, error) {
@@ -151,35 +161,26 @@ func OpenHeapTracer(pid int) (*HeapTracer, error) {
 
 	// Scope the uprobes to the target process so siblings sharing libc don't
 	// fire them; the in-kernel pid-namespace filter is defense-in-depth.
-	opts := &link.UprobeOptions{PID: pid}
-	probes := []struct {
-		sym, prog string
-		ret       bool
-	}{
-		{"malloc", "uprobe_malloc", false},
-		{"malloc", "uretprobe_malloc", true},
-		{"calloc", "uprobe_calloc", false},
-		{"calloc", "uretprobe_calloc", true},
-		{"realloc", "uprobe_realloc", false},
-		{"realloc", "uretprobe_realloc", true},
-		{"free", "uprobe_free", false},
+	probes := []uprobeSite{
+		{sym: "malloc", prog: "uprobe_malloc"},
+		{sym: "malloc", prog: "uretprobe_malloc", ret: true},
+		{sym: "calloc", prog: "uprobe_calloc"},
+		{sym: "calloc", prog: "uretprobe_calloc", ret: true},
+		{sym: "realloc", prog: "uprobe_realloc"},
+		{sym: "realloc", prog: "uretprobe_realloc", ret: true},
+		{sym: "free", prog: "uprobe_free"},
 	}
+	var names []string
+	for _, p := range probes {
+		names = append(names, p.prog)
+	}
+	t.uprobes = newUprobeLinker(spec, coll, ex, pid, names...)
 	var mallocEntry, mallocRet bool
 	// Keep the first malloc failure: the loop tolerates a missing symbol, so by
 	// the time the verdict is known the error that explains it is long gone.
 	var mallocErr error
 	for _, p := range probes {
-		prog := coll.Programs[p.prog]
-		if prog == nil {
-			t.Close()
-			return nil, fmt.Errorf("program %s missing", p.prog)
-		}
-		var l link.Link
-		if p.ret {
-			l, err = ex.Uretprobe(p.sym, prog, opts)
-		} else {
-			l, err = ex.Uprobe(p.sym, prog, opts)
-		}
+		l, err := t.uprobes.attach(p)
 		if err != nil {
 			// Tolerate a missing symbol (rare for libc); malloc is required.
 			fmt.Fprintf(os.Stderr, "warning: heap uprobe %s (%s): %v\n", p.sym, p.prog, err)
@@ -327,6 +328,7 @@ func (t *HeapTracer) Close() error {
 		_ = l.Close()
 	}
 	t.links = nil
+	t.uprobes.close()
 	if t.coll != nil {
 		t.coll.Close()
 		t.coll = nil

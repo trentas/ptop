@@ -16,3 +16,6 @@ func (t *JVMPauseTracer) Close() error                 { return nil }
 func (t *JVMPauseTracer) Totals() (safepoints, gc PauseTotals, err error) {
 	return safepoints, gc, errJVMPauseStub
 }
+
+// AttachMode is empty: nothing attaches in this build.
+func (t *JVMPauseTracer) AttachMode() string { return "" }

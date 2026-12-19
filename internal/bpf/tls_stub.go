@@ -34,3 +34,6 @@ type TLSTracer struct{}
 func OpenTLSTracer(int, int) (*TLSTracer, error) { return nil, errTLSStub }
 func (*TLSTracer) Next() (TLSEventRecord, error) { return TLSEventRecord{}, io.EOF }
 func (*TLSTracer) Close() error                  { return nil }
+
+// AttachMode is empty: nothing attaches in this build.
+func (t *TLSTracer) AttachMode() string { return "" }

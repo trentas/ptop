@@ -177,11 +177,19 @@ environment does.
 
   ptop computes no offset into the middle of a function on its own.
 
-## Next
+## Landed
 
 As #218's first outcome says:
-- the multi link becomes the default attach path on kernels that have it, with
-  the perf path as the fallback;
-- `Probe.Source` gains `uprobe_multi`;
-- `--caps` and the README state the capability set per kernel;
-- #212, the bpftime mode, is left to justify itself on overhead alone.
+- **The attach path.** The multi link is the attach path wherever the kernel
+  takes it, with the perf path as the fallback (`internal/bpf/uprobe_attach.go`).
+- **The probe set says which path.** It does so in `ProbeInfo.attach`, not in
+  `source` as first planned. `source` is part of the comparison key, and the
+  two paths are the same measurement.
+- **`--caps` measures the link,** from a thread without `CAP_SYS_ADMIN`. The
+  README states the capability set per kernel.
+- **#212, the bpftime mode,** is left to justify itself on overhead alone.
+
+The selftest's `uprobemulti` case grades it on every CI run. End to end on
+7.3, as uid 1000 with the four capabilities, heap (libc and Go) and gopause
+attach on the link. With the same grant, the build before failed all three
+with `permission denied`.
