@@ -136,7 +136,7 @@ func OpenIOTracer(target Target) (*IOTracer, error) {
 		return nil, err
 	}
 	if !target.IsCgroup() {
-		if err := refuseCompatTarget(target.PID); err != nil {
+		if err := refuseCompatTarget(target.PID, "io"); err != nil {
 			return nil, err
 		}
 	}
@@ -434,9 +434,9 @@ func (t *IOTracer) Close() error {
 // refuseCompatTarget fails for a 32-bit process; see compatExecutable for why.
 // Pid mode only: a cgroup subtree has no single executable to read, so a 32-bit
 // process inside one is not caught (documented in CLAUDE.md).
-func refuseCompatTarget(pid int) error {
+func refuseCompatTarget(pid int, probe string) error {
 	if compatExecutable(fmt.Sprintf("/proc/%d/exe", pid)) {
-		return fmt.Errorf("pid %d is a 32-bit process: the io probe matches syscalls by the 64-bit table's numbers and would misread its calls", pid)
+		return fmt.Errorf("pid %d is a 32-bit process: the %s probe matches syscalls by the 64-bit table's numbers and would misread its calls", pid, probe)
 	}
 	return nil
 }

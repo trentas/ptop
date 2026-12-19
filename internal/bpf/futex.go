@@ -52,6 +52,13 @@ func OpenFutexTracer(target Target) (*FutexTracer, error) {
 	if err := target.validate(); err != nil {
 		return nil, err
 	}
+	// The probe matches futex by the 64-bit table's number on raw_syscalls
+	// (#261), as io does (#159).
+	if !target.IsCgroup() {
+		if err := refuseCompatTarget(target.PID, "futex"); err != nil {
+			return nil, err
+		}
+	}
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
@@ -89,8 +96,11 @@ func OpenFutexTracer(target Target) (*FutexTracer, error) {
 	}
 
 	tracepoints := []struct{ group, name, prog string }{
-		{"syscalls", "sys_enter_futex", "handle_enter_futex"},
-		{"syscalls", "sys_exit_futex", "handle_exit_futex"},
+		// raw_syscalls, not syscalls:sys_*_futex: from kernel 7.2 a per-syscall
+		// event skips its program on a CPU where a preempted run of it holds
+		// the program's slot (#261).
+		{"raw_syscalls", "sys_enter", "handle_enter_futex"},
+		{"raw_syscalls", "sys_exit", "handle_exit_futex"},
 		// Settles a wait a signal stopped: re-run or EINTR (#164).
 		{"signal", "signal_deliver", "handle_signal_deliver"},
 	}

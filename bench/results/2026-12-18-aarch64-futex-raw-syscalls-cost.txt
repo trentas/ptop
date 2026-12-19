@@ -1,0 +1,57 @@
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.6
+ptop          fix/261-futexrace, eBPF build (-tags=ebpf), three arms:
+                none     no ptop
+                main     the futex probe on syscalls:sys_{enter,exit}_futex
+                branch   the futex probe on raw_syscalls, futex matched by
+                         number (#261)
+target        a C loop, single-threaded, calling getppid(): no futex at all,
+              so on main the futex programs never run for it
+command       ptop --pid <target> --for 11s --probes futex
+              ptop --pid <target> --for 11s --probes futex,syscalls
+              the target counts its calls each second, seconds 4-9 averaged
+
+On raw_syscalls the futex programs run for every syscall on the host, and
+return at once unless it is futex. On main they ran only for futex calls.
+This measures what every other syscall pays for that.
+
+1. Calls a second, kernel.bpf_stats_enabled=0, nothing else measuring:
+
+probes            arm          r1        r2        r3        r4
+-                 none    6781833   6168667   6957500   7977167
+futex             main    4947333   4983167   4793000   6112500
+futex             branch  4408667   4271167   3907833   5293000
+futex,syscalls    main    2466667   2353167   2204167   2489500
+futex,syscalls    branch  2543333   2507333   2421000   2483833
+
+- futex alone: +25 to +47ns per host syscall (202 to 227, 201 to 234,
+  209 to 256, 164 to 189ns a call). raw_syscalls was not hooked before, and
+  now each call builds its record and runs two programs that return at once.
+- futex beside syscalls, which hooks raw_syscalls already and is in the
+  default probe set: within the noise of the round, and not slower in any.
+- main's futex-only row is already 25-30% under none: any syscall event,
+  per-syscall ones included, puts every task's syscalls on the traced path.
+
+2. probecost, runs in a 6s window and ns a run (kernel.bpf_stats_enabled=1,
+   which itself adds two clock reads to every run):
+
+probes            arm     program              r1              r2              r3
+futex             main    handle_enter_futex   769 × 532ns     1002 × 442ns    826 × 480ns
+futex             main    handle_exit_futex    770 × 338ns     1002 × 269ns    828 × 302ns
+futex             branch  handle_enter_futex   3197450 × 24ns  3451615 × 22ns  3342098 × 23ns
+futex             branch  handle_exit_futex    3197476 × 20ns  3451615 × 18ns  3342096 × 19ns
+futex,syscalls    branch  handle_enter_futex   1647780 × 22ns  1858279 × 19ns  1696172 × 24ns
+futex,syscalls    branch  handle_exit_futex    1647779 × 21ns  1858273 × 19ns  1696167 × 22ns
+
+main's runs are other processes' futex calls on the host; they cost more per
+run because every one walks the waiter's stack. A non-futex call on the branch
+costs ~20ns a program with the clock reads in it.
+
+Why it moved (#261): from 7.2 a per-syscall event runs its program
+preemptible, with a recursion slot per program and CPU, and a run preempted
+inside it makes every other thread's call on that CPU skip the program. The
+selftest's futexrace read 1598-1599 for 1600 on this host with main's probe,
+with 8 to 19 skipped runs each time, and 1600 with no skipped run on the
+branch (5 runs each).

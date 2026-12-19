@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 //
-// futex.bpf.c — traces target PID's futex operations via the
-// syscalls:sys_enter_futex / sys_exit_futex tracepoints, plus
+// futex.bpf.c — traces target PID's futex operations on
+// raw_syscalls:sys_enter / sys_exit, matched by number, plus
 // signal:signal_deliver to settle a wait a signal stopped (#164).
 //
 // Purpose:
@@ -32,6 +32,23 @@
 //   lock's name. Wake-class calls get stack_id = -1: they never name a lock,
 //   and skipping the walk keeps the cheap path cheap.
 //
+// Why raw_syscalls and not syscalls:sys_{enter,exit}_futex (#261):
+//   from kernel 7.2 a per-syscall event runs its BPF program preemptible
+//   (trace_call_bpf_faultable), guarded by a recursion slot per program and
+//   per CPU. A thread preempted inside the program holds that CPU's slot, and
+//   every other thread's futex there meanwhile skips the program: the kernel
+//   counts it in the program's recursion misses and nothing else. On a 7.3
+//   host with eight waiters woken together on four CPUs, 3 to 20 runs in ~7k
+//   were skipped, and the selftest's futexrace read 1589-1597 for 1600.
+//   raw_syscalls still runs its programs with preemption off: 0 misses in
+//   100k runs of the syscalls probe in the same rounds. It fires for every
+//   syscall on the host, so the number is tested first, as io does (#159).
+//
+//   The numbers come from the kernel's <asm/unistd.h> for the architecture
+//   the object is compiled on: the 64-bit table. A 32-bit task numbers its
+//   calls from another one, so the loader refuses a 32-bit target in pid mode
+//   (futex.go). The per-syscall events skipped compat tasks altogether.
+//
 // Op filtering:
 //   FUTEX_CMD_MASK = 0x7F strips FUTEX_PRIVATE_FLAG (0x80) and
 //   FUTEX_CLOCK_REALTIME (0x100). We classify each base op as
@@ -39,6 +56,7 @@
 
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
+#include <asm/unistd.h>
 #include "target.bpf.h"
 #include "restart.bpf.h"
 
@@ -65,19 +83,16 @@ char LICENSE[] SEC("license") = "GPL";
 #define FUTEX_UNLOCK_PI    7
 #define FUTEX_WAKE_BITSET 10
 
-// Layout of the syscalls:sys_enter_futex tracepoint.
-// /sys/kernel/debug/tracing/events/syscalls/sys_enter_futex/format
-struct sys_enter_futex_args {
+// raw_syscalls/sys_enter layout: common header (8B), the syscall number and
+// its six arguments. futex(uaddr, op, val, utime, uaddr2, val3).
+struct sys_enter_args {
     unsigned long long _pad;
     long id;
-    unsigned long uaddr;
-    unsigned long op;
-    unsigned long val;
-    unsigned long utime;
-    unsigned long uaddr2;
-    unsigned long val3;
+    unsigned long args[6];
 };
 
+// raw_syscalls/sys_exit layout: common header (8B), the syscall number, the
+// return value.
 struct sys_exit_args {
     unsigned long long _pad;
     long id;
@@ -216,19 +231,21 @@ static __always_inline void account_futex(const struct futex_inflight *inf, __u3
     __sync_fetch_and_add(&s->lat_count, 1);
 }
 
-SEC("tracepoint/syscalls/sys_enter_futex")
-int handle_enter_futex(struct sys_enter_futex_args *ctx)
+SEC("tracepoint/raw_syscalls/sys_enter")
+int handle_enter_futex(struct sys_enter_args *ctx)
 {
+    if (ctx->id != __NR_futex)
+        return 0;
     if (!is_futex_target())
         return 0;
 
-    __u32 base_op = (__u32)(ctx->op & FUTEX_CMD_MASK);
+    __u32 base_op = (__u32)(ctx->args[1] & FUTEX_CMD_MASK);
     if (!is_wait_op(base_op) && !is_wake_op(base_op))
         return 0;
 
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct futex_inflight inf = {
-        .uaddr = ctx->uaddr,
+        .uaddr = ctx->args[0],
         .ts_ns = bpf_ktime_get_ns(),
         .op    = base_op,
     };
@@ -250,9 +267,11 @@ int handle_enter_futex(struct sys_enter_futex_args *ctx)
     return 0;
 }
 
-SEC("tracepoint/syscalls/sys_exit_futex")
+SEC("tracepoint/raw_syscalls/sys_exit")
 int handle_exit_futex(struct sys_exit_args *ctx)
 {
+    if (ctx->id != __NR_futex)
+        return 0;
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct futex_inflight *inf = bpf_map_lookup_elem(&futex_inflight, &pid_tgid);
     if (!inf)
@@ -271,9 +290,10 @@ int handle_exit_futex(struct sys_exit_args *ctx)
     return 0;
 }
 
-// The per-syscall events never see rt_sigreturn's exit (they are dispatched
-// by its id, -1 by then), so the verdict is taken where the kernel takes it:
-// the handler and flags of the signal it is about to deliver to the thread.
+// The verdict is taken where the kernel takes it: the handler and flags of the
+// signal it is about to deliver to the thread. (The per-syscall events this
+// probe used before #261 never saw rt_sigreturn's exit, which settles it for
+// the io and syscalls probes.)
 SEC("tracepoint/signal/signal_deliver")
 int handle_signal_deliver(struct signal_deliver_args *ctx)
 {

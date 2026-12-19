@@ -536,17 +536,35 @@ func releaseTogether(gate *uint32, n int, f func()) {
 // CPU's insert replace another's. That case read 399 for 400 now and then.
 // Here every round is a fresh word woken for eight threads at once, which
 // makes the race the common case, not the rare one.
+//
+// It is also the case where a kernel that skips the probe shows (#261): from
+// 7.2 a per-syscall event runs its program preemptible, and a run preempted
+// inside it makes the kernel skip the program for every other thread's call
+// on that CPU. Eight waiters woken together on a few CPUs is that, so the case
+// grades the kernel's own count of skipped runs, which a short total only
+// shows by chance.
 func checkFutexRace(g *grader, pid int) {
 	const threads = 8
+	progs := []string{"handle_enter_futex", "handle_exit_futex", "handle_signal_deliver"}
+	since := lastProgramID()
 	c := collector.NewFutexEBPFCollector(nil)
 	c.SetListCap(4 * futexRaceRounds) // every planted word, beside the runtime's own
+	var (
+		misses  map[string]uint64
+		missErr error
+	)
 	vals, err := collect(c, pid, 2200*time.Millisecond, func() {
 		for i := range plantedRaceWords {
 			releaseTogether(&plantedRaceWords[i], threads, func() {}) // the wait is the plant
 		}
+		misses, missErr = recursionMisses(since, progs...) // before collect stops the probe
 	})
 	if err != nil {
 		g.broken("futexrace", "attach", err)
+		return
+	}
+	if missErr != nil {
+		g.broken("futexrace", "read the probe's run statistics", missErr)
 		return
 	}
 
@@ -581,6 +599,18 @@ func checkFutexRace(g *grader, pid int) {
 		sum == threads*futexRaceRounds,
 		fmt.Sprintf("exactly %d (%d words × %d threads)", threads*futexRaceRounds, futexRaceRounds, threads),
 		fmt.Sprintf("%d (%d words short)", sum, short))
+	var skipped []string
+	for _, p := range progs {
+		n, ok := misses[p]
+		switch {
+		case !ok:
+			skipped = append(skipped, p+" not found")
+		case n > 0:
+			skipped = append(skipped, fmt.Sprintf("%s %d", p, n))
+		}
+	}
+	g.check("futexrace", "the kernel skipped none of the probe's runs (#261)", len(skipped) == 0,
+		"0 recursion misses", orNone(strings.Join(skipped, ", ")))
 }
 
 // ─── syscallrace: a syscall's first calls, ending on several CPUs at once (#251)
