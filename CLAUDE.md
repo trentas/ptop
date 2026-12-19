@@ -241,7 +241,7 @@ ptop/
 │       ├── filtercheck.go         a target filter that matches nothing fails its probes: /proc switches vs the filter's witness (#199)
 │       ├── proclifecycle_ebpf.go  sched fork/exec/exit → exec lineage subtree (#60)
 │       ├── proclifecycle_decode.go  kind/comm/filename decode; the wait-status encoding (build-tag-free)
-│       ├── oomscope.go            whose limit an OOM kill enforced, from memory.events.local (#241, build-tag-free)
+│       ├── oomscope.go            whose limit an OOM kill enforced, from memory.events.local; global only on evidence (#241, #265, build-tag-free)
 │       ├── security_ebpf.go       PROT_EXEC mmap/mprotect + LSM denials (#59)
 │       ├── security_decode.go     prot/kind/detail decode (build-tag-free)
 │       ├── fds.go                 /proc/<pid>/fd + fdinfo + events; RLIMIT_NOFILE from /proc/<pid>/limits
@@ -1265,6 +1265,21 @@ whichever task's allocation had run out. The target-mode half of #241:
   exit. The OOM killer sends its SIGKILL before it marks the victim, by the
   leader's pid. A leader that died at once was gone from the set when the mark
   was filtered, and the kill was lost 2 runs in 3.
+- **Global is a verdict from absence, so it needs the evidence (#265).** It
+  takes every counter of the victim's chain read before the kill, and the
+  chain read first-hand. Two orders of a loaded host broke that, and each read
+  `global` for a kill at a cgroup's own limit:
+  - *The victim reaped before the collector read its OOM record.* Its /proc
+    entry was gone, and the target's cgroup stood in. The cgroup each pid's
+    fork or exec showed is remembered now, until its exit. That chain can
+    show a rise, but cannot clear one, since the process may have moved
+    since. With neither the live entry nor a remembered cgroup, the scope is
+    unknown.
+  - *A fork read after its process hit the limit.* A fresh cgroup's first
+    process allocates at once, and the collector reads the counters when it
+    processes the record. So a reading taken there vouches only when it is 0;
+    otherwise no rise from it reads unknown. The readings at `Start` vouch:
+    only an OOM in flight at the attach could be in them.
 
 The selftest's `exits` case grades each death against what its own `wait()`
 reads:
@@ -1276,12 +1291,19 @@ reads:
 - an OOM kill at a 64 MiB limit on the child's own cgroup and on its parent's.
   The child is born in the cgroup (`CLONE_INTO_CGROUP`): moved after its
   birth, it leaves its first pages charged to the cgroup it left, and read
-  72 MiB of anon under a 64 MiB limit.
+  72 MiB of anon under a 64 MiB limit;
+- the two orders of #265, with the collector's records held
+  (`collector.HoldLifecycleForSelftest`). The victim reaped before its record
+  is read must name its own cgroup's limit. With the cgroup first read after
+  the kill (the child waited for with `WNOWAIT`, so its /proc entry stays),
+  the scope must be unknown. `main`'s judge read `global` for both, 3 runs of
+  3, the first with the very line of the full run that found it.
 
 Each fix undone fails its own check:
 - the sender named from the current task names the allocating task;
 - the old seed sees no child's exit;
-- the leader leaving at its own exit loses the OOM kill.
+- the leader leaving at its own exit loses the OOM kill;
+- a late first reading that vouches reads `global` for the second order.
 
 ### A failed call is counted at its final result, by what it failed on (#242)
 

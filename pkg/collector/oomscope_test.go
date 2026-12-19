@@ -41,7 +41,7 @@ func TestOOMJudge(t *testing.T) {
 		j := newOOMJudge(root)
 		j.baseline(ctr)
 		plant(t, root, ctr, map[string]string{"memory.events.local": oomEvents("6")})
-		k := j.judge(ctr)
+		k := j.judge(ctr, true)
 		if k.Scope != OOMScopeCgroup || k.LimitCgroup != ctr || k.LimitBytes != 64<<20 || k.GroupKill {
 			t.Errorf("%+v", k)
 		}
@@ -49,7 +49,7 @@ func TestOOMJudge(t *testing.T) {
 			t.Errorf("cgroup memory %+v", k.Cgroup)
 		}
 		// The reading is the next baseline: nothing rose since.
-		if k := j.judge(ctr); k.Scope != OOMScopeGlobal {
+		if k := j.judge(ctr, true); k.Scope != OOMScopeGlobal {
 			t.Errorf("a second kill with no counter risen: %q", k.Scope)
 		}
 	})
@@ -60,7 +60,7 @@ func TestOOMJudge(t *testing.T) {
 		j.baseline(ctr)
 		plant(t, root, pod, map[string]string{"memory.events.local": oomEvents("3")})
 		plant(t, root, ctr, map[string]string{"memory.oom.group": "1\n"})
-		k := j.judge(ctr)
+		k := j.judge(ctr, true)
 		if k.Scope != OOMScopeAncestor || k.LimitCgroup != pod || k.LimitBytes != 0 || !k.GroupKill {
 			t.Errorf("%+v", k)
 		}
@@ -70,7 +70,7 @@ func TestOOMJudge(t *testing.T) {
 		root := setup(t)
 		j := newOOMJudge(root)
 		j.baseline(ctr)
-		k := j.judge(ctr)
+		k := j.judge(ctr, true)
 		if k.Scope != OOMScopeGlobal || k.LimitCgroup != "" || k.Cgroup == nil || k.Cgroup.Cgroup != ctr {
 			t.Errorf("%+v", k)
 		}
@@ -79,7 +79,7 @@ func TestOOMJudge(t *testing.T) {
 	t.Run("a cgroup never read before", func(t *testing.T) {
 		root := setup(t)
 		j := newOOMJudge(root)
-		if k := j.judge(ctr); k.Scope != OOMScopeUnknown {
+		if k := j.judge(ctr, true); k.Scope != OOMScopeUnknown {
 			t.Errorf("judged %q with no baseline", k.Scope)
 		}
 	})
@@ -89,8 +89,109 @@ func TestOOMJudge(t *testing.T) {
 		plant(t, root, "/a/b", map[string]string{"cgroup.procs": ""})
 		j := newOOMJudge(root)
 		j.baseline("/a/b")
-		if k := j.judge("/a/b"); k.Scope != OOMScopeGlobal || k.Cgroup != nil {
+		if k := j.judge("/a/b", true); k.Scope != OOMScopeGlobal || k.Cgroup != nil {
 			t.Errorf("%+v", k)
+		}
+	})
+}
+
+// Global is a verdict from absence: it needs every counter of the victim's
+// chain read before the kill, and the chain read first-hand (#265).
+func TestOOMJudgeNeverGlobalWithoutTheEvidence(t *testing.T) {
+	const pod, ctr = "/kubepods/pod1", "/kubepods/pod1/ctr"
+	setup := func(t *testing.T, ctrOOM, podOOM string) string {
+		root := t.TempDir()
+		plant(t, root, "/kubepods", map[string]string{"memory.events.local": oomEvents("0")})
+		plant(t, root, pod, map[string]string{"memory.events.local": oomEvents(podOOM), "memory.max": "max\n"})
+		plant(t, root, ctr, map[string]string{"memory.events.local": oomEvents(ctrOOM), "memory.max": "67108864\n"})
+		return root
+	}
+	gone := func(int) (string, error) { return "", os.ErrNotExist }
+
+	// The fork record of a fresh cgroup's first process, processed after that
+	// process hit the limit: the first reading already holds the rise.
+	t.Run("a late first reading that is not 0 does not vouch", func(t *testing.T) {
+		root := setup(t, "1", "0")
+		j := newOOMJudge(root)
+		j.sawTask(42, ctr)
+		if k := j.judge(ctr, true); k.Scope != OOMScopeUnknown {
+			t.Errorf("judged %q from a reading taken after the kill", k.Scope)
+		}
+		// That judge's reading is the next baseline, and vouches.
+		plant(t, root, ctr, map[string]string{"memory.events.local": oomEvents("2")})
+		if k := j.judge(ctr, true); k.Scope != OOMScopeCgroup {
+			t.Errorf("the next kill at the container's limit: %q", k.Scope)
+		}
+	})
+
+	t.Run("a late first reading of 0 vouches", func(t *testing.T) {
+		root := setup(t, "0", "0")
+		j := newOOMJudge(root)
+		j.sawTask(42, ctr)
+		if k := j.judge(ctr, true); k.Scope != OOMScopeGlobal {
+			t.Errorf("no counter rose from 0: %q", k.Scope)
+		}
+	})
+
+	t.Run("a late reading that is not 0 still shows a rise", func(t *testing.T) {
+		root := setup(t, "5", "2")
+		j := newOOMJudge(root)
+		j.sawTask(42, ctr)
+		plant(t, root, pod, map[string]string{"memory.events.local": oomEvents("3")})
+		if k := j.judge(ctr, true); k.Scope != OOMScopeAncestor || k.LimitCgroup != pod {
+			t.Errorf("%+v", k)
+		}
+	})
+
+	// The victim reaped before the collector read its OOM record: no /proc
+	// entry. The target's cgroup used to stand in.
+	t.Run("a victim reaped before its record is read", func(t *testing.T) {
+		root := setup(t, "0", "0")
+		j := newOOMJudge(root)
+		j.sawTask(42, ctr)
+		plant(t, root, ctr, map[string]string{"memory.events.local": oomEvents("1")})
+		cg, firstHand, ok := j.victimCgroup(42, gone)
+		if !ok || firstHand || cg != ctr {
+			t.Fatalf("victimCgroup = %q %v %v", cg, firstHand, ok)
+		}
+		if k := j.judge(cg, firstHand); k.Scope != OOMScopeCgroup || k.LimitCgroup != ctr || k.LimitBytes != 64<<20 {
+			t.Errorf("%+v", k)
+		}
+		// With nothing risen, a remembered chain cannot clear one: the process
+		// may have moved since.
+		if k := j.judge(cg, firstHand); k.Scope != OOMScopeUnknown {
+			t.Errorf("a remembered chain with nothing risen: %q", k.Scope)
+		}
+	})
+
+	t.Run("a live /proc entry wins over the remembered cgroup", func(t *testing.T) {
+		j := newOOMJudge(t.TempDir())
+		j.sawTask(42, "/old")
+		cg, firstHand, ok := j.victimCgroup(42, func(int) (string, error) { return ctr, nil })
+		if cg != ctr || !firstHand || !ok {
+			t.Errorf("victimCgroup = %q %v %v", cg, firstHand, ok)
+		}
+	})
+
+	t.Run("a victim nobody saw, or forgotten at its exit", func(t *testing.T) {
+		j := newOOMJudge(t.TempDir())
+		if _, _, ok := j.victimCgroup(42, gone); ok {
+			t.Error("a pid never seen has a cgroup")
+		}
+		j.sawTask(43, ctr)
+		j.forgetTask(43)
+		if _, _, ok := j.victimCgroup(43, gone); ok {
+			t.Error("a pid forgotten at its exit still has a cgroup")
+		}
+	})
+
+	t.Run("a counter lower than its baseline is a new cgroup at the same path", func(t *testing.T) {
+		root := setup(t, "4", "0")
+		j := newOOMJudge(root)
+		j.baseline(ctr)
+		plant(t, root, ctr, map[string]string{"memory.events.local": oomEvents("0")})
+		if k := j.judge(ctr, true); k.Scope != OOMScopeUnknown {
+			t.Errorf("judged %q against another cgroup's count", k.Scope)
 		}
 	})
 }
