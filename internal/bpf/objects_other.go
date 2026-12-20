@@ -27,3 +27,4 @@ var signalBPFObj []byte
 var syscallsBPFObj []byte
 var threadsBPFObj []byte
 var tlsBPFObj []byte
+var waitsBPFObj []byte

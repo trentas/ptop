@@ -96,6 +96,7 @@ func suite() []selfCase {
 		{"jvmpause", "a JVM's forced full GCs are each a safepoint and a collection, counted and timed against the JVM's own counters; a non-JVM target is unsupported (#189)", checkJVMPauses},
 		{"threads", "a sleep still going on counts in its window; a preempted thread waits in the run queue, not off-CPU (#150)", checkThreads},
 		{"offcpu", "planted sleep, socket, poll, lock, disk and fault waits are each charged to their reason at their own function, timed; preemption never is; the reasons add up to the asleep time; a full stack map is partial (#228)", checkOffCPU},
+		{"waits", "planted deadlocks, a convoy behind a socket read, idle pools and locks that record an owner or not are each named for what they wait on and who holds it; a wait older than the attach is a flagged lower bound (#244)", checkWaits},
 		{"cost", "the heap probe's estimated cost per hit is within 2× of what an allocation costs with it attached (#154)", checkCost},
 		{"budget", "--overhead-budget detaches the heap probe after three windows over it, says so, and leaves nothing spinning (#154)", checkBudget},
 		{"io", "blocking reads land in their latency bucket; writes and unlinks are seen on every CPU (#159)", checkIO},

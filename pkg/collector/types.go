@@ -632,6 +632,191 @@ type OffCPUSite struct {
 	SumNs   uint64
 }
 
+// ─── Waits (#244) ────────────────────────────────────────────────────────────
+
+// Waits is the target's threads blocked right now, at least Threshold long,
+// and what each waits for (#244). A snapshot, not a total: each reading
+// stands alone, and the report keeps the last one.
+//
+// OffCPU (#228) charges a wait when it ends, and a hang is a wait that does
+// not end. This is the other half: the open waits, and who holds the lock a
+// thread waits on. A thread waiting for a CPU is not blocked and is never
+// here.
+//
+// A wait that began before the tracer attached has a lower bound for its
+// length, the time since the attach (SinceAttach). It is read the same way
+// as the others otherwise: the registers come from a task iterator, and the
+// stack and the futex word from the target's memory.
+type Waits struct {
+	Timestamp   time.Time
+	ThresholdNs uint64
+	Threads     int // the target's threads
+	// Blocked is every thread asleep at least ThresholdNs, longest first, cut
+	// at the list cap; BlockedTotal counts them all.
+	Blocked      []BlockedThread
+	BlockedTotal int
+	// Locks is what the blocked threads' futex waits are on, those with a
+	// known owner first, cut at the list cap; LocksTotal counts them all.
+	Locks      []WaitLock
+	LocksTotal int
+	// Cycles are chains of known owners that come back to where they began:
+	// a deadlock. Only a cycle whose every owner is known is one.
+	Cycles []WaitCycle
+	// Roots are the waits at the end of each chain of known owners, with how
+	// many blocked threads sit behind each, most first.
+	Roots    []RootWait
+	Coverage WaitsCoverage
+}
+
+// WaitKind is what a thread waits on. Everything but the futex kinds follows
+// the offcpu reasons (#228), so the two never disagree.
+type WaitKind int
+
+const (
+	WaitKindUnknown           WaitKind = iota
+	WaitKindLock                       // a lock: a mutex, an rwlock, a runtime lock
+	WaitKindCondition                  // a condition variable, a semaphore, a join, a parked runtime thread: shaped like idle
+	WaitKindFutexUnclassified          // a futex wait the stack does not name
+	WaitKindSocket
+	WaitKindPoll // shaped like idle
+	WaitKindDisk
+	WaitKindSleep
+	WaitKindFault
+	WaitKindOther
+)
+
+var waitKindNames = [...]string{"unknown", "lock", "condition", "futex_unclassified", "socket", "poll", "disk", "sleep", "fault", "other"}
+
+func (k WaitKind) String() string {
+	if int(k) < len(waitKindNames) {
+		return waitKindNames[k]
+	}
+	return "unknown"
+}
+
+// WaitFrame is one frame of a blocked thread's user stack.
+type WaitFrame struct {
+	Addr    uint64
+	Func    string
+	File    string
+	Line    int
+	Module  string
+	Offset  uint64
+	BuildID string
+}
+
+// BlockedThread is one thread asleep at least the threshold.
+type BlockedThread struct {
+	TID             int // in ptop's pid namespace, as /proc/<pid>/task names it
+	Name            string
+	WaitedNs        uint64
+	SinceAttach     bool // asleep since before the tracer attached: WaitedNs is a lower bound
+	Kind            WaitKind
+	Syscall         string // "" outside a syscall (a page fault)
+	FDClass         string // the fd a read, write or socket call waits on
+	Direction       string // a socket wait: "read", "write", "connect" or "accept"
+	Device          string // a disk wait on an fd: the file's device, "major:minor"
+	Uninterruptible bool
+	Stopped         bool
+	IOWait          bool
+	LockID          int // the WaitLock its futex wait is on; 0 for none
+	Stack           []WaitFrame
+}
+
+// LockFlavor is what a futex word is, as the stack says.
+type LockFlavor int
+
+const (
+	LockFlavorUnknown   LockFlavor = iota
+	LockFlavorMutex                // a pthread mutex
+	LockFlavorPI                   // a priority-inheritance futex: the word holds the owner
+	LockFlavorRWLock               // a pthread rwlock
+	LockFlavorInternal             // a libc-internal lock (stdio, malloc)
+	LockFlavorCondition            // a condition variable, a semaphore, a join, a barrier
+	LockFlavorGoRuntime            // the Go runtime's own futex: a runtime lock or a parked thread
+)
+
+var lockFlavorNames = [...]string{"unknown", "mutex", "pi", "rwlock", "internal", "condition", "go_runtime"}
+
+func (f LockFlavor) String() string {
+	if int(f) < len(lockFlavorNames) {
+		return lockFlavorNames[f]
+	}
+	return "unknown"
+}
+
+// OwnerUnknown says why a lock has no owner. The owner is read, never
+// guessed: a wrong one names an innocent thread, so unknown is the default.
+type OwnerUnknown int
+
+const (
+	OwnerKnown            OwnerUnknown = iota
+	OwnerNotALock                      // a condition: nothing owns it
+	OwnerRuntimeLock                   // the Go runtime stores no owner
+	OwnerNotRecorded                   // the lock does not record one (rwlock readers, libc-internal locks, an elided mutex), or it was released as it was read
+	OwnerStaleTID                      // the recorded owner is not a live thread of the target: it exited holding it, or the lock is shared with another process
+	OwnerUnsymbolized                  // the stack does not say which libc primitive this is
+	OwnerNotRecognized                 // a futex the stack names no primitive for: a raw futex, or a libc this does not read yet
+	OwnerMemoryUnreadable              // the target's memory could not be read
+)
+
+var ownerUnknownNames = [...]string{"", "not_a_lock", "runtime_lock", "not_recorded", "stale_tid", "unsymbolized", "not_recognized", "memory_unreadable"}
+
+func (o OwnerUnknown) String() string {
+	if int(o) < len(ownerUnknownNames) {
+		return ownerUnknownNames[o]
+	}
+	return "unknown"
+}
+
+// WaitLock is one futex word blocked threads wait on. ID is an ordinal inside
+// the snapshot: the word's address never leaves the collector.
+type WaitLock struct {
+	ID       int
+	Flavor   LockFlavor
+	OwnerTID int // 0 when unknown
+	Unknown  OwnerUnknown
+	Waiters  []int // tids, in ptop's namespace
+}
+
+// WaitCycle is a deadlock: each thread waits on a lock the next one holds,
+// and the last one's is held by the first.
+type WaitCycle struct {
+	Edges []WaitEdge
+}
+
+// WaitEdge is one thread waiting on a lock with a known owner.
+type WaitEdge struct {
+	TID      int
+	Name     string
+	LockID   int
+	OwnerTID int
+}
+
+// RootWait is where a chain of known owners ends: the owner that is not
+// itself waiting on a lock with a known owner, and what it is doing instead.
+type RootWait struct {
+	TID         int
+	Name        string
+	Running     bool // on a CPU or runnable: a long critical section, not a wait
+	Kind        WaitKind
+	Syscall     string
+	WaitedNs    uint64
+	SinceAttach bool
+	Behind      int // blocked threads whose chain ends here
+	Stack       []WaitFrame
+}
+
+// WaitsCoverage says what the snapshot could read.
+type WaitsCoverage struct {
+	// MemoryReadable: the target's memory was readable, so stacks were walked
+	// and futex words read. Reading it is a ptrace-attach access
+	// (/proc/<pid>/mem): CAP_SYS_PTRACE, or the target's own user where Yama
+	// allows it.
+	MemoryReadable bool
+	MemoryError    string
+}
+
 // ─── Locks (futex) ───────────────────────────────────────────────────────────
 
 // LockEntry describes a contended futex: cumulative WAITs and WAKEs observed

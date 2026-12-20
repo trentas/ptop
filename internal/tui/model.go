@@ -272,6 +272,7 @@ type Model struct {
 	heapSource      string
 	cpuProfSource   string
 	offCPUSource    string
+	waitsSource     string
 	locksSource     string
 	signalsSource   string
 	tlsSource       string
@@ -365,6 +366,7 @@ func NewModel(cfg Config) Model {
 	m.heapSource = m.collectors.Sources.Heap
 	m.cpuProfSource = m.collectors.Sources.CPUProf
 	m.offCPUSource = m.collectors.Sources.OffCPU
+	m.waitsSource = m.collectors.Sources.Waits
 	m.syscallsSource = m.collectors.Sources.Syscalls
 	m.ioFilesSource = m.collectors.Sources.IOFiles
 	m.netSource = m.collectors.Sources.Net
@@ -1650,6 +1652,8 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.cpuProfSource, m.CPUSites = "", cpuSiteWindow{}
 	case collector.SubsystemOffCPU:
 		m.offCPUSource = ""
+	case collector.SubsystemWaits:
+		m.waitsSource = ""
 	case collector.SubsystemThreads:
 		m.usingMockThreads, m.threadsSource, m.Threads = true, "", nil
 	case collector.SubsystemMemory:

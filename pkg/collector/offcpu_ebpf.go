@@ -249,14 +249,6 @@ func (c *OffCPUEBPFCollector) procFDClass(fd int) uint32 {
 	return fdClassOfLink(link, mode)
 }
 
-func isReadWrite(name string) bool {
-	switch name {
-	case "read", "write", "readv", "writev", "pread64", "pwrite64", "preadv", "pwritev", "preadv2", "pwritev2":
-		return true
-	}
-	return false
-}
-
 // site resolves a stack id to the place that waited (pickOffCPUSite), cached:
 // a stack id names one stack for the tracer's lifetime. With no symbolizer
 // the site has no address, so each stack stays a site of its own.

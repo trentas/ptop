@@ -202,7 +202,7 @@ func (s CapStatus) Gates() []CapGate {
 		{
 			Cap: "CAP_SYS_PTRACE", Token: "cap_sys_ptrace", Held: root || s.HasSysPtrace,
 			Subsystems:  allEBPFSubsystems(),
-			Why:         "pid-mode targeting stats /proc/<pid>/ns/pid to resolve the target's pid namespace (bpf.resolvePIDTarget), and the uprobe and symbolization paths read /proc/<pid>/{exe,maps,map_files,root} besides — all ptrace-mode access, so against another user's process the whole set fails, not just heap",
+			Why:         "pid-mode targeting stats /proc/<pid>/ns/pid to resolve the target's pid namespace (bpf.resolvePIDTarget), and the uprobe and symbolization paths read /proc/<pid>/{exe,maps,map_files,root} besides — all ptrace-mode access, so against another user's process the whole set fails, not just heap. The waits probe also reads the target's memory (/proc/<pid>/mem) for its stacks and lock owners, a ptrace-attach access that Yama's ptrace_scope 1 refuses even for a process of one's own user that is not a descendant; without it, waits runs with neither",
 			Conditional: "when the target process belongs to another user",
 		},
 	}
@@ -218,6 +218,10 @@ const (
 	attachKprobe
 	attachUprobe
 	attachPerfEvent
+	// attachIter is a BPF task iterator (#244): a tracing program read through
+	// its link, which nothing fires. It loads as BPF_PROG_TYPE_TRACING, so it
+	// needs the kernel's BTF and no kernel version or tracefs read.
+	attachIter
 )
 
 // ebpfCollectors is every collector that attaches something, with how it
@@ -235,6 +239,9 @@ var ebpfCollectors = []struct {
 	// The classifier is tail-called from the threads probe's sched_switch
 	// program (#228): it attaches nothing of its own.
 	{"offcpu", attachTracepoint, false},
+	// A task iterator, plus the threads probe's tracepoints, which say when
+	// each wait began (#244).
+	{"waits", attachIter | attachTracepoint, false},
 	{"memory", attachTracepoint | attachKprobe, true},
 	{"io", attachTracepoint, true},
 	{"network", attachTracepoint | attachKprobe, false},

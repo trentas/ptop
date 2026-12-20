@@ -26,6 +26,12 @@ type ThreadsTracer struct {
 
 	offcpu    *ebpf.Collection // the classifier; nil when the probe is off or failed
 	offcpuErr error            // why the classifier did not load, when it was asked for
+
+	// attachedAt is CLOCK_MONOTONIC once sched_switch was attached: a thread
+	// with no tid_state entry has not switched out since, so it has been
+	// asleep (or running) at least since then (#244). Taken after the attach,
+	// so the bound it gives is never longer than the truth.
+	attachedAt uint64
 }
 
 // ThreadsOptions says what a ThreadsTracer loads beyond the threads probe.
@@ -122,8 +128,42 @@ func OpenThreadsTracerWith(target Target, opts ThreadsOptions) (*ThreadsTracer, 
 		}
 		t.links = append(t.links, l)
 	}
-
+	at, err := monotonicNanos()
+	if err != nil {
+		t.Close()
+		return nil, err
+	}
+	t.attachedAt = at
 	return t, nil
+}
+
+// AsleepSince reads, for every thread the tracer has seen switch out, when
+// its open asleep interval began; a thread it knows with no open asleep
+// interval is running or runnable. At is the reading's moment, AttachedAt the
+// tracer's (#244).
+func (t *ThreadsTracer) AsleepSince() (ThreadsAsleep, error) {
+	r := ThreadsAsleep{Since: map[uint32]uint64{}, Known: map[uint32]bool{}}
+	if t == nil || t.stateMap == nil {
+		return r, errors.New("tracer not initialized")
+	}
+	at, err := monotonicNanos()
+	if err != nil {
+		return r, err
+	}
+	var tid uint32
+	var st ThreadState
+	iter := t.stateMap.Iterate()
+	for iter.Next(&tid, &st) {
+		r.Known[tid] = true
+		if ns, ok := st.openAsleep(at); ok {
+			r.Since[tid] = at - ns
+		}
+	}
+	if err := iter.Err(); err != nil {
+		return r, err
+	}
+	r.At, r.AttachedAt = at, t.attachedAt
+	return r, nil
 }
 
 // PruneDeadTIDs deletes tid_state entries for TIDs no longer alive, so a

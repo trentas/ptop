@@ -70,3 +70,6 @@ var threadsBPFObj []byte
 
 //go:embed programs/obj/arm64/tls.bpf.o
 var tlsBPFObj []byte
+
+//go:embed programs/obj/arm64/waits.bpf.o
+var waitsBPFObj []byte

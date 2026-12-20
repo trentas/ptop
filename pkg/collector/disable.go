@@ -41,7 +41,11 @@ const (
 	// SubsystemOffCPU is where the threads' asleep time went, by reason and
 	// call site (#228). Its own subsystem because it is its own cost: a
 	// classifier and a user stack walk at every sleep of a target thread.
-	SubsystemOffCPU    = "offcpu"
+	SubsystemOffCPU = "offcpu"
+	// SubsystemWaits is the threads blocked right now, what each waits for and
+	// who holds the lock (#244): a snapshot every second, from a task
+	// iterator and the target's memory.
+	SubsystemWaits     = "waits"
 	SubsystemMemory    = "memory"
 	SubsystemHeap      = "heap"
 	SubsystemSyscalls  = "syscalls"
@@ -73,6 +77,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemLifecycle: true, SubsystemSecurity: true, SubsystemTLS: true,
 	SubsystemFD: true, SubsystemGoPause: true, SubsystemJVMPause: true,
 	SubsystemOffCPU: true,
+	SubsystemWaits:  true,
 }
 
 // ParseDisable turns a comma-separated subsystem list into the set

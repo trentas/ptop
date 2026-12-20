@@ -51,6 +51,10 @@ type SetConfig struct {
 	// in a row, and says so mid-stream (#154). 0 is off.
 	OverheadBudgetPct float64
 
+	// WaitsThreshold is how long a thread must have been asleep to count as
+	// blocked in the waits snapshot (#244). 0 takes WaitsDefaultThreshold.
+	WaitsThreshold time.Duration
+
 	// CPUProfHz is the per-CPU sampling rate of the CPU attribution axis
 	// (#125), in Hz. 0 takes bpf.CPUProfDefaultHz — see NormalizeCPUProfHz for
 	// why the default is 99 and not 100.
@@ -114,6 +118,7 @@ type Sources struct {
 	CPUProf   string
 	Threads   string
 	OffCPU    string
+	Waits     string
 	Mem       string
 	Heap      string
 	Syscalls  string
@@ -141,6 +146,7 @@ type Set struct {
 	ThreadsProc       *ThreadsCollector
 	ThreadsEBPF       *ThreadsEBPFCollector
 	OffCPUEBPF        *OffCPUEBPFCollector // where asleep time went (#228)
+	WaitsEBPF         *WaitsEBPFCollector  // the threads blocked right now (#244)
 	MemProc           *MemCollector
 	MemEBPF           *MemEBPFCollector
 	HeapEBPF          *HeapEBPFCollector
@@ -441,6 +447,18 @@ func NewSet(cfg SetConfig) *Set {
 		startEBPF(SubsystemOffCPU, c13, func() {
 			s.OffCPUEBPF = c13
 			s.Sources.OffCPU = "eBPF"
+		})
+
+		// The threads blocked right now and who holds what they wait on
+		// (#244): a task iterator for the registers, the shared threads
+		// tracer for when each wait began, the target's memory for stacks
+		// and owners.
+		c14 := newWaitsEBPFCollector(threads, syms)
+		c14.SetListCap(cfg.ListCap)
+		c14.SetThreshold(cfg.WaitsThreshold)
+		startEBPF(SubsystemWaits, c14, func() {
+			s.WaitsEBPF = c14
+			s.Sources.Waits = "eBPF"
 		})
 
 		// Heap allocation tracking augments the memory subsystem: libc
@@ -842,6 +860,9 @@ func (s *Set) Stop() {
 	if s.OffCPUEBPF != nil {
 		s.OffCPUEBPF.Stop()
 	}
+	if s.WaitsEBPF != nil {
+		s.WaitsEBPF.Stop()
+	}
 	if s.MemProc != nil {
 		s.MemProc.Stop()
 	}
@@ -924,6 +945,7 @@ func (s *Set) Collectors() []Collector {
 	add(s.ThreadsProc, s.ThreadsProc != nil)
 	held(s.ThreadsEBPF, s.ThreadsEBPF != nil)
 	held(s.OffCPUEBPF, s.OffCPUEBPF != nil)
+	held(s.WaitsEBPF, s.WaitsEBPF != nil)
 	add(s.MemProc, s.MemProc != nil)
 	held(s.MemEBPF, s.MemEBPF != nil)
 	held(s.HeapEBPF, s.HeapEBPF != nil)
@@ -969,6 +991,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemThreads, s.ThreadsProc, s.ThreadsProc != nil)
 	add(SubsystemThreads, s.ThreadsEBPF, s.ThreadsEBPF != nil)
 	add(SubsystemOffCPU, s.OffCPUEBPF, s.OffCPUEBPF != nil)
+	add(SubsystemWaits, s.WaitsEBPF, s.WaitsEBPF != nil)
 	add(SubsystemMemory, s.MemProc, s.MemProc != nil)
 	add(SubsystemMemory, s.MemEBPF, s.MemEBPF != nil)
 	add(SubsystemHeap, s.HeapEBPF, s.HeapEBPF != nil)

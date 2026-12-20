@@ -359,6 +359,203 @@ func (OffCpuReason) EnumDescriptor() ([]byte, []int) {
 	return file_event_proto_rawDescGZIP(), []int{4}
 }
 
+type WaitKind int32
+
+const (
+	WaitKind_WAIT_KIND_UNSPECIFIED        WaitKind = 0
+	WaitKind_WAIT_KIND_LOCK               WaitKind = 1 // a mutex, an rwlock, a runtime lock
+	WaitKind_WAIT_KIND_CONDITION          WaitKind = 2 // a condition variable, a semaphore, a join, a parked runtime thread: shaped like idle
+	WaitKind_WAIT_KIND_FUTEX_UNCLASSIFIED WaitKind = 3 // a futex wait the stack names no primitive for
+	WaitKind_WAIT_KIND_SOCKET             WaitKind = 4
+	WaitKind_WAIT_KIND_POLL               WaitKind = 5 // shaped like idle
+	WaitKind_WAIT_KIND_DISK               WaitKind = 6
+	WaitKind_WAIT_KIND_SLEEP              WaitKind = 7
+	WaitKind_WAIT_KIND_FAULT              WaitKind = 8
+	WaitKind_WAIT_KIND_OTHER              WaitKind = 9
+)
+
+// Enum value maps for WaitKind.
+var (
+	WaitKind_name = map[int32]string{
+		0: "WAIT_KIND_UNSPECIFIED",
+		1: "WAIT_KIND_LOCK",
+		2: "WAIT_KIND_CONDITION",
+		3: "WAIT_KIND_FUTEX_UNCLASSIFIED",
+		4: "WAIT_KIND_SOCKET",
+		5: "WAIT_KIND_POLL",
+		6: "WAIT_KIND_DISK",
+		7: "WAIT_KIND_SLEEP",
+		8: "WAIT_KIND_FAULT",
+		9: "WAIT_KIND_OTHER",
+	}
+	WaitKind_value = map[string]int32{
+		"WAIT_KIND_UNSPECIFIED":        0,
+		"WAIT_KIND_LOCK":               1,
+		"WAIT_KIND_CONDITION":          2,
+		"WAIT_KIND_FUTEX_UNCLASSIFIED": 3,
+		"WAIT_KIND_SOCKET":             4,
+		"WAIT_KIND_POLL":               5,
+		"WAIT_KIND_DISK":               6,
+		"WAIT_KIND_SLEEP":              7,
+		"WAIT_KIND_FAULT":              8,
+		"WAIT_KIND_OTHER":              9,
+	}
+)
+
+func (x WaitKind) Enum() *WaitKind {
+	p := new(WaitKind)
+	*p = x
+	return p
+}
+
+func (x WaitKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (WaitKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_event_proto_enumTypes[5].Descriptor()
+}
+
+func (WaitKind) Type() protoreflect.EnumType {
+	return &file_event_proto_enumTypes[5]
+}
+
+func (x WaitKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use WaitKind.Descriptor instead.
+func (WaitKind) EnumDescriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{5}
+}
+
+type LockFlavor int32
+
+const (
+	LockFlavor_LOCK_FLAVOR_UNSPECIFIED LockFlavor = 0
+	LockFlavor_LOCK_FLAVOR_MUTEX       LockFlavor = 1 // a pthread mutex
+	LockFlavor_LOCK_FLAVOR_PI          LockFlavor = 2 // a priority-inheritance futex: the word holds its owner
+	LockFlavor_LOCK_FLAVOR_RWLOCK      LockFlavor = 3
+	LockFlavor_LOCK_FLAVOR_INTERNAL    LockFlavor = 4 // a libc-internal lock (stdio, malloc)
+	LockFlavor_LOCK_FLAVOR_CONDITION   LockFlavor = 5 // a condition variable, a semaphore, a join, a barrier
+	LockFlavor_LOCK_FLAVOR_GO_RUNTIME  LockFlavor = 6 // the Go runtime's own futex
+)
+
+// Enum value maps for LockFlavor.
+var (
+	LockFlavor_name = map[int32]string{
+		0: "LOCK_FLAVOR_UNSPECIFIED",
+		1: "LOCK_FLAVOR_MUTEX",
+		2: "LOCK_FLAVOR_PI",
+		3: "LOCK_FLAVOR_RWLOCK",
+		4: "LOCK_FLAVOR_INTERNAL",
+		5: "LOCK_FLAVOR_CONDITION",
+		6: "LOCK_FLAVOR_GO_RUNTIME",
+	}
+	LockFlavor_value = map[string]int32{
+		"LOCK_FLAVOR_UNSPECIFIED": 0,
+		"LOCK_FLAVOR_MUTEX":       1,
+		"LOCK_FLAVOR_PI":          2,
+		"LOCK_FLAVOR_RWLOCK":      3,
+		"LOCK_FLAVOR_INTERNAL":    4,
+		"LOCK_FLAVOR_CONDITION":   5,
+		"LOCK_FLAVOR_GO_RUNTIME":  6,
+	}
+)
+
+func (x LockFlavor) Enum() *LockFlavor {
+	p := new(LockFlavor)
+	*p = x
+	return p
+}
+
+func (x LockFlavor) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (LockFlavor) Descriptor() protoreflect.EnumDescriptor {
+	return file_event_proto_enumTypes[6].Descriptor()
+}
+
+func (LockFlavor) Type() protoreflect.EnumType {
+	return &file_event_proto_enumTypes[6]
+}
+
+func (x LockFlavor) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use LockFlavor.Descriptor instead.
+func (LockFlavor) EnumDescriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{6}
+}
+
+// OwnerUnknown says why a lock has no owner. The owner is read, never
+// guessed: a wrong one names an innocent thread, so unknown is the default.
+type OwnerUnknown int32
+
+const (
+	OwnerUnknown_OWNER_UNKNOWN_UNSPECIFIED       OwnerUnknown = 0 // the owner is known
+	OwnerUnknown_OWNER_UNKNOWN_NOT_A_LOCK        OwnerUnknown = 1 // a condition: nothing owns it
+	OwnerUnknown_OWNER_UNKNOWN_RUNTIME_LOCK      OwnerUnknown = 2 // the Go runtime stores no owner
+	OwnerUnknown_OWNER_UNKNOWN_NOT_RECORDED      OwnerUnknown = 3 // the lock records none (rwlock readers, libc-internal locks, an elided mutex), or it was released as it was read
+	OwnerUnknown_OWNER_UNKNOWN_STALE_TID         OwnerUnknown = 4 // the recorded owner is not a live thread of the target: it exited holding it, or the lock is shared with another process
+	OwnerUnknown_OWNER_UNKNOWN_UNSYMBOLIZED      OwnerUnknown = 5 // the stack does not say which libc primitive this is
+	OwnerUnknown_OWNER_UNKNOWN_NOT_RECOGNIZED    OwnerUnknown = 6 // a futex no known primitive owns: a raw futex, or a libc not read yet (musl)
+	OwnerUnknown_OWNER_UNKNOWN_MEMORY_UNREADABLE OwnerUnknown = 7 // the target's memory could not be read
+)
+
+// Enum value maps for OwnerUnknown.
+var (
+	OwnerUnknown_name = map[int32]string{
+		0: "OWNER_UNKNOWN_UNSPECIFIED",
+		1: "OWNER_UNKNOWN_NOT_A_LOCK",
+		2: "OWNER_UNKNOWN_RUNTIME_LOCK",
+		3: "OWNER_UNKNOWN_NOT_RECORDED",
+		4: "OWNER_UNKNOWN_STALE_TID",
+		5: "OWNER_UNKNOWN_UNSYMBOLIZED",
+		6: "OWNER_UNKNOWN_NOT_RECOGNIZED",
+		7: "OWNER_UNKNOWN_MEMORY_UNREADABLE",
+	}
+	OwnerUnknown_value = map[string]int32{
+		"OWNER_UNKNOWN_UNSPECIFIED":       0,
+		"OWNER_UNKNOWN_NOT_A_LOCK":        1,
+		"OWNER_UNKNOWN_RUNTIME_LOCK":      2,
+		"OWNER_UNKNOWN_NOT_RECORDED":      3,
+		"OWNER_UNKNOWN_STALE_TID":         4,
+		"OWNER_UNKNOWN_UNSYMBOLIZED":      5,
+		"OWNER_UNKNOWN_NOT_RECOGNIZED":    6,
+		"OWNER_UNKNOWN_MEMORY_UNREADABLE": 7,
+	}
+)
+
+func (x OwnerUnknown) Enum() *OwnerUnknown {
+	p := new(OwnerUnknown)
+	*p = x
+	return p
+}
+
+func (x OwnerUnknown) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (OwnerUnknown) Descriptor() protoreflect.EnumDescriptor {
+	return file_event_proto_enumTypes[7].Descriptor()
+}
+
+func (OwnerUnknown) Type() protoreflect.EnumType {
+	return &file_event_proto_enumTypes[7]
+}
+
+func (x OwnerUnknown) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use OwnerUnknown.Descriptor instead.
+func (OwnerUnknown) EnumDescriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{7}
+}
+
 // SignalSender is who sent a signal (#241).
 type SignalSender int32
 
@@ -403,11 +600,11 @@ func (x SignalSender) String() string {
 }
 
 func (SignalSender) Descriptor() protoreflect.EnumDescriptor {
-	return file_event_proto_enumTypes[5].Descriptor()
+	return file_event_proto_enumTypes[8].Descriptor()
 }
 
 func (SignalSender) Type() protoreflect.EnumType {
-	return &file_event_proto_enumTypes[5]
+	return &file_event_proto_enumTypes[8]
 }
 
 func (x SignalSender) Number() protoreflect.EnumNumber {
@@ -416,7 +613,7 @@ func (x SignalSender) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SignalSender.Descriptor instead.
 func (SignalSender) EnumDescriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{5}
+	return file_event_proto_rawDescGZIP(), []int{8}
 }
 
 // ProbeState is what became of one collector for one target (#112).
@@ -474,11 +671,11 @@ func (x ProbeState) String() string {
 }
 
 func (ProbeState) Descriptor() protoreflect.EnumDescriptor {
-	return file_event_proto_enumTypes[6].Descriptor()
+	return file_event_proto_enumTypes[9].Descriptor()
 }
 
 func (ProbeState) Type() protoreflect.EnumType {
-	return &file_event_proto_enumTypes[6]
+	return &file_event_proto_enumTypes[9]
 }
 
 func (x ProbeState) Number() protoreflect.EnumNumber {
@@ -487,7 +684,7 @@ func (x ProbeState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ProbeState.Descriptor instead.
 func (ProbeState) EnumDescriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{6}
+	return file_event_proto_rawDescGZIP(), []int{9}
 }
 
 // OomScope is whose memory limit an OOM kill enforced. It is read from
@@ -533,11 +730,11 @@ func (x OomScope) String() string {
 }
 
 func (OomScope) Descriptor() protoreflect.EnumDescriptor {
-	return file_event_proto_enumTypes[7].Descriptor()
+	return file_event_proto_enumTypes[10].Descriptor()
 }
 
 func (OomScope) Type() protoreflect.EnumType {
-	return &file_event_proto_enumTypes[7]
+	return &file_event_proto_enumTypes[10]
 }
 
 func (x OomScope) Number() protoreflect.EnumNumber {
@@ -546,7 +743,7 @@ func (x OomScope) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use OomScope.Descriptor instead.
 func (OomScope) EnumDescriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{7}
+	return file_event_proto_rawDescGZIP(), []int{10}
 }
 
 // StackRef references a stack captured at event time and resolved out-of-band
@@ -753,6 +950,7 @@ type Event struct {
 	//	*Event_JvmPauses
 	//	*Event_OomKill
 	//	*Event_OffCpu
+	//	*Event_Waits
 	Payload       isEvent_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1130,6 +1328,15 @@ func (x *Event) GetOffCpu() *OffCpu {
 	return nil
 }
 
+func (x *Event) GetWaits() *Waits {
+	if x != nil {
+		if x, ok := x.Payload.(*Event_Waits); ok {
+			return x.Waits
+		}
+	}
+	return nil
+}
+
 type isEvent_Payload interface {
 	isEvent_Payload()
 }
@@ -1270,6 +1477,10 @@ type Event_OffCpu struct {
 	OffCpu *OffCpu `protobuf:"bytes,40,opt,name=off_cpu,json=offCpu,proto3,oneof"` // #228 — where the threads' asleep time went, by reason and call site
 }
 
+type Event_Waits struct {
+	Waits *Waits `protobuf:"bytes,41,opt,name=waits,proto3,oneof"` // #244 — the threads blocked right now, what each waits for, who holds it
+}
+
 func (*Event_Cpu) isEvent_Payload() {}
 
 func (*Event_Syscalls) isEvent_Payload() {}
@@ -1331,6 +1542,8 @@ func (*Event_JvmPauses) isEvent_Payload() {}
 func (*Event_OomKill) isEvent_Payload() {}
 
 func (*Event_OffCpu) isEvent_Payload() {}
+
+func (*Event_Waits) isEvent_Payload() {}
 
 // ─── CPU ──────────────────────────────────────────────────────────────────
 type CpuSample struct {
@@ -3849,6 +4062,656 @@ func (x *OffCpuSite) GetSumNs() uint64 {
 	return 0
 }
 
+// Waits is the target's threads blocked right now, at least threshold_ns
+// long, and what each waits for. A snapshot, not a total: each reading stands
+// alone, and a report keeps the last one.
+//
+// OffCpu charges a wait when it ends, and a hang is a wait that does not end.
+// This is the other half: the open waits, who holds the lock a thread waits
+// on, the chains those owners form, and the deadlocks. A thread waiting for a
+// CPU is not blocked and is never here.
+//
+// Lock addresses never leave ptop: a lock is an ordinal inside the snapshot.
+//
+// What it cannot say: an idle worker and a stuck one look the same from its
+// thread. A worker parked on a condition variable or in epoll_wait is a long
+// wait of kind CONDITION or POLL, which says "shaped like idle", not "fine".
+// In a Go program a goroutine blocked on a sync.Mutex is not on any thread's
+// stack: the thread it ran on is parked in the runtime, kind CONDITION, owner
+// unknown (RUNTIME_LOCK).
+type Waits struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	ThresholdNs uint64                 `protobuf:"varint,1,opt,name=threshold_ns,json=thresholdNs,proto3" json:"threshold_ns,omitempty"`
+	Threads     uint32                 `protobuf:"varint,2,opt,name=threads,proto3" json:"threads,omitempty"` // the target's threads
+	// Every thread asleep at least threshold_ns, longest first, cut at the list
+	// cap; blocked_total counts them all.
+	Blocked      []*BlockedThread `protobuf:"bytes,3,rep,name=blocked,proto3" json:"blocked,omitempty"`
+	BlockedTotal uint32           `protobuf:"varint,4,opt,name=blocked_total,json=blockedTotal,proto3" json:"blocked_total,omitempty"`
+	// The futex words the blocked threads wait on: those with a known owner
+	// first, cut at the list cap; locks_total counts them all.
+	Locks      []*WaitLock `protobuf:"bytes,5,rep,name=locks,proto3" json:"locks,omitempty"`
+	LocksTotal uint32      `protobuf:"varint,6,opt,name=locks_total,json=locksTotal,proto3" json:"locks_total,omitempty"`
+	// Chains of known owners that come back to where they began: deadlocks.
+	// Only a cycle whose every owner is known is one.
+	Cycles []*WaitCycle `protobuf:"bytes,7,rep,name=cycles,proto3" json:"cycles,omitempty"`
+	// Where each chain of known owners ends, with the blocked threads behind
+	// it, most first. The common hang, a convoy behind a lock whose holder
+	// waits on something else, is one root with N threads behind it.
+	Roots         []*RootWait    `protobuf:"bytes,8,rep,name=roots,proto3" json:"roots,omitempty"`
+	Coverage      *WaitsCoverage `protobuf:"bytes,9,opt,name=coverage,proto3" json:"coverage,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Waits) Reset() {
+	*x = Waits{}
+	mi := &file_event_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Waits) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Waits) ProtoMessage() {}
+
+func (x *Waits) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Waits.ProtoReflect.Descriptor instead.
+func (*Waits) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *Waits) GetThresholdNs() uint64 {
+	if x != nil {
+		return x.ThresholdNs
+	}
+	return 0
+}
+
+func (x *Waits) GetThreads() uint32 {
+	if x != nil {
+		return x.Threads
+	}
+	return 0
+}
+
+func (x *Waits) GetBlocked() []*BlockedThread {
+	if x != nil {
+		return x.Blocked
+	}
+	return nil
+}
+
+func (x *Waits) GetBlockedTotal() uint32 {
+	if x != nil {
+		return x.BlockedTotal
+	}
+	return 0
+}
+
+func (x *Waits) GetLocks() []*WaitLock {
+	if x != nil {
+		return x.Locks
+	}
+	return nil
+}
+
+func (x *Waits) GetLocksTotal() uint32 {
+	if x != nil {
+		return x.LocksTotal
+	}
+	return 0
+}
+
+func (x *Waits) GetCycles() []*WaitCycle {
+	if x != nil {
+		return x.Cycles
+	}
+	return nil
+}
+
+func (x *Waits) GetRoots() []*RootWait {
+	if x != nil {
+		return x.Roots
+	}
+	return nil
+}
+
+func (x *Waits) GetCoverage() *WaitsCoverage {
+	if x != nil {
+		return x.Coverage
+	}
+	return nil
+}
+
+// BlockedThread is one thread asleep at least the threshold.
+type BlockedThread struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Tid   uint32                 `protobuf:"varint,1,opt,name=tid,proto3" json:"tid,omitempty"` // in ptop's pid namespace, as /proc/<pid>/task names it
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// How long it has been asleep. Exact when the threads probe saw it go to
+	// sleep; a lower bound, the time since the probe attached, when
+	// since_attach: a hang is usually older than the capture.
+	WaitedNs        uint64   `protobuf:"varint,3,opt,name=waited_ns,json=waitedNs,proto3" json:"waited_ns,omitempty"`
+	SinceAttach     bool     `protobuf:"varint,4,opt,name=since_attach,json=sinceAttach,proto3" json:"since_attach,omitempty"`
+	Kind            WaitKind `protobuf:"varint,5,opt,name=kind,proto3,enum=ptop.v1.WaitKind" json:"kind,omitempty"`
+	Syscall         string   `protobuf:"bytes,6,opt,name=syscall,proto3" json:"syscall,omitempty"`                // empty outside a syscall (a page fault)
+	FdClass         string   `protobuf:"bytes,7,opt,name=fd_class,json=fdClass,proto3" json:"fd_class,omitempty"` // the fd a read, write or socket call waits on
+	Direction       string   `protobuf:"bytes,8,opt,name=direction,proto3" json:"direction,omitempty"`            // a socket wait: "read", "write", "connect" or "accept"
+	Device          string   `protobuf:"bytes,9,opt,name=device,proto3" json:"device,omitempty"`                  // a disk wait on a file: its device, "major:minor"
+	Uninterruptible bool     `protobuf:"varint,10,opt,name=uninterruptible,proto3" json:"uninterruptible,omitempty"`
+	Stopped         bool     `protobuf:"varint,11,opt,name=stopped,proto3" json:"stopped,omitempty"`
+	Iowait          bool     `protobuf:"varint,12,opt,name=iowait,proto3" json:"iowait,omitempty"`
+	LockId          uint32   `protobuf:"varint,13,opt,name=lock_id,json=lockId,proto3" json:"lock_id,omitempty"` // the WaitLock its futex wait is on; 0 for none
+	// Its user stack, leaf first, walked by frame pointers through the
+	// target's memory. Only the pc (and the link register on arm64) when the
+	// memory was unreadable; short where a frame has no frame pointer.
+	Stack         []*StackFrame `protobuf:"bytes,14,rep,name=stack,proto3" json:"stack,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlockedThread) Reset() {
+	*x = BlockedThread{}
+	mi := &file_event_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlockedThread) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlockedThread) ProtoMessage() {}
+
+func (x *BlockedThread) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlockedThread.ProtoReflect.Descriptor instead.
+func (*BlockedThread) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *BlockedThread) GetTid() uint32 {
+	if x != nil {
+		return x.Tid
+	}
+	return 0
+}
+
+func (x *BlockedThread) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *BlockedThread) GetWaitedNs() uint64 {
+	if x != nil {
+		return x.WaitedNs
+	}
+	return 0
+}
+
+func (x *BlockedThread) GetSinceAttach() bool {
+	if x != nil {
+		return x.SinceAttach
+	}
+	return false
+}
+
+func (x *BlockedThread) GetKind() WaitKind {
+	if x != nil {
+		return x.Kind
+	}
+	return WaitKind_WAIT_KIND_UNSPECIFIED
+}
+
+func (x *BlockedThread) GetSyscall() string {
+	if x != nil {
+		return x.Syscall
+	}
+	return ""
+}
+
+func (x *BlockedThread) GetFdClass() string {
+	if x != nil {
+		return x.FdClass
+	}
+	return ""
+}
+
+func (x *BlockedThread) GetDirection() string {
+	if x != nil {
+		return x.Direction
+	}
+	return ""
+}
+
+func (x *BlockedThread) GetDevice() string {
+	if x != nil {
+		return x.Device
+	}
+	return ""
+}
+
+func (x *BlockedThread) GetUninterruptible() bool {
+	if x != nil {
+		return x.Uninterruptible
+	}
+	return false
+}
+
+func (x *BlockedThread) GetStopped() bool {
+	if x != nil {
+		return x.Stopped
+	}
+	return false
+}
+
+func (x *BlockedThread) GetIowait() bool {
+	if x != nil {
+		return x.Iowait
+	}
+	return false
+}
+
+func (x *BlockedThread) GetLockId() uint32 {
+	if x != nil {
+		return x.LockId
+	}
+	return 0
+}
+
+func (x *BlockedThread) GetStack() []*StackFrame {
+	if x != nil {
+		return x.Stack
+	}
+	return nil
+}
+
+// WaitLock is one futex word blocked threads wait on.
+type WaitLock struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Id     uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"` // an ordinal inside this snapshot, never the address
+	Flavor LockFlavor             `protobuf:"varint,2,opt,name=flavor,proto3,enum=ptop.v1.LockFlavor" json:"flavor,omitempty"`
+	// Its owner, in ptop's pid namespace. Absent when unknown, and then
+	// owner_unknown says why.
+	OwnerTid      *uint32      `protobuf:"varint,3,opt,name=owner_tid,json=ownerTid,proto3,oneof" json:"owner_tid,omitempty"`
+	OwnerUnknown  OwnerUnknown `protobuf:"varint,4,opt,name=owner_unknown,json=ownerUnknown,proto3,enum=ptop.v1.OwnerUnknown" json:"owner_unknown,omitempty"`
+	Waiters       []uint32     `protobuf:"varint,5,rep,packed,name=waiters,proto3" json:"waiters,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WaitLock) Reset() {
+	*x = WaitLock{}
+	mi := &file_event_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WaitLock) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WaitLock) ProtoMessage() {}
+
+func (x *WaitLock) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WaitLock.ProtoReflect.Descriptor instead.
+func (*WaitLock) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *WaitLock) GetId() uint32 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *WaitLock) GetFlavor() LockFlavor {
+	if x != nil {
+		return x.Flavor
+	}
+	return LockFlavor_LOCK_FLAVOR_UNSPECIFIED
+}
+
+func (x *WaitLock) GetOwnerTid() uint32 {
+	if x != nil && x.OwnerTid != nil {
+		return *x.OwnerTid
+	}
+	return 0
+}
+
+func (x *WaitLock) GetOwnerUnknown() OwnerUnknown {
+	if x != nil {
+		return x.OwnerUnknown
+	}
+	return OwnerUnknown_OWNER_UNKNOWN_UNSPECIFIED
+}
+
+func (x *WaitLock) GetWaiters() []uint32 {
+	if x != nil {
+		return x.Waiters
+	}
+	return nil
+}
+
+// WaitCycle is a deadlock: each thread waits on a lock the next one holds,
+// and the last one's is held by the first.
+type WaitCycle struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Edges         []*WaitEdge            `protobuf:"bytes,1,rep,name=edges,proto3" json:"edges,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WaitCycle) Reset() {
+	*x = WaitCycle{}
+	mi := &file_event_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WaitCycle) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WaitCycle) ProtoMessage() {}
+
+func (x *WaitCycle) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WaitCycle.ProtoReflect.Descriptor instead.
+func (*WaitCycle) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *WaitCycle) GetEdges() []*WaitEdge {
+	if x != nil {
+		return x.Edges
+	}
+	return nil
+}
+
+type WaitEdge struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tid           uint32                 `protobuf:"varint,1,opt,name=tid,proto3" json:"tid,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	LockId        uint32                 `protobuf:"varint,3,opt,name=lock_id,json=lockId,proto3" json:"lock_id,omitempty"`
+	OwnerTid      uint32                 `protobuf:"varint,4,opt,name=owner_tid,json=ownerTid,proto3" json:"owner_tid,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WaitEdge) Reset() {
+	*x = WaitEdge{}
+	mi := &file_event_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WaitEdge) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WaitEdge) ProtoMessage() {}
+
+func (x *WaitEdge) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WaitEdge.ProtoReflect.Descriptor instead.
+func (*WaitEdge) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *WaitEdge) GetTid() uint32 {
+	if x != nil {
+		return x.Tid
+	}
+	return 0
+}
+
+func (x *WaitEdge) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *WaitEdge) GetLockId() uint32 {
+	if x != nil {
+		return x.LockId
+	}
+	return 0
+}
+
+func (x *WaitEdge) GetOwnerTid() uint32 {
+	if x != nil {
+		return x.OwnerTid
+	}
+	return 0
+}
+
+// RootWait is where a chain of known owners ends: the owner that does not
+// itself wait on a lock with a known owner, and what it does instead.
+type RootWait struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Tid   uint32                 `protobuf:"varint,1,opt,name=tid,proto3" json:"tid,omitempty"`
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// On a CPU or runnable: a long critical section, not a wait. kind is then
+	// unspecified.
+	Running       bool          `protobuf:"varint,3,opt,name=running,proto3" json:"running,omitempty"`
+	Kind          WaitKind      `protobuf:"varint,4,opt,name=kind,proto3,enum=ptop.v1.WaitKind" json:"kind,omitempty"`
+	Syscall       string        `protobuf:"bytes,5,opt,name=syscall,proto3" json:"syscall,omitempty"`
+	WaitedNs      uint64        `protobuf:"varint,6,opt,name=waited_ns,json=waitedNs,proto3" json:"waited_ns,omitempty"`
+	SinceAttach   bool          `protobuf:"varint,7,opt,name=since_attach,json=sinceAttach,proto3" json:"since_attach,omitempty"`
+	Behind        uint32        `protobuf:"varint,8,opt,name=behind,proto3" json:"behind,omitempty"` // blocked threads whose chain ends here
+	Stack         []*StackFrame `protobuf:"bytes,9,rep,name=stack,proto3" json:"stack,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RootWait) Reset() {
+	*x = RootWait{}
+	mi := &file_event_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RootWait) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RootWait) ProtoMessage() {}
+
+func (x *RootWait) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RootWait.ProtoReflect.Descriptor instead.
+func (*RootWait) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *RootWait) GetTid() uint32 {
+	if x != nil {
+		return x.Tid
+	}
+	return 0
+}
+
+func (x *RootWait) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *RootWait) GetRunning() bool {
+	if x != nil {
+		return x.Running
+	}
+	return false
+}
+
+func (x *RootWait) GetKind() WaitKind {
+	if x != nil {
+		return x.Kind
+	}
+	return WaitKind_WAIT_KIND_UNSPECIFIED
+}
+
+func (x *RootWait) GetSyscall() string {
+	if x != nil {
+		return x.Syscall
+	}
+	return ""
+}
+
+func (x *RootWait) GetWaitedNs() uint64 {
+	if x != nil {
+		return x.WaitedNs
+	}
+	return 0
+}
+
+func (x *RootWait) GetSinceAttach() bool {
+	if x != nil {
+		return x.SinceAttach
+	}
+	return false
+}
+
+func (x *RootWait) GetBehind() uint32 {
+	if x != nil {
+		return x.Behind
+	}
+	return 0
+}
+
+func (x *RootWait) GetStack() []*StackFrame {
+	if x != nil {
+		return x.Stack
+	}
+	return nil
+}
+
+// WaitsCoverage says what the snapshot could read.
+type WaitsCoverage struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The target's memory (/proc/<pid>/mem) was readable, so stacks were
+	// walked and futex words read. It is a ptrace-attach access:
+	// CAP_SYS_PTRACE, or the target's own user where Yama allows it.
+	MemoryReadable bool   `protobuf:"varint,1,opt,name=memory_readable,json=memoryReadable,proto3" json:"memory_readable,omitempty"`
+	MemoryError    string `protobuf:"bytes,2,opt,name=memory_error,json=memoryError,proto3" json:"memory_error,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *WaitsCoverage) Reset() {
+	*x = WaitsCoverage{}
+	mi := &file_event_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WaitsCoverage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WaitsCoverage) ProtoMessage() {}
+
+func (x *WaitsCoverage) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WaitsCoverage.ProtoReflect.Descriptor instead.
+func (*WaitsCoverage) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *WaitsCoverage) GetMemoryReadable() bool {
+	if x != nil {
+		return x.MemoryReadable
+	}
+	return false
+}
+
+func (x *WaitsCoverage) GetMemoryError() string {
+	if x != nil {
+		return x.MemoryError
+	}
+	return ""
+}
+
 type RunqLatency struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 32 buckets: bucket i counts the waits of [2^i, 2^(i+1)) µs, bucket 0 also
@@ -3862,7 +4725,7 @@ type RunqLatency struct {
 
 func (x *RunqLatency) Reset() {
 	*x = RunqLatency{}
-	mi := &file_event_proto_msgTypes[27]
+	mi := &file_event_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3874,7 +4737,7 @@ func (x *RunqLatency) String() string {
 func (*RunqLatency) ProtoMessage() {}
 
 func (x *RunqLatency) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[27]
+	mi := &file_event_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3887,7 +4750,7 @@ func (x *RunqLatency) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunqLatency.ProtoReflect.Descriptor instead.
 func (*RunqLatency) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{27}
+	return file_event_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *RunqLatency) GetBuckets() []uint64 {
@@ -3927,7 +4790,7 @@ type IoWaitSample struct {
 
 func (x *IoWaitSample) Reset() {
 	*x = IoWaitSample{}
-	mi := &file_event_proto_msgTypes[28]
+	mi := &file_event_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3939,7 +4802,7 @@ func (x *IoWaitSample) String() string {
 func (*IoWaitSample) ProtoMessage() {}
 
 func (x *IoWaitSample) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[28]
+	mi := &file_event_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3952,7 +4815,7 @@ func (x *IoWaitSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IoWaitSample.ProtoReflect.Descriptor instead.
 func (*IoWaitSample) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{28}
+	return file_event_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *IoWaitSample) GetPct() float64 {
@@ -3974,7 +4837,7 @@ type IoThroughputSample struct {
 
 func (x *IoThroughputSample) Reset() {
 	*x = IoThroughputSample{}
-	mi := &file_event_proto_msgTypes[29]
+	mi := &file_event_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3986,7 +4849,7 @@ func (x *IoThroughputSample) String() string {
 func (*IoThroughputSample) ProtoMessage() {}
 
 func (x *IoThroughputSample) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[29]
+	mi := &file_event_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3999,7 +4862,7 @@ func (x *IoThroughputSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IoThroughputSample.ProtoReflect.Descriptor instead.
 func (*IoThroughputSample) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{29}
+	return file_event_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *IoThroughputSample) GetReadBytesPerS() float64 {
@@ -4045,7 +4908,7 @@ type IoFileStats struct {
 
 func (x *IoFileStats) Reset() {
 	*x = IoFileStats{}
-	mi := &file_event_proto_msgTypes[30]
+	mi := &file_event_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4057,7 +4920,7 @@ func (x *IoFileStats) String() string {
 func (*IoFileStats) ProtoMessage() {}
 
 func (x *IoFileStats) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[30]
+	mi := &file_event_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4070,7 +4933,7 @@ func (x *IoFileStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IoFileStats.ProtoReflect.Descriptor instead.
 func (*IoFileStats) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{30}
+	return file_event_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *IoFileStats) GetPath() string {
@@ -4133,7 +4996,7 @@ type LatencyBucket struct {
 
 func (x *LatencyBucket) Reset() {
 	*x = LatencyBucket{}
-	mi := &file_event_proto_msgTypes[31]
+	mi := &file_event_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4145,7 +5008,7 @@ func (x *LatencyBucket) String() string {
 func (*LatencyBucket) ProtoMessage() {}
 
 func (x *LatencyBucket) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[31]
+	mi := &file_event_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4158,7 +5021,7 @@ func (x *LatencyBucket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LatencyBucket.ProtoReflect.Descriptor instead.
 func (*LatencyBucket) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{31}
+	return file_event_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *LatencyBucket) GetLabel() string {
@@ -4203,7 +5066,7 @@ type IoSnapshot struct {
 
 func (x *IoSnapshot) Reset() {
 	*x = IoSnapshot{}
-	mi := &file_event_proto_msgTypes[32]
+	mi := &file_event_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4215,7 +5078,7 @@ func (x *IoSnapshot) String() string {
 func (*IoSnapshot) ProtoMessage() {}
 
 func (x *IoSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[32]
+	mi := &file_event_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4228,7 +5091,7 @@ func (x *IoSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IoSnapshot.ProtoReflect.Descriptor instead.
 func (*IoSnapshot) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{32}
+	return file_event_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *IoSnapshot) GetReadBytesPerS() float64 {
@@ -4318,7 +5181,7 @@ type IoRingLost struct {
 
 func (x *IoRingLost) Reset() {
 	*x = IoRingLost{}
-	mi := &file_event_proto_msgTypes[33]
+	mi := &file_event_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4330,7 +5193,7 @@ func (x *IoRingLost) String() string {
 func (*IoRingLost) ProtoMessage() {}
 
 func (x *IoRingLost) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[33]
+	mi := &file_event_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4343,7 +5206,7 @@ func (x *IoRingLost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IoRingLost.ProtoReflect.Descriptor instead.
 func (*IoRingLost) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{33}
+	return file_event_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *IoRingLost) GetOpens() uint64 {
@@ -4394,7 +5257,7 @@ type FSEvent struct {
 
 func (x *FSEvent) Reset() {
 	*x = FSEvent{}
-	mi := &file_event_proto_msgTypes[34]
+	mi := &file_event_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4406,7 +5269,7 @@ func (x *FSEvent) String() string {
 func (*FSEvent) ProtoMessage() {}
 
 func (x *FSEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[34]
+	mi := &file_event_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4419,7 +5282,7 @@ func (x *FSEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FSEvent.ProtoReflect.Descriptor instead.
 func (*FSEvent) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{34}
+	return file_event_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *FSEvent) GetOp() string {
@@ -4488,7 +5351,7 @@ type SignalEvent struct {
 
 func (x *SignalEvent) Reset() {
 	*x = SignalEvent{}
-	mi := &file_event_proto_msgTypes[35]
+	mi := &file_event_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4500,7 +5363,7 @@ func (x *SignalEvent) String() string {
 func (*SignalEvent) ProtoMessage() {}
 
 func (x *SignalEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[35]
+	mi := &file_event_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4513,7 +5376,7 @@ func (x *SignalEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalEvent.ProtoReflect.Descriptor instead.
 func (*SignalEvent) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{35}
+	return file_event_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SignalEvent) GetSignal() string {
@@ -4611,7 +5474,7 @@ type ProcContext struct {
 
 func (x *ProcContext) Reset() {
 	*x = ProcContext{}
-	mi := &file_event_proto_msgTypes[36]
+	mi := &file_event_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4623,7 +5486,7 @@ func (x *ProcContext) String() string {
 func (*ProcContext) ProtoMessage() {}
 
 func (x *ProcContext) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[36]
+	mi := &file_event_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4636,7 +5499,7 @@ func (x *ProcContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcContext.ProtoReflect.Descriptor instead.
 func (*ProcContext) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{36}
+	return file_event_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ProcContext) GetUid() uint32 {
@@ -4752,7 +5615,7 @@ type HostSample struct {
 
 func (x *HostSample) Reset() {
 	*x = HostSample{}
-	mi := &file_event_proto_msgTypes[37]
+	mi := &file_event_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4764,7 +5627,7 @@ func (x *HostSample) String() string {
 func (*HostSample) ProtoMessage() {}
 
 func (x *HostSample) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[37]
+	mi := &file_event_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4777,7 +5640,7 @@ func (x *HostSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostSample.ProtoReflect.Descriptor instead.
 func (*HostSample) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{37}
+	return file_event_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *HostSample) GetStealPct() float64 {
@@ -4850,7 +5713,7 @@ type HostPace struct {
 
 func (x *HostPace) Reset() {
 	*x = HostPace{}
-	mi := &file_event_proto_msgTypes[38]
+	mi := &file_event_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4862,7 +5725,7 @@ func (x *HostPace) String() string {
 func (*HostPace) ProtoMessage() {}
 
 func (x *HostPace) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[38]
+	mi := &file_event_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4875,7 +5738,7 @@ func (x *HostPace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostPace.ProtoReflect.Descriptor instead.
 func (*HostPace) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{38}
+	return file_event_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *HostPace) GetLoopNsMedian() float64 {
@@ -4937,7 +5800,7 @@ type CpuThrottling struct {
 
 func (x *CpuThrottling) Reset() {
 	*x = CpuThrottling{}
-	mi := &file_event_proto_msgTypes[39]
+	mi := &file_event_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4949,7 +5812,7 @@ func (x *CpuThrottling) String() string {
 func (*CpuThrottling) ProtoMessage() {}
 
 func (x *CpuThrottling) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[39]
+	mi := &file_event_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4962,7 +5825,7 @@ func (x *CpuThrottling) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CpuThrottling.ProtoReflect.Descriptor instead.
 func (*CpuThrottling) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{39}
+	return file_event_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *CpuThrottling) GetNrPeriods() uint64 {
@@ -5001,7 +5864,7 @@ type CgroupPressure struct {
 
 func (x *CgroupPressure) Reset() {
 	*x = CgroupPressure{}
-	mi := &file_event_proto_msgTypes[40]
+	mi := &file_event_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5013,7 +5876,7 @@ func (x *CgroupPressure) String() string {
 func (*CgroupPressure) ProtoMessage() {}
 
 func (x *CgroupPressure) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[40]
+	mi := &file_event_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5026,7 +5889,7 @@ func (x *CgroupPressure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CgroupPressure.ProtoReflect.Descriptor instead.
 func (*CgroupPressure) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{40}
+	return file_event_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *CgroupPressure) GetCpu() *Pressure {
@@ -5064,7 +5927,7 @@ type Pressure struct {
 
 func (x *Pressure) Reset() {
 	*x = Pressure{}
-	mi := &file_event_proto_msgTypes[41]
+	mi := &file_event_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5076,7 +5939,7 @@ func (x *Pressure) String() string {
 func (*Pressure) ProtoMessage() {}
 
 func (x *Pressure) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[41]
+	mi := &file_event_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5089,7 +5952,7 @@ func (x *Pressure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pressure.ProtoReflect.Descriptor instead.
 func (*Pressure) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{41}
+	return file_event_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *Pressure) GetSome() *PressureStall {
@@ -5121,7 +5984,7 @@ type PressureStall struct {
 
 func (x *PressureStall) Reset() {
 	*x = PressureStall{}
-	mi := &file_event_proto_msgTypes[42]
+	mi := &file_event_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5133,7 +5996,7 @@ func (x *PressureStall) String() string {
 func (*PressureStall) ProtoMessage() {}
 
 func (x *PressureStall) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[42]
+	mi := &file_event_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5146,7 +6009,7 @@ func (x *PressureStall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PressureStall.ProtoReflect.Descriptor instead.
 func (*PressureStall) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{42}
+	return file_event_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *PressureStall) GetAvg10() float64 {
@@ -5199,7 +6062,7 @@ type CollectorShed struct {
 
 func (x *CollectorShed) Reset() {
 	*x = CollectorShed{}
-	mi := &file_event_proto_msgTypes[43]
+	mi := &file_event_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5211,7 +6074,7 @@ func (x *CollectorShed) String() string {
 func (*CollectorShed) ProtoMessage() {}
 
 func (x *CollectorShed) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[43]
+	mi := &file_event_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5224,7 +6087,7 @@ func (x *CollectorShed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CollectorShed.ProtoReflect.Descriptor instead.
 func (*CollectorShed) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{43}
+	return file_event_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *CollectorShed) GetProbe() string {
@@ -5280,7 +6143,7 @@ type ProbeInfo struct {
 
 func (x *ProbeInfo) Reset() {
 	*x = ProbeInfo{}
-	mi := &file_event_proto_msgTypes[44]
+	mi := &file_event_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5292,7 +6155,7 @@ func (x *ProbeInfo) String() string {
 func (*ProbeInfo) ProtoMessage() {}
 
 func (x *ProbeInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[44]
+	mi := &file_event_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5305,7 +6168,7 @@ func (x *ProbeInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeInfo.ProtoReflect.Descriptor instead.
 func (*ProbeInfo) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{44}
+	return file_event_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ProbeInfo) GetName() string {
@@ -5363,7 +6226,7 @@ type CaptureCost struct {
 
 func (x *CaptureCost) Reset() {
 	*x = CaptureCost{}
-	mi := &file_event_proto_msgTypes[45]
+	mi := &file_event_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5375,7 +6238,7 @@ func (x *CaptureCost) String() string {
 func (*CaptureCost) ProtoMessage() {}
 
 func (x *CaptureCost) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[45]
+	mi := &file_event_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5388,7 +6251,7 @@ func (x *CaptureCost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureCost.ProtoReflect.Descriptor instead.
 func (*CaptureCost) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{45}
+	return file_event_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *CaptureCost) GetPtopCpuPct() float64 {
@@ -5442,7 +6305,7 @@ type ProbeCost struct {
 
 func (x *ProbeCost) Reset() {
 	*x = ProbeCost{}
-	mi := &file_event_proto_msgTypes[46]
+	mi := &file_event_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5454,7 +6317,7 @@ func (x *ProbeCost) String() string {
 func (*ProbeCost) ProtoMessage() {}
 
 func (x *ProbeCost) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[46]
+	mi := &file_event_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5467,7 +6330,7 @@ func (x *ProbeCost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeCost.ProtoReflect.Descriptor instead.
 func (*ProbeCost) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{46}
+	return file_event_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ProbeCost) GetProbe() string {
@@ -5552,7 +6415,7 @@ type CgroupLimits struct {
 
 func (x *CgroupLimits) Reset() {
 	*x = CgroupLimits{}
-	mi := &file_event_proto_msgTypes[47]
+	mi := &file_event_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5564,7 +6427,7 @@ func (x *CgroupLimits) String() string {
 func (*CgroupLimits) ProtoMessage() {}
 
 func (x *CgroupLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[47]
+	mi := &file_event_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5577,7 +6440,7 @@ func (x *CgroupLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CgroupLimits.ProtoReflect.Descriptor instead.
 func (*CgroupLimits) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{47}
+	return file_event_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *CgroupLimits) GetCgroup() string {
@@ -5642,7 +6505,7 @@ type ProcLifecycleEvent struct {
 
 func (x *ProcLifecycleEvent) Reset() {
 	*x = ProcLifecycleEvent{}
-	mi := &file_event_proto_msgTypes[48]
+	mi := &file_event_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5654,7 +6517,7 @@ func (x *ProcLifecycleEvent) String() string {
 func (*ProcLifecycleEvent) ProtoMessage() {}
 
 func (x *ProcLifecycleEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[48]
+	mi := &file_event_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5667,7 +6530,7 @@ func (x *ProcLifecycleEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcLifecycleEvent.ProtoReflect.Descriptor instead.
 func (*ProcLifecycleEvent) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{48}
+	return file_event_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ProcLifecycleEvent) GetKind() string {
@@ -5749,7 +6612,7 @@ type ExitStatus struct {
 
 func (x *ExitStatus) Reset() {
 	*x = ExitStatus{}
-	mi := &file_event_proto_msgTypes[49]
+	mi := &file_event_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5761,7 +6624,7 @@ func (x *ExitStatus) String() string {
 func (*ExitStatus) ProtoMessage() {}
 
 func (x *ExitStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[49]
+	mi := &file_event_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5774,7 +6637,7 @@ func (x *ExitStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExitStatus.ProtoReflect.Descriptor instead.
 func (*ExitStatus) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{49}
+	return file_event_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ExitStatus) GetStatus() int32 {
@@ -5854,7 +6717,7 @@ type OomKillEvent struct {
 
 func (x *OomKillEvent) Reset() {
 	*x = OomKillEvent{}
-	mi := &file_event_proto_msgTypes[50]
+	mi := &file_event_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5866,7 +6729,7 @@ func (x *OomKillEvent) String() string {
 func (*OomKillEvent) ProtoMessage() {}
 
 func (x *OomKillEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[50]
+	mi := &file_event_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5879,7 +6742,7 @@ func (x *OomKillEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OomKillEvent.ProtoReflect.Descriptor instead.
 func (*OomKillEvent) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{50}
+	return file_event_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *OomKillEvent) GetPid() int32 {
@@ -5954,7 +6817,7 @@ type OomVictimMemory struct {
 
 func (x *OomVictimMemory) Reset() {
 	*x = OomVictimMemory{}
-	mi := &file_event_proto_msgTypes[51]
+	mi := &file_event_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5966,7 +6829,7 @@ func (x *OomVictimMemory) String() string {
 func (*OomVictimMemory) ProtoMessage() {}
 
 func (x *OomVictimMemory) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[51]
+	mi := &file_event_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5979,7 +6842,7 @@ func (x *OomVictimMemory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OomVictimMemory.ProtoReflect.Descriptor instead.
 func (*OomVictimMemory) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{51}
+	return file_event_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *OomVictimMemory) GetTotalVmKb() uint64 {
@@ -6044,7 +6907,7 @@ type OomCgroupMemory struct {
 
 func (x *OomCgroupMemory) Reset() {
 	*x = OomCgroupMemory{}
-	mi := &file_event_proto_msgTypes[52]
+	mi := &file_event_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6056,7 +6919,7 @@ func (x *OomCgroupMemory) String() string {
 func (*OomCgroupMemory) ProtoMessage() {}
 
 func (x *OomCgroupMemory) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[52]
+	mi := &file_event_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6069,7 +6932,7 @@ func (x *OomCgroupMemory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OomCgroupMemory.ProtoReflect.Descriptor instead.
 func (*OomCgroupMemory) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{52}
+	return file_event_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *OomCgroupMemory) GetCgroup() string {
@@ -6132,7 +6995,7 @@ type SecurityEvent struct {
 
 func (x *SecurityEvent) Reset() {
 	*x = SecurityEvent{}
-	mi := &file_event_proto_msgTypes[53]
+	mi := &file_event_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6144,7 +7007,7 @@ func (x *SecurityEvent) String() string {
 func (*SecurityEvent) ProtoMessage() {}
 
 func (x *SecurityEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[53]
+	mi := &file_event_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6157,7 +7020,7 @@ func (x *SecurityEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecurityEvent.ProtoReflect.Descriptor instead.
 func (*SecurityEvent) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{53}
+	return file_event_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *SecurityEvent) GetKind() string {
@@ -6239,7 +7102,7 @@ type FdEntry struct {
 
 func (x *FdEntry) Reset() {
 	*x = FdEntry{}
-	mi := &file_event_proto_msgTypes[54]
+	mi := &file_event_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6251,7 +7114,7 @@ func (x *FdEntry) String() string {
 func (*FdEntry) ProtoMessage() {}
 
 func (x *FdEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[54]
+	mi := &file_event_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6264,7 +7127,7 @@ func (x *FdEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FdEntry.ProtoReflect.Descriptor instead.
 func (*FdEntry) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{54}
+	return file_event_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *FdEntry) GetFd() int32 {
@@ -6332,7 +7195,7 @@ type FdSnapshot struct {
 
 func (x *FdSnapshot) Reset() {
 	*x = FdSnapshot{}
-	mi := &file_event_proto_msgTypes[55]
+	mi := &file_event_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6344,7 +7207,7 @@ func (x *FdSnapshot) String() string {
 func (*FdSnapshot) ProtoMessage() {}
 
 func (x *FdSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[55]
+	mi := &file_event_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6357,7 +7220,7 @@ func (x *FdSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FdSnapshot.ProtoReflect.Descriptor instead.
 func (*FdSnapshot) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{55}
+	return file_event_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *FdSnapshot) GetFds() []*FdEntry {
@@ -6392,7 +7255,7 @@ type FdEvent struct {
 
 func (x *FdEvent) Reset() {
 	*x = FdEvent{}
-	mi := &file_event_proto_msgTypes[56]
+	mi := &file_event_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6404,7 +7267,7 @@ func (x *FdEvent) String() string {
 func (*FdEvent) ProtoMessage() {}
 
 func (x *FdEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[56]
+	mi := &file_event_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6417,7 +7280,7 @@ func (x *FdEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FdEvent.ProtoReflect.Descriptor instead.
 func (*FdEvent) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{56}
+	return file_event_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *FdEvent) GetMessage() string {
@@ -6467,7 +7330,7 @@ type LockEntry struct {
 
 func (x *LockEntry) Reset() {
 	*x = LockEntry{}
-	mi := &file_event_proto_msgTypes[57]
+	mi := &file_event_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6479,7 +7342,7 @@ func (x *LockEntry) String() string {
 func (*LockEntry) ProtoMessage() {}
 
 func (x *LockEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[57]
+	mi := &file_event_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6492,7 +7355,7 @@ func (x *LockEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockEntry.ProtoReflect.Descriptor instead.
 func (*LockEntry) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{57}
+	return file_event_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *LockEntry) GetUaddr() uint64 {
@@ -6567,7 +7430,7 @@ type LockSnapshot struct {
 
 func (x *LockSnapshot) Reset() {
 	*x = LockSnapshot{}
-	mi := &file_event_proto_msgTypes[58]
+	mi := &file_event_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6579,7 +7442,7 @@ func (x *LockSnapshot) String() string {
 func (*LockSnapshot) ProtoMessage() {}
 
 func (x *LockSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[58]
+	mi := &file_event_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6592,7 +7455,7 @@ func (x *LockSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockSnapshot.ProtoReflect.Descriptor instead.
 func (*LockSnapshot) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{58}
+	return file_event_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *LockSnapshot) GetLocks() []*LockEntry {
@@ -6613,7 +7476,7 @@ type TimelineEvent struct {
 
 func (x *TimelineEvent) Reset() {
 	*x = TimelineEvent{}
-	mi := &file_event_proto_msgTypes[59]
+	mi := &file_event_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6625,7 +7488,7 @@ func (x *TimelineEvent) String() string {
 func (*TimelineEvent) ProtoMessage() {}
 
 func (x *TimelineEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[59]
+	mi := &file_event_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6638,7 +7501,7 @@ func (x *TimelineEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimelineEvent.ProtoReflect.Descriptor instead.
 func (*TimelineEvent) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{59}
+	return file_event_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *TimelineEvent) GetMessage() string {
@@ -6663,7 +7526,7 @@ const file_event_proto_rawDesc = "" +
 	"\x04line\x18\x03 \x01(\x05R\x04line\x12\x16\n" +
 	"\x06module\x18\x04 \x01(\tR\x06module\x12\x16\n" +
 	"\x06offset\x18\x05 \x01(\x04R\x06offset\x12\x19\n" +
-	"\bbuild_id\x18\x06 \x01(\tR\abuildId\"\xc0\x0e\n" +
+	"\bbuild_id\x18\x06 \x01(\tR\abuildId\"\xe8\x0e\n" +
 	"\x05Event\x12 \n" +
 	"\fts_unix_nano\x18\x01 \x01(\x03R\n" +
 	"tsUnixNano\x12\x10\n" +
@@ -6708,7 +7571,8 @@ const file_event_proto_rawDesc = "" +
 	"\n" +
 	"jvm_pauses\x18& \x01(\v2\x12.ptop.v1.JvmPausesH\x00R\tjvmPauses\x122\n" +
 	"\boom_kill\x18' \x01(\v2\x15.ptop.v1.OomKillEventH\x00R\aoomKill\x12*\n" +
-	"\aoff_cpu\x18( \x01(\v2\x0f.ptop.v1.OffCpuH\x00R\x06offCpuB\t\n" +
+	"\aoff_cpu\x18( \x01(\v2\x0f.ptop.v1.OffCpuH\x00R\x06offCpu\x12&\n" +
+	"\x05waits\x18) \x01(\v2\x0e.ptop.v1.WaitsH\x00R\x05waitsB\t\n" +
 	"\apayload\"(\n" +
 	"\tCpuSample\x12\x1b\n" +
 	"\tusage_pct\x18\x01 \x01(\x01R\busagePct\"\xa6\x02\n" +
@@ -6925,7 +7789,62 @@ const file_event_proto_rawDesc = "" +
 	"\tcall_site\x18\x04 \x01(\v2\x13.ptop.v1.StackFrameR\bcallSite\x12\x19\n" +
 	"\bstack_id\x18\x05 \x01(\x04R\astackId\x12\x14\n" +
 	"\x05count\x18\x06 \x01(\x04R\x05count\x12\x15\n" +
-	"\x06sum_ns\x18\a \x01(\x04R\x05sumNs\"T\n" +
+	"\x06sum_ns\x18\a \x01(\x04R\x05sumNs\"\xee\x02\n" +
+	"\x05Waits\x12!\n" +
+	"\fthreshold_ns\x18\x01 \x01(\x04R\vthresholdNs\x12\x18\n" +
+	"\athreads\x18\x02 \x01(\rR\athreads\x120\n" +
+	"\ablocked\x18\x03 \x03(\v2\x16.ptop.v1.BlockedThreadR\ablocked\x12#\n" +
+	"\rblocked_total\x18\x04 \x01(\rR\fblockedTotal\x12'\n" +
+	"\x05locks\x18\x05 \x03(\v2\x11.ptop.v1.WaitLockR\x05locks\x12\x1f\n" +
+	"\vlocks_total\x18\x06 \x01(\rR\n" +
+	"locksTotal\x12*\n" +
+	"\x06cycles\x18\a \x03(\v2\x12.ptop.v1.WaitCycleR\x06cycles\x12'\n" +
+	"\x05roots\x18\b \x03(\v2\x11.ptop.v1.RootWaitR\x05roots\x122\n" +
+	"\bcoverage\x18\t \x01(\v2\x16.ptop.v1.WaitsCoverageR\bcoverage\"\xa7\x03\n" +
+	"\rBlockedThread\x12\x10\n" +
+	"\x03tid\x18\x01 \x01(\rR\x03tid\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
+	"\twaited_ns\x18\x03 \x01(\x04R\bwaitedNs\x12!\n" +
+	"\fsince_attach\x18\x04 \x01(\bR\vsinceAttach\x12%\n" +
+	"\x04kind\x18\x05 \x01(\x0e2\x11.ptop.v1.WaitKindR\x04kind\x12\x18\n" +
+	"\asyscall\x18\x06 \x01(\tR\asyscall\x12\x19\n" +
+	"\bfd_class\x18\a \x01(\tR\afdClass\x12\x1c\n" +
+	"\tdirection\x18\b \x01(\tR\tdirection\x12\x16\n" +
+	"\x06device\x18\t \x01(\tR\x06device\x12(\n" +
+	"\x0funinterruptible\x18\n" +
+	" \x01(\bR\x0funinterruptible\x12\x18\n" +
+	"\astopped\x18\v \x01(\bR\astopped\x12\x16\n" +
+	"\x06iowait\x18\f \x01(\bR\x06iowait\x12\x17\n" +
+	"\alock_id\x18\r \x01(\rR\x06lockId\x12)\n" +
+	"\x05stack\x18\x0e \x03(\v2\x13.ptop.v1.StackFrameR\x05stack\"\xcd\x01\n" +
+	"\bWaitLock\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\rR\x02id\x12+\n" +
+	"\x06flavor\x18\x02 \x01(\x0e2\x13.ptop.v1.LockFlavorR\x06flavor\x12 \n" +
+	"\towner_tid\x18\x03 \x01(\rH\x00R\bownerTid\x88\x01\x01\x12:\n" +
+	"\rowner_unknown\x18\x04 \x01(\x0e2\x15.ptop.v1.OwnerUnknownR\fownerUnknown\x12\x18\n" +
+	"\awaiters\x18\x05 \x03(\rR\awaitersB\f\n" +
+	"\n" +
+	"_owner_tid\"4\n" +
+	"\tWaitCycle\x12'\n" +
+	"\x05edges\x18\x01 \x03(\v2\x11.ptop.v1.WaitEdgeR\x05edges\"f\n" +
+	"\bWaitEdge\x12\x10\n" +
+	"\x03tid\x18\x01 \x01(\rR\x03tid\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x17\n" +
+	"\alock_id\x18\x03 \x01(\rR\x06lockId\x12\x1b\n" +
+	"\towner_tid\x18\x04 \x01(\rR\bownerTid\"\x8e\x02\n" +
+	"\bRootWait\x12\x10\n" +
+	"\x03tid\x18\x01 \x01(\rR\x03tid\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\arunning\x18\x03 \x01(\bR\arunning\x12%\n" +
+	"\x04kind\x18\x04 \x01(\x0e2\x11.ptop.v1.WaitKindR\x04kind\x12\x18\n" +
+	"\asyscall\x18\x05 \x01(\tR\asyscall\x12\x1b\n" +
+	"\twaited_ns\x18\x06 \x01(\x04R\bwaitedNs\x12!\n" +
+	"\fsince_attach\x18\a \x01(\bR\vsinceAttach\x12\x16\n" +
+	"\x06behind\x18\b \x01(\rR\x06behind\x12)\n" +
+	"\x05stack\x18\t \x03(\v2\x13.ptop.v1.StackFrameR\x05stack\"[\n" +
+	"\rWaitsCoverage\x12'\n" +
+	"\x0fmemory_readable\x18\x01 \x01(\bR\x0ememoryReadable\x12!\n" +
+	"\fmemory_error\x18\x02 \x01(\tR\vmemoryError\"T\n" +
 	"\vRunqLatency\x12\x18\n" +
 	"\abuckets\x18\x01 \x03(\x04R\abuckets\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x04R\x05count\x12\x15\n" +
@@ -7208,7 +8127,36 @@ const file_event_proto_rawDesc = "" +
 	"\x13OFF_CPU_REASON_POLL\x10\x04\x12\x18\n" +
 	"\x14OFF_CPU_REASON_SLEEP\x10\x05\x12\x18\n" +
 	"\x14OFF_CPU_REASON_FAULT\x10\x06\x12\x18\n" +
-	"\x14OFF_CPU_REASON_OTHER\x10\a*z\n" +
+	"\x14OFF_CPU_REASON_OTHER\x10\a*\xf1\x01\n" +
+	"\bWaitKind\x12\x19\n" +
+	"\x15WAIT_KIND_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eWAIT_KIND_LOCK\x10\x01\x12\x17\n" +
+	"\x13WAIT_KIND_CONDITION\x10\x02\x12 \n" +
+	"\x1cWAIT_KIND_FUTEX_UNCLASSIFIED\x10\x03\x12\x14\n" +
+	"\x10WAIT_KIND_SOCKET\x10\x04\x12\x12\n" +
+	"\x0eWAIT_KIND_POLL\x10\x05\x12\x12\n" +
+	"\x0eWAIT_KIND_DISK\x10\x06\x12\x13\n" +
+	"\x0fWAIT_KIND_SLEEP\x10\a\x12\x13\n" +
+	"\x0fWAIT_KIND_FAULT\x10\b\x12\x13\n" +
+	"\x0fWAIT_KIND_OTHER\x10\t*\xbd\x01\n" +
+	"\n" +
+	"LockFlavor\x12\x1b\n" +
+	"\x17LOCK_FLAVOR_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11LOCK_FLAVOR_MUTEX\x10\x01\x12\x12\n" +
+	"\x0eLOCK_FLAVOR_PI\x10\x02\x12\x16\n" +
+	"\x12LOCK_FLAVOR_RWLOCK\x10\x03\x12\x18\n" +
+	"\x14LOCK_FLAVOR_INTERNAL\x10\x04\x12\x19\n" +
+	"\x15LOCK_FLAVOR_CONDITION\x10\x05\x12\x1a\n" +
+	"\x16LOCK_FLAVOR_GO_RUNTIME\x10\x06*\x8f\x02\n" +
+	"\fOwnerUnknown\x12\x1d\n" +
+	"\x19OWNER_UNKNOWN_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18OWNER_UNKNOWN_NOT_A_LOCK\x10\x01\x12\x1e\n" +
+	"\x1aOWNER_UNKNOWN_RUNTIME_LOCK\x10\x02\x12\x1e\n" +
+	"\x1aOWNER_UNKNOWN_NOT_RECORDED\x10\x03\x12\x1b\n" +
+	"\x17OWNER_UNKNOWN_STALE_TID\x10\x04\x12\x1e\n" +
+	"\x1aOWNER_UNKNOWN_UNSYMBOLIZED\x10\x05\x12 \n" +
+	"\x1cOWNER_UNKNOWN_NOT_RECOGNIZED\x10\x06\x12#\n" +
+	"\x1fOWNER_UNKNOWN_MEMORY_UNREADABLE\x10\a*z\n" +
 	"\fSignalSender\x12\x1d\n" +
 	"\x19SIGNAL_SENDER_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14SIGNAL_SENDER_KERNEL\x10\x01\x12\x16\n" +
@@ -7241,157 +8189,180 @@ func file_event_proto_rawDescGZIP() []byte {
 	return file_event_proto_rawDescData
 }
 
-var file_event_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_event_proto_msgTypes = make([]protoimpl.MessageInfo, 60)
+var file_event_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
+var file_event_proto_msgTypes = make([]protoimpl.MessageInfo, 67)
 var file_event_proto_goTypes = []any{
 	(Category)(0),               // 0: ptop.v1.Category
 	(StackScope)(0),             // 1: ptop.v1.StackScope
 	(ErrorExpectation)(0),       // 2: ptop.v1.ErrorExpectation
 	(ConnOrigin)(0),             // 3: ptop.v1.ConnOrigin
 	(OffCpuReason)(0),           // 4: ptop.v1.OffCpuReason
-	(SignalSender)(0),           // 5: ptop.v1.SignalSender
-	(ProbeState)(0),             // 6: ptop.v1.ProbeState
-	(OomScope)(0),               // 7: ptop.v1.OomScope
-	(*StackRef)(nil),            // 8: ptop.v1.StackRef
-	(*StackFrame)(nil),          // 9: ptop.v1.StackFrame
-	(*Event)(nil),               // 10: ptop.v1.Event
-	(*CpuSample)(nil),           // 11: ptop.v1.CpuSample
-	(*CpuSite)(nil),             // 12: ptop.v1.CpuSite
-	(*CpuProfile)(nil),          // 13: ptop.v1.CpuProfile
-	(*SyscallStat)(nil),         // 14: ptop.v1.SyscallStat
-	(*FdClassStat)(nil),         // 15: ptop.v1.FdClassStat
-	(*SyscallSnapshot)(nil),     // 16: ptop.v1.SyscallSnapshot
-	(*SyscallErrorStat)(nil),    // 17: ptop.v1.SyscallErrorStat
-	(*NetConn)(nil),             // 18: ptop.v1.NetConn
-	(*NetworkSnapshot)(nil),     // 19: ptop.v1.NetworkSnapshot
-	(*NetThroughputSample)(nil), // 20: ptop.v1.NetThroughputSample
-	(*NetErrorEvent)(nil),       // 21: ptop.v1.NetErrorEvent
-	(*TLSPayloadEvent)(nil),     // 22: ptop.v1.TLSPayloadEvent
-	(*MemStats)(nil),            // 23: ptop.v1.MemStats
-	(*HeapEvent)(nil),           // 24: ptop.v1.HeapEvent
-	(*HeapCallSite)(nil),        // 25: ptop.v1.HeapCallSite
-	(*HeapSnapshot)(nil),        // 26: ptop.v1.HeapSnapshot
-	(*ThreadInfo)(nil),          // 27: ptop.v1.ThreadInfo
-	(*ThreadSnapshot)(nil),      // 28: ptop.v1.ThreadSnapshot
-	(*GoPauses)(nil),            // 29: ptop.v1.GoPauses
-	(*JvmPauses)(nil),           // 30: ptop.v1.JvmPauses
-	(*PauseHistogram)(nil),      // 31: ptop.v1.PauseHistogram
-	(*OffCpu)(nil),              // 32: ptop.v1.OffCpu
-	(*OffCpuReasonStat)(nil),    // 33: ptop.v1.OffCpuReasonStat
-	(*OffCpuSite)(nil),          // 34: ptop.v1.OffCpuSite
-	(*RunqLatency)(nil),         // 35: ptop.v1.RunqLatency
-	(*IoWaitSample)(nil),        // 36: ptop.v1.IoWaitSample
-	(*IoThroughputSample)(nil),  // 37: ptop.v1.IoThroughputSample
-	(*IoFileStats)(nil),         // 38: ptop.v1.IoFileStats
-	(*LatencyBucket)(nil),       // 39: ptop.v1.LatencyBucket
-	(*IoSnapshot)(nil),          // 40: ptop.v1.IoSnapshot
-	(*IoRingLost)(nil),          // 41: ptop.v1.IoRingLost
-	(*FSEvent)(nil),             // 42: ptop.v1.FSEvent
-	(*SignalEvent)(nil),         // 43: ptop.v1.SignalEvent
-	(*ProcContext)(nil),         // 44: ptop.v1.ProcContext
-	(*HostSample)(nil),          // 45: ptop.v1.HostSample
-	(*HostPace)(nil),            // 46: ptop.v1.HostPace
-	(*CpuThrottling)(nil),       // 47: ptop.v1.CpuThrottling
-	(*CgroupPressure)(nil),      // 48: ptop.v1.CgroupPressure
-	(*Pressure)(nil),            // 49: ptop.v1.Pressure
-	(*PressureStall)(nil),       // 50: ptop.v1.PressureStall
-	(*CollectorShed)(nil),       // 51: ptop.v1.CollectorShed
-	(*ProbeInfo)(nil),           // 52: ptop.v1.ProbeInfo
-	(*CaptureCost)(nil),         // 53: ptop.v1.CaptureCost
-	(*ProbeCost)(nil),           // 54: ptop.v1.ProbeCost
-	(*CgroupLimits)(nil),        // 55: ptop.v1.CgroupLimits
-	(*ProcLifecycleEvent)(nil),  // 56: ptop.v1.ProcLifecycleEvent
-	(*ExitStatus)(nil),          // 57: ptop.v1.ExitStatus
-	(*OomKillEvent)(nil),        // 58: ptop.v1.OomKillEvent
-	(*OomVictimMemory)(nil),     // 59: ptop.v1.OomVictimMemory
-	(*OomCgroupMemory)(nil),     // 60: ptop.v1.OomCgroupMemory
-	(*SecurityEvent)(nil),       // 61: ptop.v1.SecurityEvent
-	(*FdEntry)(nil),             // 62: ptop.v1.FdEntry
-	(*FdSnapshot)(nil),          // 63: ptop.v1.FdSnapshot
-	(*FdEvent)(nil),             // 64: ptop.v1.FdEvent
-	(*LockEntry)(nil),           // 65: ptop.v1.LockEntry
-	(*LockSnapshot)(nil),        // 66: ptop.v1.LockSnapshot
-	(*TimelineEvent)(nil),       // 67: ptop.v1.TimelineEvent
+	(WaitKind)(0),               // 5: ptop.v1.WaitKind
+	(LockFlavor)(0),             // 6: ptop.v1.LockFlavor
+	(OwnerUnknown)(0),           // 7: ptop.v1.OwnerUnknown
+	(SignalSender)(0),           // 8: ptop.v1.SignalSender
+	(ProbeState)(0),             // 9: ptop.v1.ProbeState
+	(OomScope)(0),               // 10: ptop.v1.OomScope
+	(*StackRef)(nil),            // 11: ptop.v1.StackRef
+	(*StackFrame)(nil),          // 12: ptop.v1.StackFrame
+	(*Event)(nil),               // 13: ptop.v1.Event
+	(*CpuSample)(nil),           // 14: ptop.v1.CpuSample
+	(*CpuSite)(nil),             // 15: ptop.v1.CpuSite
+	(*CpuProfile)(nil),          // 16: ptop.v1.CpuProfile
+	(*SyscallStat)(nil),         // 17: ptop.v1.SyscallStat
+	(*FdClassStat)(nil),         // 18: ptop.v1.FdClassStat
+	(*SyscallSnapshot)(nil),     // 19: ptop.v1.SyscallSnapshot
+	(*SyscallErrorStat)(nil),    // 20: ptop.v1.SyscallErrorStat
+	(*NetConn)(nil),             // 21: ptop.v1.NetConn
+	(*NetworkSnapshot)(nil),     // 22: ptop.v1.NetworkSnapshot
+	(*NetThroughputSample)(nil), // 23: ptop.v1.NetThroughputSample
+	(*NetErrorEvent)(nil),       // 24: ptop.v1.NetErrorEvent
+	(*TLSPayloadEvent)(nil),     // 25: ptop.v1.TLSPayloadEvent
+	(*MemStats)(nil),            // 26: ptop.v1.MemStats
+	(*HeapEvent)(nil),           // 27: ptop.v1.HeapEvent
+	(*HeapCallSite)(nil),        // 28: ptop.v1.HeapCallSite
+	(*HeapSnapshot)(nil),        // 29: ptop.v1.HeapSnapshot
+	(*ThreadInfo)(nil),          // 30: ptop.v1.ThreadInfo
+	(*ThreadSnapshot)(nil),      // 31: ptop.v1.ThreadSnapshot
+	(*GoPauses)(nil),            // 32: ptop.v1.GoPauses
+	(*JvmPauses)(nil),           // 33: ptop.v1.JvmPauses
+	(*PauseHistogram)(nil),      // 34: ptop.v1.PauseHistogram
+	(*OffCpu)(nil),              // 35: ptop.v1.OffCpu
+	(*OffCpuReasonStat)(nil),    // 36: ptop.v1.OffCpuReasonStat
+	(*OffCpuSite)(nil),          // 37: ptop.v1.OffCpuSite
+	(*Waits)(nil),               // 38: ptop.v1.Waits
+	(*BlockedThread)(nil),       // 39: ptop.v1.BlockedThread
+	(*WaitLock)(nil),            // 40: ptop.v1.WaitLock
+	(*WaitCycle)(nil),           // 41: ptop.v1.WaitCycle
+	(*WaitEdge)(nil),            // 42: ptop.v1.WaitEdge
+	(*RootWait)(nil),            // 43: ptop.v1.RootWait
+	(*WaitsCoverage)(nil),       // 44: ptop.v1.WaitsCoverage
+	(*RunqLatency)(nil),         // 45: ptop.v1.RunqLatency
+	(*IoWaitSample)(nil),        // 46: ptop.v1.IoWaitSample
+	(*IoThroughputSample)(nil),  // 47: ptop.v1.IoThroughputSample
+	(*IoFileStats)(nil),         // 48: ptop.v1.IoFileStats
+	(*LatencyBucket)(nil),       // 49: ptop.v1.LatencyBucket
+	(*IoSnapshot)(nil),          // 50: ptop.v1.IoSnapshot
+	(*IoRingLost)(nil),          // 51: ptop.v1.IoRingLost
+	(*FSEvent)(nil),             // 52: ptop.v1.FSEvent
+	(*SignalEvent)(nil),         // 53: ptop.v1.SignalEvent
+	(*ProcContext)(nil),         // 54: ptop.v1.ProcContext
+	(*HostSample)(nil),          // 55: ptop.v1.HostSample
+	(*HostPace)(nil),            // 56: ptop.v1.HostPace
+	(*CpuThrottling)(nil),       // 57: ptop.v1.CpuThrottling
+	(*CgroupPressure)(nil),      // 58: ptop.v1.CgroupPressure
+	(*Pressure)(nil),            // 59: ptop.v1.Pressure
+	(*PressureStall)(nil),       // 60: ptop.v1.PressureStall
+	(*CollectorShed)(nil),       // 61: ptop.v1.CollectorShed
+	(*ProbeInfo)(nil),           // 62: ptop.v1.ProbeInfo
+	(*CaptureCost)(nil),         // 63: ptop.v1.CaptureCost
+	(*ProbeCost)(nil),           // 64: ptop.v1.ProbeCost
+	(*CgroupLimits)(nil),        // 65: ptop.v1.CgroupLimits
+	(*ProcLifecycleEvent)(nil),  // 66: ptop.v1.ProcLifecycleEvent
+	(*ExitStatus)(nil),          // 67: ptop.v1.ExitStatus
+	(*OomKillEvent)(nil),        // 68: ptop.v1.OomKillEvent
+	(*OomVictimMemory)(nil),     // 69: ptop.v1.OomVictimMemory
+	(*OomCgroupMemory)(nil),     // 70: ptop.v1.OomCgroupMemory
+	(*SecurityEvent)(nil),       // 71: ptop.v1.SecurityEvent
+	(*FdEntry)(nil),             // 72: ptop.v1.FdEntry
+	(*FdSnapshot)(nil),          // 73: ptop.v1.FdSnapshot
+	(*FdEvent)(nil),             // 74: ptop.v1.FdEvent
+	(*LockEntry)(nil),           // 75: ptop.v1.LockEntry
+	(*LockSnapshot)(nil),        // 76: ptop.v1.LockSnapshot
+	(*TimelineEvent)(nil),       // 77: ptop.v1.TimelineEvent
 }
 var file_event_proto_depIdxs = []int32{
 	0,  // 0: ptop.v1.Event.category:type_name -> ptop.v1.Category
-	8,  // 1: ptop.v1.Event.stack:type_name -> ptop.v1.StackRef
-	11, // 2: ptop.v1.Event.cpu:type_name -> ptop.v1.CpuSample
-	16, // 3: ptop.v1.Event.syscalls:type_name -> ptop.v1.SyscallSnapshot
-	19, // 4: ptop.v1.Event.network:type_name -> ptop.v1.NetworkSnapshot
-	23, // 5: ptop.v1.Event.memory:type_name -> ptop.v1.MemStats
-	28, // 6: ptop.v1.Event.threads:type_name -> ptop.v1.ThreadSnapshot
-	36, // 7: ptop.v1.Event.io_wait:type_name -> ptop.v1.IoWaitSample
-	37, // 8: ptop.v1.Event.io_throughput:type_name -> ptop.v1.IoThroughputSample
-	40, // 9: ptop.v1.Event.io:type_name -> ptop.v1.IoSnapshot
-	63, // 10: ptop.v1.Event.fds:type_name -> ptop.v1.FdSnapshot
-	64, // 11: ptop.v1.Event.fd_event:type_name -> ptop.v1.FdEvent
-	66, // 12: ptop.v1.Event.locks:type_name -> ptop.v1.LockSnapshot
-	67, // 13: ptop.v1.Event.timeline:type_name -> ptop.v1.TimelineEvent
-	26, // 14: ptop.v1.Event.heap:type_name -> ptop.v1.HeapSnapshot
-	24, // 15: ptop.v1.Event.heap_event:type_name -> ptop.v1.HeapEvent
-	21, // 16: ptop.v1.Event.net_error:type_name -> ptop.v1.NetErrorEvent
-	42, // 17: ptop.v1.Event.fs_event:type_name -> ptop.v1.FSEvent
-	43, // 18: ptop.v1.Event.signal:type_name -> ptop.v1.SignalEvent
-	22, // 19: ptop.v1.Event.tls:type_name -> ptop.v1.TLSPayloadEvent
-	44, // 20: ptop.v1.Event.proc_context:type_name -> ptop.v1.ProcContext
-	56, // 21: ptop.v1.Event.proc_lifecycle:type_name -> ptop.v1.ProcLifecycleEvent
-	61, // 22: ptop.v1.Event.security:type_name -> ptop.v1.SecurityEvent
-	13, // 23: ptop.v1.Event.cpu_profile:type_name -> ptop.v1.CpuProfile
-	20, // 24: ptop.v1.Event.net_throughput:type_name -> ptop.v1.NetThroughputSample
-	45, // 25: ptop.v1.Event.host:type_name -> ptop.v1.HostSample
-	35, // 26: ptop.v1.Event.runq_latency:type_name -> ptop.v1.RunqLatency
-	53, // 27: ptop.v1.Event.capture_cost:type_name -> ptop.v1.CaptureCost
-	52, // 28: ptop.v1.Event.probe_change:type_name -> ptop.v1.ProbeInfo
-	29, // 29: ptop.v1.Event.go_pauses:type_name -> ptop.v1.GoPauses
-	30, // 30: ptop.v1.Event.jvm_pauses:type_name -> ptop.v1.JvmPauses
-	58, // 31: ptop.v1.Event.oom_kill:type_name -> ptop.v1.OomKillEvent
-	32, // 32: ptop.v1.Event.off_cpu:type_name -> ptop.v1.OffCpu
-	12, // 33: ptop.v1.CpuProfile.sites:type_name -> ptop.v1.CpuSite
-	1,  // 34: ptop.v1.CpuProfile.stack_scope:type_name -> ptop.v1.StackScope
-	15, // 35: ptop.v1.SyscallStat.fd_classes:type_name -> ptop.v1.FdClassStat
-	17, // 36: ptop.v1.SyscallStat.failures:type_name -> ptop.v1.SyscallErrorStat
-	14, // 37: ptop.v1.SyscallSnapshot.stats:type_name -> ptop.v1.SyscallStat
-	2,  // 38: ptop.v1.SyscallErrorStat.verdict:type_name -> ptop.v1.ErrorExpectation
-	3,  // 39: ptop.v1.NetConn.origin:type_name -> ptop.v1.ConnOrigin
-	18, // 40: ptop.v1.NetworkSnapshot.conns:type_name -> ptop.v1.NetConn
-	25, // 41: ptop.v1.HeapSnapshot.top_call_sites:type_name -> ptop.v1.HeapCallSite
-	27, // 42: ptop.v1.ThreadSnapshot.threads:type_name -> ptop.v1.ThreadInfo
-	31, // 43: ptop.v1.JvmPauses.safepoints:type_name -> ptop.v1.PauseHistogram
-	31, // 44: ptop.v1.JvmPauses.gc:type_name -> ptop.v1.PauseHistogram
-	33, // 45: ptop.v1.OffCpu.reasons:type_name -> ptop.v1.OffCpuReasonStat
-	34, // 46: ptop.v1.OffCpu.sites:type_name -> ptop.v1.OffCpuSite
-	4,  // 47: ptop.v1.OffCpuReasonStat.reason:type_name -> ptop.v1.OffCpuReason
-	4,  // 48: ptop.v1.OffCpuSite.reason:type_name -> ptop.v1.OffCpuReason
-	9,  // 49: ptop.v1.OffCpuSite.call_site:type_name -> ptop.v1.StackFrame
-	38, // 50: ptop.v1.IoSnapshot.top_files:type_name -> ptop.v1.IoFileStats
-	39, // 51: ptop.v1.IoSnapshot.latency_buckets:type_name -> ptop.v1.LatencyBucket
-	41, // 52: ptop.v1.IoSnapshot.ring_lost:type_name -> ptop.v1.IoRingLost
-	5,  // 53: ptop.v1.SignalEvent.sender:type_name -> ptop.v1.SignalSender
-	55, // 54: ptop.v1.HostSample.limits:type_name -> ptop.v1.CgroupLimits
-	47, // 55: ptop.v1.HostSample.throttling:type_name -> ptop.v1.CpuThrottling
-	48, // 56: ptop.v1.HostSample.pressure:type_name -> ptop.v1.CgroupPressure
-	46, // 57: ptop.v1.HostSample.pace:type_name -> ptop.v1.HostPace
-	49, // 58: ptop.v1.CgroupPressure.cpu:type_name -> ptop.v1.Pressure
-	49, // 59: ptop.v1.CgroupPressure.memory:type_name -> ptop.v1.Pressure
-	49, // 60: ptop.v1.CgroupPressure.io:type_name -> ptop.v1.Pressure
-	50, // 61: ptop.v1.Pressure.some:type_name -> ptop.v1.PressureStall
-	50, // 62: ptop.v1.Pressure.full:type_name -> ptop.v1.PressureStall
-	6,  // 63: ptop.v1.ProbeInfo.state:type_name -> ptop.v1.ProbeState
-	54, // 64: ptop.v1.CaptureCost.probes:type_name -> ptop.v1.ProbeCost
-	57, // 65: ptop.v1.ProcLifecycleEvent.exit:type_name -> ptop.v1.ExitStatus
-	7,  // 66: ptop.v1.OomKillEvent.scope:type_name -> ptop.v1.OomScope
-	59, // 67: ptop.v1.OomKillEvent.victim:type_name -> ptop.v1.OomVictimMemory
-	60, // 68: ptop.v1.OomKillEvent.cgroup:type_name -> ptop.v1.OomCgroupMemory
-	9,  // 69: ptop.v1.SecurityEvent.call_site:type_name -> ptop.v1.StackFrame
-	62, // 70: ptop.v1.FdSnapshot.fds:type_name -> ptop.v1.FdEntry
-	9,  // 71: ptop.v1.LockEntry.call_site:type_name -> ptop.v1.StackFrame
-	65, // 72: ptop.v1.LockSnapshot.locks:type_name -> ptop.v1.LockEntry
-	73, // [73:73] is the sub-list for method output_type
-	73, // [73:73] is the sub-list for method input_type
-	73, // [73:73] is the sub-list for extension type_name
-	73, // [73:73] is the sub-list for extension extendee
-	0,  // [0:73] is the sub-list for field type_name
+	11, // 1: ptop.v1.Event.stack:type_name -> ptop.v1.StackRef
+	14, // 2: ptop.v1.Event.cpu:type_name -> ptop.v1.CpuSample
+	19, // 3: ptop.v1.Event.syscalls:type_name -> ptop.v1.SyscallSnapshot
+	22, // 4: ptop.v1.Event.network:type_name -> ptop.v1.NetworkSnapshot
+	26, // 5: ptop.v1.Event.memory:type_name -> ptop.v1.MemStats
+	31, // 6: ptop.v1.Event.threads:type_name -> ptop.v1.ThreadSnapshot
+	46, // 7: ptop.v1.Event.io_wait:type_name -> ptop.v1.IoWaitSample
+	47, // 8: ptop.v1.Event.io_throughput:type_name -> ptop.v1.IoThroughputSample
+	50, // 9: ptop.v1.Event.io:type_name -> ptop.v1.IoSnapshot
+	73, // 10: ptop.v1.Event.fds:type_name -> ptop.v1.FdSnapshot
+	74, // 11: ptop.v1.Event.fd_event:type_name -> ptop.v1.FdEvent
+	76, // 12: ptop.v1.Event.locks:type_name -> ptop.v1.LockSnapshot
+	77, // 13: ptop.v1.Event.timeline:type_name -> ptop.v1.TimelineEvent
+	29, // 14: ptop.v1.Event.heap:type_name -> ptop.v1.HeapSnapshot
+	27, // 15: ptop.v1.Event.heap_event:type_name -> ptop.v1.HeapEvent
+	24, // 16: ptop.v1.Event.net_error:type_name -> ptop.v1.NetErrorEvent
+	52, // 17: ptop.v1.Event.fs_event:type_name -> ptop.v1.FSEvent
+	53, // 18: ptop.v1.Event.signal:type_name -> ptop.v1.SignalEvent
+	25, // 19: ptop.v1.Event.tls:type_name -> ptop.v1.TLSPayloadEvent
+	54, // 20: ptop.v1.Event.proc_context:type_name -> ptop.v1.ProcContext
+	66, // 21: ptop.v1.Event.proc_lifecycle:type_name -> ptop.v1.ProcLifecycleEvent
+	71, // 22: ptop.v1.Event.security:type_name -> ptop.v1.SecurityEvent
+	16, // 23: ptop.v1.Event.cpu_profile:type_name -> ptop.v1.CpuProfile
+	23, // 24: ptop.v1.Event.net_throughput:type_name -> ptop.v1.NetThroughputSample
+	55, // 25: ptop.v1.Event.host:type_name -> ptop.v1.HostSample
+	45, // 26: ptop.v1.Event.runq_latency:type_name -> ptop.v1.RunqLatency
+	63, // 27: ptop.v1.Event.capture_cost:type_name -> ptop.v1.CaptureCost
+	62, // 28: ptop.v1.Event.probe_change:type_name -> ptop.v1.ProbeInfo
+	32, // 29: ptop.v1.Event.go_pauses:type_name -> ptop.v1.GoPauses
+	33, // 30: ptop.v1.Event.jvm_pauses:type_name -> ptop.v1.JvmPauses
+	68, // 31: ptop.v1.Event.oom_kill:type_name -> ptop.v1.OomKillEvent
+	35, // 32: ptop.v1.Event.off_cpu:type_name -> ptop.v1.OffCpu
+	38, // 33: ptop.v1.Event.waits:type_name -> ptop.v1.Waits
+	15, // 34: ptop.v1.CpuProfile.sites:type_name -> ptop.v1.CpuSite
+	1,  // 35: ptop.v1.CpuProfile.stack_scope:type_name -> ptop.v1.StackScope
+	18, // 36: ptop.v1.SyscallStat.fd_classes:type_name -> ptop.v1.FdClassStat
+	20, // 37: ptop.v1.SyscallStat.failures:type_name -> ptop.v1.SyscallErrorStat
+	17, // 38: ptop.v1.SyscallSnapshot.stats:type_name -> ptop.v1.SyscallStat
+	2,  // 39: ptop.v1.SyscallErrorStat.verdict:type_name -> ptop.v1.ErrorExpectation
+	3,  // 40: ptop.v1.NetConn.origin:type_name -> ptop.v1.ConnOrigin
+	21, // 41: ptop.v1.NetworkSnapshot.conns:type_name -> ptop.v1.NetConn
+	28, // 42: ptop.v1.HeapSnapshot.top_call_sites:type_name -> ptop.v1.HeapCallSite
+	30, // 43: ptop.v1.ThreadSnapshot.threads:type_name -> ptop.v1.ThreadInfo
+	34, // 44: ptop.v1.JvmPauses.safepoints:type_name -> ptop.v1.PauseHistogram
+	34, // 45: ptop.v1.JvmPauses.gc:type_name -> ptop.v1.PauseHistogram
+	36, // 46: ptop.v1.OffCpu.reasons:type_name -> ptop.v1.OffCpuReasonStat
+	37, // 47: ptop.v1.OffCpu.sites:type_name -> ptop.v1.OffCpuSite
+	4,  // 48: ptop.v1.OffCpuReasonStat.reason:type_name -> ptop.v1.OffCpuReason
+	4,  // 49: ptop.v1.OffCpuSite.reason:type_name -> ptop.v1.OffCpuReason
+	12, // 50: ptop.v1.OffCpuSite.call_site:type_name -> ptop.v1.StackFrame
+	39, // 51: ptop.v1.Waits.blocked:type_name -> ptop.v1.BlockedThread
+	40, // 52: ptop.v1.Waits.locks:type_name -> ptop.v1.WaitLock
+	41, // 53: ptop.v1.Waits.cycles:type_name -> ptop.v1.WaitCycle
+	43, // 54: ptop.v1.Waits.roots:type_name -> ptop.v1.RootWait
+	44, // 55: ptop.v1.Waits.coverage:type_name -> ptop.v1.WaitsCoverage
+	5,  // 56: ptop.v1.BlockedThread.kind:type_name -> ptop.v1.WaitKind
+	12, // 57: ptop.v1.BlockedThread.stack:type_name -> ptop.v1.StackFrame
+	6,  // 58: ptop.v1.WaitLock.flavor:type_name -> ptop.v1.LockFlavor
+	7,  // 59: ptop.v1.WaitLock.owner_unknown:type_name -> ptop.v1.OwnerUnknown
+	42, // 60: ptop.v1.WaitCycle.edges:type_name -> ptop.v1.WaitEdge
+	5,  // 61: ptop.v1.RootWait.kind:type_name -> ptop.v1.WaitKind
+	12, // 62: ptop.v1.RootWait.stack:type_name -> ptop.v1.StackFrame
+	48, // 63: ptop.v1.IoSnapshot.top_files:type_name -> ptop.v1.IoFileStats
+	49, // 64: ptop.v1.IoSnapshot.latency_buckets:type_name -> ptop.v1.LatencyBucket
+	51, // 65: ptop.v1.IoSnapshot.ring_lost:type_name -> ptop.v1.IoRingLost
+	8,  // 66: ptop.v1.SignalEvent.sender:type_name -> ptop.v1.SignalSender
+	65, // 67: ptop.v1.HostSample.limits:type_name -> ptop.v1.CgroupLimits
+	57, // 68: ptop.v1.HostSample.throttling:type_name -> ptop.v1.CpuThrottling
+	58, // 69: ptop.v1.HostSample.pressure:type_name -> ptop.v1.CgroupPressure
+	56, // 70: ptop.v1.HostSample.pace:type_name -> ptop.v1.HostPace
+	59, // 71: ptop.v1.CgroupPressure.cpu:type_name -> ptop.v1.Pressure
+	59, // 72: ptop.v1.CgroupPressure.memory:type_name -> ptop.v1.Pressure
+	59, // 73: ptop.v1.CgroupPressure.io:type_name -> ptop.v1.Pressure
+	60, // 74: ptop.v1.Pressure.some:type_name -> ptop.v1.PressureStall
+	60, // 75: ptop.v1.Pressure.full:type_name -> ptop.v1.PressureStall
+	9,  // 76: ptop.v1.ProbeInfo.state:type_name -> ptop.v1.ProbeState
+	64, // 77: ptop.v1.CaptureCost.probes:type_name -> ptop.v1.ProbeCost
+	67, // 78: ptop.v1.ProcLifecycleEvent.exit:type_name -> ptop.v1.ExitStatus
+	10, // 79: ptop.v1.OomKillEvent.scope:type_name -> ptop.v1.OomScope
+	69, // 80: ptop.v1.OomKillEvent.victim:type_name -> ptop.v1.OomVictimMemory
+	70, // 81: ptop.v1.OomKillEvent.cgroup:type_name -> ptop.v1.OomCgroupMemory
+	12, // 82: ptop.v1.SecurityEvent.call_site:type_name -> ptop.v1.StackFrame
+	72, // 83: ptop.v1.FdSnapshot.fds:type_name -> ptop.v1.FdEntry
+	12, // 84: ptop.v1.LockEntry.call_site:type_name -> ptop.v1.StackFrame
+	75, // 85: ptop.v1.LockSnapshot.locks:type_name -> ptop.v1.LockEntry
+	86, // [86:86] is the sub-list for method output_type
+	86, // [86:86] is the sub-list for method input_type
+	86, // [86:86] is the sub-list for extension type_name
+	86, // [86:86] is the sub-list for extension extendee
+	0,  // [0:86] is the sub-list for field type_name
 }
 
 func init() { file_event_proto_init() }
@@ -7431,22 +8402,24 @@ func file_event_proto_init() {
 		(*Event_JvmPauses)(nil),
 		(*Event_OomKill)(nil),
 		(*Event_OffCpu)(nil),
+		(*Event_Waits)(nil),
 	}
 	file_event_proto_msgTypes[6].OneofWrappers = []any{}
 	file_event_proto_msgTypes[10].OneofWrappers = []any{}
 	file_event_proto_msgTypes[15].OneofWrappers = []any{}
-	file_event_proto_msgTypes[37].OneofWrappers = []any{}
-	file_event_proto_msgTypes[45].OneofWrappers = []any{}
-	file_event_proto_msgTypes[46].OneofWrappers = []any{}
-	file_event_proto_msgTypes[49].OneofWrappers = []any{}
-	file_event_proto_msgTypes[55].OneofWrappers = []any{}
+	file_event_proto_msgTypes[29].OneofWrappers = []any{}
+	file_event_proto_msgTypes[44].OneofWrappers = []any{}
+	file_event_proto_msgTypes[52].OneofWrappers = []any{}
+	file_event_proto_msgTypes[53].OneofWrappers = []any{}
+	file_event_proto_msgTypes[56].OneofWrappers = []any{}
+	file_event_proto_msgTypes[62].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_event_proto_rawDesc), len(file_event_proto_rawDesc)),
-			NumEnums:      8,
-			NumMessages:   60,
+			NumEnums:      11,
+			NumMessages:   67,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
