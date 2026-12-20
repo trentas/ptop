@@ -1,0 +1,112 @@
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work:
+              a witness e2e run started and stopped its own ptop during the
+              bench, whose programs show as the extra ~50ns sched rows)
+kernel        7.3.6
+ptop          feat/228-offcpu against main (5c2bf34), eBPF build (-tags=ebpf):
+                main     main's threads probe
+                off      the branch, --probes threads (no classifier loaded)
+                on       the branch, --probes threads,offcpu
+                kstack   the branch's classifier plus a kernel stack walk
+                         (bpf_get_stackid, flags 0) on every classified sleep:
+                         the price of candidate (a)
+targets       three ctx-switch storms, each two threads pinned to CPU 2 that
+              hand a turn back and forth, so nearly every switch on that CPU
+              is a target thread going to sleep:
+                pipe     C, a byte over two pipes (blocking read)
+                futex    C, two futex words (FUTEX_WAIT / FUTEX_WAKE)
+                gopipe   Go, two goroutines on locked threads, syscall.Read
+command       ptop --pid <target> --for 11s --probes <arm's>
+              sudo probecost -window 6s, from 4.3s into the capture
+              the target counts its round trips each second, seconds 5-10
+
+probecost reads the kernel's own run time per program. A tail call is not a
+run of its own: the classifier's time is charged to the threads program's
+handle_sched_switch, which is the row below. Each row is the arm's own
+program (the busiest of the same name; the others are the witness run's).
+
+1. ns a run, handle_sched_switch / handle_sched_wakeup:
+
+load     arm        r1          r2          r3
+pipe     main       113 / 51    114 / 47    113 / 52
+pipe     off        109 / 48    113 / 55    118 / 53
+pipe     on         199 / 74    201 / 71    201 / 65
+pipe     kstack     296 / 74    298 / 64    301 / 70
+futex    main       111 / 50    112 / 53    112 / 46
+futex    off        111 / 55    115 / 52    111 / 50
+futex    on         122 / 56    124 / 67    121 / 63
+futex    kstack     199 / 62    199 / 60    198 / 61
+gopipe   off        113 / 50    113 / 56    143 / 71
+gopipe   on         208 / 76    211 / 74    272 / 99
+gopipe   kstack     300 / 73    307 / 74    300 / 81
+
+(gopipe r3: the host was busier, every arm slower, off included.)
+
+2. Round trips a second (seconds 5-10):
+
+load     none       main       off        on         kstack
+pipe r1  426751     296240     289172     275019     262818
+pipe r2  439076     289804     288070     276900     297177
+pipe r3  444877     456894     453226     421434     387465
+futex r1 479470     312161     309104     312780     297610
+futex r2 482642     316511     314590     311359     297638
+futex r3 510496     496366     316041     313289     299346
+
+The throughput moved more with the witness run's ptop (present in r1-r2,
+gone in most of r3) than between arms, so it says little on its own; the
+kernel's run time does.
+
+Reading
+-------
+- Off, the threads probe costs what it costs on main: 109-118 against
+  113-114ns a switch, 48-55 against 47-52 a wakeup. The classifier is not
+  loaded and the program pays one array lookup (offcpu_cfg) a switch.
+- On, a target sleep costs ~+90ns at the switch-out (classification and a
+  user stack walk) and ~+20ns where it is charged (the wakeup): ~110ns a
+  sleep. The Go target's deeper stack walks at the same price (+95-98ns).
+  At 100k target sleeps a second that is ~1% of a core, charged to the
+  target, since the switch-out runs on the sleeping thread's CPU. These
+  storms sleep ~550k times a second and lose 4-5% of their round trips
+  (pipe r1-r2: 289k off, 276k on).
+- A futex sleep takes no stack (the lock probe has its sites): ~+10ns at the
+  switch and ~+10ns at the wakeup.
+- Candidate (a), the kernel frames, would add a kernel stack walk to every
+  sleep: +97ns (pipe, gopipe) and +77ns (futex) on top of (b), nearly doubling
+  the cost. It would not replace the user stack, which names the site.
+
+What (a) would read
+-------------------
+/proc/<tid>/stack of a C target with one thread parked in each wait, on this
+kernel (the top frames a kernel stack at the switch-out would hold):
+
+  read on a pipe          anon_pipe_read     ← vfs_read ← ksys_read
+  read on a socket        unix_stream_read_generic ← … ← sock_read_iter ← vfs_read
+  recvfrom                unix_stream_read_generic ← … ← __sys_recvfrom
+  futex / pthread mutex   futex_do_wait ← __futex_wait ← futex_wait ← do_futex
+  epoll_pwait             do_epoll_wait ← do_compat_epoll_pwait
+  clock_nanosleep         hrtimer_nanosleep ← common_nsleep
+  wait4                   do_wait ← kernel_wait4
+
+Every one names what (b) reads from the syscall number and the fd's class,
+and two of them are names this kernel gave a function others call something
+else: the futex wait was futex_wait_queue_me, then futex_wait_queue, and a
+pipe read was pipe_read. Classifying by them needs a table of kernel function
+names per kernel, the hand-curated table #139 retired for syscalls. (b) reads
+the syscall ABI, the fd's inode type and the kernel's own in_iowait, which
+the selftest's offcpu case grades against planted waits (sleep, socket, poll,
+futex, cold pread, cold splice, cold page). Where (a) would know more is a
+sleep inside a filesystem on a lock rather than on I/O; (b) calls a file read
+in D disk either way, and the I/O wait flag tells the I/O ones apart.
+
+Decision: (b), with the user stack for the site. No kernel stack.
+
+What --for reported (on arm, round 1)
+--------------------------------------
+gopipe: OTHER 5.72s, read on a pipe at main.peer (2,863,026 waits) and
+main.bounce (2,861,747); SLEEP 9.75s at the runtime's nanosleep (sysmon, no
+call site); POLL 9.99s, the netpoller; LOCK 49.9s, of which 9.99s
+since_attach: the runtime's threads parked in futex before the attach.
+pipe: OTHER 5.74s at peer and bounce; SLEEP 10.0s at main (the reporter).
+futex: LOCK 4.18s in 4,246,579 waits, no site; SLEEP 9.0s at main.
+No reading partial, no stack lost.

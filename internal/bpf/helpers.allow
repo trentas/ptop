@@ -149,12 +149,20 @@ syscalls.bpf.o  bpf_map_lookup_elem
 syscalls.bpf.o  bpf_map_update_elem
 syscalls.bpf.o  bpf_probe_read_kernel
 
+offcpu.bpf.o    bpf_get_current_task
+offcpu.bpf.o    bpf_get_current_task_btf
+offcpu.bpf.o    bpf_get_stackid
+offcpu.bpf.o    bpf_map_lookup_elem
+offcpu.bpf.o    bpf_probe_read_kernel
+offcpu.bpf.o    bpf_task_pt_regs
+
 threads.bpf.o   bpf_current_task_under_cgroup
 threads.bpf.o   bpf_get_current_pid_tgid
 threads.bpf.o   bpf_get_ns_current_pid_tgid
 threads.bpf.o   bpf_ktime_get_ns
 threads.bpf.o   bpf_map_lookup_elem
 threads.bpf.o   bpf_map_update_elem
+threads.bpf.o   bpf_tail_call
 
 tls.bpf.o       bpf_current_task_under_cgroup
 tls.bpf.o       bpf_get_current_pid_tgid

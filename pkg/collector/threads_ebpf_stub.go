@@ -10,6 +10,10 @@ func NewThreadsEBPFCollector() *ThreadsEBPFCollector {
 	return &ThreadsEBPFCollector{}
 }
 
+func newThreadsEBPFCollector(*threadsShare) *ThreadsEBPFCollector {
+	return &ThreadsEBPFCollector{}
+}
+
 func (c *ThreadsEBPFCollector) Start(pid int) error {
 	return errors.New("threads eBPF not available in this build")
 }

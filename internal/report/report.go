@@ -84,6 +84,7 @@ type Builder struct {
 	pauses  histAgg
 	jvmSP   histAgg // a JVM's safepoints (#189)
 	jvmGC   histAgg // and its collections
+	offcpu  offCPUAgg
 	mem     memAgg
 	heap    heapAgg
 	sys     sysAgg
@@ -156,6 +157,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		if h := p.JvmPauses.GetGc(); h != nil {
 			b.jvmGC.add(ts, h.GetCount(), h.GetSumNs(), h.GetBuckets())
 		}
+	case *pb.Event_OffCpu:
+		b.offcpu.add(ts, p.OffCpu)
 	case *pb.Event_Memory:
 		b.mem.add(ts, p.Memory)
 	case *pb.Event_Heap:
@@ -231,6 +234,7 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 		Network:      b.netReport(target, n),
 		Locks:        b.locks.report(n),
 		Fds:          b.fds.report(),
+		OffCpu:       b.offcpu.report(n),
 	}
 	if d := b.cpu.dist(); d != nil {
 		r.Cpu = &pb.CpuReport{UsagePct: d}
@@ -301,6 +305,8 @@ func (b *Builder) retract(name string) {
 		b.pauses = histAgg{}
 	case collector.SubsystemJVMPause:
 		b.jvmSP, b.jvmGC = histAgg{}, histAgg{}
+	case collector.SubsystemOffCPU:
+		b.offcpu = offCPUAgg{}
 	case collector.SubsystemMemory:
 		b.mem = memAgg{}
 	case collector.SubsystemHeap:
@@ -335,6 +341,8 @@ func payloadProbe(p any) string {
 		return collector.SubsystemGoPause
 	case *pb.Event_JvmPauses:
 		return collector.SubsystemJVMPause
+	case *pb.Event_OffCpu:
+		return collector.SubsystemOffCPU
 	case *pb.Event_Memory:
 		return collector.SubsystemMemory
 	case *pb.Event_Heap:
@@ -863,6 +871,146 @@ func (h *histAgg) report() *pb.LatencyHistogram {
 	r := &pb.LatencyHistogram{Readings: h.span.n, SpanMs: h.span.ms(), Count: h.count.delta(), SumNs: h.sum.delta()}
 	for _, b := range h.buckets {
 		r.Buckets = append(r.Buckets, b.delta())
+	}
+	return r
+}
+
+// ─── Off-CPU (#228) ─────────────────────────────────────────────────────────
+
+// offCPUAgg differences the cumulative OffCpu readings: the last less the
+// first, per reason and per site.
+type offCPUAgg struct {
+	span      span
+	threads   series
+	reasons   map[pb.OffCpuReason]*offReasonRow
+	sites     map[string]*offSiteRow
+	truncated uint32
+	lost      [2]mono // stack lost: count, ns
+	overflow  [2]mono // site table full: count, ns
+	version   uint32
+}
+
+type offReasonRow struct {
+	count, sum, since mono
+	buckets           []mono
+}
+
+type offSiteRow struct {
+	site       *pb.OffCpuSite // the latest reading's
+	count, sum mono
+}
+
+// offSiteKey is a site's identity across readings: its call site when it has
+// one, else the stack it was named by.
+func offSiteKey(s *pb.OffCpuSite) string {
+	k := fmt.Sprintf("%d\x00%s\x00%s\x00", s.GetReason(), s.GetSyscall(), s.GetFdClass())
+	if cs := s.GetCallSite(); cs != nil {
+		return k + fmt.Sprintf("%s\x00%x", cs.GetModule(), cs.GetOffset())
+	}
+	return k + fmt.Sprintf("stack %x", s.GetStackId())
+}
+
+func (a *offCPUAgg) add(ts int64, o *pb.OffCpu) {
+	base := a.span.add(ts)
+	a.threads.add(float64(o.GetThreads()))
+	a.version = o.GetReasonsVersion()
+	if uint32(len(o.GetSites())) < o.GetTotalSites() {
+		a.truncated++ // the reading says what it cut
+	}
+	if a.reasons == nil {
+		a.reasons = make(map[pb.OffCpuReason]*offReasonRow)
+		a.sites = make(map[string]*offSiteRow)
+	}
+	for _, r := range o.GetReasons() {
+		row := a.reasons[r.GetReason()]
+		if row == nil {
+			row = &offReasonRow{}
+			a.reasons[r.GetReason()] = row
+		}
+		row.count.see(r.GetCount(), base)
+		row.sum.see(r.GetSumNs(), base)
+		row.since.see(r.GetSinceAttachNs(), base)
+		for len(row.buckets) < len(r.GetBuckets()) {
+			row.buckets = append(row.buckets, mono{})
+		}
+		for i, v := range r.GetBuckets() {
+			row.buckets[i].see(v, base)
+		}
+	}
+	for _, s := range o.GetSites() {
+		k := offSiteKey(s)
+		row := a.sites[k]
+		if row == nil {
+			row = &offSiteRow{}
+			a.sites[k] = row
+		}
+		row.site = s
+		row.count.see(s.GetCount(), base)
+		row.sum.see(s.GetSumNs(), base)
+	}
+	a.lost[0].see(o.GetStackLostCount(), base)
+	a.lost[1].see(o.GetStackLostNs(), base)
+	a.overflow[0].see(o.GetSiteOverflowCount(), base)
+	a.overflow[1].see(o.GetSiteOverflowNs(), base)
+}
+
+func (a *offCPUAgg) report(n int) *pb.OffCpuReport {
+	if a.span.n == 0 {
+		return nil
+	}
+	r := &pb.OffCpuReport{
+		Readings:          a.span.n,
+		SpanMs:            a.span.ms(),
+		Threads:           a.threads.dist(),
+		TruncatedReadings: a.truncated,
+		StackLostCount:    a.lost[0].delta(),
+		StackLostNs:       a.lost[1].delta(),
+		SiteOverflowCount: a.overflow[0].delta(),
+		SiteOverflowNs:    a.overflow[1].delta(),
+		ReasonsVersion:    a.version,
+	}
+	r.Partial = r.StackLostCount > 0 || r.SiteOverflowCount > 0
+	reasons := make([]pb.OffCpuReason, 0, len(a.reasons))
+	for k := range a.reasons {
+		reasons = append(reasons, k)
+	}
+	sort.Slice(reasons, func(i, j int) bool { return reasons[i] < reasons[j] })
+	for _, k := range reasons {
+		row := a.reasons[k]
+		if row.sum.delta() == 0 && row.count.delta() == 0 {
+			continue
+		}
+		h := &pb.LatencyHistogram{Readings: a.span.n, SpanMs: a.span.ms(), Count: row.count.delta(), SumNs: row.sum.delta()}
+		for _, b := range row.buckets {
+			h.Buckets = append(h.Buckets, b.delta())
+		}
+		r.Reasons = append(r.Reasons, &pb.OffCpuReasonSummary{
+			Reason: k, Waits: h, SumNs: row.sum.delta(), SinceAttachNs: row.since.delta(),
+		})
+	}
+	rows := make([]*offSiteRow, 0, len(a.sites))
+	keys := map[*offSiteRow]string{}
+	for k, s := range a.sites {
+		if s.sum.delta() > 0 || s.count.delta() > 0 {
+			rows = append(rows, s)
+			keys[s] = k
+		}
+	}
+	r.TotalSites = uint32(len(rows))
+	top, rest := ranked(rows, n,
+		func(s *offSiteRow) float64 { return float64(s.sum.delta()) },
+		func(s *offSiteRow) string { return keys[s] })
+	for _, s := range top {
+		site := &pb.OffCpuSite{
+			Reason: s.site.GetReason(), Syscall: s.site.GetSyscall(), FdClass: s.site.GetFdClass(),
+			CallSite: s.site.GetCallSite(), StackId: s.site.GetStackId(),
+			Count: s.count.delta(), SumNs: s.sum.delta(),
+		}
+		r.Sites = append(r.Sites, site)
+	}
+	for _, s := range rest {
+		r.OmittedCount += s.count.delta()
+		r.OmittedNs += s.sum.delta()
 	}
 	return r
 }

@@ -91,6 +91,7 @@ BPF_SRCS := \
 	internal/bpf/programs/io.bpf.c \
 	internal/bpf/programs/network.bpf.c \
 	internal/bpf/programs/threads.bpf.c \
+	internal/bpf/programs/offcpu.bpf.c \
 	internal/bpf/programs/memory.bpf.c \
 	internal/bpf/programs/heap.bpf.c \
 	internal/bpf/programs/goalloc.bpf.c \

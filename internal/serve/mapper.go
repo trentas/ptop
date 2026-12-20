@@ -284,6 +284,11 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			Buckets: x.Buckets, Count: x.Count, SumNs: x.SumNs,
 		}}
 
+	case collector.OffCPU:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_THREAD
+		ev.Payload = &pb.Event_OffCpu{OffCpu: toOffCPU(x)}
+
 	case collector.JVMPauses:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_THREAD
@@ -444,6 +449,66 @@ func lockCallSite(l collector.LockEntry) *pb.StackFrame {
 		Func: l.Func, File: l.File, Line: int32(l.Line),
 		Module: l.Module, Offset: l.Offset,
 	}
+}
+
+// toOffCPU maps an offcpu reading (#228). A site's call site is absent when
+// its stack held nothing but machinery, never a frame made up from the leaf.
+func toOffCPU(x collector.OffCPU) *pb.OffCpu {
+	out := &pb.OffCpu{
+		Threads:           uint32(x.Threads),
+		TotalSites:        uint32(x.TotalSites),
+		OmittedCount:      x.OmittedCount,
+		OmittedNs:         x.OmittedNs,
+		Partial:           x.Partial,
+		StackLostCount:    x.StackLostCount,
+		StackLostNs:       x.StackLostNs,
+		SiteOverflowCount: x.SiteOverflowCount,
+		SiteOverflowNs:    x.SiteOverflowNs,
+		ReasonsVersion:    collector.OffCPUReasonsVersion,
+	}
+	for _, r := range x.Reasons {
+		out.Reasons = append(out.Reasons, &pb.OffCpuReasonStat{
+			Reason: offCPUReason(r.Reason), Count: r.Count, SumNs: r.SumNs,
+			Buckets: r.Buckets, SinceAttachNs: r.SinceAttachNs,
+		})
+	}
+	for _, s := range x.Sites {
+		site := &pb.OffCpuSite{
+			Reason: offCPUReason(s.Reason), Syscall: s.Syscall, FdClass: s.FDClass,
+			StackId: taggedStackID(StackSourceOffCPU, s.StackID),
+			Count:   s.Count, SumNs: s.SumNs,
+		}
+		if s.Func != "" || s.Module != "" {
+			site.CallSite = &pb.StackFrame{
+				Func: s.Func, File: s.File, Line: int32(s.Line),
+				Module: s.Module, Offset: s.Offset,
+			}
+		}
+		out.Sites = append(out.Sites, site)
+	}
+	return out
+}
+
+// offCPUReason maps a collector reason onto the wire enum. The two are kept
+// in one order, which TestOffCPUReasonsMatchTheWire pins.
+func offCPUReason(r collector.OffCPUReason) pb.OffCpuReason {
+	switch r {
+	case collector.OffCPULock:
+		return pb.OffCpuReason_OFF_CPU_REASON_LOCK
+	case collector.OffCPUDisk:
+		return pb.OffCpuReason_OFF_CPU_REASON_DISK
+	case collector.OffCPUNet:
+		return pb.OffCpuReason_OFF_CPU_REASON_NET
+	case collector.OffCPUPoll:
+		return pb.OffCpuReason_OFF_CPU_REASON_POLL
+	case collector.OffCPUSleep:
+		return pb.OffCpuReason_OFF_CPU_REASON_SLEEP
+	case collector.OffCPUFault:
+		return pb.OffCpuReason_OFF_CPU_REASON_FAULT
+	case collector.OffCPUOther:
+		return pb.OffCpuReason_OFF_CPU_REASON_OTHER
+	}
+	return pb.OffCpuReason_OFF_CPU_REASON_UNSPECIFIED
 }
 
 // stackFrames maps resolved symbol frames onto the wire form for ResolveStack.

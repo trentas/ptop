@@ -81,22 +81,8 @@ struct restart_data {
 // the file's inode type, read once at entry: an anonymous inode (eventfd,
 // epoll, timerfd, signalfd) has no type bits at all.
 //
-// The fd table is read through fdfile.bpf.h, shared with the io axis (#162).
-
-#define FD_CLASS_NONE   0 // not in the read/write family: not classified
-#define FD_CLASS_ANON   1 // anonymous inode: eventfd, epoll, timerfd, signalfd
-#define FD_CLASS_SOCKET 2
-#define FD_CLASS_PIPE   3
-#define FD_CLASS_FILE   4 // regular file
-#define FD_CLASS_CHAR   5 // character device (a tty, /dev/null)
-#define FD_CLASS_OTHER  6 // a directory, a block device…
-#define FD_CLASS_UNKNOWN 7 // the fd could not be read
-
-#define PTOP_S_IFMT   0170000
-#define PTOP_S_IFSOCK 0140000
-#define PTOP_S_IFREG  0100000
-#define PTOP_S_IFCHR  0020000
-#define PTOP_S_IFIFO  0010000
+// The fd table is read through fdfile.bpf.h, shared with the io axis (#162),
+// and so is the class (FD_CLASS_*, fd_class), shared with offcpu.bpf.c (#228).
 
 static __always_inline int rw_family(__u32 id)
 {
@@ -123,32 +109,6 @@ static __always_inline int rw_family(__u32 id)
     default:
         return 0;
     }
-}
-
-static __always_inline __u32 file_class(struct file___ptop *f)
-{
-    if (!f)
-        return FD_CLASS_UNKNOWN;
-    unsigned short mode = BPF_CORE_READ(f, f_inode, i_mode);
-    switch (mode & PTOP_S_IFMT) {
-    case 0:
-        return FD_CLASS_ANON;
-    case PTOP_S_IFSOCK:
-        return FD_CLASS_SOCKET;
-    case PTOP_S_IFIFO:
-        return FD_CLASS_PIPE;
-    case PTOP_S_IFREG:
-        return FD_CLASS_FILE;
-    case PTOP_S_IFCHR:
-        return FD_CLASS_CHAR;
-    default:
-        return FD_CLASS_OTHER;
-    }
-}
-
-static __always_inline __u32 fd_class(long fd)
-{
-    return file_class(fd_file(fd));
 }
 
 // ─── Failed calls (#242) ────────────────────────────────────────────────────

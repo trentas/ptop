@@ -564,6 +564,74 @@ type JVMPauses struct {
 	GC         *PauseHistogram
 }
 
+// OffCPU is where the target's threads spent their time asleep, by what they
+// waited on and where (#228). Cumulative since the probe started, like
+// GoPauses: a consumer differences two readings for a window.
+//
+// Asleep is the threads probe's off-CPU: from the switch-out of a sleeping
+// thread to its wakeup. Run-queue time, preemption included, is never in it.
+// The reasons add up to it: a wait still open at the reading counts up to the
+// reading (SumNs), and is counted (Count) and in a histogram only once it
+// ends.
+//
+// What this cannot say: an idle wait and a blocked request look the same. A
+// worker parked in epoll_wait for work is a long poll wait. Normalising by the
+// load is the consumer's, with Threads beside it.
+type OffCPU struct {
+	Timestamp time.Time
+	// Threads the target has at the reading.
+	Threads int
+	// One entry per reason with any time, in OffCPUReason order.
+	Reasons []OffCPUReasonStat
+	// Sites ranked by time, cut to the list cap. A futex wait has no site here:
+	// the futex probe has those, and the lock reason here is the total only.
+	Sites []OffCPUSite
+	// TotalSites is every site before the cut; the omitted ones held
+	// OmittedCount waits and OmittedNs.
+	TotalSites   int
+	OmittedCount uint64
+	OmittedNs    uint64
+	// Partial is true when some waits that were due a site have none: their
+	// stack walk failed or the stack map was full (StackLost*), or the site
+	// table was full (SiteOverflow*). Their time is still in their reason.
+	Partial           bool
+	StackLostCount    uint64
+	StackLostNs       uint64
+	SiteOverflowCount uint64
+	SiteOverflowNs    uint64
+}
+
+// OffCPUReasonStat is one reason's waits. SinceAttachNs is the part of SumNs
+// read from /proc: threads asleep since before the probe attached, which the
+// kernel never saw go to sleep, so it has neither a histogram nor a site for
+// them.
+type OffCPUReasonStat struct {
+	Reason        OffCPUReason
+	Count         uint64
+	SumNs         uint64
+	Buckets       []uint64 // log2(µs), as RunqLatency; waits that ended
+	SinceAttachNs uint64
+}
+
+// OffCPUSite is one place the target waited, for one reason: the first frame
+// of the user stack past the syscall wrappers and the runtime (pickOffCPUSite),
+// and the syscall it slept in. Frame fields are empty when the stack held
+// nothing else; StackID still resolves the whole stack.
+type OffCPUSite struct {
+	Reason  OffCPUReason
+	Syscall string // "" for a page fault
+	FDClass string // the fd a read or write waited on: "socket", "file", "pipe"…; "" otherwise
+	StackID int32  // the dominant stack of the site, for ResolveStack
+	Addr    uint64
+	Func    string
+	File    string
+	Line    int
+	Module  string
+	Offset  uint64
+	Count   uint64
+	SumNs   uint64
+}
+
 // ─── Locks (futex) ───────────────────────────────────────────────────────────
 
 // LockEntry describes a contended futex: cumulative WAITs and WAKEs observed

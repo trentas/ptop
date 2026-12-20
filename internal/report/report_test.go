@@ -45,6 +45,8 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_GoPauses{GoPauses: p}
 	case *pb.JvmPauses:
 		e.Payload = &pb.Event_JvmPauses{JvmPauses: p}
+	case *pb.OffCpu:
+		e.Payload = &pb.Event_OffCpu{OffCpu: p}
 	case *pb.SignalEvent:
 		e.Payload = &pb.Event_Signal{Signal: p}
 	case *pb.FSEvent:
@@ -478,6 +480,74 @@ func TestJvmPausesAreTheDifferenceAndAMissingLaneStaysAbsent(t *testing.T) {
 	).GetThreads()
 	if r.GetJvmSafepoints().GetCount() != 1 || r.JvmGcPauses != nil {
 		t.Errorf("safepoints %v, gc %v: want one pause and no gc section", r.GetJvmSafepoints(), r.JvmGcPauses)
+	}
+}
+
+// The off-CPU section is the last reading less the first, per reason and per
+// site (#228). The first reading is the baseline; a site seen only in it
+// moved nothing in the window and is not listed.
+func TestOffCpuIsTheDifferenceBetweenReadings(t *testing.T) {
+	site := func(fn string, count, ns uint64) *pb.OffCpuSite {
+		return &pb.OffCpuSite{
+			Reason: pb.OffCpuReason_OFF_CPU_REASON_NET, Syscall: "read", FdClass: "socket",
+			CallSite: &pb.StackFrame{Func: fn, Module: "/srv/app", Offset: uint64(fn[0])},
+			StackId:  3<<32 | 7, Count: count, SumNs: ns,
+		}
+	}
+	reason := func(r pb.OffCpuReason, count, ns, since uint64, b ...uint64) *pb.OffCpuReasonStat {
+		return &pb.OffCpuReasonStat{Reason: r, Count: count, SumNs: ns, SinceAttachNs: since, Buckets: b}
+	}
+	net, poll := pb.OffCpuReason_OFF_CPU_REASON_NET, pb.OffCpuReason_OFF_CPU_REASON_POLL
+	r := build(t, Config{TopN: 1}, probes(collector.SubsystemOffCPU),
+		ev(0, &pb.OffCpu{Threads: 3, ReasonsVersion: 1,
+			Reasons: []*pb.OffCpuReasonStat{reason(net, 10, 1000, 0, 10), reason(poll, 0, 5000, 5000)},
+			Sites:   []*pb.OffCpuSite{site("a", 10, 1000), site("old", 4, 400)}, TotalSites: 2,
+		}),
+		ev(1, &pb.OffCpu{Threads: 4, ReasonsVersion: 1,
+			Reasons: []*pb.OffCpuReasonStat{reason(net, 15, 9000, 0, 12, 3), reason(poll, 0, 6000, 6000)},
+			Sites:   []*pb.OffCpuSite{site("a", 12, 3000), site("b", 3, 6000)}, TotalSites: 3,
+			StackLostCount: 2, StackLostNs: 20,
+		}),
+		ev(2, &pb.OffCpu{Threads: 4, ReasonsVersion: 1,
+			Reasons: []*pb.OffCpuReasonStat{reason(net, 15, 9000, 0, 12, 3), reason(poll, 0, 7000, 7000)},
+			Sites:   []*pb.OffCpuSite{site("a", 12, 3000), site("b", 3, 6000), site("old", 4, 400)}, TotalSites: 3,
+			StackLostCount: 2, StackLostNs: 20,
+		}),
+	).GetOffCpu()
+	if r == nil {
+		t.Fatal("no off_cpu section")
+	}
+	if r.GetReadings() != 3 || r.GetSpanMs() != 2000 || r.GetThreads().GetMax() != 4 || r.GetReasonsVersion() != 1 {
+		t.Errorf("readings %d span %dms threads %v version %d, want 3, 2000, max 4, 1",
+			r.GetReadings(), r.GetSpanMs(), r.GetThreads(), r.GetReasonsVersion())
+	}
+	if len(r.GetReasons()) != 2 {
+		t.Fatalf("reasons = %v, want net and poll", r.GetReasons())
+	}
+	n, p := r.GetReasons()[0], r.GetReasons()[1]
+	if n.GetReason() != net || n.GetWaits().GetCount() != 5 || n.GetSumNs() != 8000 ||
+		len(n.GetWaits().GetBuckets()) != 2 || n.GetWaits().GetBuckets()[0] != 2 || n.GetWaits().GetBuckets()[1] != 3 {
+		t.Errorf("net = %v, want 5 waits, 8000ns, buckets 2 and 3", n)
+	}
+	if p.GetReason() != poll || p.GetSumNs() != 2000 || p.GetSinceAttachNs() != 2000 || p.GetWaits().GetCount() != 0 {
+		t.Errorf("poll = %v, want 2000ns, all of it since the attach, no wait ended", p)
+	}
+	// b gained 6000ns (first seen after the baseline), a 2000ns; old none.
+	if len(r.GetSites()) != 1 || r.GetSites()[0].GetCallSite().GetFunc() != "b" || r.GetSites()[0].GetSumNs() != 6000 || r.GetSites()[0].GetCount() != 3 {
+		t.Errorf("sites = %v, want b at 6000ns", r.GetSites())
+	}
+	if r.GetTotalSites() != 2 || r.GetOmittedCount() != 2 || r.GetOmittedNs() != 2000 {
+		t.Errorf("%d sites, omitted %d/%d, want 2 and a's 2 waits, 2000ns", r.GetTotalSites(), r.GetOmittedCount(), r.GetOmittedNs())
+	}
+	if r.GetTruncatedReadings() != 1 {
+		t.Errorf("truncated = %d, want 1 (the baseline listed 2 of 2; the others 2 of 3, 3 of 3)", r.GetTruncatedReadings())
+	}
+	if !r.GetPartial() || r.GetStackLostCount() != 2 || r.GetStackLostNs() != 20 {
+		t.Errorf("partial %v lost %d/%d, want two stacks lost in the window", r.GetPartial(), r.GetStackLostCount(), r.GetStackLostNs())
+	}
+
+	if none := build(t, Config{}, probes()); none.GetOffCpu() != nil {
+		t.Errorf("no offcpu reading, but a section: %v", none.GetOffCpu())
 	}
 }
 

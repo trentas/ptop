@@ -423,6 +423,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `io.bpf.c` — read/write + filesystem semantics (denials/deletes/renames), on `raw_syscalls` (#159)
 - `network.bpf.c` — sock tracepoints + tcp kprobes + connection errors (RST/retransmit); reads the socket's address through the kernel's BTF; says who opened each connection, connected or accepted (#195)
 - `threads.bpf.c` — sched_switch → per-thread time on-CPU, asleep and runnable (by `prev_state`), with the interval still open counted at read time (#150); sched_wakeup ends a sleep where it ends, and every wait for a CPU goes into a log2 histogram (#151)
+- `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
 - `futex.bpf.c` — wait/wake → lock graph; `signal:signal_deliver` settles a wait a signal stopped (#164)
 - `memory.bpf.c` — mmap/brk/page-fault counters
 - `heap.bpf.c` — libc malloc/free uprobes → live-heap + lifetime + leak suspects
@@ -480,6 +481,15 @@ Three things follow, all actionable:
 **Everything except the heap probe is free**, at every rate tested — syscalls,
 CPU, threads, I/O, network, locks, signals, security and lifecycle together sit
 inside the noise floor. The old `<0.5%` was, by accident, about right for them.
+
+**The offcpu probe (#228) costs per sleep, not per wall second.** It runs
+when a target thread goes to sleep, and the table predates it. Measured with
+the kernel's own run time
+([`2026-12-19-aarch64-offcpu-cost.txt`](bench/results/2026-12-19-aarch64-offcpu-cost.txt)):
+~110ns a sleep that takes a user stack, ~20ns a futex wait, which takes none.
+That is ~1% of a core at 100k sleeps a second, charged to the target. A
+ctx-switch storm sleeping ~550k times a second lost 4-5% of its round trips.
+`--disable offcpu` drops it and leaves the threads probe as it was.
 
 **The heap probe samples**, and the last two columns are why. A uprobe runs on
 the thread that tripped it, so a stack walk per allocation lands in the
@@ -916,6 +926,7 @@ envelope):
 | `SIGNAL` | `SignalEvent` | signals delivered to the target, with the sending process |
 | `PROCESS` | `ProcContext` | namespace + cgroup + uid/gid (container/execution context) |
 | `THREAD` | `RunqLatency` | every wait for a CPU the target's threads finished, by length (log2 µs histogram, cumulative) (#151) |
+| `THREAD` | `OffCpu` | where the threads' asleep time went: by reason (lock, disk, net, poll, sleep, fault, other) with a histogram each, and by call site; the reasons add up to the threads' asleep time, a futex wait's site is the lock probe's, `partial` when a stack was lost (cumulative) (#228) |
 | `PROCESS` | `CaptureCost` | the heap probe's estimated cost to the target and ptop's own CPU, every second, with the estimate's basis (#154) |
 | `PROCESS` | `HostSample` | host steal per second; the target cgroup's limits re-read (#153), its CPU throttling and its PSI for cpu, memory and io (#151); the host's pace (#273) |
 | `PROCESS` | `ProcLifecycleEvent` | exec lineage: fork/exec/exit across the descendant subtree |

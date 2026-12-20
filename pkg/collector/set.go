@@ -113,6 +113,7 @@ type Sources struct {
 	CPU       string
 	CPUProf   string
 	Threads   string
+	OffCPU    string
 	Mem       string
 	Heap      string
 	Syscalls  string
@@ -139,6 +140,7 @@ type Set struct {
 	JVMPauseEBPF      *JVMPauseEBPFCollector
 	ThreadsProc       *ThreadsCollector
 	ThreadsEBPF       *ThreadsEBPFCollector
+	OffCPUEBPF        *OffCPUEBPFCollector // where asleep time went (#228)
 	MemProc           *MemCollector
 	MemEBPF           *MemEBPFCollector
 	HeapEBPF          *HeapEBPFCollector
@@ -247,11 +249,17 @@ func NewSet(cfg SetConfig) *Set {
 		}
 	}
 
+	// The threads and offcpu probes share one threads tracer (#228): offcpu is
+	// the threads program's switch path plus a classifier it tail-calls. It is
+	// opened with the classifier when offcpu will run, so the classifier is in
+	// place before the first switch it should see.
+	threads := newThreadsShare(bpf.ThreadsOptions{OffCPU: !cfg.NoEBPF && !cfg.off(SubsystemOffCPU)})
+
 	// Threads: eBPF (sched_switch → real-time CPU% + ctx switches) preferred,
 	// /proc as fallback.
 	if s.enabled(cfg, SubsystemThreads) {
 		if !cfg.NoEBPF {
-			c := NewThreadsEBPFCollector()
+			c := newThreadsEBPFCollector(threads)
 			if err := c.Start(cfg.PID); err == nil {
 				s.ThreadsEBPF = c
 				s.Sources.Threads = "eBPF"
@@ -423,6 +431,16 @@ func NewSet(cfg SetConfig) *Set {
 		startEBPF(SubsystemFutex, c4, func() {
 			s.FutexEBPF = c4
 			s.Sources.Locks = "eBPF"
+		})
+
+		// Where the target's asleep time went (#228): the threads tracer's
+		// switch path, shared with the threads probe, charging each sleep to
+		// what it waited on and where.
+		c13 := newOffCPUEBPFCollector(threads, syms)
+		c13.SetListCap(cfg.ListCap)
+		startEBPF(SubsystemOffCPU, c13, func() {
+			s.OffCPUEBPF = c13
+			s.Sources.OffCPU = "eBPF"
 		})
 
 		// Heap allocation tracking augments the memory subsystem: libc
@@ -821,6 +839,9 @@ func (s *Set) Stop() {
 	if s.ThreadsEBPF != nil {
 		s.ThreadsEBPF.Stop()
 	}
+	if s.OffCPUEBPF != nil {
+		s.OffCPUEBPF.Stop()
+	}
 	if s.MemProc != nil {
 		s.MemProc.Stop()
 	}
@@ -902,6 +923,7 @@ func (s *Set) Collectors() []Collector {
 	held(s.CPUEBPF, s.CPUEBPF != nil)
 	add(s.ThreadsProc, s.ThreadsProc != nil)
 	held(s.ThreadsEBPF, s.ThreadsEBPF != nil)
+	held(s.OffCPUEBPF, s.OffCPUEBPF != nil)
 	add(s.MemProc, s.MemProc != nil)
 	held(s.MemEBPF, s.MemEBPF != nil)
 	held(s.HeapEBPF, s.HeapEBPF != nil)
@@ -946,6 +968,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemCPU, s.CPUEBPF, s.CPUEBPF != nil)
 	add(SubsystemThreads, s.ThreadsProc, s.ThreadsProc != nil)
 	add(SubsystemThreads, s.ThreadsEBPF, s.ThreadsEBPF != nil)
+	add(SubsystemOffCPU, s.OffCPUEBPF, s.OffCPUEBPF != nil)
 	add(SubsystemMemory, s.MemProc, s.MemProc != nil)
 	add(SubsystemMemory, s.MemEBPF, s.MemEBPF != nil)
 	add(SubsystemHeap, s.HeapEBPF, s.HeapEBPF != nil)

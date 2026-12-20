@@ -166,6 +166,10 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 				sourceStyle.Render(" — enable with --tls")
 		}(),
 		statusRowSrc("threads", srcThreads, m.threadsSource),
+		// Where the asleep time went (#228) is eBPF-only, never simulated,
+		// and has no panel yet: it rides the stream, the export and --for.
+		statusRowProbe("offcpu", collector.SubsystemOffCPU, m.offCPUSource,
+			"needs eBPF (sched_switch classifier, BTF)"),
 		statusRowSrc("io-wait", srcIOWait, sourceProcOrEmpty(!m.usingMockIOWait)),
 		statusRowSrc("io-throughput", srcIOThroughput, sourceProcOrEmpty(!m.usingMockIOThrough)),
 		statusRowSrc("fds", srcFDs, sourceProcOrEmpty(!m.usingMockFDs)),
