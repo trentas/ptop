@@ -170,6 +170,9 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// and has no panel yet: it rides the stream, the export and --for.
 		statusRowProbe("offcpu", collector.SubsystemOffCPU, m.offCPUSource,
 			"needs eBPF (sched_switch classifier, BTF)"),
+		// The threads blocked right now (#244): eBPF-only, no panel yet.
+		statusRowProbe("waits", collector.SubsystemWaits, m.waitsSource,
+			"needs eBPF (task iterator, BTF)"),
 		statusRowSrc("io-wait", srcIOWait, sourceProcOrEmpty(!m.usingMockIOWait)),
 		statusRowSrc("io-throughput", srcIOThroughput, sourceProcOrEmpty(!m.usingMockIOThrough)),
 		statusRowSrc("fds", srcFDs, sourceProcOrEmpty(!m.usingMockFDs)),

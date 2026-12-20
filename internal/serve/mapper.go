@@ -289,6 +289,11 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.Category = pb.Category_CATEGORY_THREAD
 		ev.Payload = &pb.Event_OffCpu{OffCpu: toOffCPU(x)}
 
+	case collector.Waits:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_THREAD
+		ev.Payload = &pb.Event_Waits{Waits: toWaits(x)}
+
 	case collector.JVMPauses:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_THREAD
@@ -485,6 +490,61 @@ func toOffCPU(x collector.OffCPU) *pb.OffCpu {
 			}
 		}
 		out.Sites = append(out.Sites, site)
+	}
+	return out
+}
+
+// toWaits maps a waits snapshot (#244). The collector's enums are declared in
+// the wire's order, which TestWaitsEnumsMatchTheWire pins.
+func toWaits(x collector.Waits) *pb.Waits {
+	out := &pb.Waits{
+		ThresholdNs:  x.ThresholdNs,
+		Threads:      uint32(x.Threads),
+		BlockedTotal: uint32(x.BlockedTotal),
+		LocksTotal:   uint32(x.LocksTotal),
+		Coverage:     &pb.WaitsCoverage{MemoryReadable: x.Coverage.MemoryReadable, MemoryError: x.Coverage.MemoryError},
+	}
+	for _, b := range x.Blocked {
+		out.Blocked = append(out.Blocked, &pb.BlockedThread{
+			Tid: uint32(b.TID), Name: b.Name, WaitedNs: b.WaitedNs, SinceAttach: b.SinceAttach,
+			Kind: pb.WaitKind(b.Kind), Syscall: b.Syscall, FdClass: b.FDClass, Direction: b.Direction,
+			Device: b.Device, Uninterruptible: b.Uninterruptible, Stopped: b.Stopped, Iowait: b.IOWait,
+			LockId: uint32(b.LockID), Stack: waitFrames(b.Stack),
+		})
+	}
+	for _, l := range x.Locks {
+		wl := &pb.WaitLock{Id: uint32(l.ID), Flavor: pb.LockFlavor(l.Flavor), OwnerUnknown: pb.OwnerUnknown(l.Unknown)}
+		if l.OwnerTID != 0 {
+			o := uint32(l.OwnerTID)
+			wl.OwnerTid = &o
+		}
+		for _, w := range l.Waiters {
+			wl.Waiters = append(wl.Waiters, uint32(w))
+		}
+		out.Locks = append(out.Locks, wl)
+	}
+	for _, c := range x.Cycles {
+		wc := &pb.WaitCycle{}
+		for _, e := range c.Edges {
+			wc.Edges = append(wc.Edges, &pb.WaitEdge{Tid: uint32(e.TID), Name: e.Name, LockId: uint32(e.LockID), OwnerTid: uint32(e.OwnerTID)})
+		}
+		out.Cycles = append(out.Cycles, wc)
+	}
+	for _, r := range x.Roots {
+		out.Roots = append(out.Roots, &pb.RootWait{
+			Tid: uint32(r.TID), Name: r.Name, Running: r.Running, Kind: pb.WaitKind(r.Kind), Syscall: r.Syscall,
+			WaitedNs: r.WaitedNs, SinceAttach: r.SinceAttach, Behind: uint32(r.Behind), Stack: waitFrames(r.Stack),
+		})
+	}
+	return out
+}
+
+// waitFrames maps a blocked thread's stack. A frame keeps its module and
+// offset when it has no symbol: that still places it.
+func waitFrames(fs []collector.WaitFrame) []*pb.StackFrame {
+	out := make([]*pb.StackFrame, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, &pb.StackFrame{Func: f.Func, File: f.File, Line: int32(f.Line), Module: f.Module, Offset: f.Offset, BuildId: f.BuildID})
 	}
 	return out
 }

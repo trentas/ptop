@@ -47,6 +47,8 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_JvmPauses{JvmPauses: p}
 	case *pb.OffCpu:
 		e.Payload = &pb.Event_OffCpu{OffCpu: p}
+	case *pb.Waits:
+		e.Payload = &pb.Event_Waits{Waits: p}
 	case *pb.SignalEvent:
 		e.Payload = &pb.Event_Signal{Signal: p}
 	case *pb.FSEvent:
@@ -910,5 +912,36 @@ func TestSyscallFailuresAbsentWhenNotCounted(t *testing.T) {
 	).GetSyscalls()
 	if r.Errors != nil || r.Failures != nil || r.GetSyscalls()[0].Errors != nil {
 		t.Errorf("errors %v failures %v row %v: want all absent", r.Errors, r.Failures, r.GetSyscalls()[0].Errors)
+	}
+}
+
+// The waits section is the window's last snapshot, its lists cut to the top
+// N with the totals intact; the most threads blocked in any snapshot rides
+// beside it (#244).
+func TestWaitsIsTheLastSnapshot(t *testing.T) {
+	b := New(Config{TopN: 2})
+	snap := func(blocked uint32, tids ...uint32) *pb.Waits {
+		w := &pb.Waits{BlockedTotal: blocked}
+		for _, tid := range tids {
+			w.Blocked = append(w.Blocked, &pb.BlockedThread{Tid: tid})
+		}
+		return w
+	}
+	b.Emit(ev(1, snap(1, 10)))
+	b.Emit(ev(2, snap(7, 20, 21, 22)))
+	b.Emit(ev(3, snap(3, 30, 31, 32)))
+	r := b.Report(nil, Window{Start: time.Unix(0, at(0)), End: time.Unix(0, at(3.5))})
+	w := r.GetWaits()
+	if w == nil {
+		t.Fatal("no waits section")
+	}
+	if w.GetReadings() != 3 || w.GetMaxBlocked() != 7 || w.GetAgeNs() != uint64(0.5e9) {
+		t.Errorf("readings %d max %d age %d, want 3, 7, 0.5s", w.GetReadings(), w.GetMaxBlocked(), w.GetAgeNs())
+	}
+	if got := w.GetLast(); got.GetBlockedTotal() != 3 || len(got.GetBlocked()) != 2 || got.GetBlocked()[0].GetTid() != 30 {
+		t.Errorf("last = %v, want the third snapshot cut to 2", got)
+	}
+	if New(Config{TopN: 2}).Report(nil, Window{}).GetWaits() != nil {
+		t.Error("a window with no snapshot has a waits section")
 	}
 }

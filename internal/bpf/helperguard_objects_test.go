@@ -32,6 +32,7 @@ var compiledObjects = map[string][]byte{
 	"syscalls.bpf.o": syscallsBPFObj,
 	"threads.bpf.o":  threadsBPFObj,
 	"offcpu.bpf.o":   offcpuBPFObj,
+	"waits.bpf.o":    waitsBPFObj,
 	"tls.bpf.o":      tlsBPFObj,
 }
 

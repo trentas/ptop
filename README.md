@@ -326,7 +326,7 @@ What each capability buys, and what its absence costs:
 | `cap_perfmon` | nothing attaches | opens the perf events tracepoints and kprobes hang off |
 | `cap_sys_admin` | nothing, on a kernel that takes the uprobe multi link without it. Elsewhere **no `heap`**, `gopause`, `jvmpause` or `--tls` | the dynamic `perf_uprobe` PMU in `perf_event_open(2)` is gated on it, and **`CAP_PERFMON` does not satisfy that gate**. A `BPF_TRACE_UPROBE_MULTI` link (6.6+) checks no capability of its own, and ptop takes it first. The heap lanes attach by uprobe, and heap is the only axis carrying `func` and `file:line` |
 | `cap_dac_read_search` | **most of the set**: every tracepoint collector, plus `memory`, `network`, `heap` and `--tls` | see below — the `setcap` above is itself the cause. Two reads it restores: `<tracefs>/events/…/id`, which every tracepoint attach needs, and `/proc/self/mem`, which every `kprobe`- *and* `uprobe`-type program's load needs |
-| `cap_sys_ptrace` | **nothing at all**, for a target owned by another user | pid-mode targeting stats `/proc/<pid>/ns/pid` to resolve the target's pid namespace, so *every* eBPF collector fails its filter — not just the uprobe and symbolization paths that read `/proc/<pid>/{exe,maps,map_files,root}`. All ptrace-mode reads |
+| `cap_sys_ptrace` | **nothing at all**, for a target owned by another user | pid-mode targeting stats `/proc/<pid>/ns/pid` to resolve the target's pid namespace, so *every* eBPF collector fails its filter — not just the uprobe and symbolization paths that read `/proc/<pid>/{exe,maps,map_files,root}`. All ptrace-mode reads. The `waits` probe also reads the target's memory (`/proc/<pid>/mem`, a ptrace *attach*), which Yama's `ptrace_scope=1`, Ubuntu's default, refuses for any process that is not ptop's descendant, its own user's included: without it, `waits` names no stack past the registers and no lock owner, and says so |
 
 **The trap in `cap_dac_read_search`.** The kernel marks a process
 non-dumpable at `exec` whenever the new credentials are not a subset of the old
@@ -424,6 +424,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `network.bpf.c` — sock tracepoints + tcp kprobes + connection errors (RST/retransmit); reads the socket's address through the kernel's BTF; says who opened each connection, connected or accepted (#195)
 - `threads.bpf.c` — sched_switch → per-thread time on-CPU, asleep and runnable (by `prev_state`), with the interval still open counted at read time (#150); sched_wakeup ends a sleep where it ends, and every wait for a CPU goes into a log2 histogram (#151)
 - `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
+- `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a pthread mutex, a priority-inheritance one), and folds the owners into deadlocks and the roots of convoys. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
 - `futex.bpf.c` — wait/wake → lock graph; `signal:signal_deliver` settles a wait a signal stopped (#164)
 - `memory.bpf.c` — mmap/brk/page-fault counters
 - `heap.bpf.c` — libc malloc/free uprobes → live-heap + lifetime + leak suspects
@@ -490,6 +491,17 @@ the kernel's own run time
 That is ~1% of a core at 100k sleeps a second, charged to the target. A
 ctx-switch storm sleeping ~550k times a second lost 4-5% of its round trips.
 `--disable offcpu` drops it and leaves the threads probe as it was.
+
+**The waits probe (#244) costs ptop, not the target.** A snapshot is a task
+iterator read by ptop once a second, and the wait lengths come from the threads
+probe's own map. Measured
+([`2026-12-19-aarch64-waits-cost.txt`](bench/results/2026-12-19-aarch64-waits-cost.txt)):
+a target of 200 threads costs ptop ~0.5ms a snapshot, 2,000 threads 4-6ms, and
+the first snapshot, which symbolizes every stack, up to 37ms. From kernel 6.1 the
+iterator walks the target's threads alone; before, it walks every task on the
+host and says so in the probe's caveat. The stack walks and futex reads go
+through `/proc/<pid>/mem`, which holds the target's `mmap_lock` for reading for
+each one; no slowdown of a mapping-heavy target showed above the host's noise.
 
 **The heap probe samples**, and the last two columns are why. A uprobe runs on
 the thread that tripped it, so a stack walk per allocation lands in the
@@ -926,6 +938,7 @@ envelope):
 | `SIGNAL` | `SignalEvent` | signals delivered to the target, with the sending process |
 | `PROCESS` | `ProcContext` | namespace + cgroup + uid/gid (container/execution context) |
 | `THREAD` | `RunqLatency` | every wait for a CPU the target's threads finished, by length (log2 µs histogram, cumulative) (#151) |
+| `THREAD` | `Waits` | the threads blocked right now, at least 5s long: what each waits on (lock, condition, socket, poll, disk, sleep, fault), how long (exact, or since the attach and flagged), its stack; the locks they wait on and who holds each, or why that is unknown; deadlocks; and where each chain of owners ends, with the threads behind it (a snapshot, every second) (#244) |
 | `THREAD` | `OffCpu` | where the threads' asleep time went: by reason (lock, disk, net, poll, sleep, fault, other) with a histogram each, and by call site; the reasons add up to the threads' asleep time, a futex wait's site is the lock probe's, `partial` when a stack was lost (cumulative) (#228) |
 | `PROCESS` | `CaptureCost` | the heap probe's estimated cost to the target and ptop's own CPU, every second, with the estimate's basis (#154) |
 | `PROCESS` | `HostSample` | host steal per second; the target cgroup's limits re-read (#153), its CPU throttling and its PSI for cpu, memory and io (#151); the host's pace (#273) |

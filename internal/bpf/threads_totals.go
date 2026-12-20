@@ -83,3 +83,12 @@ type RunqHist struct {
 	Count  uint64
 	SumNs  uint64
 }
+
+// ThreadsAsleep is when each thread's open asleep interval began, from
+// tid_state (#244). A thread in Known with no Since entry is not asleep; one
+// not in Known has not switched out since AttachedAt.
+type ThreadsAsleep struct {
+	At, AttachedAt uint64            // CLOCK_MONOTONIC
+	Since          map[uint32]uint64 // tid → the asleep interval's start
+	Known          map[uint32]bool
+}

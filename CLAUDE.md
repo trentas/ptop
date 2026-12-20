@@ -112,6 +112,7 @@ ptop/
 │   │   │   ├── threads.bpf.h      tid_state and the offcpu classifier's hand-off, shared with offcpu.bpf.c (#228)
 │   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150); charges each sleep to its class (#228)
 │   │   │   ├── offcpu.bpf.c       tail-called at a sleep: the syscall, the fd's class, iowait, the user stack (#228)
+│   │   │   ├── waits.bpf.c        task iterator: each target thread's state, syscall and stack-walk registers (#244)
 │   │   │   ├── memory.bpf.c       mmap/munmap/brk on raw_syscalls (#264); page faults
 │   │   │   ├── heap.bpf.c         libc malloc/free uprobes → lifetime + leak
 │   │   │   ├── goalloc.bpf.c      runtime.mallocgc uprobe → Go alloc sites, byte-sampled (#108)
@@ -153,6 +154,8 @@ ptop/
 │   │   ├── threads.go             sched_switch loader; Totals() adds the open interval
 │   │   ├── offcpu.go              the classifier, loaded into the threads tracer's tail-call slot (#228)
 │   │   ├── offcpu_spec.go         the class layout and the readings (build-tag-free)
+│   │   ├── waits.go               the iterator, linked to the target's threads (6.1+) or walking the host's (#244)
+│   │   ├── waits_spec.go          the record and the task states (build-tag-free)
 │   │   ├── futex.go               futex wait/wake loader + contention stacks
 │   │   ├── signal.go              signal_generate loader (#58)
 │   │   ├── proc.go                sched fork/exec/exit loader → exec lineage (#60)
@@ -226,6 +229,8 @@ ptop/
 │       ├── threads_window.go      per-thread windows; threads the tracer has not seen (#150)
 │       ├── offcpu.go              reasons by a versioned table, site picking, the fold (build-tag-free, #228)
 │       ├── offcpu_ebpf.go         OffCPU every second; threads asleep since before the attach, from /proc (#228)
+│       ├── waits.go               blocked threads: kind, owner, cycles, roots, the frame-pointer walk (build-tag-free, #244)
+│       ├── waits_ebpf.go          Waits every second; stacks and futex words through /proc/<pid>/mem (#244)
 │       ├── mem_proc.go            statm + RssAnon + faults, each named for what it is (#205)
 │       ├── mem_ebpf.go            kprobe + syscall tracepoints
 │       ├── heap_ebpf.go           libc malloc/free pairing, or the Go lane (#53)
@@ -1585,6 +1590,102 @@ own check:
 - no `/proc` for the unseen sleeper: its net time reads 0;
 - lost stacks not counted: no partial.
 
+### What a hang is waiting on (#244)
+
+OffCpu charges a wait when it ends, and a hang is a wait that does not end.
+`waits` is the other half. Every second it lists the target's threads asleep at
+least `WaitsThreshold` (5s by default): what each waits on, who holds the lock,
+the deadlocks, and the roots of the convoys. A snapshot, not a total.
+
+- **A task iterator, attached to nothing that fires.** `waits.bpf.c` runs only
+  when the collector reads it. It writes each target thread's `__state`,
+  `in_iowait`, the syscall from its saved registers (offcpu's rule), the first
+  three arguments, and pc, sp, fp, plus lr on arm64. It reads no user memory.
+- **Linked to the target's threads (6.1+).** cilium/ebpf links an iterator
+  with a map only, so `linkTaskIter` calls `BPF_LINK_CREATE` itself with
+  `bpf_iter_link_info.task.pid`. Unscoped, a task iterator walks every task on
+  the host: 0.5ms a snapshot for an 11-thread target on a host of ~1,050
+  tasks, against 20µs scoped. An older kernel refuses the field (E2BIG). The
+  loader then falls back, the program's own filter keeps the target's threads,
+  and the probe's caveat says so.
+- **Stacks and futex words are read through `/proc/<pid>/mem`,** by ptop, not
+  by the program. The stack is a frame-pointer walk from the registers.
+  arm64's link register is the caller only in a function that has called
+  nothing, so it is dropped when it names the pc's function. Reading the
+  memory is a ptrace attach. Unreadable, the stack is the registers' frames,
+  every owner is `memory_unreadable`, and the coverage and the caveat say so.
+- **How long comes from the threads probe** (`ThreadsTracer.AsleepSince`, its
+  `tid_state`, shared). A sleep that began after the attach is exact. A thread
+  with no `tid_state` entry has not been switched out since the attach, so it
+  has been asleep the whole time. It reads the time since the attach, flagged
+  `since_attach` as a lower bound. A hang is usually older than the capture,
+  so that is the common case.
+- **What a futex wait is comes from the stack** (`futexFlavor`): the first
+  frame from the leaf that is a primitive.
+  - glibc: `pthread_mutex_*` and `__lll_lock_wait` are a mutex,
+    `__lll_lock_wait_private` an internal lock, `pthread_rwlock_*` an rwlock.
+    `pthread_cond_*`, `sem_*`, `pthread_join` and `pthread_barrier_*` are a
+    condition.
+  - Go: `runtime.futexsleep` under `lock2` is a runtime lock, under
+    `notesleep` a parked thread.
+  - A PI futex is known from its op.
+  - A stack that names nothing is `unsymbolized`; one that names no primitive
+    is `not_recognized`.
+- **An owner is read, never guessed.** A wrong owner names an innocent thread.
+  - A PI word holds its owner's tid.
+  - A glibc mutex's `__owner` sits 8 bytes past the word on every 64-bit
+    layout since 2.17. It is read only when the word says locked.
+  - An owner that is not a live thread of the target is `stale_tid`: it
+    exited holding the lock, or the lock is shared with another process.
+  - An rwlock's readers, libc's internal locks and the Go runtime record none.
+  - A thread that holds the lock it waits on is its own owner: a deadlock of
+    one.
+- **The graph has an edge only where the owner is known.** A cycle is a
+  deadlock. A chain's root is the owner that waits on nothing with a known
+  owner, and `behind` counts the threads queued on its chains. A convoy behind
+  a holder stuck in a socket read is one root, a socket wait, with N behind.
+- **Lock addresses never leave ptop.** A lock is an ordinal inside the
+  snapshot.
+- **What it cannot say:** an idle worker and a stuck one look the same. A pool
+  parked on a condition variable is a long wait of kind condition. In a Go
+  program a goroutine blocked on a `sync.Mutex` is on no thread's stack. Its
+  thread is parked in the runtime, a condition with `runtime_lock`.
+- **Pid mode only.** A 32-bit target is refused, as io refuses one. musl's
+  owners, a socket's peer and age, and the trigger (#235) are #244's second
+  part.
+- **The cost is ptop's** (`bench/results/2026-12-19-aarch64-waits-cost.txt`).
+  A snapshot takes ~0.5ms for 200 threads, 4-6ms for 2,000, and up to 37ms
+  for the first, which symbolizes every stack. A stack is walked again only
+  when its thread's registers change. The target pays nothing between
+  snapshots. Each memory read holds its `mmap_lock` for reading, and a
+  mapping-heavy target showed no slowdown above the host's noise.
+
+The selftest's `waits` case plants each wait in a C program, before the
+attach unless said:
+- an AB/BA deadlock: each owner named, both stacks reaching the application's
+  function;
+- a convoy of 8 behind a mutex whose holder waits on a socket read: one root,
+  a socket read, 8 behind;
+- a pool on a condition variable, and a semaphore wait: conditions, owned by
+  nothing;
+- a PI mutex (owner from the word); an rwlock a reader holds and a stdio lock
+  (no owner recorded); a mutex whose owner exited (`stale_tid`); a mutex taken
+  twice by one thread (a cycle of one); a raw futex (`not_recognized`);
+- a sleep begun after the attach, timed exactly. A wait older than the attach
+  reads the time since it, flagged.
+
+Then it runs the same program static and stripped (`unsymbolized`). Last, it
+parks a Go thread behind a `sync.Mutex` in the selftest itself
+(`runtime_lock`). Each rule undone fails its own check:
+- `__owner` read at the wrong offset: the deadlock, the convoy, the stale
+  owner and the cycle of one;
+- no live-thread test: the exited owner is named;
+- durations ignored: the late sleep and the main thread read 0 and drop off
+  the list;
+- only the leaf frame consulted: 9 checks, the Go thread's included. glibc
+  2.43's leaf frames are unnamed;
+- the waiter-as-owner read as stale: the cycle of one is gone.
+
 ### A slower machine is not a slower process (#273)
 
 A host that moves a guest's vCPUs between core types or frequencies slows
@@ -2433,6 +2534,11 @@ and only the first looks like a capability question:
   all. `TestOutlookPerfEventSamplerSurvivesTheOldSetcap` pins that, including
   the reason: adding a tracepoint or kprobe to `cpuprof.bpf.c` would move it
   under `CAP_DAC_READ_SEARCH` and take the property away.
+- **A task iterator** (`waits`, #244) loads as `BPF_PROG_TYPE_TRACING`, which
+  needs the kernel's BTF and neither read above. The collector also runs the
+  threads tracer's tracepoints, which need tracefs. It reads the target's
+  memory too: a ptrace attach, which Yama's `ptrace_scope=1` refuses for a
+  process that is not ptop's descendant, its own user's included.
 - **Any pid-mode collector** stats `/proc/<pid>/ns/pid` to resolve the target's
   namespace (`resolvePIDTarget`, `target.go`), which is a ptrace-mode read. For
   a target owned by another user that needs `CAP_SYS_PTRACE`, and it takes out

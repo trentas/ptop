@@ -85,6 +85,7 @@ type Builder struct {
 	jvmSP   histAgg // a JVM's safepoints (#189)
 	jvmGC   histAgg // and its collections
 	offcpu  offCPUAgg
+	waits   waitsAgg
 	mem     memAgg
 	heap    heapAgg
 	sys     sysAgg
@@ -159,6 +160,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		}
 	case *pb.Event_OffCpu:
 		b.offcpu.add(ts, p.OffCpu)
+	case *pb.Event_Waits:
+		b.waits.add(ts, p.Waits)
 	case *pb.Event_Memory:
 		b.mem.add(ts, p.Memory)
 	case *pb.Event_Heap:
@@ -235,6 +238,7 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 		Locks:        b.locks.report(n),
 		Fds:          b.fds.report(),
 		OffCpu:       b.offcpu.report(n),
+		Waits:        b.waits.report(n, w.End),
 	}
 	if d := b.cpu.dist(); d != nil {
 		r.Cpu = &pb.CpuReport{UsagePct: d}
@@ -307,6 +311,8 @@ func (b *Builder) retract(name string) {
 		b.jvmSP, b.jvmGC = histAgg{}, histAgg{}
 	case collector.SubsystemOffCPU:
 		b.offcpu = offCPUAgg{}
+	case collector.SubsystemWaits:
+		b.waits = waitsAgg{}
 	case collector.SubsystemMemory:
 		b.mem = memAgg{}
 	case collector.SubsystemHeap:
@@ -343,6 +349,8 @@ func payloadProbe(p any) string {
 		return collector.SubsystemJVMPause
 	case *pb.Event_OffCpu:
 		return collector.SubsystemOffCPU
+	case *pb.Event_Waits:
+		return collector.SubsystemWaits
 	case *pb.Event_Memory:
 		return collector.SubsystemMemory
 	case *pb.Event_Heap:
@@ -876,6 +884,51 @@ func (h *histAgg) report() *pb.LatencyHistogram {
 }
 
 // ─── Off-CPU (#228) ─────────────────────────────────────────────────────────
+
+// waitsAgg keeps the window's last waits snapshot (#244). A snapshot is a
+// state, not a count: it is neither summed nor differenced. What it adds over
+// the window is how many snapshots came and the most threads any one held
+// blocked.
+type waitsAgg struct {
+	readings   uint32
+	last       *pb.Waits
+	lastTs     int64
+	maxBlocked uint32
+}
+
+func (a *waitsAgg) add(ts int64, w *pb.Waits) {
+	a.readings++
+	if ts >= a.lastTs {
+		a.last, a.lastTs = w, ts
+	}
+	a.maxBlocked = max(a.maxBlocked, w.GetBlockedTotal())
+}
+
+// report renders the last snapshot with its lists cut to n; the totals still
+// count everything.
+func (a *waitsAgg) report(n int, end time.Time) *pb.WaitsReport {
+	if a.readings == 0 || a.last == nil {
+		return nil
+	}
+	last := proto.Clone(a.last).(*pb.Waits)
+	if n > 0 {
+		if len(last.Blocked) > n {
+			last.Blocked = last.Blocked[:n]
+		}
+		if len(last.Locks) > n {
+			last.Locks = last.Locks[:n]
+		}
+		if len(last.Roots) > n {
+			last.Roots = last.Roots[:n]
+		}
+	}
+	return &pb.WaitsReport{
+		Readings:   a.readings,
+		AgeNs:      uint64(max(end.UnixNano()-a.lastTs, 0)),
+		Last:       last,
+		MaxBlocked: a.maxBlocked,
+	}
+}
 
 // offCPUAgg differences the cumulative OffCpu readings: the last less the
 // first, per reason and per site.

@@ -349,3 +349,13 @@ func foldOffCPU(r bpf.OffCPUReading, f offCPUFold) OffCPU {
 	out.Partial = out.StackLostCount > 0 || out.SiteOverflowCount > 0
 	return out
 }
+
+// isReadWrite is the read/write family: the calls whose wait depends on what
+// their fd is.
+func isReadWrite(name string) bool {
+	switch name {
+	case "read", "write", "readv", "writev", "pread64", "pwrite64", "preadv", "pwritev", "preadv2", "pwritev2":
+		return true
+	}
+	return false
+}

@@ -75,6 +75,9 @@ message CaptureReport {
   // Where the threads' asleep time went over the span (#228). Absent when
   // the offcpu probe did not run.
   OffCpuReport off_cpu = 21;
+  // The threads blocked at the end of the window (#244): the last snapshot
+  // the waits probe took. Absent when the probe did not run.
+  WaitsReport waits = 22;
 }
 
 // WindowEnd is how a capture window ended.
@@ -289,6 +292,18 @@ message OffCpuReport {
   uint64 site_overflow_count = 13;
   uint64 site_overflow_ns = 14;
   uint32 reasons_version = 15;
+}
+
+// WaitsReport is the window's last waits snapshot: what was blocked when the
+// window closed. A snapshot is not summed or differenced: a wait that ended
+// inside the window is in the off_cpu section, not here.
+message WaitsReport {
+  uint32 readings = 1; // snapshots the window received
+  // How long before the window's end the snapshot was taken.
+  uint64 age_ns = 2;
+  Waits last = 3;
+  // The most threads blocked in any one snapshot of the window.
+  uint32 max_blocked = 4;
 }
 
 // OffCpuReasonSummary is one reason over the span.

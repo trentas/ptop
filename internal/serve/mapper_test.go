@@ -538,3 +538,70 @@ func TestToEventOffCPU(t *testing.T) {
 		t.Errorf("named site = %v", s1)
 	}
 }
+
+// The waits enums are converted by value, so each collector value must be
+// the wire value of the same name (#244).
+func TestWaitsEnumsMatchTheWire(t *testing.T) {
+	for k := collector.WaitKindLock; k <= collector.WaitKindOther; k++ {
+		if got := strings.ToLower(strings.TrimPrefix(pb.WaitKind(k).String(), "WAIT_KIND_")); got != k.String() {
+			t.Errorf("kind %d: collector %q, wire %q", k, k, got)
+		}
+	}
+	if n := len(pb.WaitKind_name); n != int(collector.WaitKindOther)+1 {
+		t.Errorf("the wire has %d kinds, the collector %d", n, collector.WaitKindOther+1)
+	}
+	for f := collector.LockFlavorMutex; f <= collector.LockFlavorGoRuntime; f++ {
+		if got := strings.ToLower(strings.TrimPrefix(pb.LockFlavor(f).String(), "LOCK_FLAVOR_")); got != f.String() {
+			t.Errorf("flavor %d: collector %q, wire %q", f, f, got)
+		}
+	}
+	if n := len(pb.LockFlavor_name); n != int(collector.LockFlavorGoRuntime)+1 {
+		t.Errorf("the wire has %d flavors, the collector %d", n, collector.LockFlavorGoRuntime+1)
+	}
+	for o := collector.OwnerNotALock; o <= collector.OwnerMemoryUnreadable; o++ {
+		if got := strings.ToLower(strings.TrimPrefix(pb.OwnerUnknown(o).String(), "OWNER_UNKNOWN_")); got != o.String() {
+			t.Errorf("owner-unknown %d: collector %q, wire %q", o, o, got)
+		}
+	}
+	if n := len(pb.OwnerUnknown_name); n != int(collector.OwnerMemoryUnreadable)+1 {
+		t.Errorf("the wire has %d reasons, the collector %d", n, collector.OwnerMemoryUnreadable+1)
+	}
+}
+
+// A lock with an owner carries it; one without has no owner field at all,
+// and says why.
+func TestToEventWaits(t *testing.T) {
+	ev := toEvent(1, "", collector.Waits{
+		ThresholdNs: 5e9, Threads: 3, BlockedTotal: 2, LocksTotal: 2,
+		Blocked: []collector.BlockedThread{{TID: 11, Name: "w", WaitedNs: 9e9, SinceAttach: true, Kind: collector.WaitKindLock, Syscall: "futex", LockID: 1,
+			Stack: []collector.WaitFrame{{Func: "pthread_mutex_lock", Module: "libc.so.6", Offset: 0x10}}}},
+		Locks: []collector.WaitLock{
+			{ID: 1, Flavor: collector.LockFlavorMutex, OwnerTID: 12, Waiters: []int{11}},
+			{ID: 2, Flavor: collector.LockFlavorGoRuntime, Unknown: collector.OwnerRuntimeLock, Waiters: []int{13}},
+		},
+		Cycles:   []collector.WaitCycle{{Edges: []collector.WaitEdge{{TID: 11, LockID: 1, OwnerTID: 12}}}},
+		Roots:    []collector.RootWait{{TID: 12, Kind: collector.WaitKindSocket, Behind: 1}},
+		Coverage: collector.WaitsCoverage{MemoryReadable: true},
+	})
+	w := ev.GetWaits()
+	if ev.GetCategory() != pb.Category_CATEGORY_THREAD || w == nil {
+		t.Fatalf("event = %v, want a Waits payload in THREAD", ev)
+	}
+	if w.GetThreads() != 3 || w.GetBlockedTotal() != 2 || !w.GetCoverage().GetMemoryReadable() {
+		t.Errorf("waits = %v", w)
+	}
+	b := w.GetBlocked()[0]
+	if b.GetKind() != pb.WaitKind_WAIT_KIND_LOCK || !b.GetSinceAttach() || b.GetStack()[0].GetFunc() != "pthread_mutex_lock" || b.GetLockId() != 1 {
+		t.Errorf("blocked = %v", b)
+	}
+	l0, l1 := w.GetLocks()[0], w.GetLocks()[1]
+	if l0.OwnerTid == nil || l0.GetOwnerTid() != 12 || l0.GetOwnerUnknown() != pb.OwnerUnknown_OWNER_UNKNOWN_UNSPECIFIED {
+		t.Errorf("owned lock = %v", l0)
+	}
+	if l1.OwnerTid != nil || l1.GetOwnerUnknown() != pb.OwnerUnknown_OWNER_UNKNOWN_RUNTIME_LOCK || l1.GetFlavor() != pb.LockFlavor_LOCK_FLAVOR_GO_RUNTIME {
+		t.Errorf("unowned lock = %v", l1)
+	}
+	if w.GetCycles()[0].GetEdges()[0].GetOwnerTid() != 12 || w.GetRoots()[0].GetKind() != pb.WaitKind_WAIT_KIND_SOCKET {
+		t.Errorf("cycles %v roots %v", w.GetCycles(), w.GetRoots())
+	}
+}

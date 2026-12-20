@@ -1,0 +1,67 @@
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work:
+              load average 7.8-11.5 over the runs, ~1,050 tasks on the host)
+kernel        7.3.6
+ptop          feat/244-waits against main (5674476), eBPF build (-tags=ebpf)
+targets       many N: C, N threads asleep, half on one condition variable,
+              the rest behind one mutex whose holder waits on a socket read;
+              64 KiB stacks
+              busy: many 200, plus 2 threads that mmap 64 KiB, touch two
+              pages and munmap it as fast as they can, counting rounds
+
+What a snapshot costs ptop
+--------------------------
+A throwaway test in pkg/collector (not committed) started the waits
+collector on the target, waited 1.5s, then timed the collector's read() on a
+thread locked to it (wall, and RUSAGE_THREAD CPU):
+  cold    the first snapshot: every stack walked and symbolized
+  warm    the mean of the next 50: stacks cached per (tid, registers)
+  iter    the mean of 50 runs of the iterator alone (WaitsTracer.Snapshot)
+The CPU column is tick-grained below ~1ms. Three runs per row.
+
+1. The iterator, three ways (iter, CPU per snapshot):
+
+                                        N=11        N=201        N=2001
+host-wide walk, decode by reflection    462-579µs   2.6-4.2ms    -
+scoped to the target, by reflection     13-39µs     210-660µs    2.2-2.6ms
+scoped to the target, by copy           18-19µs     114-138µs    1.2-2.6ms
+
+A task iterator with no parameters walks every task on the host, and the
+program kept the target's: 0.5ms a snapshot for an 11-thread target, set by
+the host's ~1,050 tasks. From 6.1 the link takes a process
+(bpf_iter_link_info.task.pid), and the walk is the target's threads alone.
+An older kernel refuses the field with E2BIG; the loader falls back to the
+host-wide walk and says so as the probe's caveat. Decoding the records with
+binary.Read cost about a microsecond each; they are copied now.
+
+2. A whole snapshot, scoped and by copy (wall / CPU):
+
+N       cold                         warm
+11      0.3-1.5ms / 0-0.2ms          34-210µs / 24-80µs
+201     1.0-2.8ms / 0.3-2.0ms        0.75-0.90ms / 355-496µs
+2001    15-52ms / 12-37ms            6.7-11ms / 3.9-6.1ms
+
+At one snapshot a second, 2,000 threads cost ptop 0.4-0.6% of a core. The
+rest of a warm snapshot beyond the iterator is the threads tracer's
+tid_state read (one entry per thread) and the classification.
+
+What it costs the target
+------------------------
+Nothing between snapshots: the iterator is attached to nothing that fires,
+and the times come from the threads probe's tid_state, which that probe pays
+for already. During a snapshot, a stack walk or a futex word read is a read
+of /proc/<pid>/mem, which holds the target's mmap_lock for reading for each
+16-byte read, and a mapping call of the target waits for it.
+
+busy, ptop --for 12s --probes <arm>, rounds/s over seconds 6-12, alternating:
+
+run   threads     threads,waits
+1     32,681      52,198
+2     86,312      101,037
+3     94,891      95,595
+
+The host's load moved the rate by 3x between runs of one arm; no run was
+slower with waits. The measurement bounds nothing finer than that, so the
+bound is structural: a warm snapshot of 200 threads reads no stack (they are
+cached) and one futex word per lock.

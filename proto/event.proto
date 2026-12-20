@@ -116,6 +116,7 @@ message Event {
     JvmPauses jvm_pauses = 38; // #189 — a HotSpot JVM's safepoints and GC pauses, by length
     OomKillEvent oom_kill = 39; // #241 — the OOM killer chose a task of the target's subtree
     OffCpu off_cpu = 40; // #228 — where the threads' asleep time went, by reason and call site
+    Waits waits = 41; // #244 — the threads blocked right now, what each waits for, who holds it
   }
 }
 
@@ -838,6 +839,155 @@ message OffCpuSite {
   // reading.
   uint64 count = 6;
   uint64 sum_ns = 7;
+}
+
+// ─── Waits (#244) ───────────────────────────────────────────────────────────
+
+// Waits is the target's threads blocked right now, at least threshold_ns
+// long, and what each waits for. A snapshot, not a total: each reading stands
+// alone, and a report keeps the last one.
+//
+// OffCpu charges a wait when it ends, and a hang is a wait that does not end.
+// This is the other half: the open waits, who holds the lock a thread waits
+// on, the chains those owners form, and the deadlocks. A thread waiting for a
+// CPU is not blocked and is never here.
+//
+// Lock addresses never leave ptop: a lock is an ordinal inside the snapshot.
+//
+// What it cannot say: an idle worker and a stuck one look the same from its
+// thread. A worker parked on a condition variable or in epoll_wait is a long
+// wait of kind CONDITION or POLL, which says "shaped like idle", not "fine".
+// In a Go program a goroutine blocked on a sync.Mutex is not on any thread's
+// stack: the thread it ran on is parked in the runtime, kind CONDITION, owner
+// unknown (RUNTIME_LOCK).
+message Waits {
+  uint64 threshold_ns = 1;
+  uint32 threads = 2; // the target's threads
+  // Every thread asleep at least threshold_ns, longest first, cut at the list
+  // cap; blocked_total counts them all.
+  repeated BlockedThread blocked = 3;
+  uint32 blocked_total = 4;
+  // The futex words the blocked threads wait on: those with a known owner
+  // first, cut at the list cap; locks_total counts them all.
+  repeated WaitLock locks = 5;
+  uint32 locks_total = 6;
+  // Chains of known owners that come back to where they began: deadlocks.
+  // Only a cycle whose every owner is known is one.
+  repeated WaitCycle cycles = 7;
+  // Where each chain of known owners ends, with the blocked threads behind
+  // it, most first. The common hang, a convoy behind a lock whose holder
+  // waits on something else, is one root with N threads behind it.
+  repeated RootWait roots = 8;
+  WaitsCoverage coverage = 9;
+}
+
+enum WaitKind {
+  WAIT_KIND_UNSPECIFIED = 0;
+  WAIT_KIND_LOCK = 1; // a mutex, an rwlock, a runtime lock
+  WAIT_KIND_CONDITION = 2; // a condition variable, a semaphore, a join, a parked runtime thread: shaped like idle
+  WAIT_KIND_FUTEX_UNCLASSIFIED = 3; // a futex wait the stack names no primitive for
+  WAIT_KIND_SOCKET = 4;
+  WAIT_KIND_POLL = 5; // shaped like idle
+  WAIT_KIND_DISK = 6;
+  WAIT_KIND_SLEEP = 7;
+  WAIT_KIND_FAULT = 8;
+  WAIT_KIND_OTHER = 9;
+}
+
+// BlockedThread is one thread asleep at least the threshold.
+message BlockedThread {
+  uint32 tid = 1; // in ptop's pid namespace, as /proc/<pid>/task names it
+  string name = 2;
+  // How long it has been asleep. Exact when the threads probe saw it go to
+  // sleep; a lower bound, the time since the probe attached, when
+  // since_attach: a hang is usually older than the capture.
+  uint64 waited_ns = 3;
+  bool since_attach = 4;
+  WaitKind kind = 5;
+  string syscall = 6; // empty outside a syscall (a page fault)
+  string fd_class = 7; // the fd a read, write or socket call waits on
+  string direction = 8; // a socket wait: "read", "write", "connect" or "accept"
+  string device = 9; // a disk wait on a file: its device, "major:minor"
+  bool uninterruptible = 10;
+  bool stopped = 11;
+  bool iowait = 12;
+  uint32 lock_id = 13; // the WaitLock its futex wait is on; 0 for none
+  // Its user stack, leaf first, walked by frame pointers through the
+  // target's memory. Only the pc (and the link register on arm64) when the
+  // memory was unreadable; short where a frame has no frame pointer.
+  repeated StackFrame stack = 14;
+}
+
+enum LockFlavor {
+  LOCK_FLAVOR_UNSPECIFIED = 0;
+  LOCK_FLAVOR_MUTEX = 1; // a pthread mutex
+  LOCK_FLAVOR_PI = 2; // a priority-inheritance futex: the word holds its owner
+  LOCK_FLAVOR_RWLOCK = 3;
+  LOCK_FLAVOR_INTERNAL = 4; // a libc-internal lock (stdio, malloc)
+  LOCK_FLAVOR_CONDITION = 5; // a condition variable, a semaphore, a join, a barrier
+  LOCK_FLAVOR_GO_RUNTIME = 6; // the Go runtime's own futex
+}
+
+// OwnerUnknown says why a lock has no owner. The owner is read, never
+// guessed: a wrong one names an innocent thread, so unknown is the default.
+enum OwnerUnknown {
+  OWNER_UNKNOWN_UNSPECIFIED = 0; // the owner is known
+  OWNER_UNKNOWN_NOT_A_LOCK = 1; // a condition: nothing owns it
+  OWNER_UNKNOWN_RUNTIME_LOCK = 2; // the Go runtime stores no owner
+  OWNER_UNKNOWN_NOT_RECORDED = 3; // the lock records none (rwlock readers, libc-internal locks, an elided mutex), or it was released as it was read
+  OWNER_UNKNOWN_STALE_TID = 4; // the recorded owner is not a live thread of the target: it exited holding it, or the lock is shared with another process
+  OWNER_UNKNOWN_UNSYMBOLIZED = 5; // the stack does not say which libc primitive this is
+  OWNER_UNKNOWN_NOT_RECOGNIZED = 6; // a futex no known primitive owns: a raw futex, or a libc not read yet (musl)
+  OWNER_UNKNOWN_MEMORY_UNREADABLE = 7; // the target's memory could not be read
+}
+
+// WaitLock is one futex word blocked threads wait on.
+message WaitLock {
+  uint32 id = 1; // an ordinal inside this snapshot, never the address
+  LockFlavor flavor = 2;
+  // Its owner, in ptop's pid namespace. Absent when unknown, and then
+  // owner_unknown says why.
+  optional uint32 owner_tid = 3;
+  OwnerUnknown owner_unknown = 4;
+  repeated uint32 waiters = 5;
+}
+
+// WaitCycle is a deadlock: each thread waits on a lock the next one holds,
+// and the last one's is held by the first.
+message WaitCycle {
+  repeated WaitEdge edges = 1;
+}
+
+message WaitEdge {
+  uint32 tid = 1;
+  string name = 2;
+  uint32 lock_id = 3;
+  uint32 owner_tid = 4;
+}
+
+// RootWait is where a chain of known owners ends: the owner that does not
+// itself wait on a lock with a known owner, and what it does instead.
+message RootWait {
+  uint32 tid = 1;
+  string name = 2;
+  // On a CPU or runnable: a long critical section, not a wait. kind is then
+  // unspecified.
+  bool running = 3;
+  WaitKind kind = 4;
+  string syscall = 5;
+  uint64 waited_ns = 6;
+  bool since_attach = 7;
+  uint32 behind = 8; // blocked threads whose chain ends here
+  repeated StackFrame stack = 9;
+}
+
+// WaitsCoverage says what the snapshot could read.
+message WaitsCoverage {
+  // The target's memory (/proc/<pid>/mem) was readable, so stacks were
+  // walked and futex words read. It is a ptrace-attach access:
+  // CAP_SYS_PTRACE, or the target's own user where Yama allows it.
+  bool memory_readable = 1;
+  string memory_error = 2;
 }
 
 message RunqLatency {
