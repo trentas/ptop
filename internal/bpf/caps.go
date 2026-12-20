@@ -94,6 +94,12 @@ type CapStatus struct {
 	// version unreadable, each of which blocks the probes on its own.
 	UprobeMulti    bool
 	UprobeMultiErr string
+
+	// AttachPoints is the attach-point check (#210): which probes this kernel
+	// lets attach completely, which partially, and why. Nil unless asked for
+	// (GetCapStatusWithAttachPoints): it reads the kernel's BTF and
+	// /proc/kallsyms, which a capture's startup does not need.
+	AttachPoints *AttachOutlook
 }
 
 // uprobeMultiMeasured holds the measurement: the kernel and this process's

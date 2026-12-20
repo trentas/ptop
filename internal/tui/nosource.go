@@ -140,7 +140,7 @@ func (m Model) probeOff(probe string) (string, bool) {
 // anyEBPF reports whether any probe is producing data through eBPF.
 func (m Model) anyEBPF() bool {
 	for _, st := range m.probes {
-		if st.State == collector.ProbeActive && st.Source == "eBPF" {
+		if st.State.Running() && st.Source == "eBPF" {
 			return true
 		}
 	}

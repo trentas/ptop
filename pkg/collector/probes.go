@@ -2,6 +2,7 @@ package collector
 
 import (
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -27,6 +28,14 @@ type ProbeState string
 const (
 	// ProbeActive: attached, and producing events.
 	ProbeActive ProbeState = "active"
+	// ProbePartial: attached, and producing events, with evidence that some of
+	// what it counts never reaches it (#210). Detail names each gap: an
+	// attach point that did not attach, a kprobe whose function has compiler
+	// clones, a kprobe at all, since no host can prove a call site was not
+	// inlined into its caller. Its numbers are real and may be short. A
+	// consumer must not compare them with an active probe's as the same
+	// population.
+	ProbePartial ProbeState = "partial"
 	// ProbeDisabled: not asked for — --disable named it, --no-ebpf turned off
 	// the lane it needs, or it is opt-in and was not opted into.
 	ProbeDisabled ProbeState = "disabled"
@@ -38,20 +47,25 @@ const (
 	ProbeUnsupported ProbeState = "unsupported"
 )
 
+// Running reports whether the probe is attached and producing events, all of
+// its subject or part (#210).
+func (s ProbeState) Running() bool { return s == ProbeActive || s == ProbePartial }
+
 // ProbeStatus is one subsystem's outcome, as reported to consumers.
 type ProbeStatus struct {
 	// Name is the subsystem, spelled as --disable accepts it (see disable.go),
 	// so a status names the flag that would change it.
 	Name  string
 	State ProbeState
-	// Source is where an ACTIVE probe's numbers come from ("eBPF", SourceProc);
+	// Source is where a running probe's numbers come from ("eBPF", SourceProc);
 	// empty otherwise. The same subsystem read through a different source is not
 	// the same measurement.
 	Source string
-	// Detail is why a probe that is not ACTIVE is not running: the attach error,
-	// or the flag that switched it off. On an ACTIVE probe it is a caveat — what
-	// the probe attached and still could not see (#140) — and empty when there is
-	// none. Prose, not a key.
+	// Detail is why a probe that is not running is not: the attach error, or
+	// the flag that switched it off. On a PARTIAL probe it names the gaps first
+	// (#210). On a running probe it carries any caveat — what the probe attached
+	// and still could not see (#140) — and is empty when there is none. Prose,
+	// not a key.
 	Detail string
 	// Attach is how an ACTIVE uprobe probe's uprobes reached the kernel (#218):
 	// bpf.UprobeAttachMulti, needing no CAP_SYS_ADMIN, or bpf.UprobeAttachPerf,
@@ -71,9 +85,9 @@ type probeLog struct {
 	m  map[string]ProbeStatus
 }
 
-// set records st unless the probe is already active. A subsystem with a /proc
+// set records st unless the probe is already running. A subsystem with a /proc
 // fallback is walked twice — eBPF first, then /proc — so the eBPF failure must
-// not overwrite the fallback that succeeded, nor the reverse. Active is the
+// not overwrite the fallback that succeeded, nor the reverse. Running is the
 // answer whenever any lane produced data.
 func (l *probeLog) set(st ProbeStatus) {
 	l.mu.Lock()
@@ -81,7 +95,7 @@ func (l *probeLog) set(st ProbeStatus) {
 	if l.m == nil {
 		l.m = make(map[string]ProbeStatus)
 	}
-	if prev, ok := l.m[st.Name]; ok && prev.State == ProbeActive {
+	if prev, ok := l.m[st.Name]; ok && prev.State.Running() {
 		return
 	}
 	l.m[st.Name] = st
@@ -91,8 +105,8 @@ func (l *probeLog) active(name, source string) {
 	l.set(ProbeStatus{Name: name, State: ProbeActive, Source: source})
 }
 
-// transition records a change of state after startup, overriding an active
-// probe: the one way a probe stops being active (#154).
+// transition records a change of state after startup, overriding a running
+// probe: the one way a probe stops running (#154).
 func (l *probeLog) transition(st ProbeStatus) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -102,15 +116,15 @@ func (l *probeLog) transition(st ProbeStatus) {
 	l.m[st.Name] = st
 }
 
-// caveat qualifies a probe already recorded as ACTIVE. It does not go through
-// set, which refuses to touch an active status: the caveat belongs to the very
-// lane that succeeded. Anything but an active probe is left alone — its Detail
-// already says why it is not running. A second caveat is added to the first:
-// io's lanes each have one (#204).
+// caveat qualifies a probe already recorded as running. It does not go
+// through set, which refuses to touch a running status: the caveat belongs to
+// the very lane that succeeded. A probe that is not running is left alone —
+// its Detail already says why. A second caveat is added to the first: io's
+// lanes each have one (#204).
 func (l *probeLog) caveat(name, note string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if st, ok := l.m[name]; ok && st.State == ProbeActive {
+	if st, ok := l.m[name]; ok && st.State.Running() {
 		if st.Detail != "" {
 			note = st.Detail + "; " + note
 		}
@@ -119,20 +133,41 @@ func (l *probeLog) caveat(name, note string) {
 	}
 }
 
-// attach records how an active probe's uprobes attached (#218).
+// partial marks a probe recorded as ACTIVE as PARTIAL (#210), its gaps ahead
+// of any caveat in Detail. A probe that is not active is left alone: one that
+// is not running has no coverage to qualify.
+func (l *probeLog) partial(name string, gaps []string) {
+	if len(gaps) == 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st, ok := l.m[name]
+	if !ok || st.State != ProbeActive {
+		return
+	}
+	detail := strings.Join(gaps, "; ")
+	if st.Detail != "" {
+		detail += "; " + st.Detail
+	}
+	st.State, st.Detail = ProbePartial, detail
+	l.m[name] = st
+}
+
+// attach records how a running probe's uprobes attached (#218).
 func (l *probeLog) attach(name, mode string) {
 	if mode == "" {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if st, ok := l.m[name]; ok && st.State == ProbeActive {
+	if st, ok := l.m[name]; ok && st.State.Running() {
 		st.Attach = mode
 		l.m[name] = st
 	}
 }
 
-// note adds to the detail of a probe that is not active: why its other lanes
+// note adds to the detail of a probe that is not running: why its other lanes
 // did not run either. With no record yet, the probe failed for that reason.
 func (l *probeLog) note(name, note string) {
 	if note == "" {
@@ -147,7 +182,7 @@ func (l *probeLog) note(name, note string) {
 	switch {
 	case !ok:
 		st = ProbeStatus{Name: name, State: ProbeFailed, Detail: note}
-	case st.State == ProbeActive:
+	case st.State.Running():
 		return
 	case st.Detail != "":
 		st.Detail += "; " + note

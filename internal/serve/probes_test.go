@@ -7,6 +7,8 @@ import (
 
 	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 // The handshake carries the probe set alongside the scope (#112). A subscriber
@@ -104,5 +106,68 @@ func TestProbeSummaryNamesEveryFailedCollector(t *testing.T) {
 func TestProbeSummarySilentWithoutAProbeSet(t *testing.T) {
 	if lines := (&Hub{}).probeSummary(); lines != nil {
 		t.Errorf("expected no output, got %q", lines)
+	}
+}
+
+// Every state the collector package records has its wire state: one missing
+// here reaches a consumer as UNSPECIFIED, "this server does not know".
+func TestEveryProbeStateHasAWireState(t *testing.T) {
+	for _, st := range []collector.ProbeState{collector.ProbeActive, collector.ProbePartial,
+		collector.ProbeDisabled, collector.ProbeFailed, collector.ProbeUnsupported} {
+		if w, ok := probeStates[st]; !ok || w == pb.ProbeState_PROBE_STATE_UNSPECIFIED {
+			t.Errorf("%s has no wire state", st)
+		}
+	}
+	if probeStates[collector.ProbePartial] != pb.ProbeState_PROBE_STATE_PARTIAL {
+		t.Errorf("partial maps to %v", probeStates[collector.ProbePartial])
+	}
+}
+
+// The wire form of partial (#210), pinned: number 5 in the binary encoding,
+// PROBE_STATE_PARTIAL in protojson, the detail beside it. witness switches on
+// the state, so renumbering or renaming it would read every partial probe as
+// something else.
+func TestPartialProbeWireForm(t *testing.T) {
+	if n := pb.ProbeState_PROBE_STATE_PARTIAL.Number(); n != 5 {
+		t.Fatalf("PROBE_STATE_PARTIAL = %d, want 5", n)
+	}
+	ti := &pb.TargetInfo{Probes: []*pb.ProbeInfo{{Name: "network", State: pb.ProbeState_PROBE_STATE_PARTIAL,
+		Source: "eBPF", Detail: "tcp:tcp_receive_reset not attached"}}}
+	js, err := protojson.Marshal(ti)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), `"state":"PROBE_STATE_PARTIAL"`) && !strings.Contains(string(js), `"state": "PROBE_STATE_PARTIAL"`) {
+		t.Errorf("protojson = %s", js)
+	}
+	raw, err := proto.Marshal(ti)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back pb.TargetInfo
+	if err := proto.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if p := back.GetProbes()[0]; p.GetState() != pb.ProbeState_PROBE_STATE_PARTIAL || p.GetDetail() == "" {
+		t.Errorf("round trip: %v", p)
+	}
+}
+
+// A partial probe is counted, and named on a line of its own: its zeros are
+// the ones that read as a target that stopped.
+func TestProbeSummaryNamesEveryPartialCollector(t *testing.T) {
+	h := &Hub{probes: []*pb.ProbeInfo{
+		{Name: "cpu", State: pb.ProbeState_PROBE_STATE_ACTIVE, Source: "eBPF"},
+		{Name: "network", State: pb.ProbeState_PROBE_STATE_PARTIAL, Source: "eBPF", Detail: "bytes ride kprobes"},
+	}}
+	lines := h.probeSummary()
+	if len(lines) != 2 {
+		t.Fatalf("expected a census and a warning, got %q", lines)
+	}
+	if !strings.Contains(lines[0], "1 active, 1 partial") {
+		t.Errorf("census does not count partial: %q", lines[0])
+	}
+	if !strings.Contains(lines[1], "network (bytes ride kprobes)") || !strings.Contains(lines[1], "zero is not proof") {
+		t.Errorf("warning does not name the partial probe: %q", lines[1])
 	}
 }

@@ -27,9 +27,10 @@ import (
 //
 //   - A KPROBE program is loaded with the running kernel's version stamped
 //     into it, and cilium/ebpf reads that version out of the vDSO image
-//     through /proc/self/mem (internal/vdso.go). ptop's two collectors whose
-//     object files contain a SEC("kprobe/...") — memory and network — fail to
-//     LOAD when that read fails, before any attach is attempted.
+//     through /proc/self/mem (internal/vdso.go). The one collector whose
+//     object file contains a SEC("kprobe/...") — network, for its pre-6.4
+//     byte lane — fails to LOAD when that read fails, before any attach is
+//     attempted. memory had one too until #210 removed it.
 //
 //   - A TRACEPOINT attach resolves its numeric event id by reading
 //     <tracefs>/events/<group>/<name>/id, so an unreadable tracefs takes out
@@ -222,6 +223,10 @@ const (
 	// its link, which nothing fires. It loads as BPF_PROG_TYPE_TRACING, so it
 	// needs the kernel's BTF and no kernel version or tracefs read.
 	attachIter
+	// attachRawTP is a BTF-typed raw tracepoint, SEC("tp_btf/…") (#210). It
+	// loads as BPF_PROG_TYPE_TRACING too, against the event's prototype in the
+	// kernel's BTF, and attaches by name: no event id, so no tracefs read.
+	attachRawTP
 )
 
 // ebpfCollectors is every collector that attaches something, with how it
@@ -242,9 +247,10 @@ var ebpfCollectors = []struct {
 	// A task iterator, plus the threads probe's tracepoints, which say when
 	// each wait began (#244).
 	{"waits", attachIter | attachTracepoint, false},
-	{"memory", attachTracepoint | attachKprobe, true},
+	{"memory", attachTracepoint, true},
 	{"io", attachTracepoint, true},
-	{"network", attachTracepoint | attachKprobe, false},
+	// The kprobes are the byte lane before 6.4; the error events are tp_btf.
+	{"network", attachTracepoint | attachKprobe | attachRawTP, false},
 	{"syscalls", attachTracepoint, false},
 	{"futex", attachTracepoint, false},
 	{"security", attachTracepoint, false},
@@ -267,9 +273,14 @@ type CollectorOutlook struct {
 	// Degraded marks a blocked eBPF lane that still has a /proc reader behind
 	// it: the subsystem keeps publishing, less richly. Meaningless if WillRun.
 	Degraded bool
-	// Blocker is what stops it — a capability name, or the read that failed.
-	// Empty if WillRun.
+	// Blocker is what stops it — a capability name, the read that failed, or
+	// an attach point it needs that this kernel refuses (#210). Empty if
+	// WillRun.
 	Blocker string
+	// Partial lists what it would attach and still not see on this kernel
+	// (#210): the gaps a capture's probe set would report it PARTIAL for.
+	// Empty when the attach points were not checked (CapStatus.AttachPoints).
+	Partial []string
 }
 
 // Outlook predicts, from capabilities alone, which collectors will run. It
@@ -307,6 +318,13 @@ func outlook(s CapStatus, ebpfEmbedded bool) []CollectorOutlook {
 			o.WillRun, o.Blocker = false, "CAP_SYS_ADMIN (uprobe PMU in perf_event_open; the uprobe multi link did not attach without it"+uprobeMultiWhy(s)+")"
 		case c.how&attachTracepoint != 0 && !s.TracefsReadable:
 			o.WillRun, o.Blocker = false, tracefsBlocker(s)
+		}
+		if o.WillRun {
+			if blocker, gaps := s.AttachPoints.coverage(c.name); blocker != "" {
+				o.WillRun, o.Blocker = false, blocker
+			} else {
+				o.Partial = gaps
+			}
 		}
 		o.Degraded = !o.WillRun && c.procFallback
 		out = append(out, o)
@@ -398,7 +416,11 @@ func startupAdvisory(s CapStatus, ebpfEmbedded bool, notAsked map[string]bool) s
 
 // CapReport is the full inventory --caps prints: what ptop holds, what it
 // measured, and what it therefore expects each collector to do.
-func (s CapStatus) CapReport() string {
+func (s CapStatus) CapReport() string { return capReport(s, Available) }
+
+// capReport takes ebpfEmbedded for the reason outlook does: a test exercises
+// both shapes from one build.
+func capReport(s CapStatus, ebpfEmbedded bool) string {
 	var b strings.Builder
 	fmt.Fprintln(&b, "ptop capability report")
 	fmt.Fprintln(&b, "")
@@ -409,7 +431,7 @@ func (s CapStatus) CapReport() string {
 	if s.KernelMajor != 0 {
 		fmt.Fprintf(&b, "  %-26s %d.%d%s\n", "kernel", s.KernelMajor, s.KernelMinor, kernelVerdict(s))
 	}
-	fmt.Fprintf(&b, "  %-26s %s\n", "eBPF in this binary", yesNo(Available, "yes", "no — rebuild with -tags=ebpf"))
+	fmt.Fprintf(&b, "  %-26s %s\n", "eBPF in this binary", yesNo(ebpfEmbedded, "yes", "no — rebuild with -tags=ebpf"))
 	if s.UnprivBPFDisabled >= 0 {
 		fmt.Fprintf(&b, "  %-26s %d\n", "unprivileged_bpf_disabled", s.UnprivBPFDisabled)
 	}
@@ -452,13 +474,20 @@ func (s CapStatus) CapReport() string {
 	// One blocker that stops everything is a fact about the host, not about
 	// twelve collectors. Repeating it twelve times buries the section that
 	// matters when the answer is partial.
-	if blocker, uniform := uniformBlocker(s.Outlook()); uniform {
+	if blocker, uniform := uniformBlocker(outlook(s, ebpfEmbedded)); uniform {
 		fmt.Fprintf(&b, "  %s none of them — %s\n", mark(false), blocker)
 		fmt.Fprintln(&b, "")
+		// What the kernel lets a probe see does not depend on who asks.
+		fmt.Fprint(&b, attachPointReport(s.AttachPoints))
 		return b.String() + trailer(s)
 	}
-	for _, o := range s.Outlook() {
+	for _, o := range outlook(s, ebpfEmbedded) {
 		switch {
+		case o.WillRun && len(o.Partial) > 0:
+			fmt.Fprintf(&b, "  %s %-12s will run, PARTIAL — on this kernel it cannot see every call it counts:\n", "~", o.Subsystem)
+			for _, g := range o.Partial {
+				fmt.Fprintf(&b, "      %s\n", g)
+			}
 		case o.WillRun:
 			fmt.Fprintf(&b, "  %s %-12s will run\n", mark(true), o.Subsystem)
 		case o.Degraded:
@@ -472,7 +501,68 @@ func (s CapStatus) CapReport() string {
 	fmt.Fprintln(&b, "  tls attaches only with --tls; heap can be switched off with --disable heap.")
 	fmt.Fprint(&b, ptraceCaveat(s))
 	fmt.Fprintln(&b, "")
+	fmt.Fprint(&b, attachPointReport(s.AttachPoints))
 	return b.String() + trailer(s)
+}
+
+// attachPointReport lists every kernel function and event ptop hooks, with
+// what this kernel says about it (#210). Empty when they were not checked.
+func attachPointReport(a *AttachOutlook) string {
+	if a == nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintln(&b, "attach points on this kernel")
+	if a.Err != "" {
+		fmt.Fprintf(&b, "  %s not checked — %s\n\n", mark(false), a.Err)
+		return b.String()
+	}
+	for _, v := range a.Verdicts {
+		const head = "  %s %-6s %-28s %-9s "
+		switch {
+		case !a.Used(v):
+			fmt.Fprintf(&b, head+"not used here (%s)\n", "-", v.Kind, v.Point(), v.Collector, v.Lane)
+		case v.Refused != "":
+			fmt.Fprintf(&b, head+"REFUSED — %s\n", mark(false), v.Kind, v.Point(), v.Collector, v.Refused)
+		case v.Partial():
+			fmt.Fprintf(&b, head+"partial\n", "~", v.Kind, v.Point(), v.Collector)
+			for _, g := range v.Gaps {
+				fmt.Fprintf(&b, "      %s\n", g)
+			}
+		default:
+			fmt.Fprintf(&b, head+"%s\n", mark(true), v.Kind, v.Point(), v.Collector, attachedNote(v))
+		}
+	}
+	fmt.Fprintln(&b, "")
+	fmt.Fprintln(&b, "  A kprobe is partial wherever it attaches: a call site the compiler inlined")
+	fmt.Fprintln(&b, "  into its caller never reaches it, and only the kernel's DWARF records one.")
+	fmt.Fprintln(&b, "  A tracepoint is part of the code wherever the compiler put it.")
+	fmt.Fprintln(&b, "")
+	return b.String()
+}
+
+// attachedNote is what an attach point with no gap says: a tracepoint, and
+// which optional arguments its prototype carries.
+func attachedNote(v AttachVerdict) string {
+	note := "attaches whole: a tracepoint"
+	var has []string
+	for name := range v.Has {
+		has = append(has, name)
+	}
+	sort.Strings(has)
+	if len(has) > 0 {
+		note += " (its prototype has " + strings.Join(has, ", ") + ")"
+	}
+	return note
+}
+
+// GetCapStatusWithAttachPoints is GetCapStatus with the attach-point check
+// (#210): what --caps and the MCP caps tool report. It reads the kernel's BTF
+// and /proc/kallsyms.
+func GetCapStatusWithAttachPoints() CapStatus {
+	s := GetCapStatus()
+	s.AttachPoints = MeasureAttachPoints()
+	return s
 }
 
 // ptraceCaveat is the one verdict above that depends on the target rather than

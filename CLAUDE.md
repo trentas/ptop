@@ -108,12 +108,12 @@ ptop/
 │   │   │   ├── cpu.bpf.c          sched_switch → target on-CPU nanoseconds
 │   │   │   ├── cpuprof.bpf.c      perf_event sampler → on-CPU stacks, per function (#125)
 │   │   │   ├── io.bpf.c           read/write + fs semantics, on raw_syscalls (#159); file inode + opens (#162); counts kept in the kernel (#181); a full ring's drops counted (#270)
-│   │   │   ├── network.bpf.c      sock tracepoints + tcp kprobes; socket ownership by evidence (#135); who opened it (#195)
+│   │   │   ├── network.bpf.c      sock tracepoints; errors at tp_btf tracepoints, kprobes only for bytes before 6.4 (#210); socket ownership by evidence (#135); who opened it (#195)
 │   │   │   ├── threads.bpf.h      tid_state and the offcpu classifier's hand-off, shared with offcpu.bpf.c (#228)
 │   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150); charges each sleep to its class (#228)
 │   │   │   ├── offcpu.bpf.c       tail-called at a sleep: the syscall, the fd's class, iowait, the user stack (#228)
 │   │   │   ├── waits.bpf.c        task iterator: each target thread's state, syscall and stack-walk registers (#244)
-│   │   │   ├── memory.bpf.c       mmap/munmap/brk on raw_syscalls (#264); page faults
+│   │   │   ├── memory.bpf.c       mmap/munmap/brk on raw_syscalls (#264); no kprobe left (#210)
 │   │   │   ├── heap.bpf.c         libc malloc/free uprobes → lifetime + leak
 │   │   │   ├── goalloc.bpf.c      runtime.mallocgc uprobe → Go alloc sites, byte-sampled (#108)
 │   │   │   ├── gopause.bpf.c      entry uprobes on the Go runtime's stop/restart the world → exact STW pauses (#175)
@@ -134,6 +134,8 @@ ptop/
 │   │   ├── pause_spec.go          PauseTotals + ErrNotJVM (build-tag-free)
 │   │   ├── caps.go                capability + measured-read detection (#117)
 │   │   ├── capgates.go            which cap gates which collector; --caps report
+│   │   ├── capjson.go             --caps=json: the same inventory, for a preflight script (#210)
+│   │   ├── attachcheck.go         every kprobe and tp_btf point against the running kernel: BTF prototype, clones, inlining (#210)
 │   │   ├── helperguard.go         which helpers each compiled program calls; user reads behind the filter (#211)
 │   │   ├── helpers.allow          the helpers each program may call: CI's list, published per release
 │   │   ├── uprobe_caps.go         uprobe attach errors that name the capability
@@ -217,7 +219,7 @@ ptop/
 │   ├── collector/                 /proc + eBPF collectors + shared types
 │       ├── types.go               public type contracts (see below)
 │       ├── set.go                 source-priority selection + lifecycle (Set)
-│       ├── probes.go              per-subsystem outcome: active/disabled/failed (#112)
+│       ├── probes.go              per-subsystem outcome: active/partial/disabled/failed (#112, #210)
 │       ├── bus.go                 single fan-out: Set → N consumers (Feed, #71)
 │       ├── shed.go                snapshot vs per-occurrence rate class (#108); what publish sheds, counted (#272)
 │       ├── source_{linux,darwin}.go  platform source labels (Source*)
@@ -232,7 +234,7 @@ ptop/
 │       ├── waits.go               blocked threads: kind, owner, cycles, roots, the frame-pointer walk (build-tag-free, #244)
 │       ├── waits_ebpf.go          Waits every second; stacks and futex words through /proc/<pid>/mem (#244)
 │       ├── mem_proc.go            statm + RssAnon + faults, each named for what it is (#205)
-│       ├── mem_ebpf.go            kprobe + syscall tracepoints
+│       ├── mem_ebpf.go            mmap/munmap/brk counts from raw_syscalls
 │       ├── heap_ebpf.go           libc malloc/free pairing, or the Go lane (#53)
 │       ├── heap_agg.go            call-site ranking + app-frame picking (build-tag-free)
 │       ├── futex_agg.go           lock folding + contention-site picking (#89/#107)
@@ -686,6 +688,98 @@ removed on its own fails its own check. Without the note, `net`'s accept
 origin fails. Without the listener rule, the two accepted connections nobody
 touched fail. The old report key folds four connections to one peer into one
 row.
+
+### A probe that attached can still miss calls (#210)
+
+`active` said a probe attached, and a kprobe attaches in cases where it sees
+only part of what it counts. DepSurf (EuroSys '25) measured kernel builds:
+11% of functions are inlined at some call sites and not at others, 12% have
+compiler clones (`.isra.N`, `.constprop.N`, `.part.N`), and 6% changed their
+signature between versions. An inlined call site and a clone's callers never
+reach a kprobe on the plain symbol, and a changed signature makes it read the
+wrong register. Each read `active`, and the missed calls read as calls the
+target did not make.
+
+- **The hooks went first.**
+  - `memory`'s kprobe on `handle_mm_fault` was removed. Nothing had read it
+    since #205, and its type alone made the probe read `/proc/self/mem` to load.
+  - The network error events moved from kprobes on `tcp_reset` and
+    `tcp_retransmit_skb` to the kernel's own events, `tcp:tcp_receive_reset`
+    and `tcp:tcp_retransmit_skb`, as BTF tracepoints (`tp_btf`). A tracepoint
+    is in the code wherever the compiler put it.
+  - The byte lane before 6.4 (`tcp_sendmsg`, `tcp_cleanup_rbuf`) is the only
+    kprobe left.
+- **Each point is checked against the running kernel before it attaches**
+  (`attachcheck.go`, the `attachPoints` table):
+  - signature: the function's `FUNC` in the kernel's BTF, or the event's
+    `btf_trace_<event>` prototype, against the arguments its program reads. A
+    mismatch refuses the point;
+  - clones, from `/proc/kallsyms` (its names are readable unprivileged): named,
+    and a gap;
+  - in BTF and not in kallsyms: inlined at every call site, so refused, saying
+    that;
+  - inlined at some call sites: no host without the kernel's DWARF can rule it
+    out, so every kprobe that attaches is a gap.
+- **A gap makes the probe `partial`** (`ProbePartial`, `PROBE_STATE_PARTIAL`
+  = 5), with the gaps in its detail ahead of any caveat. A collector reports
+  them through `CoverageGaps()`. `partial` is running: `Running()` is active or
+  partial, and every question of whether a probe runs (the report's sections,
+  the filter check, `ProbesActive`, the TUI) asks that. A consumer that treats
+  only `active` as full coverage is right to.
+- **A refused point is never `partial`.** One the probe needs (a byte-lane
+  kprobe) fails the probe. One it can do without (an error event) is left out
+  of the load and is a gap. A `tp_btf` program whose event is missing would
+  fail the whole collection, so it is deleted from the spec first.
+- **The `err` argument.** 7.3's `tcp_retransmit_skb` event carries the
+  retransmit's result and fires for a failed one too. `retransmit_has_err`, a
+  load-time constant set from the prototype, counts only a success, which is
+  what the event fired for before it had the argument. On a kernel without it
+  the verifier never sees the read of `ctx[2]`.
+- **`--caps` says it before a target exists** (`MeasureAttachPoints`,
+  `GetCapStatusWithAttachPoints`):
+  - the text has an "attach points on this kernel" section;
+  - `--caps=json` (`capjson.go`) carries it for a preflight script:
+    `collectors[].partial` and `gaps`, and `attach_points[].verdict` (`whole`,
+    `partial`, `refused`). The JSON is a contract, and its fields only grow;
+  - the MCP `caps` tool returns the same text.
+- **A new kprobe or `tp_btf` program needs a row in `attachPoints`.**
+  `TestAttachPointsMatchPrograms` reads the `.bpf.c` sources back, as
+  `TestEBPFCollectorsMatchPrograms` does for the capability table.
+
+What it cannot say: a kprobe that attaches is `partial` whether or not
+anything was inlined, since only DWARF can rule that out. A tracepoint field
+read by fixed offset in its context, not through BTF, can still move between
+versions. That is the issue's other half, and nothing here checks it.
+
+`attachcheck_test.go` builds a kernel's BTF by hand for each shape: a
+matching prototype, an argument moved or gone, two prototypes under one name,
+no prototype, no event, the optional `err`. It also feeds kallsyms listings
+with clones, `.cold` parts and module symbols. The selftest's `neterrors` case
+plants:
+- connects to a port nobody listens on;
+- connections a peer in another process resets with `SO_LINGER` 0;
+- connects to a peer whose accept queue is full, which drops each SYN.
+
+It grades the counts at the tracer against what the target's own sockets saw:
+`ECONNREFUSED`, `ECONNRESET`, and `tcpi_total_retrans` from each socket. Its
+controls are another process's refused connects to the same port and the
+peer's own SYN retransmits, neither of which may be counted. It also checks
+that `--caps` predicted what the tracer attached, and that the probe is
+`active` where every point is a tracepoint that attached.
+
+On the arm64 dev host (7.3) it read:
+- 6 refusals for 6, with the other process's 6 left out;
+- 5 resets for 5, one per 4-tuple;
+- 8 SYN retransmits against a `tcpi_total_retrans` of 8, each socket's own
+  count matching, and nothing else counted;
+- the probe `active`.
+
+With the kprobe byte lane forced
+(`-X github.com/trentas/ptop/internal/bpf.forceNetKprobeLane=1`), it read the
+same counts and the probe `partial`, naming the lane. Neither old function
+has a clone on that kernel, nor is either missing from kallsyms. So this host
+cannot show what the kprobes lost, and the counts do not tell the tracepoints
+from them. What only the change passes is the state and `--caps`.
 
 ### The observer's cost is charged to the target
 
@@ -2157,7 +2251,8 @@ ptop --pid <PID> --for 10s  one fixed window, then a JSON CaptureReport on stdou
 ptop --pid <PID> --for 30s --probes cpu,syscalls,io --top 20   only those probes; up to 20 rows per list
 ptop --mcp --mcp-allow-uid 1000      the --for capture as an MCP tool over stdio, for processes of uid 1000 (#187)
 ptop --mcp --mcp-allow-cgroup <path>  … for a cgroup subtree; --mcp-allow-any for every process (opt-in)
-ptop --caps                 which capabilities this binary holds, and which collectors they run
+ptop --caps                 which capabilities this binary holds, which collectors they run, which only in part here (#210)
+ptop --caps=json            the same, as JSON for a preflight script
 ptop --version              print version + commit + build date
 ```
 
@@ -2526,14 +2621,17 @@ and only the first looks like a capability question:
 - **A kprobe-type program** is loaded with the running kernel's version stamped
   into it, and cilium/ebpf reads that version out of the vDSO through
   `/proc/self/mem` (`internal/vdso.go` upstream). The collectors affected fail
-  to **load**, before any attach is attempted — and that is `memory` and
-  `network` for their `SEC("kprobe/…")`, *plus* `heap` and `tls`, because
+  to **load**, before any attach is attempted — and that is `network` for
+  its `SEC("kprobe/…")` (`memory` had one until #210), *plus* `heap` and `tls`, because
   `SEC("uprobe/…")` also loads as `BPF_PROG_TYPE_KPROBE`. Hence granting
   `CAP_SYS_ADMIN` alone recovers nothing: heap dies at load, never reaching the
   PMU it was missing.
 - **A tracepoint** resolves its numeric event id from
   `<tracefs>/events/<group>/<name>/id`, so an unreadable tracefs takes out every
   tracepoint collector at once.
+- **A BTF tracepoint** (`tp_btf`, network's error events, #210) loads as
+  `BPF_PROG_TYPE_TRACING` against `btf_trace_<event>` in the kernel's BTF and
+  attaches by `BPF_LINK_CREATE`: no event id from tracefs, no version read.
 - **A perf_event program** (`cpuprof`, #125) does neither of those two reads. It
   loads as `BPF_PROG_TYPE_PERF_EVENT`, and cilium/ebpf stamps the kernel version
   only into a `Kprobe`-type program (`prog.go`), so `/proc/self/mem` is never
@@ -2602,6 +2700,7 @@ asked for is a warning nobody reads by the time it matters.
 All four mechanisms were verified against a live 7.0.0 kernel (privileged
 container, `setcap` at each of the three grants, running as uid 1000):
 `cap_bpf,cap_perfmon` alone gives `memory`, `network`, `heap` and `tls`
+(`memory` no longer, since #210 removed its kprobe)
 `detecting kernel version: opening mem: open /proc/self/mem: permission denied`
 and every tracepoint collector
 `reading trace event ID …: permission denied`; adding `cap_sys_admin` on top of

@@ -8,8 +8,8 @@
 //   tracepoint sock:sock_recv_length    → Rx bytes (6.4+)
 //   kprobe     tcp_sendmsg              → Tx bytes, kernels without those tracepoints
 //   kprobe     tcp_cleanup_rbuf         → Rx bytes, kernels without those tracepoints
-//   kprobe     tcp_reset                → connection refused / reset (#56)
-//   kprobe     tcp_retransmit_skb       → retransmit / timeout backoff (#56)
+//   tp_btf     tcp:tcp_receive_reset    → connection refused / reset (#56, #210)
+//   tp_btf     tcp:tcp_retransmit_skb   → retransmit / timeout backoff (#56, #210)
 //
 // OWNERSHIP IS DECIDED BY EVIDENCE, NEVER BY `current` IN SOFTIRQ (#135)
 //
@@ -97,12 +97,35 @@
 // may inline: measured on a 7.2 kernel, tcp_recvmsg's final tcp_cleanup_rbuf()
 // call is inlined and the kprobe saw copied <= 0 only, so Rx was zero for every
 // connection. A tracepoint cannot be inlined away. The kprobes remain as the
-// lane for kernels that predate it.
+// lane for kernels that predate it, and a probe that runs on them is reported
+// `partial` (#210): nothing on a host without the kernel's DWARF can prove
+// that no call site was inlined.
 //
-// Net errors (#56): tcp_reset fires on an incoming RST and is classified from
-// the socket's own state at that moment — SYN_SENT is "refused", anything else
-// "reset", which is the kernel's own classification in tcp_reset().
-// tcp_retransmit_skb fires per retransmit, with the conn's running count.
+// NET ERRORS (#56)
+//
+// tcp_receive_reset fires in tcp_reset(), on an incoming RST, and is
+// classified from the socket's own state at that moment — SYN_SENT is
+// "refused", anything else "reset", which is the kernel's own classification
+// there. tcp_retransmit_skb fires per retransmitted skb, with the conn's
+// running count.
+//
+// Both were kprobes on tcp_reset() and tcp_retransmit_skb() until #210, and
+// both are functions a build may inline or clone: each is called from its own
+// file, where the compiler is free to. An inlined call site or a .isra clone
+// never reaches a kprobe on the plain symbol, which attaches all the same and
+// counts nothing for those calls (DepSurf measured 11% of kernel functions
+// selectively inlined and 12% cloned). A tracepoint is part of the
+// code wherever the compiler put it. These are BTF-typed (tp_btf): the
+// arguments come from the event's own prototype (btf_trace_<event>), which the
+// loader checks against what each program reads before it loads them
+// (attachcheck.go), and an event the kernel does not have is left out of the
+// load instead of failing the probe.
+//
+// Where the tcp_retransmit_skb prototype carries the retransmit's result as a
+// third argument (`err`, in 7.3's), the event fires for a failed retransmit
+// as well. Only a successful one is counted, which is what the event fired for
+// before it had the argument: the loader sets retransmit_has_err from the
+// prototype.
 
 #include <linux/bpf.h>
 #include <linux/ptrace.h>
@@ -206,7 +229,7 @@ struct net_val {
     __u64 tx_bytes;
     __u64 rx_bytes;
     __u32 state;
-    __u32 retransmits; // #56 — running tcp_retransmit_skb count for this conn
+    __u32 retransmits; // #56 — running retransmit count for this conn
     __u32 flags;       // NET_F_*
     __u32 _pad;
 };
@@ -214,7 +237,7 @@ struct net_val {
 // Net error kinds — must match netErrKind* in internal/bpf/network.go.
 #define NET_ERR_REFUSED    0 // RST received while the conn was still SYN_SENT
 #define NET_ERR_RESET      1 // RST received on an ESTABLISHED conn
-#define NET_ERR_RETRANSMIT 2 // tcp_retransmit_skb fired
+#define NET_ERR_RETRANSMIT 2 // an skb was retransmitted
 
 // net_error_event is published to user-space via the net_error_events ring
 // buffer. Fixed layout (64 bytes), read with binary.LittleEndian on the Go
@@ -685,13 +708,20 @@ static __always_inline struct net_val *error_row(const void *sk, struct net_key 
     return adopt_by_tuple(skaddr, k, state, now);
 }
 
-// tcp_reset(struct sock *sk, ...) runs when an incoming RST tears the conn
-// down, before the state moves to CLOSE. PARM1 = sk. The socket's state at
-// this moment is the one tcp_reset() itself switches on: SYN_SENT means the
-// connect was refused, anything else is a reset.
-SEC("kprobe/tcp_reset")
-int BPF_KPROBE(handle_tcp_reset, void *sk)
+// retransmit_has_err: the tcp_retransmit_skb event carries the retransmit's
+// result as its third argument (see the header). Set by the loader from the
+// event's prototype. A load-time constant, so on a kernel without the
+// argument the verifier never sees the read of ctx[2].
+const volatile __u32 retransmit_has_err = 0;
+
+// tcp:tcp_receive_reset(struct sock *sk) fires in tcp_reset(), when an
+// incoming RST tears the conn down, before the state moves to CLOSE. The
+// socket's state at this moment is the one tcp_reset() itself switches on:
+// SYN_SENT means the connect was refused, anything else is a reset.
+SEC("tp_btf/tcp_receive_reset")
+int handle_tcp_reset(__u64 *ctx)
 {
+    const void *sk = (const void *)ctx[0];
     __u64 now = bpf_ktime_get_ns();
     struct net_key k;
     struct net_val *v = error_row(sk, &k, now);
@@ -714,12 +744,16 @@ int BPF_KPROBE(handle_tcp_reset, void *sk)
     return 0;
 }
 
-// tcp_retransmit_skb(struct sock *sk, ...) fires once per retransmitted skb,
-// SYNs included. PARM1 = sk. Each fire bumps the conn's running count and
-// emits it (RTO backoff shows up as the count climbing).
-SEC("kprobe/tcp_retransmit_skb")
-int BPF_KPROBE(handle_tcp_retransmit, void *sk)
+// tcp:tcp_retransmit_skb(const struct sock *sk, const struct sk_buff *skb
+// [, int err]) fires once per retransmitted skb, SYNs included. Each
+// successful one bumps the conn's running count and emits it
+// (RTO backoff shows up as the count climbing).
+SEC("tp_btf/tcp_retransmit_skb")
+int handle_tcp_retransmit(__u64 *ctx)
 {
+    if (retransmit_has_err && (int)ctx[2] != 0)
+        return 0;
+    const void *sk = (const void *)ctx[0];
     struct net_key k;
     struct net_val *v = error_row(sk, &k, bpf_ktime_get_ns());
     if (!v)

@@ -640,6 +640,18 @@ const (
 	// such source, or the scope structurally excludes it (a uprobe into one
 	// process's mapped libc has no meaning over a cgroup subtree).
 	ProbeState_PROBE_STATE_UNSUPPORTED ProbeState = 4
+	// Attached, and producing events, with evidence that some of what it counts
+	// never reaches it (#210). detail names each gap: a point that did not
+	// attach (one of network's error events), or a kprobe at all, since a call
+	// site the compiler inlined into its caller never reaches a kprobe and no
+	// host without the kernel's DWARF can prove there is none; a kprobe's
+	// function with compiler clones (.isra, .constprop, .part) is named too.
+	// Its numbers are real and may be short: a zero is not proof the target did
+	// nothing. Not the same population as an ACTIVE probe of the same name, so
+	// a consumer comparing captures must not diff one against the other. It
+	// does not promise the gaps it names are the only ones, nor that they lost
+	// any call in this capture.
+	ProbeState_PROBE_STATE_PARTIAL ProbeState = 5
 )
 
 // Enum value maps for ProbeState.
@@ -650,6 +662,7 @@ var (
 		2: "PROBE_STATE_DISABLED",
 		3: "PROBE_STATE_FAILED",
 		4: "PROBE_STATE_UNSUPPORTED",
+		5: "PROBE_STATE_PARTIAL",
 	}
 	ProbeState_value = map[string]int32{
 		"PROBE_STATE_UNSPECIFIED": 0,
@@ -657,6 +670,7 @@ var (
 		"PROBE_STATE_DISABLED":    2,
 		"PROBE_STATE_FAILED":      3,
 		"PROBE_STATE_UNSUPPORTED": 4,
+		"PROBE_STATE_PARTIAL":     5,
 	}
 )
 
@@ -6118,16 +6132,17 @@ type ProbeInfo struct {
 	// heap, syscalls, io, network, futex, signals, lifecycle, security, tls, fd.
 	Name  string     `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	State ProbeState `protobuf:"varint,2,opt,name=state,proto3,enum=ptop.v1.ProbeState" json:"state,omitempty"`
-	// Where an ACTIVE probe's numbers come from: "eBPF" or "/proc". Empty
-	// otherwise. The same subsystem read through different sources is not the
-	// same measurement, so this is part of the comparison key too.
+	// Where an ACTIVE or PARTIAL probe's numbers come from: "eBPF" or "/proc".
+	// Empty otherwise. The same subsystem read through different sources is not
+	// the same measurement, so this is part of the comparison key too.
 	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	// Why a probe that is not ACTIVE is not running — the attach error, the flag
-	// that switched it off, or, on a probe that attached, the filter check's
-	// finding that its target filter matches nothing (#199). On an ACTIVE probe,
-	// a caveat: what it attached and still could not see, such as connections
-	// that predate the capture and could not be seeded (#140); empty when there
-	// is none. Operator-facing prose; do not parse it.
+	// Why a probe that is not running is not — the attach error, the flag that
+	// switched it off, or, on a probe that attached, the filter check's finding
+	// that its target filter matches nothing (#199). On a PARTIAL probe, its
+	// gaps first (#210). On a running probe, a caveat: what it attached and
+	// still could not see, such as connections that predate the capture and
+	// could not be seeded (#140); empty when there is none. Operator-facing
+	// prose; do not parse it: the state is the key.
 	Detail string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
 	// How an ACTIVE probe's uprobes reached the kernel (#218):
 	// "uprobe_multi" (a BPF_TRACE_UPROBE_MULTI link, which needs no
@@ -8161,14 +8176,15 @@ const file_event_proto_rawDesc = "" +
 	"\x19SIGNAL_SENDER_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14SIGNAL_SENDER_KERNEL\x10\x01\x12\x16\n" +
 	"\x12SIGNAL_SENDER_SELF\x10\x02\x12\x19\n" +
-	"\x15SIGNAL_SENDER_PROCESS\x10\x03*\x90\x01\n" +
+	"\x15SIGNAL_SENDER_PROCESS\x10\x03*\xa9\x01\n" +
 	"\n" +
 	"ProbeState\x12\x1b\n" +
 	"\x17PROBE_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12PROBE_STATE_ACTIVE\x10\x01\x12\x18\n" +
 	"\x14PROBE_STATE_DISABLED\x10\x02\x12\x16\n" +
 	"\x12PROBE_STATE_FAILED\x10\x03\x12\x1b\n" +
-	"\x17PROBE_STATE_UNSUPPORTED\x10\x04*i\n" +
+	"\x17PROBE_STATE_UNSUPPORTED\x10\x04\x12\x17\n" +
+	"\x13PROBE_STATE_PARTIAL\x10\x05*i\n" +
 	"\bOomScope\x12\x19\n" +
 	"\x15OOM_SCOPE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10OOM_SCOPE_CGROUP\x10\x01\x12\x16\n" +

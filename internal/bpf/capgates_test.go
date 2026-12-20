@@ -1,6 +1,7 @@
 package bpf
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -55,13 +56,14 @@ func TestOutlookFullSetRunsEverything(t *testing.T) {
 }
 
 // The reported shape of #117: the README's setcap loads, and quietly leaves out
-// every collector whose programs carry the kernel version — the two with a
-// kprobe, AND the uprobe lanes, since SEC("uprobe/…") loads as
-// BPF_PROG_TYPE_KPROBE and takes the same /proc/self/mem read.
+// every collector whose programs carry the kernel version — network, with its
+// kprobes, AND the uprobe lanes, since SEC("uprobe/…") loads as
+// BPF_PROG_TYPE_KPROBE and takes the same /proc/self/mem read. memory was on
+// this list until #210 removed its kprobe.
 func TestOutlookReadmeSetcapDropsTheVersionStampedCollectors(t *testing.T) {
 	got := blockedCollectors(readmeSetcap(), true)
 	sort.Strings(got)
-	want := []string{"gopause", "heap", "jvmpause", "memory", "network", "tls"}
+	want := []string{"gopause", "heap", "jvmpause", "network", "tls"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
@@ -74,13 +76,11 @@ func TestOutlookReadmeSetcapDropsTheVersionStampedCollectors(t *testing.T) {
 			t.Errorf("%s blocker should name the read that failed: %q", name, m[name].Blocker)
 		}
 	}
-	// memory keeps a /proc reader; network does not, and the difference is the
-	// whole reason Degraded exists.
-	if !m["memory"].Degraded {
-		t.Error("memory has a /proc lane and should report as degraded, not gone")
-	}
 	if m["network"].Degraded {
 		t.Error("network has no /proc lane; calling it degraded overstates what is left")
+	}
+	if !m["memory"].WillRun {
+		t.Errorf("memory attaches no kprobe since #210; /proc/self/mem should not block it: %s", m["memory"].Blocker)
 	}
 }
 
@@ -93,7 +93,7 @@ func TestOutlookSysAdminAloneRecoversNothing(t *testing.T) {
 	s.HasSysAdmin = true
 	got := blockedCollectors(s, true)
 	sort.Strings(got)
-	if want := "gopause,heap,jvmpause,memory,network,tls"; strings.Join(got, ",") != want {
+	if want := "gopause,heap,jvmpause,network,tls"; strings.Join(got, ",") != want {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
 }
@@ -212,6 +212,14 @@ func TestOutlookUnreadableTracefsTakesOutEveryTracepointCollector(t *testing.T) 
 	if !m["heap"].WillRun {
 		t.Errorf("heap attaches no tracepoint; tracefs should not block it: %s", m["heap"].Blocker)
 	}
+	// memory keeps a /proc reader; network does not, and the difference is the
+	// whole reason Degraded exists.
+	if !m["memory"].Degraded {
+		t.Error("memory has a /proc lane and should report as degraded, not gone")
+	}
+	if m["network"].Degraded {
+		t.Error("network has no /proc lane; calling it degraded overstates what is left")
+	}
 }
 
 // Not mounted and not readable are different problems with different fixes.
@@ -253,7 +261,7 @@ func TestOutlookNoEBPFInBinary(t *testing.T) {
 
 func TestStartupAdvisory(t *testing.T) {
 	adv := startupAdvisory(readmeSetcap(), true, nil)
-	for _, want := range []string{"heap", "memory", "network", "CAP_SYS_ADMIN", "CAP_DAC_READ_SEARCH", "--caps", RecommendedSetcap} {
+	for _, want := range []string{"heap", "network", "CAP_SYS_ADMIN", "CAP_DAC_READ_SEARCH", "--caps", RecommendedSetcap} {
 		if !strings.Contains(adv, want) {
 			t.Errorf("advisory does not mention %q:\n%s", want, adv)
 		}
@@ -282,11 +290,11 @@ func TestStartupAdvisorySkipsWhatWasNotAskedFor(t *testing.T) {
 		t.Errorf("CAP_SYS_ADMIN no longer gates anything requested:\n%s", adv)
 	}
 	if !strings.Contains(adv, "CAP_DAC_READ_SEARCH") {
-		t.Errorf("memory and network are still blocked by it:\n%s", adv)
+		t.Errorf("network is still blocked by it:\n%s", adv)
 	}
 
 	adv = startupAdvisory(readmeSetcap(), true,
-		map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true, "memory": true, "network": true})
+		map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true, "network": true})
 	if adv != "" {
 		t.Errorf("nothing requested is blocked; advisory should be empty:\n%s", adv)
 	}
@@ -369,7 +377,7 @@ func TestGatesCarryScopeAndMechanism(t *testing.T) {
 	}
 }
 
-var secRE = regexp.MustCompile(`SEC\("(kprobe|kretprobe|uprobe|uretprobe|tracepoint|perf_event|iter)`)
+var secRE = regexp.MustCompile(`SEC\("(kprobe|kretprobe|uprobe|uretprobe|tracepoint|tp_btf|perf_event|iter)`)
 
 // programToCollector maps a BPF object to the subsystem name --disable uses.
 // Two objects feed heap: the libc allocator lane and the Go one.
@@ -418,6 +426,8 @@ func TestEBPFCollectorsMatchPrograms(t *testing.T) {
 				fromSource[name] |= attachPerfEvent
 			case "iter":
 				fromSource[name] |= attachIter
+			case "tp_btf":
+				fromSource[name] |= attachRawTP
 			}
 		}
 	}
@@ -466,8 +476,117 @@ func mechanismString(m attachMechanism) string {
 	if m&attachIter != 0 {
 		parts = append(parts, "iter")
 	}
+	if m&attachRawTP != 0 {
+		parts = append(parts, "tp_btf")
+	}
 	if len(parts) == 0 {
 		return "nothing"
 	}
 	return strings.Join(parts, "+")
+}
+
+// The attach points (#210) reach the outlook: a point a collector needs and
+// the kernel refuses blocks it; one it can do without, or a kprobe, makes it
+// partial. --caps says both before any target exists.
+func TestOutlookWithAttachPoints(t *testing.T) {
+	reset := AttachVerdict{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_receive_reset",
+		Refused: "this kernel has no such event"}
+	retrans := AttachVerdict{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_retransmit_skb",
+		Has: map[string]bool{"err": true}}
+	sendmsg := AttachVerdict{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_sendmsg",
+		Lane: netKprobeLaneName, Required: true, Gaps: []string{inliningGap}}
+
+	s := fullyPrivileged()
+	s.AttachPoints = &AttachOutlook{Verdicts: []AttachVerdict{reset, retrans, sendmsg}}
+	m := outlookFor(t, s)
+	if o := m["network"]; !o.WillRun || len(o.Partial) != 1 || !strings.Contains(o.Partial[0], "tcp:tcp_receive_reset not attached") {
+		t.Fatalf("an error event missing makes network partial, not blocked: %+v", o)
+	}
+	if o := m["syscalls"]; !o.WillRun || len(o.Partial) != 0 {
+		t.Errorf("syscalls hooks no checked point: %+v", o)
+	}
+
+	// The kprobe lane in use: every kprobe is a gap, and a refused one blocks.
+	s.AttachPoints.NetKprobeLane = true
+	if o := outlookFor(t, s)["network"]; !o.WillRun || len(o.Partial) != 2 {
+		t.Fatalf("on the kprobe lane: %+v", o)
+	}
+	report := capReport(s, true)
+	for _, want := range []string{"network      will run, PARTIAL", "tcp_sendmsg: " + inliningGap,
+		"attach points on this kernel", "REFUSED — this kernel has no such event", "(its prototype has err)"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("--caps does not say %q:\n%s", want, report)
+		}
+	}
+	s.AttachPoints.Verdicts[2].Refused = "argument 3 (msg) is struct msghdr *, and the program reads it as an integer"
+	if o := outlookFor(t, s)["network"]; o.WillRun || !strings.Contains(o.Blocker, "kprobe tcp_sendmsg refused: argument 3") {
+		t.Fatalf("a refused byte-lane kprobe blocks network: %+v", o)
+	}
+
+	// Unchecked, the outlook is what it was: no partial, nothing printed.
+	s.AttachPoints = nil
+	if o := outlookFor(t, s)["network"]; !o.WillRun || o.Partial != nil {
+		t.Errorf("unchecked: %+v", o)
+	}
+	if strings.Contains(capReport(s, true), "attach points") {
+		t.Error("an unchecked kernel printed an attach-point section")
+	}
+}
+
+// --caps=json is the preflight's contract: the fields it reads are pinned.
+func TestCapJSON(t *testing.T) {
+	s := fullyPrivileged()
+	s.KernelMajor, s.KernelMinor = 6, 1
+	s.AttachPoints = &AttachOutlook{NetKprobeLane: true, Verdicts: []AttachVerdict{
+		{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_receive_reset"},
+		{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_cleanup_rbuf", Lane: netKprobeLaneName, Required: true,
+			Clones: []string{"tcp_cleanup_rbuf.isra.0"},
+			Gaps:   []string{"callers of tcp_cleanup_rbuf.isra.0 never reach it", inliningGap}},
+	}}
+	raw, err := capJSONFor(s, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Kernel     string `json:"kernel"`
+		Collectors []struct {
+			Name    string   `json:"name"`
+			WillRun bool     `json:"will_run"`
+			Partial bool     `json:"partial"`
+			Gaps    []string `json:"gaps"`
+		} `json:"collectors"`
+		AttachPoints []struct {
+			Point   string   `json:"point"`
+			Kind    string   `json:"kind"`
+			Used    bool     `json:"used"`
+			Verdict string   `json:"verdict"`
+			Clones  []string `json:"clones"`
+		} `json:"attach_points"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	if got.Kernel != "6.1" {
+		t.Errorf("kernel = %q", got.Kernel)
+	}
+	var net bool
+	for _, c := range got.Collectors {
+		if c.Name == "network" {
+			net = true
+			if !c.WillRun || !c.Partial || len(c.Gaps) != 2 {
+				t.Errorf("network = %+v, want will run, partial, two gaps", c)
+			}
+		} else if c.Partial {
+			t.Errorf("%s is partial with no checked point", c.Name)
+		}
+	}
+	if !net || len(got.AttachPoints) != 2 {
+		t.Fatalf("network %v, attach points %v", net, got.AttachPoints)
+	}
+	if p := got.AttachPoints[0]; p.Point != "tcp:tcp_receive_reset" || p.Kind != "tp_btf" || !p.Used || p.Verdict != "whole" {
+		t.Errorf("event = %+v", p)
+	}
+	if p := got.AttachPoints[1]; p.Verdict != "partial" || !p.Used || len(p.Clones) != 1 {
+		t.Errorf("kprobe = %+v", p)
+	}
 }

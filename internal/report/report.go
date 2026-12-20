@@ -258,11 +258,14 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 
 // ebpfActive reports whether the named probe ran on its eBPF lane, the only
 // lane that sees the events its section counts. Its zeros are measurements
-// then; otherwise the section is absent and target.probes says why.
+// then; otherwise the section is absent and target.probes says why. A PARTIAL
+// probe ran there too (#210): its section stays, and target.probes says what
+// it may have missed.
 func ebpfActive(target *pb.TargetInfo, name string) bool {
 	for _, p := range target.GetProbes() {
 		if p.GetName() == name {
-			return p.GetState() == pb.ProbeState_PROBE_STATE_ACTIVE && p.GetSource() == "eBPF"
+			s := p.GetState()
+			return (s == pb.ProbeState_PROBE_STATE_ACTIVE || s == pb.ProbeState_PROBE_STATE_PARTIAL) && p.GetSource() == "eBPF"
 		}
 	}
 	return false
@@ -284,7 +287,7 @@ func retracts(st *pb.ProbeInfo) bool {
 	switch st.GetState() {
 	case pb.ProbeState_PROBE_STATE_FAILED:
 		return true
-	case pb.ProbeState_PROBE_STATE_ACTIVE:
+	case pb.ProbeState_PROBE_STATE_ACTIVE, pb.ProbeState_PROBE_STATE_PARTIAL:
 		return st.GetSource() != "eBPF"
 	}
 	return false

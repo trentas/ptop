@@ -9,10 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
+	"strings"
 
 	"github.com/cilium/ebpf"
-	"github.com/cilium/ebpf/btf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
@@ -125,6 +124,18 @@ type NetTracer struct {
 	// ByteLane names what counts the bytes: NetByteLaneTracepoint or
 	// NetByteLaneKprobe.
 	ByteLane string
+	// Gaps say what the tracer attached and still cannot see (#210): an error
+	// event that did not attach, and the kprobe byte lane, whose coverage no
+	// host can prove. Empty when every point it hooks is a tracepoint that
+	// attached. The probe set reports a tracer with gaps as partial.
+	Gaps []string
+}
+
+// netErrorEvents are the tp_btf programs behind the error events, and what is
+// not counted without each.
+var netErrorEvents = []struct{ prog, counts string }{
+	{"handle_tcp_reset", "refused connections and resets"},
+	{"handle_tcp_retransmit", "retransmits"},
 }
 
 // The two ways the tracer can count bytes.
@@ -145,6 +156,10 @@ const (
 // there is deliberately no flag for it.
 var forceNetKprobeLane string
 
+// NetKprobeLaneForced says this build skips the tracepoint byte lane, so the
+// selftest knows the lane --caps predicts is not the one the tracer took.
+func NetKprobeLaneForced() bool { return forceNetKprobeLane != "" }
+
 func OpenNetTracer(target Target) (*NetTracer, error) {
 	if err := target.validate(); err != nil {
 		return nil, err
@@ -157,18 +172,38 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse net BPF object: %w", err)
 	}
-	coll, err := ebpf.NewCollection(spec)
+	// The kernel's BTF is what the CO-RE reads relocate against, and what the
+	// attach points are checked against (#210). It not loading says only that
+	// it could not be read, not that the kernel has none: a kernel newer than
+	// cilium/ebpf can publish BTF the library cannot parse yet (#208).
+	view, err := loadKernelView(nil)
 	if err != nil {
-		// A failed load says only that the kernel's BTF could not be read, not
-		// that the kernel has none: a kernel newer than cilium/ebpf can publish
-		// BTF the library cannot parse yet (#208).
-		if _, berr := btf.LoadKernelSpec(); berr != nil {
-			return nil, fmt.Errorf("load net collection: %w (the network probe reads a socket's "+
-				"addresses through the kernel's BTF, which could not be loaded: %v)", err, berr)
+		return nil, fmt.Errorf("the network probe reads a socket's addresses through the kernel's BTF: %w", err)
+	}
+	t := &NetTracer{}
+	// An error event the kernel does not have, or whose prototype is not what
+	// its program reads, is left out of the load: a tp_btf program whose event
+	// is missing would fail the whole collection, and the probe still counts
+	// connections and bytes without it.
+	for _, ev := range netErrorEvents {
+		ap, _ := attachPointFor(ev.prog)
+		v := view.check(ap)
+		if v.Refused != "" {
+			delete(spec.Programs, ev.prog)
+			t.Gaps = append(t.Gaps, fmt.Sprintf("%s not attached (%s), so %s are not counted", v.Point(), v.Refused, ev.counts))
+			continue
 		}
+		if ev.prog == "handle_tcp_retransmit" && v.Has["err"] {
+			if err := spec.Variables["retransmit_has_err"].Set(uint32(1)); err != nil {
+				return nil, fmt.Errorf("set retransmit_has_err: %w", err)
+			}
+		}
+	}
+	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{Cache: view.cache})
+	if err != nil {
 		return nil, kprobeLoadError("load net collection", err)
 	}
-	t := &NetTracer{coll: coll}
+	t.coll = coll
 
 	targetMap := coll.Maps["net_target_pid"]
 	if targetMap == nil {
@@ -204,28 +239,27 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 	}
 	t.links = append(t.links, tpLink)
 
-	if err := t.attachByteLane(); err != nil {
+	// The view goes out of scope with this function: it holds the parsed
+	// kernel BTF, which a capture has no use for once the probe is attached.
+	if err := t.attachByteLane(&view); err != nil {
 		t.Close()
 		return nil, err
 	}
 
-	// Net error probes (#56). Non-fatal — unlike the byte lane above, a
-	// kernel without these symbols (renamed, or CONFIG_KPROBES off) simply
-	// yields no net-error events; connection tracking is unaffected, so we log
-	// and continue rather than failing the whole tracer.
-	errKprobes := []struct{ sym, prog string }{
-		{"tcp_reset", "handle_tcp_reset"},
-		{"tcp_retransmit_skb", "handle_tcp_retransmit"},
-	}
-	for _, kp := range errKprobes {
-		p := coll.Programs[kp.prog]
+	// The error events (#56), at the kernel's own tracepoints (#210).
+	// Non-fatal, unlike the byte lane above: without them the probe still
+	// counts connections and bytes. Not silent either. Each one that is not
+	// attached is a gap, and the probe set reports the probe partial, never
+	// active beside error counts of zero.
+	for _, ev := range netErrorEvents {
+		p := coll.Programs[ev.prog]
 		if p == nil {
-			fmt.Fprintf(os.Stderr, "network: program %s missing; net errors degraded\n", kp.prog)
-			continue
+			continue // refused before the load, and already a gap
 		}
-		l, err := link.Kprobe(kp.sym, p, nil)
+		ap, _ := attachPointFor(ev.prog)
+		l, err := link.AttachTracing(link.TracingOptions{Program: p, AttachType: ebpf.AttachTraceRawTp})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "network: attach kprobe %s failed (%v); net errors degraded\n", kp.sym, err)
+			t.Gaps = append(t.Gaps, fmt.Sprintf("%s:%s not attached (%v), so %s are not counted", ap.Group, ap.Name, err, ev.counts))
 			continue
 		}
 		t.links = append(t.links, l)
@@ -252,7 +286,7 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 // tracepoints where the kernel has them (6.4+), the kprobes otherwise. Both
 // lanes adopt a socket the target does I/O on (see network.bpf.c), so the
 // choice changes how bytes are measured, never which connections are seen.
-func (t *NetTracer) attachByteLane() error {
+func (t *NetTracer) attachByteLane(view *kernelView) error {
 	if forceNetKprobeLane == "" {
 		var tps []link.Link
 		for _, tp := range []struct{ name, prog string }{
@@ -280,22 +314,47 @@ func (t *NetTracer) attachByteLane() error {
 	}
 
 	// Fatal if these fail too: without either lane the axis has rows and no
-	// bytes, and every zero it published would read as an idle connection.
-	for _, kp := range []struct{ sym, prog string }{
-		{"tcp_sendmsg", "handle_tcp_sendmsg"},
-		{"tcp_cleanup_rbuf", "handle_tcp_cleanup_rbuf"},
-	} {
-		p := t.coll.Programs[kp.prog]
-		if p == nil {
-			return fmt.Errorf("program %s missing", kp.prog)
+	// bytes, and every zero it published would read as an idle connection. A
+	// kprobe whose prototype is not what its program reads is refused before
+	// it attaches (#210): it would read the wrong register, and a byte count
+	// from the wrong register is a wrong answer, not a gap.
+	kprobes := []attachPoint{}
+	for _, prog := range []string{"handle_tcp_sendmsg", "handle_tcp_cleanup_rbuf"} {
+		ap, _ := attachPointFor(prog)
+		kprobes = append(kprobes, ap)
+	}
+	view.readSyms(kprobes)
+	var names, others []string
+	for _, ap := range kprobes {
+		v := view.check(ap)
+		if v.Refused != "" {
+			return fmt.Errorf("kprobe %s refused: %s", ap.Name, v.Refused)
 		}
-		l, err := link.Kprobe(kp.sym, p, nil)
+		p := t.coll.Programs[ap.Program]
+		if p == nil {
+			return fmt.Errorf("program %s missing", ap.Program)
+		}
+		l, err := link.Kprobe(ap.Name, p, nil)
 		if err != nil {
-			return fmt.Errorf("attach kprobe %s: %w", kp.sym, err)
+			return fmt.Errorf("attach kprobe %s: %w", ap.Name, err)
 		}
 		t.links = append(t.links, l)
+		names = append(names, ap.Name)
+		for _, g := range v.Gaps {
+			if g != inliningGap {
+				others = append(others, ap.Name+": "+g)
+			}
+		}
 	}
 	t.ByteLane = NetByteLaneKprobe
+	why := "this kernel predates the sock_{send,recv}_length tracepoints (6.4)"
+	if forceNetKprobeLane != "" {
+		why = "this build skips the sock_{send,recv}_length tracepoints (forceNetKprobeLane)"
+	}
+	t.Gaps = append(t.Gaps, fmt.Sprintf("%s, so bytes are counted at kprobes on %s; a call site inlined into its "+
+		"caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined "+
+		"tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)", why, strings.Join(names, " and ")))
+	t.Gaps = append(t.Gaps, others...)
 	return nil
 }
 

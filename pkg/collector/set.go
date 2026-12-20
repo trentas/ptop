@@ -615,7 +615,7 @@ func (s *Set) failFilter(detail string) []ProbeChange {
 	var changes []ProbeChange
 	for _, name := range filterSubsystems {
 		st, ok := s.probes.get(name)
-		if !ok || st.State != ProbeActive || st.Source != "eBPF" {
+		if !ok || !st.State.Running() || st.Source != "eBPF" {
 			continue
 		}
 		next := ProbeStatus{Name: name, State: ProbeFailed, Detail: detail}
@@ -721,6 +721,15 @@ type caveated interface {
 	Caveat() string
 }
 
+// partialCoverage is an eBPF collector that attached and has evidence it does
+// not see every call it counts (#210): an attach point that did not attach, or
+// a kprobe, whose coverage no host can prove. A probe with gaps is PARTIAL,
+// never ACTIVE: its zeros would otherwise read as measurements of a target
+// that did nothing.
+type partialCoverage interface {
+	CoverageGaps() []string
+}
+
 // uprobeAttached is an eBPF collector whose programs are uprobes: it says
 // which path they took (#218), since the capability each needs differs.
 type uprobeAttached interface {
@@ -737,6 +746,9 @@ func (s *Set) markActive(name string, c any) {
 		if note := cv.Caveat(); note != "" {
 			s.probes.caveat(name, note)
 		}
+	}
+	if pc, ok := c.(partialCoverage); ok {
+		s.probes.partial(name, pc.CoverageGaps())
 	}
 	if ua, ok := c.(uprobeAttached); ok {
 		s.probes.attach(name, ua.UprobeAttach())

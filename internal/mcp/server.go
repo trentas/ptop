@@ -411,7 +411,7 @@ func (s *server) caps(context.Context, *sdk.CallToolRequest, any) (*sdk.CallTool
 	if s.cfg.Caps != nil {
 		inv = s.cfg.Caps()
 	} else {
-		inv = bpf.GetCapStatus().CapReport()
+		inv = bpf.GetCapStatusWithAttachPoints().CapReport()
 	}
 	var b strings.Builder
 	b.WriteString(strings.TrimRight(inv, "\n"))

@@ -109,6 +109,7 @@ func suite() []selfCase {
 		{"saturation", "a burner capped at 20% CPU is throttled and stalls; lifting the cap shows mid-capture (#151, #153)", checkSaturation},
 		{"hostpace", "a slower machine is not a slower process: the pace is the work's CPU time, and contention does not move it (#273)", checkHostPace},
 		{"net", "socket ownership and bytes, against a peer in another process (#135, #142)", checkNetwork},
+		{"neterrors", "refused connects, resets from a peer in another process and SYN retransmits are each counted once, against the target's own sockets; another process's are not; --caps predicts what attaches (#56, #210)", checkNetErrors},
 		{"netorigin", "connections the target opened and accepted, idle and busy each way, are told apart on the wire, by origin and by endpoint (#195)", checkNetOrigin},
 		{"blind", "a probe switched off says disabled, one that cannot attach says failed (#112)", checkBlind},
 		{"unmatched", "a target filter that matches nothing fails every probe behind it, with both numbers; an idle target and a real filter fail nothing (#199)", checkUnmatched},

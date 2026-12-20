@@ -102,6 +102,7 @@ func (h *Hub) targetInfo() *pb.TargetInfo {
 // "I don't know" as "active" is the failure this whole field exists to prevent.
 var probeStates = map[collector.ProbeState]pb.ProbeState{
 	collector.ProbeActive:      pb.ProbeState_PROBE_STATE_ACTIVE,
+	collector.ProbePartial:     pb.ProbeState_PROBE_STATE_PARTIAL,
 	collector.ProbeDisabled:    pb.ProbeState_PROBE_STATE_DISABLED,
 	collector.ProbeFailed:      pb.ProbeState_PROBE_STATE_FAILED,
 	collector.ProbeUnsupported: pb.ProbeState_PROBE_STATE_UNSUPPORTED,
@@ -311,15 +312,19 @@ func (h *Hub) probeSummary() []string {
 		return nil
 	}
 	byState := map[pb.ProbeState]int{}
-	var failed []string
+	var failed, partial []string
 	for _, p := range probes {
 		byState[p.GetState()]++
-		if p.GetState() == pb.ProbeState_PROBE_STATE_FAILED {
+		switch p.GetState() {
+		case pb.ProbeState_PROBE_STATE_FAILED:
 			failed = append(failed, fmt.Sprintf("%s (%s)", p.GetName(), p.GetDetail()))
+		case pb.ProbeState_PROBE_STATE_PARTIAL:
+			partial = append(partial, fmt.Sprintf("%s (%s)", p.GetName(), p.GetDetail()))
 		}
 	}
-	lines := []string{fmt.Sprintf("[ptop] probes: %d active, %d failed, %d disabled, %d unsupported",
+	lines := []string{fmt.Sprintf("[ptop] probes: %d active, %d partial, %d failed, %d disabled, %d unsupported",
 		byState[pb.ProbeState_PROBE_STATE_ACTIVE],
+		byState[pb.ProbeState_PROBE_STATE_PARTIAL],
 		byState[pb.ProbeState_PROBE_STATE_FAILED],
 		byState[pb.ProbeState_PROBE_STATE_DISABLED],
 		byState[pb.ProbeState_PROBE_STATE_UNSUPPORTED])}
@@ -327,6 +332,13 @@ func (h *Hub) probeSummary() []string {
 		lines = append(lines, fmt.Sprintf("[ptop] \u26a0 %d collector(s) asked for but NOT attached — this stream is instrumented"+
 			" less than requested, and a consumer comparing it against a fully instrumented capture will"+
 			" read the missing axes as behaviour that stopped: %s", len(failed), strings.Join(failed, "; ")))
+	}
+	// Partial is said too (#210): its zeros are the ones that read as a target
+	// that stopped, and nothing but the handshake carries it otherwise.
+	if len(partial) > 0 {
+		lines = append(lines, fmt.Sprintf("[ptop] \u26a0 %d collector(s) attached and cannot see every call they count — "+
+			"their numbers may be short, and a zero is not proof the target did nothing: %s",
+			len(partial), strings.Join(partial, "; ")))
 	}
 	return lines
 }

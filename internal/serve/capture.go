@@ -45,17 +45,22 @@ func CaptureDisable(probes string, disable map[string]bool) (map[string]bool, er
 	return out, nil
 }
 
-// ProbesActive reports whether any probe was active as the window opened.
-// Without one the report is a probe set and nothing else. A partial set is
-// still a measurement: a host without CAP_SYS_ADMIN would otherwise fail every
-// capture.
+// ProbesActive reports whether any probe was running (active or partial,
+// #210) as the window opened. Without one the report is a probe set and
+// nothing else. A partial set is still a measurement: a host without
+// CAP_SYS_ADMIN would otherwise fail every capture.
 func ProbesActive(r *pb.CaptureReport) bool {
 	for _, p := range r.GetTarget().GetProbes() {
-		if p.GetState() == pb.ProbeState_PROBE_STATE_ACTIVE {
+		if running(p.GetState()) {
 			return true
 		}
 	}
 	return false
+}
+
+// running is collector.ProbeState.Running on the wire enum.
+func running(s pb.ProbeState) bool {
+	return s == pb.ProbeState_PROBE_STATE_ACTIVE || s == pb.ProbeState_PROBE_STATE_PARTIAL
 }
 
 // CaptureOptions tunes a Capture (#156).

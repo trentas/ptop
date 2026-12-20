@@ -1256,6 +1256,18 @@ enum ProbeState {
   // such source, or the scope structurally excludes it (a uprobe into one
   // process's mapped libc has no meaning over a cgroup subtree).
   PROBE_STATE_UNSUPPORTED = 4;
+  // Attached, and producing events, with evidence that some of what it counts
+  // never reaches it (#210). detail names each gap: a point that did not
+  // attach (one of network's error events), or a kprobe at all, since a call
+  // site the compiler inlined into its caller never reaches a kprobe and no
+  // host without the kernel's DWARF can prove there is none; a kprobe's
+  // function with compiler clones (.isra, .constprop, .part) is named too.
+  // Its numbers are real and may be short: a zero is not proof the target did
+  // nothing. Not the same population as an ACTIVE probe of the same name, so
+  // a consumer comparing captures must not diff one against the other. It
+  // does not promise the gaps it names are the only ones, nor that they lost
+  // any call in this capture.
+  PROBE_STATE_PARTIAL = 5;
 }
 
 // CollectorShed counts the values a probe's collectors shed from their own
@@ -1281,16 +1293,17 @@ message ProbeInfo {
   // heap, syscalls, io, network, futex, signals, lifecycle, security, tls, fd.
   string name = 1;
   ProbeState state = 2;
-  // Where an ACTIVE probe's numbers come from: "eBPF" or "/proc". Empty
-  // otherwise. The same subsystem read through different sources is not the
-  // same measurement, so this is part of the comparison key too.
+  // Where an ACTIVE or PARTIAL probe's numbers come from: "eBPF" or "/proc".
+  // Empty otherwise. The same subsystem read through different sources is not
+  // the same measurement, so this is part of the comparison key too.
   string source = 3;
-  // Why a probe that is not ACTIVE is not running — the attach error, the flag
-  // that switched it off, or, on a probe that attached, the filter check's
-  // finding that its target filter matches nothing (#199). On an ACTIVE probe,
-  // a caveat: what it attached and still could not see, such as connections
-  // that predate the capture and could not be seeded (#140); empty when there
-  // is none. Operator-facing prose; do not parse it.
+  // Why a probe that is not running is not — the attach error, the flag that
+  // switched it off, or, on a probe that attached, the filter check's finding
+  // that its target filter matches nothing (#199). On a PARTIAL probe, its
+  // gaps first (#210). On a running probe, a caveat: what it attached and
+  // still could not see, such as connections that predate the capture and
+  // could not be seeded (#140); empty when there is none. Operator-facing
+  // prose; do not parse it: the state is the key.
   string detail = 4;
   // How an ACTIVE probe's uprobes reached the kernel (#218):
   // "uprobe_multi" (a BPF_TRACE_UPROBE_MULTI link, which needs no

@@ -187,6 +187,9 @@ func TestFailFilterTransitions(t *testing.T) {
 	s.probes.active(SubsystemCPU, "eBPF")
 	s.probes.active(SubsystemSyscalls, "eBPF")
 	s.probes.active(SubsystemIO, "eBPF")
+	// A partial probe is running behind the filter too (#210).
+	s.probes.active(SubsystemNetwork, "eBPF")
+	s.probes.partial(SubsystemNetwork, []string{"bytes ride kprobes"})
 	s.probes.active(SubsystemSignals, "eBPF")
 	s.probes.active(SubsystemLifecycle, "eBPF")
 	s.probes.active(SubsystemMemory, SourceProc) // the /proc lane: not behind the filter
@@ -201,10 +204,10 @@ func TestFailFilterTransitions(t *testing.T) {
 	for _, c := range changes {
 		got[c.Status.Name] = c.Status
 	}
-	if len(got) != 3 {
-		t.Errorf("changed %d probes (%v), want cpu, syscalls, io", len(got), got)
+	if len(got) != 4 {
+		t.Errorf("changed %d probes (%v), want cpu, syscalls, network, io", len(got), got)
 	}
-	for _, name := range []string{SubsystemCPU, SubsystemSyscalls} {
+	for _, name := range []string{SubsystemCPU, SubsystemSyscalls, SubsystemNetwork} {
 		if st := got[name]; st.State != ProbeFailed || !strings.HasPrefix(st.Detail, FilterBlindPrefix) {
 			t.Errorf("%s: %+v, want failed with the filter's detail", name, st)
 		}
@@ -213,7 +216,7 @@ func TestFailFilterTransitions(t *testing.T) {
 		t.Errorf("io: %+v, want active on /proc with the reason", st)
 	}
 	want := map[string]ProbeState{
-		SubsystemCPU: ProbeFailed, SubsystemSyscalls: ProbeFailed, SubsystemIO: ProbeActive,
+		SubsystemCPU: ProbeFailed, SubsystemSyscalls: ProbeFailed, SubsystemNetwork: ProbeFailed, SubsystemIO: ProbeActive,
 		SubsystemSignals: ProbeActive, SubsystemLifecycle: ProbeActive,
 		SubsystemMemory: ProbeActive, SubsystemFD: ProbeActive, SubsystemHeap: ProbeDisabled,
 	}

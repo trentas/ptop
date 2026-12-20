@@ -164,8 +164,10 @@ sudo ./bin/ptop --pid <PID> --for 30s --probes cpu,cpuprof,syscalls --top 20
 ./bin/ptop --mcp --mcp-allow-uid 1000                         # processes running only as uid 1000
 ./bin/ptop --mcp --mcp-allow-cgroup /system.slice/app.service # that unit's processes, or the unit itself
 
-# Which collectors will run with the privileges you actually have (no PID needed)
+# Which collectors will run with the privileges you actually have (no PID needed),
+# and which will run only in part on this kernel
 ./bin/ptop --caps
+./bin/ptop --caps=json          # the same, for a preflight script
 
 # Name a STRIPPED third-party binary: symbols by build-id, off-image (see below)
 sudo ./bin/ptop --pid <PID> --symbol-cache /srv/symbols   # a bundle on disk, no network
@@ -315,8 +317,27 @@ $ ./bin/ptop --caps
 collectors, with the privileges this process holds
   ✓ cpu          will run
   ✗ heap         WILL NOT COLLECT — CAP_SYS_ADMIN (uprobe PMU in perf_event_open)
-  ~ memory       eBPF lane blocked, /proc lane still reports — /proc/self/mem unreadable …
+  ~ memory       eBPF lane blocked, /proc lane still reports — /sys/kernel/tracing unreadable …
 ```
+
+It also checks, against the running kernel, every kernel function and event a
+probe hooks (#210), because a probe can attach and still miss calls. That part
+does not depend on privileges:
+
+```
+attach points on this kernel
+  ✓ tp_btf tcp:tcp_receive_reset        network   attaches whole: a tracepoint
+  ✓ tp_btf tcp:tcp_retransmit_skb       network   attaches whole: a tracepoint (its prototype has err)
+  - kprobe tcp_sendmsg                  network   not used here (bytes, on kernels before 6.4)
+  - kprobe tcp_cleanup_rbuf             network   not used here (bytes, on kernels before 6.4)
+```
+
+A kprobe whose function has a different prototype on this kernel is refused,
+because it would read the wrong register. One that attaches is partial: a
+call site the compiler inlined never reaches it, and so does a call into a
+`.isra`/`.constprop`/`.part` clone, which `--caps` names. `--caps=json` prints
+all of it for a script (`collectors[].partial`, `attach_points[].verdict`):
+[`docs/caps-json.md`](docs/caps-json.md) is the contract.
 
 What each capability buys, and what its absence costs:
 
@@ -325,7 +346,7 @@ What each capability buys, and what its absence costs:
 | `cap_bpf` | nothing loads | creates maps and loads programs (`bpf(2)`) |
 | `cap_perfmon` | nothing attaches | opens the perf events tracepoints and kprobes hang off |
 | `cap_sys_admin` | nothing, on a kernel that takes the uprobe multi link without it. Elsewhere **no `heap`**, `gopause`, `jvmpause` or `--tls` | the dynamic `perf_uprobe` PMU in `perf_event_open(2)` is gated on it, and **`CAP_PERFMON` does not satisfy that gate**. A `BPF_TRACE_UPROBE_MULTI` link (6.6+) checks no capability of its own, and ptop takes it first. The heap lanes attach by uprobe, and heap is the only axis carrying `func` and `file:line` |
-| `cap_dac_read_search` | **most of the set**: every tracepoint collector, plus `memory`, `network`, `heap` and `--tls` | see below — the `setcap` above is itself the cause. Two reads it restores: `<tracefs>/events/…/id`, which every tracepoint attach needs, and `/proc/self/mem`, which every `kprobe`- *and* `uprobe`-type program's load needs |
+| `cap_dac_read_search` | **most of the set**: every tracepoint collector, plus `heap` and `--tls` | see below — the `setcap` above is itself the cause. Two reads it restores: `<tracefs>/events/…/id`, which every tracepoint attach needs, and `/proc/self/mem`, which every `kprobe`- *and* `uprobe`-type program's load needs |
 | `cap_sys_ptrace` | **nothing at all**, for a target owned by another user | pid-mode targeting stats `/proc/<pid>/ns/pid` to resolve the target's pid namespace, so *every* eBPF collector fails its filter — not just the uprobe and symbolization paths that read `/proc/<pid>/{exe,maps,map_files,root}`. All ptrace-mode reads. The `waits` probe also reads the target's memory (`/proc/<pid>/mem`, a ptrace *attach*), which Yama's `ptrace_scope=1`, Ubuntu's default, refuses for any process that is not ptop's descendant, its own user's included: without it, `waits` names no stack past the registers and no lock owner, and says so |
 
 **The trap in `cap_dac_read_search`.** The kernel marks a process
@@ -334,9 +355,9 @@ non-dumpable at `exec` whenever the new credentials are not a subset of the old
 a non-dumpable process's own `/proc/self/*` is reassigned to `root`. ptop, running as uid 1000, then cannot
 read its own `/proc/self/mem` — which is precisely where cilium/ebpf reads the
 running kernel's version out of the vDSO, and every `kprobe`-type program is
-loaded with that version stamped in. ptop's two collectors whose object files
-contain a `SEC("kprobe/…")` — `memory` and `network` — therefore fail to *load*,
-before any attach is attempted. So do `heap` and `--tls`: a `SEC("uprobe/…")`
+loaded with that version stamped in. The one collector whose object file
+contains a `SEC("kprobe/…")`, `network`, therefore fails to *load*, before any
+attach is attempted (`memory` had one too, until #210 removed it). So do `heap` and `--tls`: a `SEC("uprobe/…")`
 program loads as `BPF_PROG_TYPE_KPROBE` and takes the same version read, which
 is why **granting `cap_sys_admin` without `cap_dac_read_search` recovers
 nothing** — heap never reaches the PMU it was missing. `/sys/kernel/tracing`,
@@ -421,12 +442,12 @@ eBPF programs in `internal/bpf/programs/`:
 - `syscalls.bpf.c` — raw_syscalls/sys_{enter,exit}
 - `cpu.bpf.c` — sched_switch → the target's on-CPU nanoseconds
 - `io.bpf.c` — read/write + filesystem semantics (denials/deletes/renames), on `raw_syscalls` (#159)
-- `network.bpf.c` — sock tracepoints + tcp kprobes + connection errors (RST/retransmit); reads the socket's address through the kernel's BTF; says who opened each connection, connected or accepted (#195)
+- `network.bpf.c` — sock tracepoints, plus kprobes for the bytes on kernels before 6.4; refused connects, resets and retransmits at the kernel's BTF tracepoints `tcp_receive_reset` and `tcp_retransmit_skb` (#210); reads the socket's address through the kernel's BTF; says who opened each connection, connected or accepted (#195)
 - `threads.bpf.c` — sched_switch → per-thread time on-CPU, asleep and runnable (by `prev_state`), with the interval still open counted at read time (#150); sched_wakeup ends a sleep where it ends, and every wait for a CPU goes into a log2 histogram (#151)
 - `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a pthread mutex, a priority-inheritance one), and folds the owners into deadlocks and the roots of convoys. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
 - `futex.bpf.c` — wait/wake → lock graph; `signal:signal_deliver` settles a wait a signal stopped (#164)
-- `memory.bpf.c` — mmap/brk/page-fault counters
+- `memory.bpf.c` — mmap/munmap/brk counters, on `raw_syscalls` (#264). Page faults come from `/proc` (#205)
 - `heap.bpf.c` — libc malloc/free uprobes → live-heap + lifetime + leak suspects
 - `calib.bpf.c` — an empty uprobe: the trap cost, calibrated on the host at startup (#154)
 - `goalloc.bpf.c` — `runtime.mallocgc` uprobe → Go allocation sites (rate + volume),
@@ -813,7 +834,7 @@ payloads (there is no single process to name) and any pid inside a payload is a
 
 The same handshake carries the **probe set**: every collector this server tried
 to run and what became of it — `active` (with its source, `eBPF` or `/proc`),
-`disabled`, `failed`, or `unsupported`, plus why. A probe that is not running
+`partial`, `disabled`, `failed`, or `unsupported`, plus why. A probe that is not running
 emits nothing, which in the events alone is indistinguishable from a target that
 never did the thing, so a consumer comparing two captures has to compare their
 probe sets before it compares their numbers. `active` versus `failed` is the
@@ -822,9 +843,31 @@ turn back on, one that failed to attach is a broken deployment. The server says
 the same thing on stderr when it starts:
 
 ```
-[ptop] probes: 9 active, 1 failed, 3 disabled, 0 unsupported
+[ptop] probes: 9 active, 0 partial, 1 failed, 3 disabled, 0 unsupported
 [ptop] ⚠ 1 collector(s) asked for but NOT attached — … : syscalls (open tracefs: no such file or directory)
 ```
+
+**`partial`** is a probe that attached and has evidence it cannot see every
+call it counts (#210). Its numbers are real, and a count may be short of the
+truth by calls that never reached it. A zero from it is not proof of absence.
+Its detail names each gap:
+
+- a kprobe, which misses every call site the compiler inlined into its caller.
+  Nothing on a host without the kernel's DWARF can rule one out, so every
+  kprobe is a gap. On a kernel since 6.4 the network probe uses none, and
+  before 6.4 it counts bytes at two;
+- a call into a `.isra`, `.constprop` or `.part` clone of the function, which
+  is another function and never reaches the probe;
+- a point the probe can do without that did not attach, such as the event
+  behind the reset and retransmit counts.
+
+`partial` does not mean every gap was found. Inlining is the one that cannot
+be checked, and it is reported whether or not it happened. `active` means no
+such gap was found: every point the probe hooks there is a tracepoint, or an
+event the kernel declares with its prototype, and it attached. A kprobe whose
+prototype differs from what its program reads is refused, never `partial`:
+it would read the wrong register, and that is a wrong answer, not a gap.
+`ptop --caps` reports all of this before a capture, from the running kernel.
 
 A probe can also fail **after** it attached, when its target filter matches
 nothing (#199). Every probe but signals and lifecycle decides what is the

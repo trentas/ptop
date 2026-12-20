@@ -114,7 +114,7 @@ func activeBehindFilter(probes []collector.ProbeStatus) []string {
 	}
 	var out []string
 	for _, st := range probes {
-		if behind[st.Name] && st.State == collector.ProbeActive && st.Source == "eBPF" {
+		if behind[st.Name] && st.State.Running() && st.Source == "eBPF" {
 			out = append(out, st.Name)
 		}
 	}
