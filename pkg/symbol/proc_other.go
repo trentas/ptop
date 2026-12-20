@@ -16,6 +16,7 @@ func NewSymbolizer(int, ...Option) (*Symbolizer, error) {
 	return nil, errors.New("symbolizer requires /proc (Linux only)")
 }
 
-func (*Symbolizer) Symbolize(uint64) Frame { return Frame{} }
-func (*Symbolizer) Close() error           { return nil }
-func (*Symbolizer) ProcessBuildID() string { return "" }
+func (*Symbolizer) Symbolize(uint64) Frame   { return Frame{} }
+func (*Symbolizer) Close() error             { return nil }
+func (*Symbolizer) ProcessBuildID() string   { return "" }
+func (*Symbolizer) CFAAt(uint64) (CFA, bool) { return CFA{}, false }

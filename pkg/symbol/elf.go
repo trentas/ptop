@@ -91,6 +91,16 @@ type image struct {
 	// method that reads it runs under a fault guard — see image.go.
 	mapping   []byte
 	faultOnce sync.Once
+
+	// .eh_frame, for the frame rule at an address (cfi.go, #244): its bytes,
+	// the address it is loaded at (pc-relative pointers count from there),
+	// and its CIEs and FDEs, indexed on first use.
+	ehFrame     []byte
+	ehFrameAddr uint64
+	byteOrder   binary.ByteOrder
+	cfiOnce     sync.Once
+	cies        map[int]cfiCIE
+	fdes        []cfiFDE
 }
 
 // OpenModule parses the ELF image in r. name is used for Frame.Module (its
@@ -134,6 +144,12 @@ func parseImage(r io.ReaderAt, name string, data func(*elf.Section) ([]byte, err
 
 	m.buildID = readBuildID(f)
 	m.funcs = collectFuncs(f)
+	m.byteOrder = f.ByteOrder
+	if sec := f.Section(".eh_frame"); sec != nil && sec.Type != elf.SHT_NOBITS {
+		if d, err := data(sec); err == nil {
+			m.ehFrame, m.ehFrameAddr = d, sec.Addr
+		}
+	}
 	m.dwarfSecs = loadDWARFSections(f, data)
 
 	// Stash the Go line table inputs for lazy gosym construction.

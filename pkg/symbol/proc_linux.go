@@ -85,6 +85,25 @@ func (s *Symbolizer) Symbolize(addr uint64) Frame {
 	return s.supplement(m.Resolve(v), v)
 }
 
+// CFAAt is the frame rule at a runtime address, from the .eh_frame of the
+// module mapped there (#244). ok is false for an address in no file-backed
+// segment, or one its module's .eh_frame does not cover.
+func (s *Symbolizer) CFAAt(addr uint64) (CFA, bool) {
+	seg, ok := s.segFor(addr)
+	if !ok {
+		return CFA{}, false
+	}
+	m := s.module(seg.path)
+	if m == nil {
+		return CFA{}, false
+	}
+	v, ok := fileVaddr(addr, seg.start, seg.fileOff, m.loads)
+	if !ok {
+		return CFA{}, false
+	}
+	return m.CFAAt(v)
+}
+
 // supplement fills what the mapped image could not name from the off-ELF symbol
 // source (#119) — a local symbol bundle, or debuginfod when the operator opted
 // in. It is a no-op for everything that already resolved, so a binary carrying

@@ -141,6 +141,10 @@ func TestFutexFlavor(t *testing.T) {
 		{"join", frames("__futex_abstimed_wait_common", "__pthread_clockjoin_ex", "pthread_join"), LockFlavorCondition, WaitKindCondition, OwnerNotALock},
 		{"Go runtime lock", []WaitFrame{{Func: "runtime.futex"}, {Func: "runtime.futexsleep"}, {Func: "runtime.semasleep"}, {Func: "runtime.lock2"}}, LockFlavorGoRuntime, WaitKindLock, OwnerRuntimeLock},
 		{"Go parked thread", []WaitFrame{{Func: "runtime.futex"}, {Func: "runtime.futexsleep"}, {Func: "runtime.notesleep"}, {Func: "runtime.stoplockedm"}}, LockFlavorGoRuntime, WaitKindCondition, OwnerRuntimeLock},
+		// On x86 runtime.futex saves no frame pointer, so the walk goes from
+		// it to futexsleep's caller: futexsleep is not on the stack.
+		{"Go parked thread, x86", []WaitFrame{{Func: "runtime.futex"}, {Func: "runtime.notesleep"}, {Func: "runtime.mPark"}}, LockFlavorGoRuntime, WaitKindCondition, OwnerRuntimeLock},
+		{"Go runtime lock, x86", []WaitFrame{{Func: "runtime.futex"}, {Func: "runtime.semasleep"}, {Func: "runtime.lock2"}}, LockFlavorGoRuntime, WaitKindLock, OwnerRuntimeLock},
 		{"a stripped libc", []WaitFrame{{Module: "fx"}, {Module: "fx"}}, LockFlavorUnknown, WaitKindFutexUnclassified, OwnerUnsymbolized},
 		{"a raw futex", frames("syscall", "my_spinlock_wait"), LockFlavorUnknown, WaitKindFutexUnclassified, OwnerNotRecognized},
 		{"no stack", nil, LockFlavorUnknown, WaitKindFutexUnclassified, OwnerUnsymbolized},

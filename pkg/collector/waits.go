@@ -381,7 +381,10 @@ func futexFlavor(stack []WaitFrame) (LockFlavor, WaitKind, OwnerUnknown) {
 	goRuntime := false
 	for _, f := range stack {
 		fn := f.Func
-		if fn == "runtime.futexsleep" {
+		// runtime.futex is the syscall itself, and only futexsleep waits
+		// through it. On x86 it is frameless and saves no frame pointer, so
+		// a frame-pointer walk goes from it straight to futexsleep's caller.
+		if fn == "runtime.futexsleep" || fn == "runtime.futex" {
 			goRuntime = true
 			continue
 		}

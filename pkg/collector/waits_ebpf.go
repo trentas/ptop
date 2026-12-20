@@ -283,7 +283,7 @@ func (c *WaitsEBPFCollector) stack(t bpf.WaitsTask) []WaitFrame {
 			return binary.NativeEndian.Uint64(b[:8]), binary.NativeEndian.Uint64(b[8:]), true
 		}
 	}
-	addrs := unwindFrames(t.PC, t.FP, t.LR, read, waitsStackDepth)
+	addrs := unwindFrames(t.PC, t.FP, c.returnAddress(t), read, waitsStackDepth)
 	frames := make([]WaitFrame, 0, len(addrs))
 	for i, a := range addrs {
 		f := WaitFrame{Addr: a}
@@ -301,6 +301,31 @@ func (c *WaitsEBPFCollector) stack(t bpf.WaitsTask) []WaitFrame {
 	}
 	c.stacks[t.TID] = waitsStack{key: key, frames: frames}
 	return frames
+}
+
+// dwarfSP is the stack pointer's DWARF register number, by architecture.
+var dwarfSP = map[string]int{"amd64": 7, "arm64": 31}[runtime.GOARCH]
+
+// returnAddress is where the thread's innermost function returns to, which a
+// frame-pointer walk cannot give when that function keeps no frame. arm64
+// has it in the link register. x86 has it on the stack, where the function's
+// .eh_frame says (CFAAt): glibc's __lll_lock_wait keeps no frame on x86-64,
+// and without this its caller, pthread_mutex_lock, is not on the stack.
+// 0 when neither says.
+func (c *WaitsEBPFCollector) returnAddress(t bpf.WaitsTask) uint64 {
+	if t.LR != 0 || c.sym == nil || c.mem == nil {
+		return t.LR
+	}
+	cfa, ok := c.sym.CFAAt(t.PC)
+	if !ok || !cfa.RAKnown || cfa.Reg != dwarfSP {
+		return 0 // a frame-pointer-based CFA: the walk has it already
+	}
+	var b [8]byte
+	at := int64(t.SP) + cfa.Off + cfa.RAOff
+	if n, err := c.mem.ReadAt(b[:], at); err != nil || n != 8 {
+		return 0
+	}
+	return binary.NativeEndian.Uint64(b[:])
 }
 
 // readU32 reads one word of the target's memory.

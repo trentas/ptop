@@ -278,6 +278,7 @@ ptop/
 │       ├── debuginfod.go          off-image symbols by build-id: local bundle + debuginfod (#119)
 │       ├── lookup.go              name → address (uprobe attach), gosym fallback
 │       ├── usdt.go                .note.stapsdt → USDT probe sites + semaphores, as file offsets (#189)
+│       ├── cfi.go                 .eh_frame → the frame rule at an address: a frameless function's return address (#244)
 │       ├── gopath.go              build-machine source path → import path (#107)
 │       ├── perfmap.go             JIT /tmp/perf-<pid>.map frames
 │       ├── proc_linux.go          live-pid Symbolizer via /proc/<pid>/maps
@@ -1614,6 +1615,14 @@ the deadlocks, and the roots of the convoys. A snapshot, not a total.
   nothing, so it is dropped when it names the pc's function. Reading the
   memory is a ptrace attach. Unreadable, the stack is the registers' frames,
   every owner is `memory_unreadable`, and the coverage and the caveat say so.
+- **x86 has no link register,** so a function that keeps no frame hides its
+  caller from the walk. glibc's `__lll_lock_wait` keeps none on x86-64, and
+  without its caller, `pthread_mutex_lock`, the stack names no primitive.
+  There the return address is read where the leaf's `.eh_frame` puts it
+  (`Symbolizer.CFAAt`, `pkg/symbol/cfi.go`), when its CFA is relative to the
+  stack pointer; relative to the frame pointer, the walk has it already. The
+  first amd64 CI run, without it, read every glibc mutex and rwlock wait as
+  `unsymbolized`: 7 of 19 checks failed, where arm64 passed them all.
 - **How long comes from the threads probe** (`ThreadsTracer.AsleepSince`, its
   `tid_state`, shared). A sleep that began after the attach is exact. A thread
   with no `tid_state` entry has not been switched out since the attach, so it
@@ -1627,7 +1636,9 @@ the deadlocks, and the roots of the convoys. A snapshot, not a total.
     `pthread_cond_*`, `sem_*`, `pthread_join` and `pthread_barrier_*` are a
     condition.
   - Go: `runtime.futexsleep` under `lock2` is a runtime lock, under
-    `notesleep` a parked thread.
+    `notesleep` a parked thread. `runtime.futex` counts as `futexsleep`, its
+    only waiting caller: on x86 it saves no frame pointer and Go emits no
+    `.eh_frame`, so `futexsleep` is not on the stack there.
   - A PI futex is known from its op.
   - A stack that names nothing is `unsymbolized`; one that names no primitive
     is `not_recognized`.
@@ -2366,8 +2377,9 @@ downstream consumer sizes for ordinary targets.
   same image, and `Frame.Module` must not depend on which one opened it first.
   Concurrent opens wait on a single parse. `GoAllocTracer` holds its `Module`
   so that the symbolizers adopt the parse it already made.
-- **The large sections are mapped.** `.gopclntab` and the DWARF sections are
-  slices of a read-only `MAP_PRIVATE` mapping, not copies. Their pages are
+- **The large sections are mapped.** `.gopclntab`, the DWARF sections and
+  `.eh_frame` (#244) are slices of a read-only `MAP_PRIVATE` mapping, not
+  copies. Their pages are
   file-backed and reclaimable. A `ReaderAt` that is not an `*os.File` still
   gets private heap copies, as before.
 
@@ -2386,8 +2398,8 @@ Four invariants to know before touching this:
   that are gone.
 - **Every read of the mapping runs under the fault guard.** A file truncated
   while mapped raises SIGBUS on the next touch, and the Go runtime dies of it.
-  `Resolve` and `FuncStart` defer `endFaultGuard(…, debug.SetPanicOnFault(true))`.
-  **A new method that reads `pclnData` or `dwarfSecs` must do the same.** The
+  `Resolve`, `FuncStart` and `CFAAt` defer `endFaultGuard(…, debug.SetPanicOnFault(true))`.
+  **A new method that reads `pclnData`, `dwarfSecs` or `ehFrame` must do the same.** The
   test only bites on Linux: macOS returns zeros for a truncated mapping instead
   of faulting, so on a Mac the unguarded control passes too.
 - **Nothing may keep a slice of the mapping beyond the image.** Once the image
