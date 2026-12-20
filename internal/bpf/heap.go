@@ -119,9 +119,9 @@ func OpenHeapTracer(pid int) (*HeapTracer, error) {
 		return nil, targetReadError(fmt.Sprintf("locate libc in pid %d", pid), err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(heapBPFObj))
+	spec, _, err := loadCollectionSpec(heapBPFObj, "heap")
 	if err != nil {
-		return nil, fmt.Errorf("parse heap BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

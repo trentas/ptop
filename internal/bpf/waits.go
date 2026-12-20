@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -44,9 +43,9 @@ func OpenWaitsTracer(pid int) (*WaitsTracer, error) {
 	if err != nil {
 		return nil, err
 	}
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(waitsBPFObj))
+	spec, _, err := loadCollectionSpec(waitsBPFObj, "waits")
 	if err != nil {
-		return nil, fmt.Errorf("parse waits BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

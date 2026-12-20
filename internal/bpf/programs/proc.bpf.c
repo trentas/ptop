@@ -81,22 +81,21 @@ const volatile __u32 derive_group_dead = 0;
 #define FILENAME_LEN 128
 
 // Tracepoint layouts, hand-laid from the `format` files (offsets after the
-// 8-byte common header common_type/flags/preempt_count/pid).
+// 8-byte common header common_type/flags/preempt_count/pid). The loader checks
+// each against the running kernel's before it loads the program (#210,
+// tplayout.go), so a field that moved refuses the program instead of reading
+// the wrong bytes.
 //
-// sched/sched_process_fork is special: its comm fields are __data_loc (a 4-byte
-// offset/len descriptor), NOT a fixed char[16] like sched_process_exit /
-// sched_switch — so parent_pid is at offset 12 and child_pid at offset 20 (not
-// 24/44). This is a property of the tracepoint's definition, stable across
-// kernels. We only ever read child_pid from this struct; the parent pid and
-// comm come from offset-free helpers (current == parent at fork), so a layout
-// surprise can at most misread child_pid.
-struct sched_process_fork_args {
-    unsigned long long _pad;
-    unsigned int parent_comm; // __data_loc @8
-    int parent_pid;           // @12
-    unsigned int child_comm;  // __data_loc @16
-    int child_pid;            // @20
-};
+// sched/sched_process_fork is the one that moved. Until 6.15 its comms were
+// char[16], and child_pid was at offset 44. 6.16 made them __data_loc (a
+// 4-byte offset/len descriptor), and child_pid moved to 20. The program read
+// it at 20, so on every kernel before 6.16 a child's pid was four bytes of its
+// parent's name, usually 0. CO-RE reads it where this kernel puts it. The
+// parent pid and comm come from offset-free helpers (current == parent at
+// fork).
+struct trace_event_raw_sched_process_fork___ptop {
+    int child_pid;
+} __attribute__((preserve_access_index));
 
 // sched/sched_process_exec: __data_loc filename@8 (u32: low16 offset, high16
 // len), pid@12, old_pid@16.
@@ -104,7 +103,6 @@ struct sched_process_exec_args {
     unsigned long long _pad;
     unsigned int filename; // __data_loc
     int pid;
-    int old_pid;
 };
 
 // sched/sched_process_exit: comm[16]@8, pid@24, prio@28.
@@ -112,7 +110,6 @@ struct sched_process_exit_args {
     unsigned long long _pad;
     char comm[COMM_LEN];
     int pid;
-    int prio;
 };
 
 // The kernel's own layouts, to the depth read, relocated by CO-RE.
@@ -155,12 +152,10 @@ struct trace_event_raw_mark_victim___ptop {
 struct signal_generate_args {
     unsigned long long _pad;
     int sig;
-    int err;
-    int code;
-    char comm[16];
+    int _errno;
+    int _code;
+    char _comm[16];
     int pid;   // the receiver, global
-    int group;
-    int result;
 };
 
 // proc_event is published via the proc_events ring buffer. Fixed 240-byte
@@ -220,7 +215,7 @@ static __always_inline int is_tracked(__u32 pid)
 }
 
 SEC("tracepoint/sched/sched_process_fork")
-int handle_fork(struct sched_process_fork_args *ctx)
+int handle_fork(struct trace_event_raw_sched_process_fork___ptop *ctx)
 {
     // current == parent at sched_process_fork, so the parent's global pid comes
     // from the helper (offset-free — avoids depending on the __data_loc layout).

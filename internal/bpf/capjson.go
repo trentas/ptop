@@ -44,10 +44,12 @@ func capJSONFor(s CapStatus, ebpfEmbedded bool) ([]byte, error) {
 	}
 	if a := s.AttachPoints; a != nil {
 		out.AttachPointsError = a.Err
+		out.TracepointLayoutsError = a.TracepointsErr
 		for _, v := range a.Verdicts {
 			p := attachPointJSON{
 				Collector: v.Collector, Kind: string(v.Kind), Point: v.Point(), Used: a.Used(v),
 				Lane: v.Lane, Required: v.Required, Refused: v.Refused, Gaps: v.Gaps, Clones: v.Clones,
+				Relocated: v.Relocated, Absent: v.Absent,
 			}
 			switch {
 			case v.Refused != "":
@@ -80,7 +82,10 @@ type capsJSON struct {
 	// attach_points_error says why when they could not be.
 	AttachPoints      []attachPointJSON `json:"attach_points,omitempty"`
 	AttachPointsError string            `json:"attach_points_error,omitempty"`
-	RecommendedSetcap string            `json:"recommended_setcap"`
+	// TracepointLayoutsError is why no tracepoint's layout was checked:
+	// tracefs could not be read. The kprobe and tp_btf points still were.
+	TracepointLayoutsError string `json:"tracepoint_layouts_error,omitempty"`
+	RecommendedSetcap      string `json:"recommended_setcap"`
 }
 
 type capJSON struct {
@@ -113,7 +118,7 @@ type collectorJSON struct {
 
 type attachPointJSON struct {
 	Collector string `json:"collector"`
-	Kind      string `json:"kind"` // "kprobe" | "tp_btf"
+	Kind      string `json:"kind"` // "kprobe" | "tp_btf" | "tracepoint"
 	Point     string `json:"point"`
 	// Used: this kernel would attach it. Network's kprobes stand in for
 	// tracepoints a kernel before 6.4 lacks.
@@ -126,4 +131,10 @@ type attachPointJSON struct {
 	Refused string   `json:"refused,omitempty"`
 	Gaps    []string `json:"gaps,omitempty"`
 	Clones  []string `json:"clones,omitempty"`
+	// Relocated: a tracepoint whose program reads the record through the
+	// kernel's BTF (CO-RE), checked against the BTF instead of the format.
+	Relocated bool `json:"relocated,omitempty"`
+	// Absent: a tracepoint this kernel does not have, which its probe runs
+	// without. Not used, and not refused.
+	Absent bool `json:"absent,omitempty"`
 }

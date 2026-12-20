@@ -33,9 +33,9 @@ char LICENSE[] SEC("license") = "GPL";
 struct signal_generate_args {
     unsigned long long _pad; // common_type/flags/preempt_count/pid (8 bytes)
     int sig;                 // signal number
-    int err;                 // si_errno (kernel field name "errno")
+    int errno_;              // si_errno (the kernel's name is errno, a macro in C)
     int code;                // si_code (SI_USER/SI_KERNEL/…) — root-cause hint
-    char comm[16];           // target task->comm
+    char _comm[16];          // target task->comm, unread
     int pid;                 // RECEIVER pid (task->pid, initial ns)
     int group;               // group-directed (1) vs thread-directed (0)
     int result;              // TRACE_SIGNAL_* (delivered/ignored/blocked/…)
@@ -91,7 +91,7 @@ int handle_signal_generate(struct signal_generate_args *ctx)
     e->sender_tid = (__u32)pid_tgid;
     e->target_tid = (__u32)ctx->pid;
     e->code       = ctx->code;
-    e->err        = ctx->err;
+    e->err        = ctx->errno_;
     e->result     = (__u32)ctx->result;
     e->group      = (__u32)ctx->group;
     bpf_get_current_comm(e->sender_comm, sizeof(e->sender_comm));

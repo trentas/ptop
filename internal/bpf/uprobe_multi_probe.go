@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -47,9 +46,9 @@ func dropSysAdminOnThisThread() error {
 }
 
 func attachUprobeMultiToSelf() error {
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(calibBPFObj))
+	spec, _, err := loadCollectionSpec(calibBPFObj, "calib")
 	if err != nil {
-		return fmt.Errorf("parse calib BPF object: %w", err)
+		return err
 	}
 	p := spec.Programs["calib_entry"]
 	if p == nil {

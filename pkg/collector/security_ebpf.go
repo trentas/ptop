@@ -26,6 +26,9 @@ type SecurityEBPFCollector struct {
 	ch     chan interface{}
 	stop   chan struct{}
 
+	// gaps are the tracer's, taken at start: Stop clears the tracer.
+	gaps []string
+
 	mu        sync.Mutex
 	siteCache map[int32]secSite // stack_id → resolved app call site
 }
@@ -63,6 +66,7 @@ func (c *SecurityEBPFCollector) start(t bpf.Target, pid int) error {
 		return fmt.Errorf("security eBPF: %w", err)
 	}
 	c.tracer = tracer
+	c.gaps = tracer.Gaps
 	// Symbolize call sites best-effort: without /proc maps the sites degrade to
 	// hex — never fail Start over it (same as the heap collector). With no pid
 	// (cgroup mode) there is nothing to symbolize against, so skip it quietly.
@@ -86,6 +90,10 @@ func (c *SecurityEBPFCollector) Stop() {
 }
 
 func (c *SecurityEBPFCollector) Subscribe() <-chan interface{} { return c.ch }
+
+// CoverageGaps names what the probe does not see on this kernel (#210): the
+// SELinux event, when the kernel has it and its layout is refused.
+func (c *SecurityEBPFCollector) CoverageGaps() []string { return c.gaps }
 
 // readLoop drains the security ring buffer, decoding each record and (for
 // exec-map) resolving its call site, then publishing non-blocking. Exits on

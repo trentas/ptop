@@ -4,7 +4,6 @@ package bpf
 
 import (
 	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -101,9 +100,9 @@ func OpenJVMPauseTracer(pid int) (*JVMPauseTracer, error) {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(jvmpauseBPFObj))
+	spec, _, err := loadCollectionSpec(jvmpauseBPFObj, "jvmpause")
 	if err != nil {
-		return nil, fmt.Errorf("parse jvmpause BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

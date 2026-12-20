@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 
@@ -42,9 +41,9 @@ func OpenMemoryTracer(target Target) (*MemoryTracer, error) {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(memoryBPFObj))
+	spec, _, err := loadCollectionSpec(memoryBPFObj, "memory")
 	if err != nil {
-		return nil, fmt.Errorf("parse memory BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

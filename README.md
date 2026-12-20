@@ -335,9 +335,20 @@ attach points on this kernel
 A kprobe whose function has a different prototype on this kernel is refused,
 because it would read the wrong register. One that attaches is partial: a
 call site the compiler inlined never reaches it, and so does a call into a
-`.isra`/`.constprop`/`.part` clone, which `--caps` names. `--caps=json` prints
-all of it for a script (`collectors[].partial`, `attach_points[].verdict`):
-[`docs/caps-json.md`](docs/caps-json.md) is the contract.
+`.isra`/`.constprop`/`.part` clone, which `--caps` names.
+
+A tracepoint's program reads the event's record at offsets fixed when it was
+compiled, and a record can move between kernels: `sched:sched_process_fork`'s
+did in 6.16. Each field a program reads is checked against the event's
+`format` in tracefs before it loads. A field somewhere else refuses the
+program. A probe that needs the event fails, naming the field and both
+offsets, and one that can do without it is partial. `--caps` needs to read
+tracefs for this, as the tracepoint collectors do, so an unprivileged one
+says the layouts were not checked.
+
+`--caps=json` prints all of it for a script (`collectors[].partial`,
+`attach_points[].verdict`): [`docs/caps-json.md`](docs/caps-json.md) is the
+contract.
 
 What each capability buys, and what its absence costs:
 
@@ -859,14 +870,16 @@ Its detail names each gap:
 - a call into a `.isra`, `.constprop` or `.part` clone of the function, which
   is another function and never reaches the probe;
 - a point the probe can do without that did not attach, such as the event
-  behind the reset and retransmit counts.
+  behind the reset and retransmit counts, or lifecycle's OOM event on a
+  kernel that lays its record out differently.
 
 `partial` does not mean every gap was found. Inlining is the one that cannot
 be checked, and it is reported whether or not it happened. `active` means no
 such gap was found: every point the probe hooks there is a tracepoint, or an
 event the kernel declares with its prototype, and it attached. A kprobe whose
 prototype differs from what its program reads is refused, never `partial`:
-it would read the wrong register, and that is a wrong answer, not a gap.
+it would read the wrong register, and that is a wrong answer, not a gap. So
+is a tracepoint whose record has a field the program reads somewhere else.
 `ptop --caps` reports all of this before a capture, from the running kernel.
 
 A probe can also fail **after** it attached, when its target filter matches

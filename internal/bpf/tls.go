@@ -80,9 +80,9 @@ func OpenTLSTracer(pid, maxBytes int) (*TLSTracer, error) {
 		return nil, targetReadError(fmt.Sprintf("locate libssl in pid %d", pid), err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(tlsBPFObj))
+	spec, _, err := loadCollectionSpec(tlsBPFObj, "tls")
 	if err != nil {
-		return nil, fmt.Errorf("parse tls BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

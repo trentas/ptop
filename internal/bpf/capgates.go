@@ -3,6 +3,7 @@ package bpf
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -507,6 +508,8 @@ func capReport(s CapStatus, ebpfEmbedded bool) string {
 
 // attachPointReport lists every kernel function and event ptop hooks, with
 // what this kernel says about it (#210). Empty when they were not checked.
+// The tracepoints whose layout matches are one line: there are two dozen, and
+// a row each would bury the ones that do not.
 func attachPointReport(a *AttachOutlook) string {
 	if a == nil {
 		return ""
@@ -517,9 +520,12 @@ func attachPointReport(a *AttachOutlook) string {
 		fmt.Fprintf(&b, "  %s not checked — %s\n\n", mark(false), a.Err)
 		return b.String()
 	}
+	const head = "  %s %-10s %-28s %-9s "
+	var whole []string
 	for _, v := range a.Verdicts {
-		const head = "  %s %-6s %-28s %-9s "
 		switch {
+		case v.Absent:
+			fmt.Fprintf(&b, head+"not used here (this kernel has no such event)\n", "-", v.Kind, v.Point(), v.Collector)
 		case !a.Used(v):
 			fmt.Fprintf(&b, head+"not used here (%s)\n", "-", v.Kind, v.Point(), v.Collector, v.Lane)
 		case v.Refused != "":
@@ -529,14 +535,34 @@ func attachPointReport(a *AttachOutlook) string {
 			for _, g := range v.Gaps {
 				fmt.Fprintf(&b, "      %s\n", g)
 			}
+		case v.Kind == AttachKindTracepoint && v.Relocated:
+			fmt.Fprintf(&b, head+"read through the kernel's BTF (CO-RE), relocated to this kernel's layout\n",
+				mark(true), v.Kind, v.Point(), v.Collector)
+		case v.Kind == AttachKindTracepoint:
+			if !slices.Contains(whole, v.Point()) {
+				whole = append(whole, v.Point())
+			}
 		default:
 			fmt.Fprintf(&b, head+"%s\n", mark(true), v.Kind, v.Point(), v.Collector, attachedNote(v))
 		}
 	}
+	switch {
+	case a.TracepointsErr != "":
+		fmt.Fprintf(&b, "  %s tracepoint layouts not checked — %s\n", mark(false), a.TracepointsErr)
+	case len(whole) > 0:
+		events := "events"
+		if len(whole) == 1 {
+			events = "event"
+		}
+		fmt.Fprintf(&b, "  %s %-10s %d %s: every field the programs read is where this kernel has it\n",
+			mark(true), AttachKindTracepoint, len(whole), events)
+	}
 	fmt.Fprintln(&b, "")
 	fmt.Fprintln(&b, "  A kprobe is partial wherever it attaches: a call site the compiler inlined")
 	fmt.Fprintln(&b, "  into its caller never reaches it, and only the kernel's DWARF records one.")
-	fmt.Fprintln(&b, "  A tracepoint is part of the code wherever the compiler put it.")
+	fmt.Fprintln(&b, "  A tracepoint is part of the code wherever the compiler put it. Its program")
+	fmt.Fprintln(&b, "  reads the event's record at fixed offsets, checked here against the event's")
+	fmt.Fprintln(&b, "  format: a field that moved refuses the program.")
 	fmt.Fprintln(&b, "")
 	return b.String()
 }

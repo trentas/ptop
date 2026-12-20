@@ -27,12 +27,6 @@ const (
 	capBPF           = 39
 )
 
-// tracefsCandidates are the mount points cilium/ebpf looks for tracefs at, in
-// the order it tries them. Every tracepoint attach resolves an event id under
-// <mount>/events/<group>/<name>/id, so a mount ptop cannot read is a mount
-// where no tracepoint collector starts.
-var tracefsCandidates = []string{"/sys/kernel/tracing", "/sys/kernel/debug/tracing"}
-
 // CapStatus describes which privileges the current process has at runtime,
 // plus kernel/sysctl info that affects eBPF availability.
 type CapStatus struct {

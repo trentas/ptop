@@ -52,13 +52,12 @@ char LICENSE[] SEC("license") = "GPL";
 // /sys/kernel/tracing/events/sched/sched_switch/format.
 struct sched_switch_args {
     unsigned long long _pad;     // common_type/flags/preempt_count/pid (8B)
-    char prev_comm[16];          // offset 8
+    char _prev_comm[16];         // offset 8
     int prev_pid;                // offset 24
-    int prev_prio;               // offset 28
-    long prev_state;             // offset 32
-    char next_comm[16];          // offset 40
+    int _prev_prio;              // offset 28
+    long _prev_state;            // offset 32
+    char _next_comm[16];         // offset 40
     int next_pid;                // offset 56
-    int next_prio;               // offset 60
 };
 
 struct {

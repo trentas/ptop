@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -58,9 +57,9 @@ func OpenGoPauseTracer(pid int) (*GoPauseTracer, error) {
 		return nil, targetReadError("locate the runtime's stop-the-world in the target executable", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(gopauseBPFObj))
+	spec, _, err := loadCollectionSpec(gopauseBPFObj, "gopause")
 	if err != nil {
-		return nil, fmt.Errorf("parse gopause BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

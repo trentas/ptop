@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -95,9 +94,9 @@ func OpenSyscallTracer(target Target) (*SyscallTracer, error) {
 		return nil, fmt.Errorf("rlimit.RemoveMemlock: %w", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(syscallsBPFObj))
+	spec, _, err := loadCollectionSpec(syscallsBPFObj, "syscalls")
 	if err != nil {
-		return nil, fmt.Errorf("parse BPF object: %w", err)
+		return nil, err
 	}
 	if m := spec.Maps["syscall_errors"]; m == nil || m.MaxEntries != SyscallErrorKeysMax {
 		return nil, errors.New("syscall_errors is missing from the object or not SyscallErrorKeysMax keys: the object and the loader disagree")

@@ -142,8 +142,19 @@ static __always_inline int futex_family(long nr)
     }
 }
 
+// Layout of the sched:sched_switch tracepoint, up to the one field this
+// program reads. A member named with a leading _ is not read, so the layout
+// check (#210) does not compare it.
+struct offcpu_switch_args {
+    unsigned long long _pad;     // common_type/flags/preempt_count/pid (8B)
+    char _prev_comm[16];         // offset 8
+    int _prev_pid;               // offset 24
+    int _prev_prio;              // offset 28
+    long prev_state;             // offset 32
+};
+
 SEC("tracepoint/sched/sched_switch")
-int offcpu_classify(struct sched_switch_args *ctx)
+int offcpu_classify(struct offcpu_switch_args *ctx)
 {
     __u32 key = 0;
     struct offcpu_pending *p = bpf_map_lookup_elem(&offcpu_pending, &key);

@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 
@@ -56,9 +55,9 @@ func OpenThreadsTracerWith(target Target, opts ThreadsOptions) (*ThreadsTracer, 
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(threadsBPFObj))
+	spec, _, err := loadCollectionSpec(threadsBPFObj, "threads")
 	if err != nil {
-		return nil, fmt.Errorf("parse threads BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {
