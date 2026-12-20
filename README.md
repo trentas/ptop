@@ -350,6 +350,12 @@ says the layouts were not checked.
 `attach_points[].verdict`): [`docs/caps-json.md`](docs/caps-json.md) is the
 contract.
 
+CI also runs these checks against kernels it does not boot: eight Ubuntu
+builds, 5.8 to 6.8, as described by the
+[DepSurf dataset](https://github.com/ShawnZhong/DepSurf-dataset) (EuroSys
+'25). The verdicts are in
+[`internal/bpf/testdata/depsurf/verdicts.txt`](internal/bpf/testdata/depsurf/verdicts.txt).
+
 What each capability buys, and what its absence costs:
 
 | Capability | Without it | Why |
