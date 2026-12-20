@@ -1,0 +1,533 @@
+package bpf
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/cilium/ebpf/btf"
+)
+
+// A probe can attach and still not see every call it is meant to count (#210).
+// DepSurf (EuroSys '25) measured the kernel builds: 11% of functions are
+// inlined at some call sites and not others, 12% have compiler clones
+// (.isra.N, .constprop.N, .part.N), and 6% changed their signature between
+// versions. A kprobe on the plain symbol attaches in every one of those cases.
+// An inlined call site and a clone's callers never reach it, and a changed
+// signature makes it read the wrong register. ptop reported each as `active`,
+// and the calls it missed read as calls the target did not make.
+//
+// This file answers it from the running kernel, before anything attaches. The
+// table below names each kernel function or event ptop hooks and the arguments
+// its program reads. Three checks run against it:
+//
+//   - Signature. The function's prototype in the kernel's BTF, or the event's
+//     (btf_trace_<event>), must have each argument the program reads, at that
+//     position and of that kind. A mismatch refuses the attach point: a probe
+//     reading the wrong register gives a wrong answer, where a refused one is
+//     a gap the probe set names. No prototype at all refuses it too. pahole
+//     leaves out of BTF a function whose parameters the compiler changed, so
+//     its absence is itself a sign the arguments may not be where the program
+//     reads them.
+//   - Clones. A kprobe goes on the plain symbol. A .isra/.constprop/.part
+//     clone of it in /proc/kallsyms is code some callers reach instead. The
+//     probe is partial, and the clones are named. They are not attached: a
+//     clone's parameters are what the compiler made of them, and BTF does not
+//     describe them. A .cold part is not an entry point and does not count.
+//   - Inlining. A call site inlined into its caller leaves no trace in
+//     kallsyms or BTF. Only the kernel's DWARF records it, and a production
+//     host does not ship it. So no kprobe's coverage can be proven here, and a
+//     probe that counts through one is partial for that reason alone. A
+//     function in BTF and absent from kallsyms was inlined at every call site,
+//     which the attach error alone would not say.
+//
+// A tracepoint has none of the three: it is part of the code wherever the
+// compiler put it, and its arguments come from its prototype. That is why
+// network's error events moved off kprobes (#210), and why memory's kprobe,
+// whose count nothing read since #205, is gone. What is left is network's byte
+// lane on kernels before 6.4.
+
+// AttachKind is how a program reaches the kernel code it hooks.
+type AttachKind string
+
+const (
+	AttachKindKprobe AttachKind = "kprobe"
+	// AttachKindRawTP is a BTF-typed raw tracepoint, SEC("tp_btf/<event>").
+	AttachKindRawTP AttachKind = "tp_btf"
+)
+
+// argKind is what a program assumes an argument is.
+type argKind uint8
+
+const (
+	// argSockPtr: a pointer to struct sock, the program's CO-RE reads start
+	// there.
+	argSockPtr argKind = iota + 1
+	// argInt: an integer of at most 8 bytes, read as one.
+	argInt
+)
+
+func (k argKind) String() string {
+	switch k {
+	case argSockPtr:
+		return "struct sock *"
+	case argInt:
+		return "an integer"
+	}
+	return "?"
+}
+
+// argWant is one argument a program reads.
+type argWant struct {
+	// Index is the argument's position, from 0. For an event it does not count
+	// the leading `void *__data` every btf_trace_<event> has.
+	Index int
+	Name  string
+	Kind  argKind
+	// Optional: a prototype without this argument is not a mismatch. The
+	// program is told which it got (AttachVerdict.Has).
+	Optional bool
+}
+
+// attachPoint is one kernel function or event a program hooks.
+type attachPoint struct {
+	Collector string // the subsystem, as --disable spells it
+	Kind      AttachKind
+	Name      string // the function, or the event without its group
+	Group     string // an event's group ("tcp"); empty for a function
+	Program   string // the program in the object
+	// Lane says when the point is used, for --caps: "" for always.
+	Lane string
+	// Required: the probe fails without this point, rather than running with a
+	// gap. Network's byte lane is; its error events are not.
+	Required bool
+	// Args are the arguments the program reads. Not the prototype: an argument
+	// the program never reads may change without harm.
+	Args []argWant
+}
+
+// attachPoints is every kprobe and tp_btf program ptop attaches, with what it
+// reads. TestAttachPointsMatchPrograms reads the .bpf.c sources back, so a new
+// SEC("kprobe/…") or SEC("tp_btf/…") without a row here fails.
+var attachPoints = []attachPoint{
+	{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_receive_reset", Program: "handle_tcp_reset",
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}}},
+	{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_retransmit_skb", Program: "handle_tcp_retransmit",
+		Args: []argWant{
+			{Index: 0, Name: "sk", Kind: argSockPtr},
+			{Index: 2, Name: "err", Kind: argInt, Optional: true},
+		}},
+	{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_sendmsg", Program: "handle_tcp_sendmsg",
+		Lane: netKprobeLaneName, Required: true,
+		Args: []argWant{
+			{Index: 0, Name: "sk", Kind: argSockPtr},
+			{Index: 2, Name: "size", Kind: argInt},
+		}},
+	{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_cleanup_rbuf", Program: "handle_tcp_cleanup_rbuf",
+		Lane: netKprobeLaneName, Required: true,
+		Args: []argWant{
+			{Index: 0, Name: "sk", Kind: argSockPtr},
+			{Index: 1, Name: "copied", Kind: argInt},
+		}},
+}
+
+// netKprobeLaneName is when network's kprobes are used: kernels without the
+// sock_{send,recv}_length tracepoints.
+const netKprobeLaneName = "bytes, on kernels before 6.4"
+
+// attachPointFor returns the table's row for a program.
+func attachPointFor(program string) (attachPoint, bool) {
+	for _, ap := range attachPoints {
+		if ap.Program == program {
+			return ap, true
+		}
+	}
+	return attachPoint{}, false
+}
+
+// AttachVerdict is what the running kernel says about one attach point.
+type AttachVerdict struct {
+	Collector string
+	Kind      AttachKind
+	Name      string
+	Group     string
+	Lane      string
+	Required  bool
+	// Refused is why the point must not attach: no prototype, a prototype that
+	// does not match what the program reads, or an event the kernel does not
+	// have. Empty when it may.
+	Refused string
+	// Gaps are why an attached point would not see every call: its clones, and
+	// for a kprobe the inlining no host can rule out. Empty for a tracepoint.
+	Gaps []string
+	// Clones are the .isra/.constprop/.part copies of a kprobe's function.
+	Clones []string
+	// Has names the optional arguments the prototype carries.
+	Has map[string]bool
+}
+
+// Partial reports whether an attached point would miss calls.
+func (v AttachVerdict) Partial() bool { return v.Refused == "" && len(v.Gaps) > 0 }
+
+// Point names the attach point as the kernel does: tcp_sendmsg, or
+// tcp:tcp_retransmit_skb for an event.
+func (v AttachVerdict) Point() string {
+	if v.Group != "" {
+		return v.Group + ":" + v.Name
+	}
+	return v.Name
+}
+
+// kernelView is what the checks read: the kernel's BTF, and for kprobes the
+// symbols /proc/kallsyms lists.
+type kernelView struct {
+	btf *btf.Spec
+	// cache holds btf, parsed once. A collection loaded with it
+	// (ebpf.CollectionOptions.Cache) relocates its CO-RE reads and finds its
+	// tp_btf targets in the same parse, where a load without it would parse
+	// the kernel's BTF again.
+	cache *btf.Cache
+	// syms holds, for each function name the table asks about, whether the
+	// plain symbol is listed and which clones of it are. Nil when kallsyms
+	// was not read.
+	syms map[string]*symState
+	// symsErr is why kallsyms could not be read.
+	symsErr error
+}
+
+type symState struct {
+	plain  bool
+	clones []string
+}
+
+// cloneRE matches a compiler clone of a function: <name>.isra.N,
+// <name>.constprop.N or <name>.part.N, possibly stacked (foo.constprop.0.isra.0)
+// and possibly with a .cold part after, which is reported apart.
+var cloneRE = regexp.MustCompile(`^(.+?)\.(?:isra|constprop|part)\.\d+(?:\.(?:isra|constprop|part)\.\d+)*(\.cold(?:\.\d+)?)?$`)
+
+// readKallsyms collects, from a kallsyms listing, the plain symbol and the
+// clones of each name in want. Only the kernel's own text counts: a module's
+// symbol is listed with its module in brackets, and only t/T is code.
+// Addresses are not read: an unprivileged reader sees zeros, and the names
+// are all this needs.
+func readKallsyms(r io.Reader, want map[string]bool) (map[string]*symState, error) {
+	out := make(map[string]*symState, len(want))
+	for name := range want {
+		out[name] = &symState{}
+	}
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) != 3 { // a fourth field is [module]
+			continue
+		}
+		if f[1] != "t" && f[1] != "T" {
+			continue
+		}
+		name := f[2]
+		if st, ok := out[name]; ok {
+			st.plain = true
+			continue
+		}
+		m := cloneRE.FindStringSubmatch(name)
+		if m == nil || m[2] != "" { // not a clone, or a .cold part of one
+			continue
+		}
+		if st, ok := out[m[1]]; ok && !slices.Contains(st.clones, name) {
+			st.clones = append(st.clones, name)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	for _, st := range out {
+		sort.Strings(st.clones)
+	}
+	return out, nil
+}
+
+// kallsymsPath is read by the checks; a test points it elsewhere.
+var kallsymsPath = "/proc/kallsyms"
+
+// loadKernelView reads the kernel's BTF and, when any point is a kprobe,
+// /proc/kallsyms. BTF that cannot be loaded is an error: every check needs it.
+// kallsyms that cannot be read is not: the kprobe checks then say so as a gap.
+func loadKernelView(points []attachPoint) (kernelView, error) {
+	cache := btf.NewCache()
+	spec, err := cache.Kernel()
+	if err != nil {
+		return kernelView{}, fmt.Errorf("load the kernel's BTF: %w", err)
+	}
+	v := kernelView{btf: spec, cache: cache}
+	v.readSyms(points)
+	return v, nil
+}
+
+// readSyms reads /proc/kallsyms for the kprobes among points, once. A tracer
+// reads it only when it is about to attach a kprobe: 11 MB of text on a 7.3
+// kernel, and a tracer on tracepoints alone has no use for it.
+func (v *kernelView) readSyms(points []attachPoint) {
+	want := map[string]bool{}
+	for _, ap := range points {
+		if ap.Kind == AttachKindKprobe {
+			want[ap.Name] = true
+		}
+	}
+	if len(want) == 0 || v.syms != nil || v.symsErr != nil {
+		return
+	}
+	f, err := os.Open(kallsymsPath)
+	if err != nil {
+		v.symsErr = err
+		return
+	}
+	defer f.Close()
+	v.syms, v.symsErr = readKallsyms(f, want)
+}
+
+// inliningGap is the reason every kprobe is partial, whatever else is true of
+// it: the call sites the compiler inlined are not in anything a host keeps.
+const inliningGap = "a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+
+// check runs the three checks for one attach point.
+func (v kernelView) check(ap attachPoint) AttachVerdict {
+	out := AttachVerdict{Collector: ap.Collector, Kind: ap.Kind, Name: ap.Name, Group: ap.Group, Lane: ap.Lane,
+		Required: ap.Required}
+	params, why := v.prototype(ap)
+	if why != "" {
+		out.Refused = why
+		return out
+	}
+	for _, a := range ap.Args {
+		if a.Index >= len(params) {
+			if a.Optional {
+				continue
+			}
+			out.Refused = fmt.Sprintf("its prototype has %d argument(s), and the program reads %s as argument %d",
+				len(params), a.Name, a.Index+1)
+			return out
+		}
+		if !matches(params[a.Index].Type, a.Kind) {
+			out.Refused = fmt.Sprintf("argument %d (%s) is %s, and the program reads it as %s",
+				a.Index+1, paramName(params[a.Index]), typeString(params[a.Index].Type), a.Kind)
+			return out
+		}
+		if a.Optional {
+			if out.Has == nil {
+				out.Has = map[string]bool{}
+			}
+			out.Has[a.Name] = true
+		}
+	}
+	if ap.Kind != AttachKindKprobe {
+		return out
+	}
+	switch {
+	case v.symsErr != nil:
+		out.Gaps = append(out.Gaps, fmt.Sprintf("its clones could not be looked for (%v)", v.symsErr))
+	case v.syms != nil:
+		st := v.syms[ap.Name]
+		if st == nil || !st.plain {
+			out.Refused = "in the kernel's BTF and not in /proc/kallsyms: inlined at every call site, or renamed"
+			if st != nil && len(st.clones) > 0 {
+				out.Refused += fmt.Sprintf(" (the kernel has %s)", strings.Join(st.clones, ", "))
+			}
+			return out
+		}
+		if len(st.clones) > 0 {
+			out.Clones = append([]string(nil), st.clones...)
+			out.Gaps = append(out.Gaps, fmt.Sprintf("callers of %s never reach it", strings.Join(st.clones, ", ")))
+		}
+	}
+	out.Gaps = append(out.Gaps, inliningGap)
+	return out
+}
+
+// prototype returns the parameters of a function's or an event's prototype,
+// or why there is none to check against.
+func (v kernelView) prototype(ap attachPoint) ([]btf.FuncParam, string) {
+	switch ap.Kind {
+	case AttachKindKprobe:
+		types, err := v.btf.AnyTypesByName(ap.Name)
+		if err != nil && !errors.Is(err, btf.ErrNotFound) {
+			return nil, fmt.Sprintf("its prototype could not be read from the kernel's BTF: %v", err)
+		}
+		var protos []*btf.FuncProto
+		for _, t := range types {
+			if fn, ok := t.(*btf.Func); ok {
+				if fp, ok := fn.Type.(*btf.FuncProto); ok {
+					protos = append(protos, fp)
+				}
+			}
+		}
+		switch {
+		case len(protos) == 0:
+			return nil, "no prototype in the kernel's BTF, so the arguments the program reads cannot be checked " +
+				"(pahole leaves out a function whose parameters the compiler changed)"
+		case len(protos) > 1 && !sameParams(protos):
+			return nil, fmt.Sprintf("%d functions of that name in the kernel's BTF, with different prototypes", len(protos))
+		}
+		return protos[0].Params, ""
+	case AttachKindRawTP:
+		var td *btf.Typedef
+		if err := v.btf.TypeByName("btf_trace_"+ap.Name, &td); err != nil {
+			if errors.Is(err, btf.ErrNotFound) {
+				return nil, "this kernel has no such event"
+			}
+			return nil, fmt.Sprintf("its prototype could not be read from the kernel's BTF: %v", err)
+		}
+		ptr, ok := btf.UnderlyingType(td.Type).(*btf.Pointer)
+		if !ok {
+			return nil, "its btf_trace_ typedef is not a function pointer"
+		}
+		fp, ok := btf.UnderlyingType(ptr.Target).(*btf.FuncProto)
+		if !ok || len(fp.Params) == 0 {
+			return nil, "its btf_trace_ typedef is not a function pointer"
+		}
+		return fp.Params[1:], "" // past void *__data
+	}
+	return nil, "unknown attach kind " + string(ap.Kind)
+}
+
+// sameParams reports whether every prototype has the same parameter types:
+// one function compiled into several units is the same function.
+func sameParams(protos []*btf.FuncProto) bool {
+	for _, p := range protos[1:] {
+		if len(p.Params) != len(protos[0].Params) {
+			return false
+		}
+		for i := range p.Params {
+			if typeString(p.Params[i].Type) != typeString(protos[0].Params[i].Type) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func matches(t btf.Type, k argKind) bool {
+	switch k {
+	case argSockPtr:
+		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
+		if !ok {
+			return false
+		}
+		s, ok := btf.UnderlyingType(ptr.Target).(*btf.Struct)
+		return ok && s.Name == "sock"
+	case argInt:
+		switch u := btf.UnderlyingType(t).(type) {
+		case *btf.Int:
+			return u.Size <= 8
+		case *btf.Enum:
+			return u.Size <= 8
+		}
+	}
+	return false
+}
+
+func paramName(p btf.FuncParam) string {
+	if p.Name == "" {
+		return "unnamed"
+	}
+	return p.Name
+}
+
+// typeString spells a parameter's type as C would, near enough for a message.
+func typeString(t btf.Type) string {
+	switch u := t.(type) {
+	case *btf.Pointer:
+		return typeString(u.Target) + " *"
+	case *btf.Const:
+		return "const " + typeString(u.Type)
+	case *btf.Volatile:
+		return "volatile " + typeString(u.Type)
+	case *btf.Struct:
+		return "struct " + u.Name
+	case *btf.Union:
+		return "union " + u.Name
+	case *btf.Enum:
+		return "enum " + u.Name
+	case *btf.Void:
+		return "void"
+	case nil:
+		return "?"
+	}
+	if n := t.TypeName(); n != "" {
+		return n
+	}
+	return fmt.Sprintf("%T", t)
+}
+
+// AttachOutlook is the attach-point check as --caps reports it (#210): every
+// point ptop has, checked against the running kernel before a target is
+// chosen, so an operator learns which probes will be partial here and why.
+type AttachOutlook struct {
+	Verdicts []AttachVerdict
+	// NetKprobeLane: the kernel has no sock_{send,recv}_length events, so the
+	// network probe counts bytes at its kprobes.
+	NetKprobeLane bool
+	// Err is why nothing could be checked: the kernel's BTF did not load.
+	Err string
+}
+
+// MeasureAttachPoints checks every attach point against the running kernel.
+func MeasureAttachPoints() *AttachOutlook {
+	v, err := loadKernelView(attachPoints)
+	if err != nil {
+		return &AttachOutlook{Err: err.Error()}
+	}
+	out := &AttachOutlook{NetKprobeLane: !v.hasEvents("sock_send_length", "sock_recv_length")}
+	for _, ap := range attachPoints {
+		out.Verdicts = append(out.Verdicts, v.check(ap))
+	}
+	return out
+}
+
+// hasEvents reports whether the kernel's BTF has every named event, which is
+// whether the kernel has it: a tracepoint is declared with its prototype.
+func (v kernelView) hasEvents(events ...string) bool {
+	for _, ev := range events {
+		var td *btf.Typedef
+		if v.btf.TypeByName("btf_trace_"+ev, &td) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// Used reports whether a point is used on this kernel: the kprobe byte lane
+// only where the tracepoints it stands in for are missing.
+func (a *AttachOutlook) Used(v AttachVerdict) bool {
+	return v.Lane == "" || (v.Lane == netKprobeLaneName && a.NetKprobeLane)
+}
+
+// coverage is what the points a collector uses here say about it: a blocker
+// when a point it needs is refused, else the gaps that make it partial.
+func (a *AttachOutlook) coverage(collector string) (blocker string, gaps []string) {
+	if a == nil || a.Err != "" {
+		return "", nil
+	}
+	for _, v := range a.Verdicts {
+		if v.Collector != collector || !a.Used(v) {
+			continue
+		}
+		switch {
+		case v.Refused != "" && v.Required:
+			return fmt.Sprintf("%s %s refused: %s", v.Kind, v.Point(), v.Refused), nil
+		case v.Refused != "":
+			gaps = append(gaps, fmt.Sprintf("%s not attached: %s", v.Point(), v.Refused))
+		default:
+			for _, g := range v.Gaps {
+				gaps = append(gaps, v.Point()+": "+g)
+			}
+		}
+	}
+	return "", gaps
+}

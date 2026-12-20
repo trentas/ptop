@@ -24,6 +24,7 @@ type CapStatus struct {
 	TracefsReadable     bool
 	UprobeMulti         bool
 	UprobeMultiErr      string
+	AttachPoints        *AttachOutlook
 }
 
 func GetCapStatus() CapStatus {

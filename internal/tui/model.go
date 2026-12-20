@@ -1641,7 +1641,7 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 	m = m.addTimeline(collector.TimelineEvent{Timestamp: pc.Timestamp, Category: probeTimelineCategory(st.Name),
 		Message: fmt.Sprintf("%s probe %s: %s", st.Name, st.State, st.Detail)})
 
-	off := st.State != collector.ProbeActive
+	off := !st.State.Running()
 	if !off && !(st.Name == collector.SubsystemIO && st.Source != "eBPF") {
 		return m
 	}

@@ -252,3 +252,63 @@ func TestProbeTransitionOverridesActive(t *testing.T) {
 		t.Errorf("after transition: %+v", st)
 	}
 }
+
+// partialFake is a collector that attached and has evidence it does not see
+// every call it counts (#210).
+type partialFake struct {
+	gaps []string
+	note string
+}
+
+func (c partialFake) CoverageGaps() []string { return c.gaps }
+func (c partialFake) Caveat() string         { return c.note }
+
+// A probe with gaps is PARTIAL, never ACTIVE, with the gaps ahead of any
+// caveat; one without gaps stays ACTIVE.
+func TestProbeWithGapsIsPartial(t *testing.T) {
+	s := &Set{}
+	s.markActive(SubsystemNetwork, partialFake{
+		gaps: []string{"tcp:tcp_receive_reset not attached", "bytes ride kprobes"},
+		note: "connections opened before the capture were not seeded"})
+	s.markActive(SubsystemSyscalls, partialFake{})
+	m := statusMap(t, s.Probes())
+	st := m[SubsystemNetwork]
+	if st.State != ProbePartial || st.Source != "eBPF" {
+		t.Fatalf("network = %+v, want partial via eBPF", st)
+	}
+	if want := "tcp:tcp_receive_reset not attached; bytes ride kprobes; connections opened before the capture were not seeded"; st.Detail != want {
+		t.Errorf("detail %q\nwant   %q", st.Detail, want)
+	}
+	if st := m[SubsystemSyscalls]; st.State != ProbeActive || st.Detail != "" {
+		t.Errorf("syscalls has no gap and must stay active: %+v", st)
+	}
+}
+
+// Partial is running: a later lane does not overwrite it, a caveat and an
+// attach path still apply, and the filter check and the budget still take it
+// out (transition).
+func TestPartialIsRunning(t *testing.T) {
+	var l probeLog
+	l.active(SubsystemNetwork, "eBPF")
+	l.partial(SubsystemNetwork, []string{"gap"})
+	l.failed(SubsystemNetwork, errors.New("a later lane failed"), true)
+	l.caveat(SubsystemNetwork, "caveat")
+	st, _ := l.get(SubsystemNetwork)
+	if st.State != ProbePartial || st.Detail != "gap; caveat" {
+		t.Fatalf("after a failure and a caveat: %+v", st)
+	}
+	if !st.State.Running() || !ProbeActive.Running() || ProbeFailed.Running() || ProbeDisabled.Running() {
+		t.Error("Running is active or partial, nothing else")
+	}
+	l.transition(ProbeStatus{Name: SubsystemNetwork, State: ProbeFailed, Detail: "filter"})
+	if st, _ := l.get(SubsystemNetwork); st.State != ProbeFailed {
+		t.Errorf("transition is the way out of partial too: %+v", st)
+	}
+
+	// Only an active probe becomes partial: a failed one has no coverage.
+	l.failed(SubsystemIO, errors.New("no"), true)
+	l.partial(SubsystemIO, []string{"gap"})
+	if st, _ := l.get(SubsystemIO); st.State != ProbeFailed {
+		t.Errorf("a failed probe was made partial: %+v", st)
+	}
+}

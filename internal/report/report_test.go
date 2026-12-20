@@ -359,6 +359,14 @@ func TestNetwork(t *testing.T) {
 	if got := build(t, Config{}, proc, events[:4]...).GetNetwork(); got.Errors != nil {
 		t.Errorf("errors = %d from a /proc lane, want absent", got.GetErrors())
 	}
+
+	// A partial probe ran on its eBPF lane (#210): its section stays, and the
+	// probe set beside it says what it may have missed.
+	partial := &pb.TargetInfo{Probes: []*pb.ProbeInfo{{Name: collector.SubsystemNetwork,
+		State: pb.ProbeState_PROBE_STATE_PARTIAL, Source: "eBPF", Detail: "bytes ride kprobes"}}}
+	if got := build(t, Config{}, partial, events...).GetNetwork(); got.Errors == nil || got.GetErrors() != 2 {
+		t.Errorf("a partial probe's errors = %v, want its section, 2", got.Errors)
+	}
 }
 
 // Two connections to one peer are two rows (#195). The eBPF lane's rows all

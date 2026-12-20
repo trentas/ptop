@@ -51,7 +51,8 @@ func main() {
 	heapSample := flag.Uint64("heap-sample-bytes", bpf.GoAllocDefaultSampleBytes, "Go allocation lane: bytes allocated between recorded call-site samples. 0 records every allocation — exact per site, and a large multiple of the target's own CPU time")
 	cpuProfHz := flag.Int("cpu-sample-hz", bpf.CPUProfDefaultHz, "CPU attribution axis: stack samples per second per CPU. Names the functions the target runs in, beside the exact on-CPU nanoseconds")
 	pprofAddr := flag.String("pprof", "", "Dev: serve net/http/pprof on this addr (e.g. localhost:6060) for profiling ptop itself")
-	showCaps := flag.Bool("caps", false, "Print which capabilities this ptop holds, which collectors will therefore run, and exit")
+	var showCaps capsFlag
+	flag.Var(&showCaps, "caps", "Print which capabilities this ptop holds, which collectors will therefore run on this kernel and which only in part, and exit. --caps=json prints it as JSON")
 	showVer := flag.Bool("version", false, "Print version and exit")
 	forDur := flag.Duration("for", 0, "Capture for this long once every probe has attached, print a bounded JSON report on stdout and exit (1s to 5m, e.g. 10s). With --pid or --cgroup; no TUI, no server")
 	topN := flag.Int("top", report.DefaultTopN, "With --for: the most entries any list in the report carries (1 to 50)")
@@ -109,8 +110,17 @@ func main() {
 	// set used to answer only by what was missing from the output (#117):
 	// which collectors these privileges can actually run. It needs no pid and
 	// attaches nothing, so it works on a host being provisioned.
-	if *showCaps {
-		fmt.Print(bpf.GetCapStatus().CapReport())
+	switch showCaps {
+	case capsText:
+		fmt.Print(bpf.GetCapStatusWithAttachPoints().CapReport())
+		os.Exit(0)
+	case capsJSON:
+		out, err := bpf.GetCapStatusWithAttachPoints().CapJSON()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: --caps=json: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println(string(out))
 		os.Exit(0)
 	}
 

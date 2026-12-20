@@ -72,6 +72,16 @@ type NetworkEBPFCollector struct {
 // connections it failed to seed — or "" when there is nothing to qualify.
 func (c *NetworkEBPFCollector) Caveat() string { return c.caveat }
 
+// CoverageGaps reports what the tracer attached and cannot see (#210): an
+// error event that did not attach, and the kprobe byte lane. Empty on a kernel
+// where every point it hooks is a tracepoint that attached.
+func (c *NetworkEBPFCollector) CoverageGaps() []string {
+	if c.tracer == nil {
+		return nil
+	}
+	return c.tracer.Gaps
+}
+
 func NewNetworkEBPFCollector() *NetworkEBPFCollector {
 	return &NetworkEBPFCollector{
 		// Buffered for the snapshot ticker plus bursty per-event net errors
@@ -115,9 +125,6 @@ func (c *NetworkEBPFCollector) start(t bpf.Target, pid int) error {
 		c.caveat = c.bootstrapFromProc(true).caveat(pid)
 	} else {
 		c.caveat = cgroupSeedCaveat
-	}
-	if tracer.ByteLane == bpf.NetByteLaneKprobe {
-		c.caveat = joinCaveats(c.caveat, kprobeLaneCaveat)
 	}
 	go c.publishLoop()
 	// Drain net-error events. tracer is passed explicitly (not read from the

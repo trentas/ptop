@@ -90,8 +90,9 @@ func faultRate(faults, last uint64, now, lastAt time.Time) uint64 {
 // readProcMem reads what both Linux lanes take from /proc: RSS and the data
 // segment from statm, the anonymous part of RSS from status, and the page
 // faults from stat. Faults come from /proc on the eBPF lane too: the kernel
-// counts them per process exactly, where the lane's kprobe on handle_mm_fault
-// may not attach, and would then read 0 as a measurement.
+// counts them per process exactly. The lane's kprobe on handle_mm_fault could
+// fail to attach and read 0 as a measurement, or miss an inlined call, and it
+// is gone (#210).
 func readProcMem(pid int) (MemStats, error) {
 	// statm: size resident shared text lib data dirty, in pages
 	statm, err := os.ReadFile(fmt.Sprintf("/proc/%d/statm", pid))

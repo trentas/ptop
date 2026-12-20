@@ -69,6 +69,17 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		return row
 	}
 
+	// partial marks the source of a probe that attached and cannot see every
+	// call it counts (#210): its numbers are real and may be short. The gaps
+	// themselves are long prose; the stream's handshake and --caps carry them.
+	partialMark := lipgloss.NewStyle().Foreground(ColorAmber).Background(ColorPanel).Render(" · partial")
+	partial := func(probe, row string) string {
+		if st, ok := m.probes[probe]; ok && st.State == collector.ProbePartial {
+			return row + partialMark + sourceStyle.Render(" — see ptop --caps")
+		}
+		return row
+	}
+
 	// statusRowSrc renders a subsystem that is simulated in the demo: "mock"
 	// there, "real" with a source, and beside a real target with no source,
 	// unavailable with the reason its probe recorded (#149).
@@ -96,7 +107,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 	// missing capability sent the operator to the wrong fix.
 	statusRowProbe := func(name, probe, source, needs string) string {
 		if source != "" {
-			return statusRow(name, false, source)
+			return partial(probe, statusRow(name, false, source))
 		}
 		if reason, off := m.probeOff(probe); off {
 			return statusRowNA(name, reason)
@@ -138,7 +149,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 			"needs eBPF (perf_event stack sampler)"),
 		statusRowMaybeNA("io-files", ioFilesUnavailable, "no public per-file VFS hook on macOS (see #22)",
 			srcIOFiles, m.ioFilesSource),
-		statusRowSrc("network", srcNetwork, m.netSource),
+		partial(collector.SubsystemNetwork, statusRowSrc("network", srcNetwork, m.netSource)),
 		statusRowSrc("memory", srcMemory, m.memSource),
 		// Heap is eBPF-only and never simulated: "real via eBPF" when the libc
 		// or Go allocator uprobes attached, else unavailable with why (macOS,

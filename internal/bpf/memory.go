@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -14,17 +13,16 @@ import (
 )
 
 // MemCounters mirrors `struct mem_counters` in programs/memory.bpf.c 1:1.
-// 32 bytes (4 × u64).
+// 24 bytes (3 × u64). No page faults: /proc/<pid>/stat counts them (#205, #210).
 type MemCounters struct {
-	PageFaults  uint64
 	MmapCount   uint64
 	MunmapCount uint64
 	BrkCount    uint64
 }
 
-// MemoryTracer loads memory.bpf.o, attaches kprobe handle_mm_fault and one
-// raw_syscalls/sys_enter program that counts mmap, munmap and brk by number
-// (#264), and exposes Stats() to read counters.
+// MemoryTracer loads memory.bpf.o, attaches one raw_syscalls/sys_enter
+// program that counts mmap, munmap and brk by number (#264), and exposes
+// Stats() to read counters.
 type MemoryTracer struct {
 	coll  *ebpf.Collection
 	links []link.Link
@@ -50,7 +48,7 @@ func OpenMemoryTracer(target Target) (*MemoryTracer, error) {
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {
-		return nil, kprobeLoadError("load memory collection", err)
+		return nil, fmt.Errorf("load memory collection: %w", err)
 	}
 	t := &MemoryTracer{coll: coll}
 
@@ -73,18 +71,6 @@ func OpenMemoryTracer(target Target) (*MemoryTracer, error) {
 	if t.cmap == nil {
 		t.Close()
 		return nil, errors.New("mem_counters map missing")
-	}
-
-	// kprobe: may fail on quirky kernels (handle_mm_fault inlined or
-	// renamed). We log a warning and proceed without it: the collector takes
-	// page faults from /proc either way (#205), and mmap+brk calls keep
-	// working via syscall tracepoints.
-	if prog := coll.Programs["kp_handle_mm_fault"]; prog != nil {
-		if l, err := link.Kprobe("handle_mm_fault", prog, nil); err == nil {
-			t.links = append(t.links, l)
-		} else {
-			fmt.Fprintf(os.Stderr, "warning: kprobe handle_mm_fault failed: %v (page faults via /proc fallback)\n", err)
-		}
 	}
 
 	// mmap, munmap and brk, matched by number on raw_syscalls: from 7.2 a
