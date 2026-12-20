@@ -75,7 +75,6 @@ static __always_inline struct mem_counters *get_counters(void)
 struct sys_enter_args {
     unsigned long long _pad;
     long id;
-    unsigned long args[6];
 };
 
 SEC("tracepoint/raw_syscalls/sys_enter")

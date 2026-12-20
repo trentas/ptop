@@ -71,7 +71,8 @@ type ProcTracer struct {
 	coll  *ebpf.Collection
 	links []link.Link
 	rb    *ringbuf.Reader
-	// Missing names the optional tracepoints that did not attach.
+	// Missing says, for each tracepoint that did not attach, what the probe
+	// does not see and why. Each one is a gap (#210).
 	Missing []string
 }
 
@@ -83,9 +84,12 @@ func OpenProcTracer(pid int) (*ProcTracer, error) {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(procBPFObj))
+	// Every event here is one the lineage can run without (see the attach
+	// below), so a layout this kernel refuses is a gap, not a failure.
+	spec, refusedTP, err := loadCollectionSpec(procBPFObj, "proc",
+		"handle_fork", "handle_exec", "handle_exit", "handle_signal", "handle_oom")
 	if err != nil {
-		return nil, fmt.Errorf("parse proc BPF object: %w", err)
+		return nil, err
 	}
 	if deriveGroupDead.Load() {
 		v := spec.Variables["derive_group_dead"]
@@ -113,36 +117,40 @@ func OpenProcTracer(pid int) (*ProcTracer, error) {
 		return nil, errors.New("proc_tracked map missing")
 	}
 
-	// Attach the three sched tracepoints. They are universally present, but we
-	// attach tolerantly and only fail if NONE attached — so a kernel missing
-	// one still yields partial lineage rather than nothing.
-	attach := func(group, name, prog string) bool {
-		p := coll.Programs[prog]
-		if p == nil {
-			return false
-		}
-		l, err := link.Tracepoint(group, name, p, nil)
+	// Attach tolerantly. The lineage runs on whichever sched events attached,
+	// and fails only if none did. The grace window and the OOM victim (#241)
+	// are additions to it. Each event that did not attach, refused by its
+	// layout (#210) or by the attach, is a gap: what it would have seen reads
+	// as nothing happening.
+	attach := func(group, name, prog, loses string) {
+		err := func() error {
+			if why, ok := refusedTP[prog]; ok {
+				return errors.New("refused: " + why)
+			}
+			p := coll.Programs[prog]
+			if p == nil {
+				return fmt.Errorf("program %s missing", prog)
+			}
+			l, err := link.Tracepoint(group, name, p, nil)
+			if err != nil {
+				return err
+			}
+			t.links = append(t.links, l)
+			return nil
+		}()
 		if err != nil {
-			return false
+			t.Missing = append(t.Missing, fmt.Sprintf("%s:%s not attached, so %s (%v)", group, name, loses, err))
 		}
-		t.links = append(t.links, l)
-		return true
 	}
-	attach("sched", "sched_process_fork", "handle_fork")
-	attach("sched", "sched_process_exec", "handle_exec")
-	attach("sched", "sched_process_exit", "handle_exit")
+	attach("sched", "sched_process_fork", "handle_fork", "no fork is seen and no child is tracked from one")
+	attach("sched", "sched_process_exec", "handle_exec", "no exec is seen")
+	attach("sched", "sched_process_exit", "handle_exit", "no exit is seen")
 	if len(t.links) == 0 {
 		t.Close()
-		return nil, errors.New("attach sched process tracepoints: none attached")
+		return nil, fmt.Errorf("attach sched process tracepoints: none attached: %s", strings.Join(t.Missing, "; "))
 	}
-	// The grace window and the OOM victim (#241) are additions to the
-	// lineage: a kernel without one keeps the rest, and says which.
-	if !attach("signal", "signal_generate", "handle_signal") {
-		t.Missing = append(t.Missing, "signal:signal_generate (no grace window)")
-	}
-	if !attach("oom", "mark_victim", "handle_oom") {
-		t.Missing = append(t.Missing, "oom:mark_victim (no OOM victim)")
-	}
+	attach("signal", "signal_generate", "handle_signal", "no grace window is measured")
+	attach("oom", "mark_victim", "handle_oom", "no OOM victim is named")
 
 	// Seed the tracked set AFTER the attach: a thread or child created in
 	// between is then either forked from a seeded task, and tracked by the

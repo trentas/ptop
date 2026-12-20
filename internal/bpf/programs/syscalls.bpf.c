@@ -46,7 +46,7 @@ struct sys_enter_args {
 
 struct sys_exit_args {
     unsigned long long _pad;
-    long id;
+    long _id; // unread: the id comes from the entry
     long ret;
 };
 

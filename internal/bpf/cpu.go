@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -39,9 +38,9 @@ func OpenCPUTracer(target Target) (*CPUTracer, error) {
 		return nil, fmt.Errorf("rlimit.RemoveMemlock: %w", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(cpuBPFObj))
+	spec, _, err := loadCollectionSpec(cpuBPFObj, "cpu")
 	if err != nil {
-		return nil, fmt.Errorf("parse cpu BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

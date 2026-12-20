@@ -121,7 +121,7 @@ ptop/
 │   │   │   ├── futex.bpf.c        futex wait/wake on raw_syscalls (#261) → lock graph + acquire site; signal_deliver settles a re-run (#164)
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read uprobes → plaintext (#55)
-│   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241)
+│   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
 │   │   ├── available.go           runtime feature flag (build-tag based)
 │   │   ├── target.go              target resolver: pid-namespace + cgroup (shared)
@@ -136,6 +136,7 @@ ptop/
 │   │   ├── capgates.go            which cap gates which collector; --caps report
 │   │   ├── capjson.go             --caps=json: the same inventory, for a preflight script (#210)
 │   │   ├── attachcheck.go         every kprobe and tp_btf point against the running kernel: BTF prototype, clones, inlining (#210)
+│   │   ├── tplayout.go            each tracepoint program's record against the event's format; every loader parses through it (#210)
 │   │   ├── helperguard.go         which helpers each compiled program calls; user reads behind the filter (#211)
 │   │   ├── helpers.allow          the helpers each program may call: CI's list, published per release
 │   │   ├── uprobe_caps.go         uprobe attach errors that name the capability
@@ -747,9 +748,8 @@ target did not make.
   `TestEBPFCollectorsMatchPrograms` does for the capability table.
 
 What it cannot say: a kprobe that attaches is `partial` whether or not
-anything was inlined, since only DWARF can rule that out. A tracepoint field
-read by fixed offset in its context, not through BTF, can still move between
-versions. That is the issue's other half, and nothing here checks it.
+anything was inlined, since only DWARF can rule that out. A tracepoint's
+record is checked too, below.
 
 `attachcheck_test.go` builds a kernel's BTF by hand for each shape: a
 matching prototype, an argument moved or gone, two prototypes under one name,
@@ -780,6 +780,84 @@ same counts and the probe `partial`, naming the lane. Neither old function
 has a clone on that kernel, nor is either missing from kallsyms. So this host
 cannot show what the kprobes lost, and the counts do not tell the tracepoints
 from them. What only the change passes is the state and `--caps`.
+
+### A tracepoint's record can move too (#210)
+
+A tracepoint program reads the event's record at offsets fixed when it was
+compiled. The checks above compare prototypes, and a record has none: its
+layout is the event's definition. DepSurf found 16% of tracepoints changed
+between LTS versions, and one of ptop's had.
+
+- **`sched:sched_process_fork` moved in 6.16.**
+  - Until 6.15 its comms were `char[16]` and `child_pid` sat at offset 44.
+    6.16 made the comms `__data_loc`, and `child_pid` moved to 20.
+  - `proc.bpf.c` read it at 20, under a comment calling the layout stable.
+    On every kernel before 6.16 (Ubuntu 22.04 and 24.04, Debian 12, RHEL 9),
+    a fork's child pid was bytes 12–15 of the parent's comm, usually 0.
+  - So no forked child was tracked: its exec, its exit and its OOM kill went
+    unseen, with the probe `active`.
+  - It reads `child_pid` through CO-RE now
+    (`trace_event_raw_sched_process_fork___ptop`).
+  - Found by reading `include/trace/events/` at each tag from 5.4 to 7.0.
+    Within 5.8+ no other field ptop reads moved. `sched_wakeup`'s
+    `target_cpu` sits at 36 on 5.8 and 5.10, and no program reads it.
+    `inet_sock_set_state`'s `protocol` was a `__u8` before 5.8.
+- **Every tracepoint program is checked before it loads** (`tplayout.go`).
+  - Its context struct is in the object's BTF, member by member.
+  - Each named member is compared with the field of that name in
+    `<tracefs>/events/<group>/<event>/format`: same offset, same size.
+  - A member the program does not read is named as padding, so a kernel that
+    moved only that field refuses nothing. offcpu reads only `sched_switch`'s
+    `prev_state`, so `prev_pid` moving refuses cpu and threads, not offcpu.
+  - A leading `_` marks padding (the common header). A trailing `_` is the
+    kernel's name where C reserves it (`errno_`).
+  - A CO-RE context (`name___flavor`) is relocated by the loader instead, and
+    a member the kernel lacks fails the load.
+- **Every loader parses its object through `loadCollectionSpec`**
+  (`TestObjectsAreLoadedThroughTheLayoutCheck`). A refusal fails the probe,
+  naming the field and both offsets. Three places run without the event:
+  - lifecycle's five events. Each one missing is a gap, so the probe is
+    `partial`; before, it was a caveat on `active`;
+  - security's SELinux event;
+  - network's byte tracepoints, whose kprobes take over.
+- **Named means read, checked in the bytecode** (`ctxReads`, test-only).
+  - The walk follows the context pointer from R1 along every path: moves,
+    constant and computed adds, stack spills and fills. A load from it is a
+    read, and so is a pointer past its start handed to a helper.
+  - Where two paths meet, a register the context reaches on only one of them
+    is unknown, and a read through it fails the test.
+  - `TestTracepointReadsAreChecked` holds every read to a named member or a
+    CO-RE relocation. Without it, a read through a cast, a raw offset or a
+    member named as padding would go unchecked.
+  - `TestEveryNamedMemberIsRead` holds every named member to a read. Without
+    it, a member nothing reads refuses a program where only it moved.
+  - The first walk was linear, and missed `network`'s IPv6 address reads.
+    clang reused R1 on the IPv4 path laid out first, and the IPv6 path is
+    reached by a jump with R1 still the context.
+- **The format file sits beside the event's id**, which the attach reads, so
+  the check can read it wherever a tracepoint can attach. An unprivileged
+  `--caps` cannot, and says the layouts were not checked. The tracepoint
+  collectors are blocked there anyway.
+- **`--caps` lists the tracepoints.** The text prints the ones that match as
+  one line, and each refused, relocated or absent one on its own line. The
+  JSON has `kind: tracepoint`, `relocated`, `absent` and
+  `tracepoint_layouts_error`.
+
+What it cannot say: a field that keeps its name, offset and size and changes
+meaning passes. The check compares layouts, not semantics.
+
+The selftest's `tplayout` case:
+- grades every program's layout against this kernel;
+- grades the format reader against the kernel's BTF, field by field, for
+  each event the BTF records under its own name;
+- forks five children and checks that the fork program named each by its pid;
+- plants a field elsewhere (`bpf.MislayTracepointForSelftest`):
+  - `sched_switch`'s `prev_pid` must fail the cpu probe, naming both offsets;
+  - `sock_send_length`'s `ret` must move network's bytes to its kprobes,
+    `partial`;
+  - `mark_victim`'s `pid` must leave lifecycle `partial`.
+
+  `--caps` must predict each, and each control must pass.
 
 ### The observer's cost is charged to the target
 

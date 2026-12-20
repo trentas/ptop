@@ -64,7 +64,6 @@ struct selinux_audited_args {
     __u32 requested;
     __u32 denied;
     __u32 audited;
-    int result;
 };
 
 // sec_event is published via the sec_events ring buffer. Fixed 56-byte layout

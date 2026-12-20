@@ -169,9 +169,9 @@ func OpenIOTracer(target Target) (*IOTracer, error) {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(ioBPFObj))
+	spec, _, err := loadCollectionSpec(ioBPFObj, "io")
 	if err != nil {
-		return nil, fmt.Errorf("parse io BPF object: %w", err)
+		return nil, err
 	}
 	if n := ioRingBytes.Load(); n != 0 {
 		for _, name := range []string{"io_events", "fs_events"} {

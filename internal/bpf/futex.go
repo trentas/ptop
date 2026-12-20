@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 
@@ -63,9 +62,9 @@ func OpenFutexTracer(target Target) (*FutexTracer, error) {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(futexBPFObj))
+	spec, _, err := loadCollectionSpec(futexBPFObj, "futex")
 	if err != nil {
-		return nil, fmt.Errorf("parse futex BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

@@ -118,9 +118,9 @@ struct futex_pending {
 // /sys/kernel/tracing/events/signal/signal_deliver/format
 struct signal_deliver_args {
     unsigned long long _pad;
-    int sig;
-    int errno_;
-    int code;
+    int _sig;
+    int _errno;
+    int _code;
     int _pad2;
     unsigned long sa_handler;
     unsigned long sa_flags;

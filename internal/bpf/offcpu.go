@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -30,9 +29,9 @@ func ShrinkOffCPUStacksForSelftest(n int) (restore func()) {
 // offcpu_pending, puts it in the slot the sched_switch program tail-calls,
 // and turns the accounting on. It runs before the tracepoints attach.
 func (t *ThreadsTracer) loadOffCPU() error {
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(offcpuBPFObj))
+	spec, _, err := loadCollectionSpec(offcpuBPFObj, "offcpu")
 	if err != nil {
-		return fmt.Errorf("parse offcpu BPF object: %w", err)
+		return err
 	}
 	if n := offcpuStacksForSelftest.Load(); n > 0 {
 		if ms := spec.Maps["offcpu_stacks"]; ms != nil {

@@ -168,9 +168,11 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(networkBPFObj))
+	// The byte tracepoints have the kprobes behind them, so a layout this
+	// kernel refuses moves the lane rather than failing the probe.
+	spec, refusedTP, err := loadCollectionSpec(networkBPFObj, "net", "handle_send_length", "handle_recv_length")
 	if err != nil {
-		return nil, fmt.Errorf("parse net BPF object: %w", err)
+		return nil, err
 	}
 	// The kernel's BTF is what the CO-RE reads relocate against, and what the
 	// attach points are checked against (#210). It not loading says only that
@@ -241,7 +243,7 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 
 	// The view goes out of scope with this function: it holds the parsed
 	// kernel BTF, which a capture has no use for once the probe is attached.
-	if err := t.attachByteLane(&view); err != nil {
+	if err := t.attachByteLane(&view, refusedTP); err != nil {
 		t.Close()
 		return nil, err
 	}
@@ -283,11 +285,21 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 }
 
 // attachByteLane attaches what counts the bytes: the sock_{send,recv}_length
-// tracepoints where the kernel has them (6.4+), the kprobes otherwise. Both
+// tracepoints where the kernel has them (6.4+) and their records are laid out
+// as the programs read them (#210), the kprobes otherwise. Both
 // lanes adopt a socket the target does I/O on (see network.bpf.c), so the
 // choice changes how bytes are measured, never which connections are seen.
-func (t *NetTracer) attachByteLane(view *kernelView) error {
-	if forceNetKprobeLane == "" {
+func (t *NetTracer) attachByteLane(view *kernelView, refusedTP map[string]string) error {
+	var refused []string
+	for _, tp := range []struct{ name, prog string }{
+		{"sock_send_length", "handle_send_length"},
+		{"sock_recv_length", "handle_recv_length"},
+	} {
+		if why, ok := refusedTP[tp.prog]; ok {
+			refused = append(refused, fmt.Sprintf("tracepoint sock:%s refused (%s)", tp.name, why))
+		}
+	}
+	if forceNetKprobeLane == "" && len(refused) == 0 {
 		var tps []link.Link
 		for _, tp := range []struct{ name, prog string }{
 			{"sock_send_length", "handle_send_length"},
@@ -348,8 +360,11 @@ func (t *NetTracer) attachByteLane(view *kernelView) error {
 	}
 	t.ByteLane = NetByteLaneKprobe
 	why := "this kernel predates the sock_{send,recv}_length tracepoints (6.4)"
-	if forceNetKprobeLane != "" {
+	switch {
+	case forceNetKprobeLane != "":
 		why = "this build skips the sock_{send,recv}_length tracepoints (forceNetKprobeLane)"
+	case len(refused) > 0:
+		why = strings.Join(refused, "; ")
 	}
 	t.Gaps = append(t.Gaps, fmt.Sprintf("%s, so bytes are counted at kprobes on %s; a call site inlined into its "+
 		"caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined "+

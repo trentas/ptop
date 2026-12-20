@@ -170,9 +170,9 @@ func OpenGoAllocTracer(pid int, sampleBytes uint64) (*GoAllocTracer, error) {
 		return nil, targetReadError("locate "+goMallocSymbol+" in the target executable", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(goallocBPFObj))
+	spec, _, err := loadCollectionSpec(goallocBPFObj, "goalloc")
 	if err != nil {
-		return nil, fmt.Errorf("parse goalloc BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

@@ -60,6 +60,10 @@ const (
 	AttachKindKprobe AttachKind = "kprobe"
 	// AttachKindRawTP is a BTF-typed raw tracepoint, SEC("tp_btf/<event>").
 	AttachKindRawTP AttachKind = "tp_btf"
+	// AttachKindTracepoint is a tracepoint whose program reads the event's
+	// record at fixed offsets, SEC("tracepoint/<group>/<event>"). Its layout
+	// is checked (tplayout.go), not its prototype.
+	AttachKindTracepoint AttachKind = "tracepoint"
 )
 
 // argKind is what a program assumes an argument is.
@@ -170,6 +174,12 @@ type AttachVerdict struct {
 	Clones []string
 	// Has names the optional arguments the prototype carries.
 	Has map[string]bool
+	// Relocated: a tracepoint whose program reads the record through CO-RE,
+	// checked against the kernel's BTF rather than the event's format.
+	Relocated bool
+	// Absent: a tracepoint the kernel does not have, which its probe runs
+	// without (an optional event, or a lane another stands in for).
+	Absent bool
 }
 
 // Partial reports whether an attached point would miss calls.
@@ -470,14 +480,20 @@ func typeString(t btf.Type) string {
 // chosen, so an operator learns which probes will be partial here and why.
 type AttachOutlook struct {
 	Verdicts []AttachVerdict
-	// NetKprobeLane: the kernel has no sock_{send,recv}_length events, so the
-	// network probe counts bytes at its kprobes.
+	// NetKprobeLane: the kernel has no sock_{send,recv}_length events, or
+	// their layout is refused, so the network probe counts bytes at its
+	// kprobes.
 	NetKprobeLane bool
 	// Err is why nothing could be checked: the kernel's BTF did not load.
 	Err string
+	// TracepointsErr is why no tracepoint's layout was checked: tracefs could
+	// not be read. Every tracepoint collector is blocked then anyway.
+	TracepointsErr string
 }
 
-// MeasureAttachPoints checks every attach point against the running kernel.
+// MeasureAttachPoints checks every attach point against the running kernel:
+// each kprobe and tp_btf point in the table, and the layout every tracepoint
+// program reads.
 func MeasureAttachPoints() *AttachOutlook {
 	v, err := loadKernelView(attachPoints)
 	if err != nil {
@@ -487,6 +503,14 @@ func MeasureAttachPoints() *AttachOutlook {
 	for _, ap := range attachPoints {
 		out.Verdicts = append(out.Verdicts, v.check(ap))
 	}
+	tps, errText := measureTracepoints(tracepointObjects(), v.btf, readTracepointFormat)
+	out.TracepointsErr = errText
+	for _, tp := range tps {
+		if tp.Lane == netTracepointLaneName && tp.Refused != "" {
+			out.NetKprobeLane = true
+		}
+	}
+	out.Verdicts = append(out.Verdicts, tps...)
 	return out
 }
 
@@ -503,9 +527,19 @@ func (v kernelView) hasEvents(events ...string) bool {
 }
 
 // Used reports whether a point is used on this kernel: the kprobe byte lane
-// only where the tracepoints it stands in for are missing.
+// only where the tracepoints it stands in for are missing or refused, and the
+// tracepoints only where they are not. A refused tracepoint counts as used,
+// so its refusal is reported.
 func (a *AttachOutlook) Used(v AttachVerdict) bool {
-	return v.Lane == "" || (v.Lane == netKprobeLaneName && a.NetKprobeLane)
+	switch {
+	case v.Absent:
+		return false
+	case v.Lane == netKprobeLaneName:
+		return a.NetKprobeLane
+	case v.Lane == netTracepointLaneName:
+		return !a.NetKprobeLane || v.Refused != ""
+	}
+	return true
 }
 
 // coverage is what the points a collector uses here say about it: a blocker

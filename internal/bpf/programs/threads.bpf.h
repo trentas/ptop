@@ -15,19 +15,6 @@
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 
-// Stable layout of the sched:sched_switch tracepoint.
-// /sys/kernel/debug/tracing/events/sched/sched_switch/format
-struct sched_switch_args {
-    unsigned long long _pad;     // common_type/flags/preempt_count/pid (8B)
-    char prev_comm[16];          // offset 8
-    int prev_pid;                // offset 24
-    int prev_prio;               // offset 28
-    long prev_state;             // offset 32
-    char next_comm[16];          // offset 40
-    int next_pid;                // offset 56
-    int next_prio;               // offset 60
-};
-
 // Field order matters, and it is the CPU tracer's rule (#108): the totals come
 // first and the program writes a stamp BEFORE the total it closes into. A map
 // lookup that copies in address order then reads a total before the stamps, so

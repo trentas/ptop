@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,6 +21,9 @@ type ProcLifecycleEBPFCollector struct {
 	tracer *bpf.ProcTracer
 	ch     chan interface{}
 	stop   chan struct{}
+
+	// gaps are the tracer's, taken at Start: Stop clears the tracer.
+	gaps []string
 
 	oom   *oomJudge // whose limit an OOM kill enforced (#241)
 	dedup exitDedup // one process exit per process
@@ -41,6 +43,7 @@ func (c *ProcLifecycleEBPFCollector) Start(pid int) error {
 		return fmt.Errorf("proc lifecycle eBPF: %w", err)
 	}
 	c.tracer = tracer
+	c.gaps = tracer.Missing
 	c.oom = newOOMJudge(cgroupRoot)
 	if cg, err := CgroupOf(pid); err == nil {
 		c.oom.baseline(cg)
@@ -63,14 +66,10 @@ func (c *ProcLifecycleEBPFCollector) Stop() {
 
 func (c *ProcLifecycleEBPFCollector) Subscribe() <-chan interface{} { return c.ch }
 
-// Caveat names the additions that did not attach (#241): the lineage runs
-// without them.
-func (c *ProcLifecycleEBPFCollector) Caveat() string {
-	if c.tracer == nil || len(c.tracer.Missing) == 0 {
-		return ""
-	}
-	return "not attached: " + strings.Join(c.tracer.Missing, ", ")
-}
+// CoverageGaps names the events that did not attach and what goes unseen
+// without each (#210, #241). The lineage runs without them, partial: an exit
+// or an OOM kill nothing saw would read as one that did not happen.
+func (c *ProcLifecycleEBPFCollector) CoverageGaps() []string { return c.gaps }
 
 // lifecycleHold, while set, makes every lifecycle collector wait before it
 // processes its next record. The selftest plants with it the orders a loaded

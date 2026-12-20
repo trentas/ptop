@@ -57,9 +57,9 @@ func OpenSignalTracer(pid int) (*SignalTracer, error) {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(signalBPFObj))
+	spec, _, err := loadCollectionSpec(signalBPFObj, "signal")
 	if err != nil {
-		return nil, fmt.Errorf("parse signal BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

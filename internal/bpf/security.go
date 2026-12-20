@@ -47,6 +47,8 @@ type SecurityTracer struct {
 	links     []link.Link
 	rb        *ringbuf.Reader
 	stacksMap *ebpf.Map
+	// Gaps say what the probe does not see on this kernel, and why (#210).
+	Gaps []string
 }
 
 func OpenSecurityTracer(target Target) (*SecurityTracer, error) {
@@ -62,9 +64,10 @@ func OpenSecurityTracer(target Target) (*SecurityTracer, error) {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(securityBPFObj))
+	// SELinux's event is optional: absent, or refused by its layout (#210).
+	spec, refusedTP, err := loadCollectionSpec(securityBPFObj, "security", "tp_selinux_audited")
 	if err != nil {
-		return nil, fmt.Errorf("parse security BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {
@@ -106,8 +109,14 @@ func OpenSecurityTracer(target Target) (*SecurityTracer, error) {
 		t.Close()
 		return nil, errors.New("attach raw_syscalls/sys_enter: failed")
 	}
-	// LSM (SELinux AVC) is best-effort: absent on non-SELinux kernels.
-	attach("avc", "selinux_audited", "tp_selinux_audited")
+	// LSM (SELinux AVC) is best-effort: absent on non-SELinux kernels, where
+	// there is no denial to miss. Present and refused by its layout (#210),
+	// the denials it would see go uncounted, and that is a gap.
+	if why, ok := refusedTP["tp_selinux_audited"]; ok {
+		t.Gaps = append(t.Gaps, "avc:selinux_audited not attached, so SELinux denials are not counted (refused: "+why+")")
+	} else {
+		attach("avc", "selinux_audited", "tp_selinux_audited")
+	}
 
 	t.stacksMap = coll.Maps["sec_stacks"]
 	if t.stacksMap == nil {

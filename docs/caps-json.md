@@ -27,7 +27,8 @@ The gaps ptop knows how to find:
   clones are named.
 - **A point the probe can do without that did not attach.** The network probe
   without `tcp:tcp_receive_reset` still counts connections and bytes, and does
-  not count refused connections or resets.
+  not count refused connections or resets. The lifecycle probe without
+  `oom:mark_victim` still follows the lineage, and names no OOM victim.
 
 What `partial` does **not** promise:
 
@@ -42,8 +43,11 @@ event the kernel declares with its prototype, and it attached.
 
 A point whose prototype differs from what its program reads is **refused**,
 never partial. It would read the wrong register, and a number read from the
-wrong register is a wrong answer, not a short one. A refused point the probe
-needs fails the probe. One it can do without is a gap.
+wrong register is a wrong answer, not a short one. So is a tracepoint whose
+record has a field the program reads at another offset or size on this
+kernel: `sched:sched_process_fork` moved `child_pid` from 44 to 20 in 6.16.
+A refused point the probe needs fails the probe. One it can do without is a
+gap, and a refused byte tracepoint moves the network probe to its kprobes.
 
 ## The fields
 
@@ -78,7 +82,14 @@ A root ptop on a 5.15 kernel, which predates the byte-lane tracepoints
      "used": true, "required": false, "verdict": "whole"},
     {"collector": "network", "kind": "kprobe", "point": "tcp_sendmsg",
      "used": true, "lane": "bytes, on kernels before 6.4", "required": true,
-     "verdict": "partial", "gaps": ["a call site inlined into its caller …"]}
+     "verdict": "partial", "gaps": ["a call site inlined into its caller …"]},
+    {"collector": "cpu", "kind": "tracepoint", "point": "sched:sched_switch",
+     "used": true, "required": true, "verdict": "whole"},
+    {"collector": "lifecycle", "kind": "tracepoint", "point": "sched:sched_process_fork",
+     "used": true, "required": false, "verdict": "whole", "relocated": true},
+    {"collector": "network", "kind": "tracepoint", "point": "sock:sock_send_length",
+     "used": false, "lane": "bytes, on kernels from 6.4", "required": false,
+     "verdict": "whole", "absent": true}
   ],
   "recommended_setcap": "setcap cap_bpf,cap_perfmon,…+ep"
 }
@@ -96,21 +107,26 @@ tracepoints, and the two kprobes read `used: false`.
 | `partial` | it will, and cannot see every call it counts: `gaps` says why |
 | `blocker` | why it will not run: a capability, an unreadable file, or a point the kernel refuses |
 
-`attach_points[]` is one entry per kernel function or event a probe hooks,
-checked against the running kernel's BTF and `/proc/kallsyms`, whatever the
-privileges:
+`attach_points[]` is one entry per kernel function or event a probe hooks.
+A kprobe or `tp_btf` point is checked against the running kernel's BTF and
+`/proc/kallsyms`, whatever the privileges. A tracepoint is checked against its
+`format` in tracefs, which needs the privileges the tracepoint collectors
+need:
 
 | Field | Meaning |
 |---|---|
-| `kind` | `kprobe` or `tp_btf` (a BTF-typed tracepoint) |
+| `kind` | `kprobe`, `tp_btf` (a BTF-typed tracepoint), or `tracepoint` (one whose program reads the event's record at fixed offsets) |
 | `point` | the function, or `group:event` |
 | `used` | this kernel would attach it. The network probe's kprobes stand in for tracepoints a kernel before 6.4 lacks, and are unused elsewhere |
 | `required` | the collector fails without it, rather than running partial |
-| `verdict` | `whole` (a tracepoint that attaches), `partial` (it attaches, with `gaps`), `refused` (it will not be attached, with `refused` saying why) |
+| `verdict` | `whole` (a tracepoint that attaches, with its record where the program reads it), `partial` (it attaches, with `gaps`), `refused` (it will not be attached, with `refused` saying why) |
 | `clones` | the function's compiler clones in this kernel |
+| `relocated` | a tracepoint whose program reads the record through the kernel's BTF (CO-RE), so it was checked against the BTF instead of the format |
+| `absent` | a tracepoint this kernel does not have, which its probe runs without: not used, and not refused |
 
 `attach_points` is absent when the kernel's BTF could not be read, and
-`attach_points_error` then says why.
+`attach_points_error` then says why. When tracefs could not be read, the
+tracepoint entries are absent and `tracepoint_layouts_error` says why.
 
 A preflight that only needs a verdict per collector reads `collectors[]`. A
 collector with `will_run` and `partial` both true will run, and its zeros will

@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -52,9 +51,9 @@ func CalibrateUprobeTraps() (UprobeTrapCost, error) {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return UprobeTrapCost{}, fmt.Errorf("rlimit: %w", err)
 	}
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(calibBPFObj))
+	spec, _, err := loadCollectionSpec(calibBPFObj, "calib")
 	if err != nil {
-		return UprobeTrapCost{}, fmt.Errorf("parse calib BPF object: %w", err)
+		return UprobeTrapCost{}, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"unsafe"
@@ -73,9 +72,9 @@ func OpenCPUProfiler(target Target, hz int) (*CPUProfiler, error) {
 		return nil, fmt.Errorf("rlimit.RemoveMemlock: %w", err)
 	}
 
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(cpuprofBPFObj))
+	spec, _, err := loadCollectionSpec(cpuprofBPFObj, "cpuprof")
 	if err != nil {
-		return nil, fmt.Errorf("parse cpuprof BPF object: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {

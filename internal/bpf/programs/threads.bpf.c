@@ -69,15 +69,28 @@ char LICENSE[] SEC("license") = "GPL";
 // the zombie listed.
 #define PREV_STATE_EXITED 0x30
 
+// Layout of the sched:sched_switch tracepoint.
+// /sys/kernel/tracing/events/sched/sched_switch/format
+// A member named with a leading _ is one this program does not read, so the
+// layout check (#210) does not compare it: only what is read can be wrong.
+struct sched_switch_args {
+    unsigned long long _pad;     // common_type/flags/preempt_count/pid (8B)
+    char _prev_comm[16];         // offset 8
+    int prev_pid;                // offset 24
+    int _prev_prio;              // offset 28
+    long prev_state;             // offset 32
+    char _next_comm[16];         // offset 40
+    int next_pid;                // offset 56
+};
+
 // Layout of the sched:sched_wakeup tracepoint. pid is the woken task's, in
 // the root namespace; `current` is the waker, so the filter is root2ns.
 // /sys/kernel/tracing/events/sched/sched_wakeup/format
+// target_cpu, unread, sits at 36 on 5.8 and 5.10 (after `success`), at 32 by 5.15.
 struct sched_wakeup_args {
     unsigned long long _pad;
-    char comm[16];   // offset 8
+    char _comm[16];  // offset 8
     int pid;         // offset 24
-    int prio;        // offset 28
-    int target_cpu;  // offset 32
 };
 
 #define RUNQ_BUCKETS 32
