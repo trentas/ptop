@@ -209,6 +209,14 @@ func checkConfigRead(g *grader, _ int) {
 
 	// The kubelet's update: a new payload, other.conf opened just before the
 	// rename and app.conf just after, then the key links and the old payload.
+	// Planted mid-period, a quarter second after a poll: planted as soon as a
+	// reading arrived, a poll could land between the open and the rename,
+	// and the open would precede the interval it was meant to sit in.
+	if _, ok := nextConfig(readings, 3*time.Second); !ok {
+		g.broken(axis, "a poll before the replacement", errors.New("no reading within 3s"))
+		return
+	}
+	time.Sleep(250 * time.Millisecond)
 	v2 := []string{"app.conf", "other.conf", "unused.conf", "extra.conf", "new.conf"}
 	var renamed [2]time.Time
 	err = atomicWrite(cm, configTS2, v2, configTS1, func(rename func() error) error {
@@ -238,8 +246,8 @@ func checkConfigRead(g *grader, _ int) {
 	}
 	width := cv.ReplacedBy.Sub(cv.ReplacedAfter)
 	g.check(axis, "the replacement is seen once, in an interval that holds the rename",
-		cv.Replacements == 1 && !cv.ReplacedAfter.After(renamed[0]) && !cv.ReplacedBy.Before(renamed[1]) && width <= 2*time.Second,
-		"1, the rename inside, ≤ 2s wide",
+		cv.Replacements == 1 && !cv.ReplacedAfter.After(renamed[0]) && !cv.ReplacedBy.Before(renamed[1]) && width <= 1300*time.Millisecond,
+		"1, the rename inside, ≤ 1.3s wide: one poll a second",
 		fmt.Sprintf("%d, from %v to %v of the rename, %v wide", cv.Replacements,
 			cv.ReplacedAfter.Sub(renamed[0]).Round(time.Millisecond), cv.ReplacedBy.Sub(renamed[1]).Round(time.Millisecond), width.Round(time.Millisecond)))
 	g.check(axis, "the other volumes are not replaced", sv.Replacements == 0 && pv.Replacements == 0,
@@ -251,8 +259,18 @@ func checkConfigRead(g *grader, _ int) {
 	inside := func(f *collector.ConfigFile) bool {
 		return f != nil && f.LastOpen.After(cv.ReplacedAfter) && !f.LastOpen.After(cv.ReplacedBy)
 	}
+	rel := func(f *collector.ConfigFile) string {
+		if f == nil {
+			return "absent"
+		}
+		return f.LastOpen.Sub(renamed[0]).Round(time.Microsecond).String()
+	}
+	g.check(axis, "each open is stamped when it ran: other.conf before the rename, app.conf after it",
+		o != nil && a != nil && o.LastOpen.Before(renamed[0]) && a.LastOpen.After(renamed[1]),
+		"before, after", fmt.Sprintf("%s, %s of the rename", rel(o), rel(a)))
 	g.check(axis, "the opens beside the rename land inside the swap's interval", inside(o) && inside(a),
-		"both inside", fmt.Sprintf("other.conf %v, app.conf %v", inside(o), inside(a)))
+		"both inside", fmt.Sprintf("other.conf %v at %s, app.conf %v at %s, interval %v..%v of the rename",
+			inside(o), rel(o), inside(a), rel(a), cv.ReplacedAfter.Sub(renamed[0]).Round(time.Microsecond), cv.ReplacedBy.Sub(renamed[0]).Round(time.Microsecond)))
 	for _, w := range []struct {
 		v       *collector.ConfigVolume
 		key     string
@@ -484,6 +502,20 @@ func (t *configTarget) stop() {
 	_ = t.cmd.Process.Kill()
 	<-t.reaped
 	_ = t.in.Close()
+}
+
+// nextConfig is the first reading taken after the call: those already
+// queued are dropped.
+func nextConfig(ch <-chan collector.ConfigReads, within time.Duration) (collector.ConfigReads, bool) {
+	for {
+		select {
+		case <-ch:
+			continue
+		default:
+		}
+		break
+	}
+	return awaitConfig(ch, within, func(collector.ConfigReads) bool { return true })
 }
 
 // awaitConfig reads readings until one satisfies done, or within passes; it

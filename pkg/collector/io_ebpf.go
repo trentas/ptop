@@ -171,12 +171,18 @@ func (c *IOEBPFCollector) window(t *bpf.IOTracer, a *ioAgg) bool {
 // configWindow polls the target's kubelet volumes and publishes what it
 // opened in them, every configPoll (#245). In pid mode a reading goes out
 // with no volume too: that the target mounts none is a measurement.
+//
+// It runs at a window's end, and window ends are ioWindow apart give or take
+// the drain, so the test allows half a window early. Against configPoll
+// itself, a window ending a little short of it waited for the next one, and
+// the poll ran every 1.5s about as often as every 1s: CI read a swap's
+// interval 1.5s wide.
 func (c *IOEBPFCollector) configWindow(a *ioAgg, now time.Time) {
 	w := a.config
-	if w == nil || now.Sub(c.configAt) < configPoll {
+	if w == nil || now.Sub(c.configAt) < configPoll-ioWindow/2 {
 		return
 	}
-	if now.Sub(c.rescanAt) >= configRescan {
+	if now.Sub(c.rescanAt) >= configRescan-ioWindow/2 {
 		w.rescan(now)
 		c.rescanAt = now
 	}

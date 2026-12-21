@@ -104,13 +104,17 @@ func (a *ioAgg) record(r bpf.IORecord, now time.Time) {
 }
 
 // openedAt is when an open returned, on the wall clock: the kernel stamps it
-// on CLOCK_MONOTONIC, and the record is read up to a window later.
+// on CLOCK_MONOTONIC, and the record is read up to a window later. The two
+// clocks are read back to back. The record's own time would not do: the
+// namer reads the fd's link and fdinfo in between, and the selftest saw an
+// open after a rename stamped 8ms before it.
 func openedAt(at uint64, now time.Time) time.Time {
+	wall := time.Now()
 	mono, err := bpf.MonotonicNanos()
 	if err != nil || at == 0 || at > mono {
 		return now
 	}
-	return now.Add(-time.Duration(mono - at))
+	return wall.Add(-time.Duration(mono - at))
 }
 
 // read adds what one read of io_stats shows, and returns the keys idle for

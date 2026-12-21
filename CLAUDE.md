@@ -1319,7 +1319,10 @@ says so, in pid mode, every second, from the io probe.
   table is read again every 10s for a volume mounted since.
 - **The opens are io's open records, matched by path in userspace.** No
   new kernel code but a timestamp: an open record carries when the open
-  returned, in the slot a gen has elsewhere. The other candidate, the
+  returned, in the slot a gen has elsewhere. It is put on the wall clock
+  against the two clocks read back to back. Against the record's own
+  read time, the namer's readlink and fdinfo read fell in between, and an
+  open after a rename was stamped up to 8ms before it. The other candidate, the
   file's mount id read in the kernel, would add a read to every open of
   every file for a question about a handful. The match costs 12-16ns
   per open outside every volume, with no allocation, and ~150-290ns for
@@ -1329,7 +1332,10 @@ says so, in pid mode, every second, from the io probe.
   one key.
 - **A replacement is seen by polling `..data`** (`configPoll`, 1s, at
   the end of an io window). A new target is a swap between two polls,
-  so it has an interval, never an instant.
+  so it has an interval, never an instant. Window ends are 500ms apart
+  give or take the drain, so the poll runs when 750ms have passed.
+  Against the full second, a window ending a little short of it waited
+  for the next, and CI read an interval 1.5s wide.
 - **Which payload an open got is told by its inode.** The atomic writer
   writes every key anew, so a key's inode changes with each payload. An
   open whose inode is the key's now read the current payload. Without an
@@ -1360,7 +1366,11 @@ then an update: a new payload with a key added and one removed.
 `other.conf` is opened just before the rename and `app.conf` just after,
 both inside the poll's interval, where only the inode can tell them
 apart. It grades the volumes found, every key's count, the interval
-around the rename, and each fact. A second watch with its list cut at 2
+around the rename, at most 1.3s wide, the two opens beside it stamped
+on either side of it, and each fact. The update is planted a quarter
+second after a poll: planted as soon as a reading arrived, the other
+watch's poll sometimes fell between the first open and the rename. A
+second watch with its list cut at 2
 must list the two latest opens, and those listed plus `omitted_opens`
 must be the planted count. Then the Secret is renewed and not read
 again. Its tmpfs is mounted `strictatime`, so a read of a key moves its
@@ -1368,8 +1378,8 @@ atime: the key nobody opens must keep its atime, old payload and new.
 Last, a plain process in the host's mount namespace, which sees the
 Secret's tmpfs at the kubelet's path, must read no volume.
 
-On the arm64 dev host (7.3), 27 of 27, the interval 1.01s wide. Each
-rule undone fails its own check:
+On the arm64 dev host (7.3), 28 of 28 ten runs in a row, the interval
+1.00s wide. Each rule undone fails its own check:
 - the timestamped directory kept in the key: `other.conf` reads 0 opens;
 - no host table: the Secret is not found;
 - the time alone: both opens beside the rename read `unspecified`;
@@ -1377,7 +1387,9 @@ rule undone fails its own check:
 - a removed key's inode kept: `gone.conf` reads `reread_after_replacement`;
 - the kubelet's own mounts taken: the host process owns the Secret;
 - the cut files' opens not counted: 3 + 0 for 6 planted;
-- the watch reading a key's content: its atime moves, 2.6s and 3.0s.
+- the watch reading a key's content: its atime moves, 2.6s and 3.0s;
+- the record's read time as the clock pair: the open after the rename
+  stamped before it, 3 runs in 10.
 
 ### A total charged when an interval ends reads a long one as zero (#150)
 
