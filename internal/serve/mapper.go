@@ -679,6 +679,22 @@ func ExitStatusPB(e *collector.ExitStatus) *pb.ExitStatus {
 		ns := uint64(e.TermToExit)
 		out.TermToExitNs = &ns
 	}
+	out.GraceWaits = graceWaitsPB(e.GraceWaits)
+	return out
+}
+
+// graceWaitsPB is the target's waits between its SIGTERM and its exit (#241).
+func graceWaitsPB(g *collector.GraceWaits) *pb.GraceWaits {
+	if g == nil {
+		return nil
+	}
+	out := &pb.GraceWaits{MarkLagNs: uint64(g.MarkLag), Threads: uint32(g.Threads)}
+	for _, r := range g.Reasons {
+		out.Reasons = append(out.Reasons, &pb.GraceReason{Reason: offCPUReason(r.Reason), Count: r.Count, SumNs: r.SumNs})
+	}
+	for _, u := range g.Unseen {
+		out.Unseen = append(out.Unseen, &pb.GraceUnseen{Reason: offCPUReason(u.Reason), Threads: uint32(u.Threads)})
+	}
 	return out
 }
 

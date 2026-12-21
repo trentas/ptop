@@ -263,6 +263,7 @@ ptop/
 │       ├── proclifecycle_ebpf.go  sched fork/exec/exit → exec lineage subtree (#60)
 │       ├── proclifecycle_decode.go  kind/comm/filename decode; the wait-status encoding (build-tag-free)
 │       ├── oomscope.go            whose limit an OOM kill enforced, from memory.events.local; global only on evidence (#241, #265, build-tag-free)
+│       ├── gracewaits.go          what the target waited on between its SIGTERM and its exit: offcpu read at each, differenced (#241, build-tag-free)
 │       ├── security_ebpf.go       PROT_EXEC mmap/mprotect + LSM denials (#59)
 │       ├── security_decode.go     prot/kind/detail decode (build-tag-free)
 │       ├── fds.go                 /proc/<pid>/fd + fdinfo + events; RLIMIT_NOFILE from /proc/<pid>/limits
@@ -1545,6 +1546,19 @@ whichever task's allocation had run out. The target-mode half of #241:
 - **The grace window** is noted in the kernel. `proc.bpf.c` hooks
   `signal_generate` too: the first SIGTERM to a tracked process, and whether a
   SIGKILL followed. A SIGTERM sent to one thread is not noted.
+- **What the target waited on in it** rides its exit (`ExitStatus.grace_waits`,
+  `gracewaits.go`). The first SIGTERM is also a ring record. The lifecycle
+  collector reads the offcpu probe (#228) when that record arrives, and again
+  at the exit, where every thread is gone and every wait has been charged. The
+  difference is the window's, by reason:
+  - A wait open at the first reading counts from it, so time before the
+    SIGTERM is in no reason. `mark_lag_ns` says how late the reading was.
+  - A thread asleep since before the attach has never been seen to go to
+    sleep, so the kernel charges none of its time. It is named apart, by
+    reason (`unseen`), never folded into the reasons.
+  - Only the target's own exit carries it, since offcpu follows the target
+    process alone. Without offcpu, or behind a filter that matches nothing,
+    it is absent, never zero.
 - **The OOM victim** is `oom:mark_victim`, filtered by the victim's pid. From
   6.9 the event carries the victim's memory; before, `victim` is absent.
   Whose limit it was comes from the cgroup files: the kernel counts `oom` in
@@ -1602,6 +1616,20 @@ Each fix undone fails its own check:
 - the old seed sees no child's exit;
 - the leader leaving at its own exit loses the OOM kill;
 - a late first reading that vouches reads `global` for the second order.
+
+The `gracewaits` case runs a C program (`testdata/grace.c`) that ignores
+SIGTERM. One thread is in each of four waits, begun after the attach: a socket
+read (net), a nanosleep (sleep), a mutex (lock) and a pipe read (other). A
+fifth thread has been in a socket read since before the attach. The threads
+wait 300ms, then the selftest sends a SIGTERM, and a SIGKILL 400ms after it.
+Each reason must hold the window and no more. The old socket read must be
+named apart. With offcpu off, the exit carries no waits.
+
+On the arm64 dev host (7.3), each of the four reasons read 400ms of a 400ms
+window, one wait each, with the first reading taken under 1ms after the
+SIGTERM. Each rule undone fails its own check:
+- no reading at the SIGTERM to subtract: all four read 703ms;
+- the threads asleep since before the attach not counted: `unseen` reads `[]`.
 
 ### A failed call is counted at its final result, by what it failed on (#242)
 

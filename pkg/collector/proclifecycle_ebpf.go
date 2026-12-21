@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +28,18 @@ type ProcLifecycleEBPFCollector struct {
 
 	oom   *oomJudge // whose limit an OOM kill enforced (#241)
 	dedup exitDedup // one process exit per process
+
+	// grace is where the target's waits between its SIGTERM and its exit
+	// come from, nil without the offcpu probe (#241). mark is the reading
+	// at the SIGTERM; only readLoop touches it.
+	grace atomic.Pointer[graceLink]
+	mark  *graceMark
+}
+
+// graceFrom reads the target's grace-window waits from src. The Set calls it
+// once both collectors run.
+func (c *ProcLifecycleEBPFCollector) graceFrom(src graceSource, withheld func() bool) {
+	c.grace.Store(&graceLink{src: src, withheld: withheld})
 }
 
 func NewProcLifecycleEBPFCollector() *ProcLifecycleEBPFCollector {
@@ -115,6 +128,10 @@ func (c *ProcLifecycleEBPFCollector) readLoop(tracer *bpf.ProcTracer) {
 			}
 		}
 		now := time.Now()
+		if rec.Kind == procKindTerm {
+			c.termRecord(tracer, rec)
+			continue
+		}
 		if rec.Kind == procKindOOM {
 			publish(c.ch, c.oomKill(now, rec))
 			continue
@@ -138,9 +155,44 @@ func (c *ProcLifecycleEBPFCollector) readLoop(tracer *bpf.ProcTracer) {
 			if ev.ProcessExit && !c.dedup.first(ev.TGID, now) {
 				ev.ProcessExit, ev.Exit = false, nil // a second thread that read zero
 			}
+			if ev.ProcessExit && rec.TGID == tracer.TargetTGID {
+				c.graceExit(ev.Exit)
+			}
 		}
 		publish(c.ch, ev)
 	}
+}
+
+// termRecord takes the reading that opens the target's grace window. A
+// SIGTERM to another process of the subtree is noted in the kernel only:
+// offcpu follows the target alone.
+func (c *ProcLifecycleEBPFCollector) termRecord(tracer *bpf.ProcTracer, rec bpf.ProcRecord) {
+	l := c.grace.Load()
+	if l == nil || rec.PID != tracer.TargetTGID {
+		return
+	}
+	if m, err := l.src.graceMark(rec.TsNs); err == nil {
+		c.mark = m
+	} else {
+		fmt.Fprintf(os.Stderr, "lifecycle: the grace window's waits are not read: %v\n", err)
+	}
+}
+
+// graceExit puts the window's waits on the target's exit, when its SIGTERM
+// had a reading.
+func (c *ProcLifecycleEBPFCollector) graceExit(e *ExitStatus) {
+	m := c.mark
+	c.mark = nil
+	l := c.grace.Load()
+	if m == nil || l == nil || e == nil || !e.TermSeen || l.withheld() {
+		return
+	}
+	g, err := l.src.graceWaits(m)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "lifecycle: the grace window's waits are not read: %v\n", err)
+		return
+	}
+	e.GraceWaits = g
 }
 
 // oomKill judges an OOM record against the cgroup files. The victim's cgroup

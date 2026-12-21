@@ -539,6 +539,32 @@ func TestToEventOffCPU(t *testing.T) {
 	}
 }
 
+// The grace window's waits ride the target's exit (#241); a thread's exit
+// carries no status, and an exit with no waits read carries none.
+func TestExitStatusGraceWaits(t *testing.T) {
+	x := ExitStatusPB(&collector.ExitStatus{
+		Signal: "SIGKILL", Signo: 9, TermSeen: true, TermToExit: 400 * time.Millisecond, KilledAfterTerm: true,
+		GraceWaits: &collector.GraceWaits{
+			MarkLag: 2 * time.Millisecond, Threads: 5,
+			Reasons: []collector.GraceReason{{Reason: collector.OffCPUNet, Count: 1, SumNs: 398e6}},
+			Unseen:  []collector.GraceUnseen{{Reason: collector.OffCPULock, Threads: 3}},
+		},
+	})
+	g := x.GetGraceWaits()
+	if x.GetTermToExitNs() != 400e6 || g.GetMarkLagNs() != 2e6 || g.GetThreads() != 5 {
+		t.Fatalf("exit = %v", x)
+	}
+	if r := g.GetReasons(); len(r) != 1 || r[0].GetReason() != pb.OffCpuReason_OFF_CPU_REASON_NET || r[0].GetCount() != 1 || r[0].GetSumNs() != 398e6 {
+		t.Errorf("reasons = %v", r)
+	}
+	if u := g.GetUnseen(); len(u) != 1 || u[0].GetReason() != pb.OffCpuReason_OFF_CPU_REASON_LOCK || u[0].GetThreads() != 3 {
+		t.Errorf("unseen = %v", u)
+	}
+	if ExitStatusPB(&collector.ExitStatus{TermSeen: true}).GetGraceWaits() != nil {
+		t.Error("an exit with no waits read carries some")
+	}
+}
+
 // The waits enums are converted by value, so each collector value must be
 // the wire value of the same name (#244).
 func TestWaitsEnumsMatchTheWire(t *testing.T) {

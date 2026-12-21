@@ -1116,6 +1116,45 @@ type ExitStatus struct {
 	// LastThreadDerived: the kernel has no group_dead in its exit tracepoint
 	// (before 6.16), so the last thread was derived from the thread count.
 	LastThreadDerived bool
+	// GraceWaits is what the process's threads waited on between the SIGTERM
+	// and the exit (#241). Only the target's own exit has it, with the offcpu
+	// probe on: offcpu follows the target process alone.
+	GraceWaits *GraceWaits
+}
+
+// GraceWaits is where a process's threads were asleep while it was meant to
+// shut down: from its first SIGTERM to its exit, by off-CPU reason (#228).
+// The offcpu probe is read when the SIGTERM's record arrives and again at the
+// exit, and the difference is the window's.
+type GraceWaits struct {
+	// MarkLag is how long after the SIGTERM the first reading was taken. A
+	// wait in that gap is in no reason.
+	MarkLag time.Duration
+	// Threads the process had at the first reading.
+	Threads int
+	// Reasons with any time in the window, most time first. A wait open at
+	// the first reading counts from it.
+	Reasons []GraceReason
+	// Unseen is the threads asleep at the first reading that the kernel never
+	// saw go to sleep: asleep since before the probe attached. The time they
+	// slept on from the reading is in no reason; a later sleep of theirs is.
+	Unseen []GraceUnseen
+}
+
+// GraceReason is one reason's waits in the window: those that ended in it,
+// which is every one, since the process ended them all, and their time
+// within it.
+type GraceReason struct {
+	Reason OffCPUReason
+	Count  uint64
+	SumNs  uint64
+}
+
+// GraceUnseen is how many threads asleep since before the attach waited for
+// one reason at the first reading, read from /proc.
+type GraceUnseen struct {
+	Reason  OffCPUReason
+	Threads int
 }
 
 // OOMKill is a task of the target's subtree the OOM killer chose (#241).

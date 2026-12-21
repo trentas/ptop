@@ -35,3 +35,11 @@ func (*OffCPUEBPFCollector) ProcessBuildID() string { return "" }
 type threadsShare struct{}
 
 func newThreadsShare(bpf.ThreadsOptions) *threadsShare { return &threadsShare{} }
+
+func (*OffCPUEBPFCollector) graceMark(uint64) (*graceMark, error) {
+	return nil, errors.New("offcpu needs eBPF")
+}
+
+func (*OffCPUEBPFCollector) graceWaits(*graceMark) (*GraceWaits, error) {
+	return nil, errors.New("offcpu needs eBPF")
+}

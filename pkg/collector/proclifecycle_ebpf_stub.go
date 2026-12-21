@@ -22,3 +22,5 @@ func (*ProcLifecycleEBPFCollector) Start(pid int) error {
 func (*ProcLifecycleEBPFCollector) Stop() {}
 
 func (*ProcLifecycleEBPFCollector) Subscribe() <-chan interface{} { return nil }
+
+func (*ProcLifecycleEBPFCollector) graceFrom(graceSource, func() bool) {}

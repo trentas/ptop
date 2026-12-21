@@ -488,6 +488,11 @@ func NewSet(cfg SetConfig) *Set {
 			s.ProcLifecycleEBPF = c8
 			s.Sources.Lifecycle = "eBPF"
 		})
+		// What the target waited on between its SIGTERM and its exit (#241):
+		// offcpu read at the one and at the other.
+		if s.ProcLifecycleEBPF != nil && s.OffCPUEBPF != nil {
+			s.ProcLifecycleEBPF.graceFrom(s.OffCPUEBPF, s.filterBlind.Load)
+		}
 
 		// Security: runtime PROT_EXEC mappings + best-effort SELinux LSM
 		// denials (#59).
