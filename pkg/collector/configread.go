@@ -134,32 +134,47 @@ func unescapeMount(s string) string {
 }
 
 // kubeletPath matches a path under the kubelet's pod directory, wherever its
-// root dir is (--root-dir): a volume, or a sub-path bind of one.
-var kubeletPath = regexp.MustCompile(`/pods/([0-9a-fA-F-]{8,})/(?:volumes/kubernetes\.io~(configmap|secret|projected)/([^/]+)|volume-subpaths/([^/]+)/[^/]+/[^/]+)(/.*)?$`)
+// root dir is (--root-dir): a volume of any plugin, or a sub-path bind of one.
+var kubeletPath = regexp.MustCompile(`/pods/([0-9a-fA-F-]{8,})/(?:volumes/kubernetes\.io~([^/]+)/([^/]+)|volume-subpaths/([^/]+)/[^/]+/[^/]+)(/.*)?$`)
 
-// kubeletVolume classifies a path on the host. rest is what lies below the
-// volume's directory: empty for the volume itself, a file's path for a
-// sub-path mount. A path under volume-subpaths is a sub-path mount whose kind
-// the path does not say.
-func kubeletVolume(p string) (uid string, kind ConfigKind, vol, rest string, ok bool) {
+// kubeletMount classifies a path on the host as a kubelet volume of any kind.
+// plugin is the volume plugin's name ("configmap", "empty-dir", "csi", …), and
+// "" for a sub-path mount, whose kind the path does not say. rest is what lies
+// below the volume's directory: empty for the volume itself, "subpath" for a
+// sub-path mount.
+func kubeletMount(p string) (uid, plugin, vol, rest string, ok bool) {
 	m := kubeletPath.FindStringSubmatch(path.Clean(p))
 	if m == nil {
-		return "", 0, "", "", false
+		return "", "", "", "", false
 	}
-	uid, rest = m[1], strings.TrimPrefix(m[5], "/")
 	if m[3] != "" {
-		switch m[2] {
-		case "configmap":
-			kind = ConfigKindConfigMap
-		case "secret":
-			kind = ConfigKindSecret
-		case "projected":
-			kind = ConfigKindProjected
-		}
-		return uid, kind, m[3], rest, true
+		return m[1], m[2], m[3], strings.TrimPrefix(m[5], "/"), true
 	}
 	// volume-subpaths/<volume>/<container>/<index>: bound to one file.
-	return uid, ConfigKindUnspecified, m[4], "subpath", true
+	return m[1], "", m[4], "subpath", true
+}
+
+// kubeletVolume classifies a path on the host as a volume that holds
+// configuration: a ConfigMap, a Secret, a projected volume, or a sub-path
+// mount, whose kind the path does not say.
+func kubeletVolume(p string) (uid string, kind ConfigKind, vol, rest string, ok bool) {
+	uid, plugin, vol, rest, ok := kubeletMount(p)
+	if !ok {
+		return "", 0, "", "", false
+	}
+	switch plugin {
+	case "":
+		kind = ConfigKindUnspecified
+	case "configmap":
+		kind = ConfigKindConfigMap
+	case "secret":
+		kind = ConfigKindSecret
+	case "projected":
+		kind = ConfigKindProjected
+	default:
+		return "", 0, "", "", false
+	}
+	return uid, kind, vol, rest, true
 }
 
 // hostPaths are the paths a mount of the target's is reached by on the host:

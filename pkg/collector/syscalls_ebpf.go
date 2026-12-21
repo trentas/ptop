@@ -4,6 +4,7 @@ package collector
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
 	"sync"
@@ -26,6 +27,9 @@ type SyscallsEBPFCollector struct {
 
 	mu    sync.Mutex
 	names []string // syscall number → name, for the architecture this binary runs on
+
+	pid       int       // 0 in cgroup mode, which has no one mount table
+	pathsRead time.Time // when the path classes were last written
 }
 
 func NewSyscallsEBPFCollector() *SyscallsEBPFCollector {
@@ -36,7 +40,10 @@ func NewSyscallsEBPFCollector() *SyscallsEBPFCollector {
 	}
 }
 
-func (c *SyscallsEBPFCollector) Start(pid int) error { return c.start(bpf.TargetPID(pid)) }
+func (c *SyscallsEBPFCollector) Start(pid int) error {
+	c.pid = pid
+	return c.start(bpf.TargetPID(pid))
+}
 
 // StartCgroup counts syscalls across a whole cgroup subtree instead of one pid
 // (#94). Implements CgroupTargeter.
@@ -50,8 +57,29 @@ func (c *SyscallsEBPFCollector) start(t bpf.Target) error {
 		return fmt.Errorf("syscalls eBPF: %w", err)
 	}
 	c.tracer = tracer
+	c.writePathClasses(time.Now())
 	go c.loop()
 	return nil
+}
+
+// writePathClasses gives the probe the prefixes a failed path call's path is
+// classed by (#242): the system directories, and in pid mode the target's
+// kubelet volumes, read from its mount table again every configRescan. A
+// table that cannot be read leaves every path outside the system
+// directories unclassified, and so does cgroup mode, where a subtree has no
+// one mount table.
+func (c *SyscallsEBPFCollector) writePathClasses(now time.Time) {
+	c.pathsRead = now
+	var vols []string
+	read := false
+	if c.pid > 0 {
+		if target, hosts, err := readMountTables(c.pid); err == nil {
+			vols, read = volumePoints(target, hosts), true
+		}
+	}
+	if err := c.tracer.SetPathClasses(pathClassEntries(vols, read)); err != nil {
+		fmt.Fprintf(os.Stderr, "syscalls eBPF: path classes: %v\n", err)
+	}
 }
 
 func (c *SyscallsEBPFCollector) Stop() {
@@ -73,7 +101,10 @@ func (c *SyscallsEBPFCollector) loop() {
 		select {
 		case <-c.stop:
 			return
-		case <-t.C:
+		case now := <-t.C:
+			if c.pid > 0 && now.Sub(c.pathsRead) >= configRescan {
+				c.writePathClasses(now)
+			}
 			if snap, err := c.snapshot(); err == nil {
 				publish(c.ch, snap)
 			}
@@ -146,11 +177,14 @@ func (c *SyscallsEBPFCollector) failures() (map[uint32][]SyscallFailure, error) 
 			continue // created, not yet counted into
 		}
 		name := syscallName(k.SyscallID, c.names)
-		fdClass := ""
-		if k.FdClass != 0 {
-			fdClass = bpf.FdClassName(uint32(k.FdClass))
+		fdClass, pathClass := "", ""
+		switch {
+		case k.Flags&bpf.SyscallErrPath != 0:
+			pathClass = bpf.PathClassName(k.Class)
+		case k.Class != 0:
+			fdClass = bpf.FdClassName(uint32(k.Class))
 		}
-		family, class := errorFamily(name, fdClass)
+		family, class := errorFamily(name, fdClass, pathClass)
 		nonblock := k.Flags&bpf.SyscallErrNonblock != 0
 		errno := errnoName(int(k.Errno))
 		out[k.SyscallID] = append(out[k.SyscallID], SyscallFailure{

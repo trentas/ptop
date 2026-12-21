@@ -21,7 +21,7 @@ type SyscallStat struct {
 type SyscallErrorKey struct {
 	SyscallID uint32
 	Errno     uint16
-	FdClass   uint8
+	Class     uint8
 	Flags     uint8
 }
 
@@ -54,6 +54,10 @@ func (t *SyscallTracer) FdClassStats() (map[uint32]map[string]SyscallStat, error
 
 func (t *SyscallTracer) ErrorStats() (map[SyscallErrorKey]SyscallErrorStat, error) {
 	return nil, errSyscallsStub
+}
+
+func (t *SyscallTracer) SetPathClasses(map[string]uint8) error {
+	return errSyscallsStub
 }
 
 func (t *SyscallTracer) Close() error {

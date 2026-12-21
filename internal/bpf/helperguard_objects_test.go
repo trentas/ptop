@@ -39,8 +39,9 @@ var compiledObjects = map[string][]byte{
 // userReadPrograms pins the programs that read a process's memory. A new one
 // fails here until it is listed: the read is a reviewed decision.
 var userReadPrograms = map[string][]string{
-	"io.bpf.o":  {"handle_sys_exit"},
-	"tls.bpf.o": {"uprobe_ssl_write", "uretprobe_ssl_read"},
+	"io.bpf.o":       {"handle_sys_exit"},
+	"syscalls.bpf.o": {"handle_sys_exit"}, // a failed path call's path (#242)
+	"tls.bpf.o":      {"uprobe_ssl_write", "uretprobe_ssl_read"},
 }
 
 func loadCompiled(t *testing.T) map[string]*ebpf.CollectionSpec {

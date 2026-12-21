@@ -275,6 +275,7 @@ ptop/
 │       ├── syscall_names_gen.go   generated from internal/syscalltbl — do not edit
 │       ├── errno_names_gen.go     errno → name, generated from internal/syscalltbl — do not edit
 │       ├── syscall_errors.go      failed calls: family, class, table of expected errors (#242, build-tag-free)
+│       ├── pathclass.go           a failed path call's class: system directories, kubelet volumes, the trie's prefixes (#242, build-tag-free)
 │       └── *_test.go, *_stub.go
 │   └── symbol/                    ELF→symbol resolution (addr → func/file:line, #54)
 │       ├── elf.go                 OS-agnostic ELF/gosym core (Module, build-id)
@@ -1735,15 +1736,16 @@ restart handling of #160:
   register it restored, never a failure. -516 (`ERESTART_RESTARTBLOCK`) is
   not counted: a handler turns it into EINTR at delivery, and this probe sees
   neither that nor the restart.
-- **Keyed by syscall, errno, fd class and `O_NONBLOCK`**, created at zero and
+- **Keyed by syscall, errno, class and `O_NONBLOCK`**, created at zero and
   counted into (#251). The class and flags are read at the exit, and only
   when the call failed, for the calls whose first argument is the fd they act
   on, so a call that succeeds pays one comparison. EAGAIN on a non-blocking fd
   is a readiness loop, and on a blocking one a timeout (`SO_RCVTIMEO`): same
   syscall, errno and class, opposite verdicts.
+- **A path's class is its directory's**, read where the call failed, in the
+  key's class byte with `ERR_PATH` (below).
 - **The rest of the class is the collector's**, by the syscall's name:
-  `process`, `memory`, and `unclassified` for a path (system directory or
-  mounted volume needs #245) and for everything else.
+  `process`, `memory`, and `unclassified` for everything else.
 - **The failures ride their syscall's row** (`SyscallStat.failures`, every key
   uncut), not a payload of their own. The first version published them beside
   the row, and the report's window could open or close between the two:
@@ -1770,7 +1772,8 @@ failures, every one in the table: `read` EAGAIN on non-blocking sockets,
 
 The selftest's `errors` case runs a C program (`testdata/syserrors.c`) that
 plants each failure a distinct number of times:
-- openat ENOENT and EMFILE;
+- openat ENOENT under `/usr/lib`, in a kubelet volume bound at `/dev/shm`,
+  under `/` and by a relative path; openat EMFILE;
 - connect ECONNREFUSED;
 - write ENOSPC on a 64 KiB tmpfs;
 - clone EAGAIN at `pids.max` 1, the child born in the cgroup;
@@ -1789,6 +1792,58 @@ counted unkeyed. Each rule undone fails its own check:
 
 Target mode only. Node mode, the `failure` ring class and the trigger wait
 for #214, #234 and #235.
+
+### A failed path call is classed by where the path points (#242)
+
+ENOENT on a lookup is how a search moves on under a system directory (PATH,
+the library path), and a finding in a mounted volume. Table version 1 had no
+way to tell them apart, so every one read `undetermined`.
+
+- **The path is read where the call failed, and only there.** `sys_enter`
+  keeps the pointer for the path family (`path_arg`: the first path the call
+  names, symlink's link). `sys_exit` reads it with
+  `bpf_probe_read_user_str` only when the call failed. A call that succeeds
+  pays a switch on its number at entry.
+- **Looked up in an LPM trie** (`path_classes`) the collector writes: each
+  of `SystemDirs` (`/bin`, `/dev`, `/etc`, `/lib*`, `/proc`, `/sbin`, `/sys`,
+  `/usr`), and each kubelet volume the target mounts, at its mount point.
+  Every prefix ends in `/`, so `/etc/application.conf` is not under
+  `/etc/app`. The longest prefix wins, so a ConfigMap mounted under `/etc` is
+  a volume.
+- **A volume is the kubelet's**, any plugin (ConfigMap, Secret, emptyDir,
+  CSI…) and sub-path mounts, found as #245 finds them (`kubeletMount`,
+  `volumePoints`). Outside Kubernetes nothing is a volume. The mount table is
+  read again every 10s.
+- **"/" is `other` only where the mounts were read.** Without them a path
+  outside the system directories could be in a volume. So in cgroup mode, or
+  with an unreadable table, it is `unclassified`.
+- **A relative path is `unclassified`.** Its directory is the cwd's or a
+  dirfd's, and the probe does not resolve it. Nor is a path normalized:
+  `/usr/../home/x` reads `system`.
+- **The verdicts are version 2's** (`ExpectedErrorsVersion`): ENOENT on a
+  search call is `expected` under `system`, `unexpected` in a `volume`, and
+  `undetermined` under `other` or unclassified. The system directories are
+  part of the table and move only with its version.
+- **The cost is a failed path call's** (`bench/results/2026-12-21-aarch64-syscall-path-class-cost.txt`,
+  main and the branch attached to one target at once, on a busy host). A
+  call that succeeds does not separate from main. A failed absolute path
+  adds +45 to +55ns at `sys_exit`, ~0.5% of a core at 100k a second; a
+  relative one, read and matching nothing, +4 to +23ns.
+- **A third program reads user memory.** `helpers.allow` lists
+  `bpf_probe_read_user_str` for `syscalls.bpf.o`, and `userReadPrograms` pins
+  its `handle_sys_exit`. `handle_sys_exit` calls the target filter first, so
+  the proof holds without a stash.
+
+The `errors` case binds a scratch kubelet layout's emptyDir at `/dev/shm` in
+the program's own mount namespace, a volume under a system directory. It
+plants ENOENT under `/usr/lib` (`system`, expected), in the volume (`volume`,
+unexpected), under `/` (`other`) and by a relative path (`unclassified`),
+each a distinct count. EMFILE on `/dev/null` reads `system`. Each rule undone
+fails its own check:
+- no volumes: the volume's 11 read `system`, `expected`;
+- no `/` entry: the 7 under `/` read `unclassified`;
+- no system directories: the 10 under `/usr/lib` read `other`, and the EMFILE
+  with them.
 
 ### A row is created once, then counted into (#251)
 
@@ -2831,7 +2886,8 @@ hide a call from a grep:
   maps in R1, so the map a call uses is followed back through every
   predecessor (`mapArgs`), and the call counts for each map it can be.
 - **The programs that read are pinned** (`userReadPrograms`): io's
-  `handle_sys_exit`, tls's `uprobe_ssl_write` and `uretprobe_ssl_read`.
+  `handle_sys_exit`, syscalls' `handle_sys_exit` (a failed path call's path,
+  #242), tls's `uprobe_ssl_write` and `uretprobe_ssl_read`.
 
 Removing `is_tls_target()` from `uprobe_ssl_write`, or `is_io_target()` from
 `fs_enter` (the writer of the stash the exit reads through), each fails

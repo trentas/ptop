@@ -1,0 +1,56 @@
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.6
+ptop          eBPF build (-tags=ebpf), two arms, attached to ONE target at once:
+                main     the syscalls probe as on main
+                branch   the probe classing a failed path call's path (#242)
+target        a C loop, single-threaded, in one of three modes:
+                ok       getppid(), which succeeds
+                fail     openat(AT_FDCWD, "/usr/lib/ptop-bench-no-such-dir/no-such-file.conf"):
+                         ENOENT on a 50-byte absolute path, a trie hit (system)
+                rel      openat(AT_FDCWD, "ptop-bench-no-such-dir/no-such-file.conf"):
+                         ENOENT on a relative path, read and matching no entry
+command       ptop-<arm> --pid <target> --for 14s/12s --probes syscalls, the
+              second arm started 1.5s after the first; probecost -window 6s
+              from 3s later, patched to print each program's id, so the arm
+              started first is the one with the lower ids. The order
+              alternates by round.
+
+Why paired: the host ran at a load of 5-7 on its 4 CPUs (CPU PSI some 20-34%)
+for the whole session. A first measurement, one arm at a time, read the same
+program at 240 to 620ns a run, and the arms could not be told apart. Attached
+at once, both arms' programs run on every syscall of the same target, one
+after the other, under the same load.
+
+The branch reads the path at sys_exit only when a path call failed
+(bpf_probe_read_user_str, at most 256 bytes) and looks it up in an LPM trie.
+At sys_enter it keeps the path pointer for the path family: a switch on the
+syscall number for every call.
+
+ns/run, (sys_exit) and (sys_enter), main against branch:
+
+mode  round first    exit main  branch    enter main  branch
+ok    1     main          293     289            304     267
+ok    2     branch        182     180            173     185
+ok    3     main           95      99             98      94
+ok    4     branch        139     137            134     147
+fail  1     main          167     222            162     152
+fail  2     branch        180     231            160     175
+fail  3     main          120     165            119     111
+fail  4     branch        309     498            299     328
+rel   1     main          204     226            193     174
+rel   2     branch        215     238            187     204
+rel   3     main          117     121            110     104
+rel   4     branch        253     300            222     231
+
+- A call that succeeds: sys_exit -4 to +4ns, sys_enter -37 to +13, both
+  within each round's noise. The switch at entry does not separate from main.
+- A failed path call on an absolute path: sys_exit +45 to +55ns in rounds 1-3
+  (round 3, the quietest, 120 to 165). Round 4 was noisier on both arms
+  (+189). At 100k failed path calls a second, ~0.5% of a core.
+- A failed path call on a relative path: +4 to +23ns in rounds 1-3 (+47 in
+  round 4): the read without the hit.
+- Round 3's baseline (95ns a run) is the earlier measurement's (83-89ns,
+  2026-12-18-aarch64-syscall-errors-cost.txt); the others ran on a busier
+  host, and every figure in them is inflated alike.

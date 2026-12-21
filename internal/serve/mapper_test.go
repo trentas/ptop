@@ -45,7 +45,7 @@ func TestToEventCategoriesAndPayloads(t *testing.T) {
 			st := snap.GetStats()[0]
 			f := st.GetFailures()
 			return snap.GetExpectedTableVersion() == collector.ExpectedErrorsVersion &&
-				len(snap.GetClassifiedFamilies()) == 3 && len(snap.GetUnclassifiedFamilies()) == 2 &&
+				len(snap.GetClassifiedFamilies()) == 4 && len(snap.GetUnclassifiedFamilies()) == 1 &&
 				st.Errors != nil && st.GetErrors() == 4 && st.GetUnkeyedErrors() == 1 && len(f) == 1 &&
 				f[0].GetSyscall() == "read" && f[0].GetErrnoName() == "EAGAIN" && f[0].GetErrno() == 11 &&
 				f[0].GetTargetClass() == "socket" && f[0].GetNonblocking() && f[0].GetFamily() == "fd" &&

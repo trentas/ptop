@@ -4,10 +4,12 @@
 // workload share them. Every count is distinct, so a failure credited to the
 // wrong key reads as a wrong number rather than a right one.
 //
-//   syserrors <full-tmpfs-dir> <clone|noclone>
+//   syserrors <full-tmpfs-dir> <clone|noclone> <kubelet-volume-dir>
 //
-// It prints "ready" and waits for a byte on stdin, so nothing it does before
-// the probe attaches is in the reading. It then plants, prints "done", and
+// It first binds the volume directory at /dev/shm in a mount namespace of its
+// own: a kubelet volume mounted under a system directory. It then prints
+// "ready" and waits for a byte on stdin, so nothing it does before the probe
+// attaches is in the reading. It then plants, prints "done", and
 // waits for stdin to close. Nothing between the two may fail but the plants:
 // the grader checks that no other key appears.
 #define _GNU_SOURCE
@@ -18,6 +20,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sched.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -41,11 +45,20 @@ static void expect(long ret, int err, const char *what)
     }
 }
 
-// openat ENOENT, a path the lane cannot class (#245): undetermined.
+// openat ENOENT, one count per class of path (#242). Under a system directory
+// it is a search moving on (expected); in a volume, a finding (unexpected),
+// and the volume is under /dev, so the longest prefix has to win. Anywhere
+// else, and for a relative path, nothing says (undetermined).
 static void plant_enoent(void)
 {
     for (int i = 0; i < N_ENOENT; i++)
         expect(open("/ptop-selftest-no-such-dir/file", O_RDONLY), ENOENT, "open a missing file");
+    for (int i = 0; i < N_ENOENT_SYSTEM; i++)
+        expect(open("/usr/lib/ptop-selftest-no-such-file", O_RDONLY), ENOENT, "open a missing file in /usr/lib");
+    for (int i = 0; i < N_ENOENT_VOLUME; i++)
+        expect(open("/dev/shm/ptop-selftest-no-such-file", O_RDONLY), ENOENT, "open a missing file in the volume");
+    for (int i = 0; i < N_ENOENT_RELATIVE; i++)
+        expect(open("ptop-selftest-no-such-file", O_RDONLY), ENOENT, "open a missing relative path");
 }
 
 // connect ECONNREFUSED on a blocking socket, to a port just closed.
@@ -194,8 +207,14 @@ static void plant_interrupted(void)
 
 int main(int argc, char **argv)
 {
-    if (argc != 3)
+    if (argc != 4)
         return 2;
+    if (unshare(CLONE_NEWNS))
+        die("unshare the mount namespace");
+    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL))
+        die("make the mounts private");
+    if (mount(argv[3], "/dev/shm", NULL, MS_BIND, NULL))
+        die("bind the volume at /dev/shm");
     char c;
     printf("ready\n");
     fflush(stdout);

@@ -22,14 +22,21 @@ import (
 //	any call                                              EINTR         interrupted by a signal
 //	wait4, waitid                                         ECHILD        reaper loop
 //	ioctl                                                 ENOTTY        terminal probing
-const ExpectedErrorsVersion = 1
+//
+// Version 2 gives a path its class, which version 1 could not: "system" under
+// SystemDirs, "volume" in a kubelet volume the target mounts, "other" for any
+// other absolute path. So ENOENT on a search call under a system directory is
+// expected and in a volume unexpected, where version 1 read every one
+// undetermined. A relative path is still unclassified, and its ENOENT
+// undetermined; so is an ENOENT under "other".
+const ExpectedErrorsVersion = 2
 
 // ErrorFamilies are the families of failed calls, and whether this lane gives
-// each one a target class. A path needs the mounted-volume recognition of
-// #245; "other" is every call outside the four.
+// each one a target class. A path's is its directory's, for an absolute path:
+// a relative one is "unclassified". "other" is every call outside the four.
 var (
-	ClassifiedErrorFamilies   = []string{"fd", "process", "memory"}
-	UnclassifiedErrorFamilies = []string{"path", "other"}
+	ClassifiedErrorFamilies   = []string{"fd", "process", "memory", "path"}
+	UnclassifiedErrorFamilies = []string{"other"}
 )
 
 // errnoName is the kernel's name for errno n, from its own headers (#139's
@@ -97,12 +104,15 @@ var (
 	)
 )
 
-// errorFamily returns a failed call's family and target class. fdClass is the
-// probe's: "" for a call outside the fd family.
-func errorFamily(syscall, fdClass string) (family, class string) {
+// errorFamily returns a failed call's family and target class. fdClass and
+// pathClass are the probe's: "" for a call outside the fd family, and outside
+// the path family.
+func errorFamily(syscall, fdClass, pathClass string) (family, class string) {
 	switch {
 	case fdClass != "":
 		return "fd", fdClass
+	case pathClass != "":
+		return "path", pathClass
 	case processCalls[syscall]:
 		return "process", "process"
 	case memoryCalls[syscall]:
