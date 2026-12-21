@@ -250,6 +250,12 @@ func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error),
 		var fastPace, fastKHz float64
 		if fastPace, fastKHz, err = at(hi); err == nil {
 			want, got := fastKHz/slowKHz, slowPace/fastPace
+			if !clockFollowed(slowKHz, fastKHz) {
+				g.skip("hostpace", claim, fmt.Sprintf(
+					"CPU %d's clock did not follow its limits: %.0f MHz at the minimum, %.0f at the maximum, %d and %d asked; the pace read %.2f (%.0f / %.0f ns)",
+					cpu, slowKHz/1000, fastKHz/1000, lo/1000, hi/1000, got, slowPace, fastPace))
+				return
+			}
 			g.check("hostpace", claim, within(got/want, 1, paceTolerance),
 				fmt.Sprintf("%.2f (%.0f / %.0f MHz)", want, fastKHz/1000, slowKHz/1000),
 				fmt.Sprintf("%.2f (%.0f / %.0f ns)", got, slowPace, fastPace))
@@ -260,6 +266,16 @@ func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error),
 }
 
 func within(v, want, tol float64) bool { return v >= want*(1-tol) && v <= want*(1+tol) }
+
+// clockFollowed says the CPU's observed frequency rose by more than the
+// grade's tolerance from its minimum limit to its maximum. Otherwise the
+// grade has nothing to divide by: a governor that ignores the limits, or a
+// VM whose cpufreq files move while the host keeps the clock (#277). An
+// Azure runner read 3902 MHz at the minimum and 3544 at the maximum, and the
+// pace did not move, 11756 against 11749 ns.
+func clockFollowed(slowKHz, fastKHz float64) bool {
+	return slowKHz > 0 && fastKHz/slowKHz > 1+paceTolerance
+}
 
 func medianOf(v []float64) float64 {
 	s := append([]float64(nil), v...)

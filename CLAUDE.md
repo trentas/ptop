@@ -2070,8 +2070,13 @@ a median of 8 moved by 10% from run to run on the guest. Its checks:
   wall time, which shows the hog shared the CPU. A pace timed over one 6ms
   wall-clock round reads 0.65 and fails;
 - where the CPU has cpufreq, the pace must move by the ratio of its minimum
-  and maximum frequency, within 10%. No host here has cpufreq: that part has
-  never run.
+  and maximum frequency, within 10%. The ratio is the one observed in
+  `scaling_cur_freq`, and the check SKIPs when it rose by 10% or less
+  (`clockFollowed`): a governor ignoring the limits, or a VM whose cpufreq
+  files move while the host keeps the clock. An Azure runner was the first
+  host with cpufreq: 3902 MHz at the minimum, 3544 at the maximum, and the
+  pace did not move (11756 against 11749 ns). No host here has a cpufreq
+  that sets the clock: that part has never been graded (#277).
 
 ### A capture report is the stream, digested (#156)
 
