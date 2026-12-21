@@ -36,6 +36,7 @@ const netPayload = 32 << 10
 // "burn" spins on a CPU until killed, and "napper" naps 2ms at a time.
 func runPeer(spec string) {
 	runNetErrorPeer(spec) // the neterrors case's peers (#210)
+	runConnFailPeer(spec) // the connfail case's (#236)
 	switch {
 	case spec == "echo" || spec == "pump":
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")

@@ -8,8 +8,9 @@
 //   tracepoint sock:sock_recv_length    → Rx bytes (6.4+)
 //   kprobe     tcp_sendmsg              → Tx bytes, kernels without those tracepoints
 //   kprobe     tcp_cleanup_rbuf         → Rx bytes, kernels without those tracepoints
-//   tp_btf     tcp:tcp_receive_reset    → connection refused / reset (#56, #210)
 //   tp_btf     tcp:tcp_retransmit_skb   → retransmit / timeout backoff (#56, #210)
+//   tp_btf     tcp:tcp_send_reset       → a reset the target's socket sent, and why (#236)
+//   tp_btf     tcp:tcp_retransmit_synack → a handshake the target's listener had to repeat (#236)
 //
 // OWNERSHIP IS DECIDED BY EVIDENCE, NEVER BY `current` IN SOFTIRQ (#135)
 //
@@ -101,31 +102,64 @@
 // `partial` (#210): nothing on a host without the kernel's DWARF can prove
 // that no call site was inlined.
 //
-// NET ERRORS (#56)
+// NET ERRORS (#56, #236)
 //
-// tcp_receive_reset fires in tcp_reset(), on an incoming RST, and is
-// classified from the socket's own state at that moment — SYN_SENT is
-// "refused", anything else "reset", which is the kernel's own classification
-// there. tcp_retransmit_skb fires per retransmitted skb, with the conn's
-// running count.
+// A connection's failure is read where it ends: the transition to CLOSE, from
+// inet_sock_set_state, the tracepoint every row already rides. The kernel
+// writes why into sk->sk_err before tcp_done() moves the socket there
+// (tcp_reset, tcp_write_err, tcp_v4_err, tcp_abort, on every kernel since
+// 5.8), so the errno names the failure the way connect() or read() would:
 //
-// Both were kprobes on tcp_reset() and tcp_retransmit_skb() until #210, and
-// both are functions a build may inline or clone: each is called from its own
-// file, where the compiler is free to. An inlined call site or a .isra clone
-// never reaches a kprobe on the plain symbol, which attaches all the same and
-// counts nothing for those calls (DepSurf measured 11% of kernel functions
-// selectively inlined and 12% cloned). A tracepoint is part of the
-// code wherever the compiler put it. These are BTF-typed (tp_btf): the
-// arguments come from the event's own prototype (btf_trace_<event>), which the
-// loader checks against what each program reads before it loads them
-// (attachcheck.go), and an event the kernel does not have is left out of the
-// load instead of failing the probe.
+//   ECONNREFUSED                          refused (an RST, or ICMP port unreachable)
+//   ECONNRESET, EPIPE                     reset received
+//   ETIMEDOUT                             timeout: the SYNs, the data or the keep-alives went unanswered
+//   ENETUNREACH, EHOSTUNREACH, EHOSTDOWN,
+//   ENONET                                unreachable (ICMP, or a soft error the timeout reported)
+//   0, leaving SYN_SENT                   abandoned: the target closed it while it was connecting
+//   0, from any other state               an orderly close, not a failure
+//   anything else                         error, with the errno
 //
-// Where the tcp_retransmit_skb prototype carries the retransmit's result as a
-// third argument (`err`, in 7.3's), the event fires for a failed retransmit
-// as well. Only a successful one is counted, which is what the event fired for
-// before it had the argument: the loader sets retransmit_has_err from the
-// prototype.
+// Refusals and resets were counted at tcp:tcp_receive_reset until #236. That
+// event fires in the same call, just before, and only for an RST: a refusal by
+// ICMP, a timeout and an abandoned connect never reached it, and a kernel
+// without the event counted none of the four.
+//
+// A reset carries how long the connection had been quiet. A device in the path
+// with an idle timeout shorter than a client's pool keep-alive forgets the flow
+// and answers the next send with an RST, so the reset follows a send by about
+// one round trip, and what matters is the silence BEFORE that send. Each row
+// keeps when a byte last moved either way, and, for a send nothing has answered
+// yet, the silence it ended. A reset within NET_AFTER_SEND_NS of such a send is
+// "after send", and that silence goes into the peer's reset histogram. An idle
+// send that a received byte answers goes into the peer's answered histogram,
+// from one second up: without that denominator nobody can tell "connections
+// idle for 60s die" from "most connections idle for 60s". Neither infers a
+// timeout or names a device.
+//
+// A reset the target's socket SENT is tcp:tcp_send_reset, with the kernel's
+// reason where the event carries it (6.10+). The reason describes the sender:
+// a reset from the peer or a device in the path arrives without one. A socket
+// closed with unread data sends its reset after it moved to CLOSE, when its
+// local port is already released, so a closed socket's identity is kept in
+// closed_sock for that call.
+//
+// A handshake the target's listener had to repeat is
+// tcp:tcp_retransmit_synack, once per retransmitted SYN-ACK, with the
+// request's own count. It is a slow or incomplete passive open, not proof of a
+// failed one: the client's ACK may still arrive. The listener is the target's
+// when the target listen()ed on it while watched, or when its endpoint, in its
+// network namespace, is one the collector found in the target's fds.
+//
+// tcp_retransmit_skb fires per retransmitted skb, with the conn's running
+// count. It and the two events above are BTF-typed (tp_btf): the arguments come
+// from the event's own prototype (btf_trace_<event>), which the loader checks
+// against what each program reads before it loads them (attachcheck.go), and an
+// event the kernel does not have is left out of the load instead of failing
+// the probe. Where tcp_retransmit_skb carries the retransmit's result as a third
+// argument (`err`, in 7.3's), only a successful one is counted, which is what
+// the event fired for before it had the argument: the loader sets
+// retransmit_has_err from the prototype. send_reset_has_reason is set the same
+// way.
 
 #include <linux/bpf.h>
 #include <linux/ptrace.h>
@@ -149,8 +183,20 @@ char LICENSE[] SEC("license") = "GPL";
 #define TCP_SYN_RECV    3
 #define TCP_FIN_WAIT1   4
 #define TCP_CLOSE       7
+#define TCP_CLOSE_WAIT  8
 #define TCP_LAST_ACK    9
 #define TCP_LISTEN      10
+
+// The errnos sk_err holds at a close (asm-generic, so the same on x86_64 and
+// arm64).
+#define EPIPE        32
+#define ENONET       64
+#define ENETUNREACH  101
+#define ECONNRESET   104
+#define ETIMEDOUT    110
+#define ECONNREFUSED 111
+#define EHOSTDOWN    112
+#define EHOSTUNREACH 113
 
 // The slice of struct sock this program reads, relocated against the running
 // kernel's BTF (CO-RE). Field names are what is matched, so the layout here is
@@ -159,6 +205,20 @@ struct in6_addr___ptop {
     __u8 b[16];
 };
 
+struct ns_common___ptop {
+    unsigned int inum;
+} __attribute__((preserve_access_index));
+
+struct net___ptop {
+    struct ns_common___ptop ns;
+} __attribute__((preserve_access_index));
+
+// possible_net_t is a typedef of an anonymous struct; CO-RE matches the member
+// by name and the struct by kind.
+struct possible_net_t___ptop {
+    struct net___ptop *net;
+} __attribute__((preserve_access_index));
+
 struct sock_common___ptop {
     __be32 skc_daddr;
     __be32 skc_rcv_saddr;
@@ -166,12 +226,31 @@ struct sock_common___ptop {
     __u16 skc_num;
     unsigned short skc_family;
     volatile unsigned char skc_state;
+    struct possible_net_t___ptop skc_net;
     struct in6_addr___ptop skc_v6_daddr;
     struct in6_addr___ptop skc_v6_rcv_saddr;
 } __attribute__((preserve_access_index));
 
 struct sock___ptop {
     struct sock_common___ptop __sk_common;
+    int sk_err;
+} __attribute__((preserve_access_index));
+
+// The tail of what the user has written into a TCP socket (#236).
+struct tcp_sock___ptop {
+    __u32 write_seq;
+} __attribute__((preserve_access_index));
+
+static __always_inline __u32 write_seq_of(const void *sk)
+{
+    return BPF_CORE_READ((const struct tcp_sock___ptop *)sk, write_seq);
+}
+
+// A passive open's request: its __req_common holds the 4-tuple as a full
+// socket's __sk_common does, from the listener's side.
+struct request_sock___ptop {
+    struct sock_common___ptop __req_common;
+    __u8 num_retrans;
 } __attribute__((preserve_access_index));
 
 // Layout of the sock:inet_sock_set_state tracepoint — stable since 4.16.
@@ -224,30 +303,105 @@ struct net_val {
     __u64 first_seen_ns;
     __u64 last_seen_ns;
     __u64 syn_sent_ns;
-    __u64 established_ns;
+    __u64 established_ns; // when this program saw it established; 0 unknown
     __u64 rtt_ns;
     __u64 tx_bytes;
     __u64 rx_bytes;
     __u32 state;
     __u32 retransmits; // #56 — running retransmit count for this conn
     __u32 flags;       // NET_F_*
-    __u32 _pad;
+    // #236: the socket's write_seq after the last send this program recorded
+    // (0: unknown). A reset that finds the socket past it came while a send
+    // was in flight that the byte tracepoint, which fires when the send
+    // returns, has not recorded yet: see closed().
+    __u32 tx_seq;
+    // #236: when a byte last moved, either way; 0 when none has since the
+    // attach.
+    __u64 last_io_ns;
+    // The first send no received byte has answered yet, and the silence it
+    // ended (NET_NS_UNKNOWN when the silence began before anything this
+    // program saw). 0: no send is unanswered.
+    __u64 unanswered_ns;
+    __u64 send_gap_ns;
+    __u64 last_tx_ns;
 };
 
-// Net error kinds — must match netErrKind* in internal/bpf/network.go.
-#define NET_ERR_REFUSED    0 // RST received while the conn was still SYN_SENT
-#define NET_ERR_RESET      1 // RST received on an ESTABLISHED conn
-#define NET_ERR_RETRANSMIT 2 // an skb was retransmitted
+// Net error kinds — must match NetErr* in internal/bpf/network.go and
+// netErrKind* in pkg/collector/network_error.go.
+#define NET_ERR_REFUSED           0 // ECONNREFUSED: an RST or ICMP port unreachable to the SYN
+#define NET_ERR_RESET             1 // ECONNRESET/EPIPE: an RST received after the handshake
+#define NET_ERR_RETRANSMIT        2 // an skb was retransmitted
+#define NET_ERR_TIMEOUT           3 // ETIMEDOUT: the kernel gave up retransmitting
+#define NET_ERR_UNREACHABLE       4 // an ICMP net/host unreachable ended it
+#define NET_ERR_ABANDONED         5 // the target closed it while it was connecting
+#define NET_ERR_ERROR             6 // another errno ended it (err says which)
+#define NET_ERR_RESET_SENT        7 // the target's socket sent an RST (reason says why)
+#define NET_ERR_SYNACK_RETRANSMIT 8 // the target's listener repeated a SYN-ACK
+
+// Flags on a net_error_event — must match NetEv* in internal/bpf/network.go.
+#define NET_EV_HANDSHAKE  1 // the connection never established
+#define NET_EV_AFTER_SEND 2 // within NET_AFTER_SEND_NS of a send nothing answered
+
+// NET_NS_UNKNOWN: a duration this program has no start for.
+#define NET_NS_UNKNOWN (~0ULL)
+// NET_REASON_UNSUPPORTED: the kernel's tcp_send_reset carries no reason (< 6.10).
+#define NET_REASON_UNSUPPORTED 0xffffffffU
+// A reset within this of an unanswered send answered that send.
+#define NET_AFTER_SEND_NS 1000000000ULL
+// An answered send counts in the histogram from this much silence up.
+#define NET_IDLE_FLOOR_NS 1000000000ULL
+// Buckets of a peer's idle histograms: 0 is under 1s, b >= 1 is
+// [2^(b-1), 2^b) seconds, and the last is open-ended.
+#define NET_IDLE_BUCKETS 16
 
 // net_error_event is published to user-space via the net_error_events ring
-// buffer. Fixed layout (64 bytes), read with binary.LittleEndian on the Go
+// buffer. Fixed layout (96 bytes), read with binary.LittleEndian on the Go
 // side — keep in sync with NetErrorRecord in internal/bpf/network.go.
 struct net_error_event {
     __u64 ts_ns;
     struct net_key key;   // 5-tuple, to correlate with a connection (40 bytes)
     __u32 kind;           // NET_ERR_*
-    __u32 retransmits;    // running retransmit count (RETRANSMIT kind)
-    __u64 detail_ns;      // latency-to-RST (refused/reset); 0 otherwise
+    __u32 retransmits;    // running retransmit count
+    __u64 detail_ns;      // since the SYN (handshake), or since established; 0 unknown
+    __u64 idle_ns;        // since a byte last moved either way; NET_NS_UNKNOWN
+    __u64 send_gap_ns;    // the silence an unanswered send ended; NET_NS_UNKNOWN
+    __s32 err;            // sk_err at the close, a positive errno; 0 none
+    __u32 reason;         // tcp_send_reset's reason; NET_REASON_UNSUPPORTED
+    __u32 flags;          // NET_EV_*
+    __u32 _pad;
+};
+
+// A peer, for its idle histograms: the remote address alone. A server's
+// clients come from ephemeral ports, so a port would make every connection a
+// peer of its own.
+struct peer_key {
+    __u8  addr[16];
+    __u16 family;
+    __u16 _pad;
+};
+
+// peer_idle: for each peer, the silence before each unanswered send that a
+// reset answered, and before each send (from NET_IDLE_FLOOR_NS up) that a
+// received byte answered. Cumulative; the collector differences readings.
+struct peer_idle {
+    __u64 reset[NET_IDLE_BUCKETS];
+    __u64 ok[NET_IDLE_BUCKETS];
+};
+
+// A listening endpoint, in its network namespace, as /proc/<pid>/net/tcp{,6}
+// shows it: the address the listener is bound to (0 for a wildcard) and its
+// port. The namespace keeps another pod's listener on the same port out.
+struct listen_key {
+    __u32 netns;
+    __u16 family;
+    __u16 port;
+    __u8  addr[16];
+};
+
+// passive_open's note: the 4-tuple, and when the handshake completed.
+struct passive_note {
+    struct net_key key;
+    __u64 established_ns;
 };
 
 struct {
@@ -301,9 +455,40 @@ struct {
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH);
     __type(key, __u64);
-    __type(value, struct net_key);
+    __type(value, struct passive_note);
     __uint(max_entries, 16384);
 } passive_open SEC(".maps");
+
+// closed_sock: a socket the target owned, from its CLOSE, sock pointer → its
+// 4-tuple (#236). A socket closed with unread data, or with SO_LINGER 0, sends
+// its reset after it moved to CLOSE, when sock_to_key has let it go and its
+// local port is already released. The remote is checked against the socket's
+// own, so a pointer reused by another socket does not inherit the entry. LRU:
+// nothing deletes an entry but its age.
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, __u64);
+    __type(value, struct net_key);
+    __uint(max_entries, 1024);
+} closed_sock SEC(".maps");
+
+// listen_eps: the target's listening endpoints (#236). The kernel adds one
+// when the target listen()s, and removes it when that listener closes. The
+// collector adds the ones it finds in the target's fds, which were listening
+// before the capture, and removes them when they are gone.
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, struct listen_key);
+    __type(value, __u8);
+    __uint(max_entries, 256);
+} listen_eps SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, struct peer_key);
+    __type(value, struct peer_idle);
+    __uint(max_entries, 1024);
+} peer_idle SEC(".maps");
 
 // net_stats counts what this program could not record (#133).
 //
@@ -319,6 +504,7 @@ struct {
 // goes quietly blind (#112).
 struct net_stats {
     __u64 conn_insert_failed;
+    __u64 peer_idle_full; // #236: idle samples of a peer peer_idle had no room for
 };
 
 struct {
@@ -346,29 +532,52 @@ static __always_inline int is_net_target(void)
     return pid_is_target(&net_target_pid);
 }
 
-// key_from_sock reads a socket's identity out of the socket itself. Returns 0
-// for anything that is not an IPv4/IPv6 socket with a peer: a listening or an
-// unconnected socket has no connection to name.
-static __always_inline int key_from_sock(const void *skp, struct net_key *k)
+// key_from_common reads an identity out of a struct sock_common: a full
+// socket's __sk_common, or a request's __req_common. Returns 0 for anything
+// that is not an IPv4/IPv6 socket with a peer: a listening or an unconnected
+// socket has no connection to name.
+static __always_inline int key_from_common(const struct sock_common___ptop *c, struct net_key *k)
 {
-    const struct sock___ptop *sk = skp;
-
     __builtin_memset(k, 0, sizeof(*k));
-    k->family = BPF_CORE_READ(sk, __sk_common.skc_family);
-    k->sport  = BPF_CORE_READ(sk, __sk_common.skc_num);
-    k->dport  = bpf_ntohs(BPF_CORE_READ(sk, __sk_common.skc_dport));
+    k->family = BPF_CORE_READ(c, skc_family);
+    k->sport  = BPF_CORE_READ(c, skc_num);
+    k->dport  = bpf_ntohs(BPF_CORE_READ(c, skc_dport));
     if (k->family == AF_INET) {
-        __be32 s = BPF_CORE_READ(sk, __sk_common.skc_rcv_saddr);
-        __be32 d = BPF_CORE_READ(sk, __sk_common.skc_daddr);
+        __be32 s = BPF_CORE_READ(c, skc_rcv_saddr);
+        __be32 d = BPF_CORE_READ(c, skc_daddr);
         __builtin_memcpy(k->saddr, &s, 4);
         __builtin_memcpy(k->daddr, &d, 4);
     } else if (k->family == AF_INET6) {
-        BPF_CORE_READ_INTO(&k->saddr, sk, __sk_common.skc_v6_rcv_saddr);
-        BPF_CORE_READ_INTO(&k->daddr, sk, __sk_common.skc_v6_daddr);
+        BPF_CORE_READ_INTO(&k->saddr, c, skc_v6_rcv_saddr);
+        BPF_CORE_READ_INTO(&k->daddr, c, skc_v6_daddr);
     } else {
         return 0;
     }
     return k->dport != 0;
+}
+
+// key_from_sock reads a socket's identity out of the socket itself.
+static __always_inline int key_from_sock(const void *skp, struct net_key *k)
+{
+    const struct sock___ptop *sk = skp;
+    return key_from_common(&sk->__sk_common, k);
+}
+
+// listen_key_of names a listener's endpoint in its network namespace (#236).
+static __always_inline void listen_key_of(const void *skp, struct listen_key *lk)
+{
+    const struct sock___ptop *sk = skp;
+
+    __builtin_memset(lk, 0, sizeof(*lk));
+    lk->netns  = BPF_CORE_READ(sk, __sk_common.skc_net.net, ns.inum);
+    lk->family = BPF_CORE_READ(sk, __sk_common.skc_family);
+    lk->port   = BPF_CORE_READ(sk, __sk_common.skc_num);
+    if (lk->family == AF_INET) {
+        __be32 a = BPF_CORE_READ(sk, __sk_common.skc_rcv_saddr);
+        __builtin_memcpy(lk->addr, &a, 4);
+    } else {
+        BPF_CORE_READ_INTO(&lk->addr, sk, __sk_common.skc_v6_rcv_saddr);
+    }
 }
 
 // key_from_ctx names the socket a state transition is about, from the
@@ -419,11 +628,14 @@ static __always_inline struct net_val *own_sock(__u64 skaddr, struct net_key *k,
                                                __u32 state, __u64 now)
 {
     __u32 origin = 0;
+    __u64 established = 0;
     __u64 *syn = bpf_map_lookup_elem(&connecting, &skaddr);
-    struct net_key *pk = bpf_map_lookup_elem(&passive_open, &skaddr);
-    if (pk) {
-        if (!syn && net_key_eq(pk, k))
+    struct passive_note *pn = bpf_map_lookup_elem(&passive_open, &skaddr);
+    if (pn) {
+        if (!syn && net_key_eq(&pn->key, k)) {
             origin = NET_F_ACCEPTED;
+            established = pn->established_ns;
+        }
         bpf_map_delete_elem(&passive_open, &skaddr);
     }
     if (syn)
@@ -431,15 +643,17 @@ static __always_inline struct net_val *own_sock(__u64 skaddr, struct net_key *k,
     struct net_val *v = bpf_map_lookup_elem(&net_conn_map, k);
     if (!v) {
         struct net_val nv = {
-            .first_seen_ns = now,
-            .last_seen_ns  = now,
-            .state         = state,
-            .flags         = origin,
+            .first_seen_ns  = now,
+            .last_seen_ns   = now,
+            .established_ns = established,
+            .state          = state,
+            .flags          = origin,
         };
         if (syn) {
             nv.first_seen_ns = *syn;
             nv.syn_sent_ns   = *syn;
         }
+        nv.tx_seq = write_seq_of((const void *)skaddr);
         if (bpf_map_update_elem(&net_conn_map, k, &nv, BPF_NOEXIST) < 0) {
             // Lost a race to another CPU creating the same row, or full.
             v = bpf_map_lookup_elem(&net_conn_map, k);
@@ -462,6 +676,8 @@ static __always_inline struct net_val *own_sock(__u64 skaddr, struct net_key *k,
         v->flags = (v->flags & ~NET_F_ORIGIN) | origin;
         if (syn && !v->syn_sent_ns && !(v->flags & NET_F_RTT))
             v->syn_sent_ns = *syn;
+        if (established && !v->established_ns)
+            v->established_ns = established;
     }
     if (state != TCP_CLOSE &&
         bpf_map_update_elem(&sock_to_key, &skaddr, k, BPF_ANY) < 0)
@@ -509,6 +725,199 @@ static __always_inline void apply_state(struct net_val *v, __u32 state, __u64 no
     }
 }
 
+// emit_net_error reserves a ring-buffer slot and publishes one error event.
+// kp points at a stack copy of the 5-tuple (never into map memory).
+static __always_inline void emit_net_error(const struct net_key *kp, __u32 kind, __u32 retransmits,
+                                           __u64 detail_ns, __u64 idle_ns, __u64 send_gap_ns,
+                                           __s32 err, __u32 reason, __u32 flags)
+{
+    struct net_error_event *e = bpf_ringbuf_reserve(&net_error_events, sizeof(*e), 0);
+    if (!e)
+        return;
+    e->ts_ns       = bpf_ktime_get_ns();
+    e->key         = *kp;
+    e->kind        = kind;
+    e->retransmits = retransmits;
+    e->detail_ns   = detail_ns;
+    e->idle_ns     = idle_ns;
+    e->send_gap_ns = send_gap_ns;
+    e->err         = err;
+    e->reason      = reason;
+    e->flags       = flags;
+    e->_pad        = 0;
+    bpf_ringbuf_submit(e, 0);
+}
+
+// idle_bucket: 0 under one second, b >= 1 for [2^(b-1), 2^b) seconds, the
+// last bucket open-ended.
+static __always_inline __u32 idle_bucket(__u64 ns)
+{
+    __u64 s = ns / 1000000000ULL;
+    if (!s)
+        return 0;
+    __u32 b = 1;
+#pragma unroll
+    for (int i = 0; i < NET_IDLE_BUCKETS - 2; i++)
+        if (s >= (2ULL << i))
+            b++;
+    return b;
+}
+
+static const struct peer_idle peer_idle_zero;
+
+// peer_idle_add counts one silence in the peer's reset or answered histogram.
+// Created at zero and counted into (#251). Full, the sample is counted lost.
+static __always_inline void peer_idle_add(const struct net_key *k, __u64 gap_ns, int reset)
+{
+    struct peer_key pk = {};
+    __builtin_memcpy(pk.addr, k->daddr, sizeof(pk.addr));
+    pk.family = k->family;
+    struct peer_idle *pi = bpf_map_lookup_elem(&peer_idle, &pk);
+    if (!pi) {
+        bpf_map_update_elem(&peer_idle, &pk, &peer_idle_zero, BPF_NOEXIST);
+        pi = bpf_map_lookup_elem(&peer_idle, &pk);
+        if (!pi) {
+            __u32 z = 0;
+            struct net_stats *st = bpf_map_lookup_elem(&net_stats, &z);
+            if (st)
+                st->peer_idle_full += 1;
+            return;
+        }
+    }
+    __u32 b = idle_bucket(gap_ns);
+    if (b >= NET_IDLE_BUCKETS)
+        return;
+    if (reset)
+        __sync_fetch_and_add(&pi->reset[b], 1);
+    else
+        __sync_fetch_and_add(&pi->ok[b], 1);
+}
+
+// note_io keeps a row's silence (#236): when a byte last moved, and for the
+// first send nothing has answered yet, the silence it ended. A received byte
+// answers it, and a silence of NET_IDLE_FLOOR_NS or more goes into the peer's
+// answered histogram. A silence that began before anything this program saw
+// has no start, and counts nowhere.
+//
+// Two threads of the target moving bytes on one socket at once can both see
+// the send unanswered; the race can count one answered send twice. Two reads
+// of one socket at once are rare, and the count is a denominator.
+static __always_inline void note_io(struct net_val *v, const struct net_key *k, int is_tx, __u64 now)
+{
+    __u64 base = v->last_io_ns ? v->last_io_ns : v->established_ns;
+    if (is_tx) {
+        if (!v->unanswered_ns) {
+            v->send_gap_ns = base ? (now > base ? now - base : 0) : NET_NS_UNKNOWN;
+            v->unanswered_ns = now;
+        }
+        v->last_tx_ns = now;
+    } else if (v->unanswered_ns) {
+        __u64 gap = v->send_gap_ns;
+        v->unanswered_ns = 0;
+        if (gap != NET_NS_UNKNOWN && gap >= NET_IDLE_FLOOR_NS)
+            peer_idle_add(k, gap, 0);
+    }
+    v->last_io_ns = now;
+}
+
+// idle_of reads a row's silence at an event: since a byte last moved, and the
+// silence an unanswered send ended. NET_EV_AFTER_SEND when that send was
+// within NET_AFTER_SEND_NS.
+static __always_inline void idle_of(const struct net_val *v, __u64 now, __u64 *idle,
+                                    __u64 *gap, __u32 *flags)
+{
+    __u64 base = v->last_io_ns ? v->last_io_ns : v->established_ns;
+    *idle = base ? (now > base ? now - base : 0) : NET_NS_UNKNOWN;
+    *gap = NET_NS_UNKNOWN;
+    if (v->unanswered_ns) {
+        *gap = v->send_gap_ns;
+        if (now - v->last_tx_ns < NET_AFTER_SEND_NS)
+            *flags |= NET_EV_AFTER_SEND;
+    }
+}
+
+// closed reads why an owned connection reached CLOSE (#236): sk_err, which the
+// kernel wrote before tcp_done() moved it there (see the header). An orderly
+// close is not an event. The socket's identity is kept in closed_sock for a
+// reset it sends after this.
+static __always_inline void closed(const void *sk, struct net_val *v, struct net_key *k,
+                                   int oldstate, __u64 now)
+{
+    __u64 skaddr = (__u64)(unsigned long)sk;
+    bpf_map_update_elem(&closed_sock, &skaddr, k, BPF_ANY);
+
+    __s32 err = BPF_CORE_READ((const struct sock___ptop *)sk, sk_err);
+    __u32 flags = 0, kind;
+    if (oldstate == TCP_SYN_SENT || oldstate == TCP_SYN_RECV)
+        flags |= NET_EV_HANDSHAKE;
+    switch (err) {
+    case 0:
+        if (oldstate != TCP_SYN_SENT)
+            return;
+        kind = NET_ERR_ABANDONED;
+        break;
+    case ECONNREFUSED:
+        kind = NET_ERR_REFUSED;
+        break;
+    case ECONNRESET:
+    case EPIPE:
+        kind = NET_ERR_RESET;
+        break;
+    case ETIMEDOUT:
+        kind = NET_ERR_TIMEOUT;
+        break;
+    case ENETUNREACH:
+    case EHOSTUNREACH:
+    case EHOSTDOWN:
+    case ENONET:
+        kind = NET_ERR_UNREACHABLE;
+        break;
+    default:
+        kind = NET_ERR_ERROR;
+    }
+    __u64 detail = 0;
+    if (flags & NET_EV_HANDSHAKE) {
+        if (v->syn_sent_ns)
+            detail = now - v->syn_sent_ns;
+    } else if (v->established_ns) {
+        detail = now - v->established_ns;
+    }
+    // A send still in flight when the reset came: its record comes when it
+    // returns, after this. On loopback the peer's reset is processed when the
+    // sender releases the socket, inside its own sendmsg; and a write blocked
+    // on a full buffer is in flight for as long as it blocks. The socket's
+    // tail past the last send recorded is that send, unanswered, sent now.
+    // A FIN moves the tail too, and carries no data: only a socket that could
+    // still send is read so.
+    if (kind == NET_ERR_RESET && !v->unanswered_ns && v->tx_seq &&
+        (oldstate == TCP_ESTABLISHED || oldstate == TCP_CLOSE_WAIT) &&
+        write_seq_of(sk) != v->tx_seq) {
+        __u64 base = v->last_io_ns ? v->last_io_ns : v->established_ns;
+        v->send_gap_ns = base ? (now > base ? now - base : 0) : NET_NS_UNKNOWN;
+        v->unanswered_ns = now;
+        v->last_tx_ns = now;
+    }
+    __u64 idle, gap;
+    idle_of(v, now, &idle, &gap, &flags);
+    if (kind == NET_ERR_RESET && (flags & NET_EV_AFTER_SEND) && gap != NET_NS_UNKNOWN)
+        peer_idle_add(k, gap, 1);
+    v->unanswered_ns = 0;
+    emit_net_error(k, kind, v->retransmits, detail, idle, gap, err, 0, flags);
+}
+
+// note_listener adds or removes a listener of the target's in listen_eps.
+static __always_inline void note_listener(const void *sk, int add)
+{
+    struct listen_key lk;
+    listen_key_of(sk, &lk);
+    if (add) {
+        __u8 one = 1;
+        bpf_map_update_elem(&listen_eps, &lk, &one, BPF_ANY);
+    } else {
+        bpf_map_delete_elem(&listen_eps, &lk);
+    }
+}
+
 SEC("tracepoint/sock/inet_sock_set_state")
 int handle_inet_set_state(struct sock_set_state_args *ctx)
 {
@@ -531,10 +940,20 @@ int handle_inet_set_state(struct sock_set_state_args *ctx)
         // read before the handshake's last ACK. A simultaneous open passes
         // SYN_RECV too, but it was owned out of `connecting`, as connected.
         if (newstate == TCP_ESTABLISHED && ctx->oldstate == TCP_SYN_RECV &&
-            !(v->flags & NET_F_ORIGIN))
+            !(v->flags & NET_F_ORIGIN)) {
             v->flags |= NET_F_ACCEPTED;
-        if (newstate == TCP_CLOSE)
+            if (!v->established_ns)
+                v->established_ns = now;
+        }
+        if (newstate == TCP_CLOSE) {
             bpf_map_delete_elem(&sock_to_key, &skaddr);
+            if (ctx->oldstate == TCP_LISTEN)
+                note_listener(ctx->skaddr, 0);
+            else
+                closed(ctx->skaddr, v, &k, ctx->oldstate, now);
+        }
+        if (newstate == TCP_LISTEN)
+            note_listener(ctx->skaddr, 1);
         if (newstate != TCP_SYN_SENT)
             bpf_map_delete_elem(&connecting, &skaddr);
         return 0;
@@ -556,8 +975,11 @@ int handle_inet_set_state(struct sock_set_state_args *ctx)
     // softirq, or refused. The port exists now.
     if (bpf_map_lookup_elem(&connecting, &skaddr)) {
         v = own_sock(skaddr, &k, newstate, now);
-        if (v)
+        if (v) {
             apply_state(v, newstate, now);
+            if (newstate == TCP_CLOSE)
+                closed(ctx->skaddr, v, &k, ctx->oldstate, now);
+        }
         bpf_map_delete_elem(&connecting, &skaddr);
         return 0;
     }
@@ -566,13 +988,17 @@ int handle_inet_set_state(struct sock_set_state_args *ctx)
     // here says whose listener it is: note it, and let own_sock turn the note
     // into the row's origin if the target turns out to own the socket. Before
     // evidence 3, so that a socket adopted right here consumes its own note.
-    if (newstate == TCP_ESTABLISHED && ctx->oldstate == TCP_SYN_RECV)
-        bpf_map_update_elem(&passive_open, &skaddr, &k, BPF_ANY);
+    if (newstate == TCP_ESTABLISHED && ctx->oldstate == TCP_SYN_RECV) {
+        struct passive_note note = {.key = k, .established_ns = now};
+        bpf_map_update_elem(&passive_open, &skaddr, &note, BPF_ANY);
+    }
 
     // Evidence 3: a row already proven names this socket.
     v = adopt_by_tuple(skaddr, &k, newstate, now);
     if (v) {
         apply_state(v, newstate, now);
+        if (newstate == TCP_CLOSE)
+            closed(ctx->skaddr, v, &k, ctx->oldstate, now);
         return 0;
     }
 
@@ -585,6 +1011,8 @@ int handle_inet_set_state(struct sock_set_state_args *ctx)
     v = own_sock(skaddr, &k, newstate, now);
     if (v)
         apply_state(v, newstate, now);
+    if (newstate == TCP_LISTEN)
+        note_listener(ctx->skaddr, 1);
     return 0;
 }
 
@@ -592,7 +1020,7 @@ int handle_inet_set_state(struct sock_set_state_args *ctx)
 // is_net_target(), so an unknown socket is adopted here: the target reading or
 // writing it is evidence 2 — which is how a server's accepted connections
 // (#135) and connections older than the capture (#142) get their bytes.
-static __always_inline void add_bytes(const void *sk, __u64 bytes, int is_tx)
+static __always_inline void add_bytes(const void *sk, __u64 bytes, int is_tx, int returned)
 {
     __u64 skaddr = (__u64)(unsigned long)sk;
     struct net_key k;
@@ -612,6 +1040,11 @@ static __always_inline void add_bytes(const void *sk, __u64 bytes, int is_tx)
     else
         __sync_fetch_and_add(&v->rx_bytes, bytes);
     v->last_seen_ns = now;
+    note_io(v, &k, is_tx, now);
+    // Where the send left the socket. At a kprobe on the send's entry it has
+    // not happened yet, and the tail tells nothing: unknown.
+    if (is_tx)
+        v->tx_seq = returned ? write_seq_of(sk) : 0;
 }
 
 // sock_send_length / sock_recv_length fire for every socket family, after the
@@ -625,7 +1058,7 @@ int handle_send_length(struct sock_length_args *ctx)
         return 0;
     if (!is_net_target())
         return 0;
-    add_bytes(ctx->sk, (__u64)ctx->ret, 1);
+    add_bytes(ctx->sk, (__u64)ctx->ret, 1, 1);
     return 0;
 }
 
@@ -640,7 +1073,7 @@ int handle_recv_length(struct sock_length_args *ctx)
         return 0;
     if (!is_net_target())
         return 0;
-    add_bytes(ctx->sk, (__u64)ctx->ret, 0);
+    add_bytes(ctx->sk, (__u64)ctx->ret, 0, 1);
     return 0;
 }
 
@@ -655,7 +1088,7 @@ int BPF_KPROBE(handle_tcp_sendmsg, void *sk, void *msg, __u64 size)
         return 0;
     if (!is_net_target())
         return 0;
-    add_bytes(sk, size, 1);
+    add_bytes(sk, size, 1, 0);
     return 0;
 }
 
@@ -669,24 +1102,8 @@ int BPF_KPROBE(handle_tcp_cleanup_rbuf, void *sk, int copied)
         return 0;
     if (!is_net_target())
         return 0;
-    add_bytes(sk, (__u64)copied, 0);
+    add_bytes(sk, (__u64)copied, 0, 1);
     return 0;
-}
-
-// emit_net_error reserves a ring-buffer slot and publishes one error event.
-// kp points at a stack copy of the 5-tuple (never into map memory).
-static __always_inline void emit_net_error(struct net_key *kp, __u32 kind,
-                                           __u32 retransmits, __u64 detail_ns)
-{
-    struct net_error_event *e = bpf_ringbuf_reserve(&net_error_events, sizeof(*e), 0);
-    if (!e)
-        return;
-    e->ts_ns       = bpf_ktime_get_ns();
-    e->key         = *kp;
-    e->kind        = kind;
-    e->retransmits = retransmits;
-    e->detail_ns   = detail_ns;
-    bpf_ringbuf_submit(e, 0);
 }
 
 // error_row finds the target's row for a socket an error probe fired on. These
@@ -714,35 +1131,10 @@ static __always_inline struct net_val *error_row(const void *sk, struct net_key 
 // argument the verifier never sees the read of ctx[2].
 const volatile __u32 retransmit_has_err = 0;
 
-// tcp:tcp_receive_reset(struct sock *sk) fires in tcp_reset(), when an
-// incoming RST tears the conn down, before the state moves to CLOSE. The
-// socket's state at this moment is the one tcp_reset() itself switches on:
-// SYN_SENT means the connect was refused, anything else is a reset.
-SEC("tp_btf/tcp_receive_reset")
-int handle_tcp_reset(__u64 *ctx)
-{
-    const void *sk = (const void *)ctx[0];
-    __u64 now = bpf_ktime_get_ns();
-    struct net_key k;
-    struct net_val *v = error_row(sk, &k, now);
-    if (!v)
-        return 0;
-
-    __u32 state = BPF_CORE_READ((const struct sock___ptop *)sk, __sk_common.skc_state);
-    __u32 kind;
-    __u64 detail = 0;
-    if (state == TCP_SYN_SENT) {
-        kind = NET_ERR_REFUSED;
-        if (v->syn_sent_ns)
-            detail = now - v->syn_sent_ns;
-    } else {
-        kind = NET_ERR_RESET;
-        if (v->established_ns)
-            detail = now - v->established_ns;
-    }
-    emit_net_error(&k, kind, v->retransmits, detail);
-    return 0;
-}
+// send_reset_has_reason: tcp_send_reset carries the kernel's reason as its
+// third argument (6.10+). Set by the loader from the prototype, like the one
+// above.
+const volatile __u32 send_reset_has_reason = 0;
 
 // tcp:tcp_retransmit_skb(const struct sock *sk, const struct sk_buff *skb
 // [, int err]) fires once per retransmitted skb, SYNs included. Each
@@ -763,6 +1155,97 @@ int handle_tcp_retransmit(__u64 *ctx)
     // XADD return value") on the default cpu. The read may race a concurrent
     // bump, but a slightly-ahead retransmit counter is fine for display.
     __sync_fetch_and_add(&v->retransmits, 1);
-    emit_net_error(&k, NET_ERR_RETRANSMIT, v->retransmits, 0);
+    __u32 state = BPF_CORE_READ((const struct sock___ptop *)sk, __sk_common.skc_state);
+    emit_net_error(&k, NET_ERR_RETRANSMIT, v->retransmits, 0, NET_NS_UNKNOWN, NET_NS_UNKNOWN, 0, 0,
+                   state == TCP_SYN_SENT ? NET_EV_HANDSHAKE : 0);
+    return 0;
+}
+
+// remote_eq: the same peer, address and port.
+static __always_inline int remote_eq(const struct net_key *a, const struct net_key *b)
+{
+    if (a->family != b->family || a->dport != b->dport)
+        return 0;
+    const __u16 *x = (const __u16 *)a->daddr, *y = (const __u16 *)b->daddr;
+#pragma unroll
+    for (int i = 0; i < 8; i++)
+        if (x[i] != y[i])
+            return 0;
+    return 1;
+}
+
+// tcp:tcp_send_reset(const struct sock *sk, const struct sk_buff *skb
+// [, enum sk_rst_reason reason]) fires when this host sends an RST: for a
+// socket (sk), or in reply to a segment no socket took (sk NULL, which is not
+// the target's). Counted for a connection the target owns, or owned until the
+// CLOSE this reset follows (closed_sock). A reset from a listener answers a
+// segment of a connection that does not exist yet, and is not counted here.
+SEC("tp_btf/tcp_send_reset")
+int handle_send_reset(__u64 *ctx)
+{
+    const void *sk = (const void *)ctx[0];
+    if (!sk)
+        return 0;
+    __u64 skaddr = (__u64)(unsigned long)sk;
+    __u64 now = bpf_ktime_get_ns();
+    struct net_key k;
+    struct net_val *v = owned_row(skaddr, &k);
+    if (!v) {
+        struct net_key *ck = bpf_map_lookup_elem(&closed_sock, &skaddr);
+        struct net_key cur;
+        key_from_sock(sk, &cur);
+        if (ck && remote_eq(ck, &cur)) {
+            k = *ck;
+            v = bpf_map_lookup_elem(&net_conn_map, &k);
+        } else {
+            v = error_row(sk, &k, now);
+            if (!v)
+                return 0;
+        }
+    }
+    if (!k.dport)
+        return 0;
+    __u32 reason = send_reset_has_reason ? (__u32)ctx[2] : NET_REASON_UNSUPPORTED;
+    __u32 state = BPF_CORE_READ((const struct sock___ptop *)sk, __sk_common.skc_state);
+    __u32 flags = (state == TCP_SYN_SENT || state == TCP_SYN_RECV) ? NET_EV_HANDSHAKE : 0;
+    __u64 idle = NET_NS_UNKNOWN, gap = NET_NS_UNKNOWN, detail = 0;
+    __u32 retransmits = 0;
+    if (v) {
+        idle_of(v, now, &idle, &gap, &flags);
+        flags &= ~NET_EV_AFTER_SEND; // the target's own reset answers nothing
+        if (v->established_ns)
+            detail = now - v->established_ns;
+        retransmits = v->retransmits;
+    }
+    emit_net_error(&k, NET_ERR_RESET_SENT, retransmits, detail, idle, gap, 0, reason, flags);
+    return 0;
+}
+
+// tcp:tcp_retransmit_synack(const struct sock *sk, const struct request_sock
+// *req) fires when a listener repeats its SYN-ACK to a client whose ACK has
+// not arrived, in a timer: `current` proves nothing. sk is the listener, the
+// target's when it listen()ed while watched (sock_to_key) or when its endpoint
+// is in listen_eps. The request names the client. Its num_retrans is read
+// before the kernel counts this retransmit, so the first reads 1.
+SEC("tp_btf/tcp_retransmit_synack")
+int handle_synack_retransmit(__u64 *ctx)
+{
+    const void *sk = (const void *)ctx[0];
+    const struct request_sock___ptop *req = (const void *)ctx[1];
+    if (!sk || !req)
+        return 0;
+    __u64 skaddr = (__u64)(unsigned long)sk;
+    if (!bpf_map_lookup_elem(&sock_to_key, &skaddr)) {
+        struct listen_key lk;
+        listen_key_of(sk, &lk);
+        if (!bpf_map_lookup_elem(&listen_eps, &lk))
+            return 0;
+    }
+    struct net_key k;
+    if (!key_from_common(&req->__req_common, &k))
+        return 0;
+    __u32 n = BPF_CORE_READ(req, num_retrans);
+    emit_net_error(&k, NET_ERR_SYNACK_RETRANSMIT, n + 1, 0, NET_NS_UNKNOWN, NET_NS_UNKNOWN, 0, 0,
+                   NET_EV_HANDSHAKE);
     return 0;
 }

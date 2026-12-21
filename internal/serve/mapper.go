@@ -105,14 +105,19 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			TxBytesPerS:        x.TxBytesPerS,
 			RxBytesPerS:        x.RxBytesPerS,
 			DroppedConnections: x.DroppedConnections,
+			PeerIdle:           peerIdlePB(x.PeerIdle),
+			PeerIdleLost:       x.PeerIdleLost,
+			SkippedRuns:        x.SkippedRuns,
 		}}
 
 	case collector.NetError:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
 		ev.Payload = &pb.Event_NetError{NetError: &pb.NetErrorEvent{
-			Kind: x.Kind, Remote: x.Remote,
+			Kind: x.Kind, Phase: x.Phase, Remote: x.Remote, Local: x.Local,
 			Retransmits: x.Retransmits, DetailMs: x.DetailMs,
+			Errno: x.Errno, Reason: x.Reason,
+			IdleMs: x.IdleMs, SendGapMs: x.SendGapMs, AfterSend: x.AfterSend,
 		}}
 
 	case collector.TLSPayload:
@@ -779,6 +784,19 @@ var errorVerdicts = map[collector.ErrorExpectation]pb.ErrorExpectation{
 	collector.ErrorExpected:     pb.ErrorExpectation_ERROR_EXPECTATION_EXPECTED,
 }
 
+// peerIdlePB maps each peer's idle histograms (#236) onto the wire.
+func peerIdlePB(in []collector.PeerIdle) []*pb.PeerIdleHistogram {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]*pb.PeerIdleHistogram, 0, len(in))
+	for _, p := range in {
+		out = append(out, &pb.PeerIdleHistogram{Peer: p.Peer,
+			Resets: append([]uint64(nil), p.Reset[:]...), Answered: append([]uint64(nil), p.Answered[:]...)})
+	}
+	return out
+}
+
 // SyscallFailurePB maps one of a syscall's failures (#242) onto the wire.
 func SyscallFailurePB(syscall string, f collector.SyscallFailure) *pb.SyscallErrorStat {
 	return &pb.SyscallErrorStat{
@@ -792,5 +810,6 @@ func SyscallFailurePB(syscall string, f collector.SyscallFailure) *pb.SyscallErr
 		Count:         f.Count,
 		FirstUnixNano: f.First.UnixNano(),
 		LastUnixNano:  f.Last.UnixNano(),
+		NetworkKind:   f.NetworkKind,
 	}
 }

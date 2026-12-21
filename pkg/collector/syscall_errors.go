@@ -53,6 +53,31 @@ func errnoName(n int) string {
 	return "errno_" + strconv.Itoa(n)
 }
 
+// networkKind is the network probe's kind for a failed call it also counts,
+// from the connection's side (#236): the errnos a TCP connection's end leaves
+// on its socket, on a call on a socket. The marks overlap, not identity: a
+// non-blocking connect's failure is read with getsockopt and fails no call,
+// one reset can fail several reads and writes, a UDP socket's refusal is not
+// the TCP probe's, and a route the kernel refuses before any SYN fails connect
+// with no network event. A consumer never adds a marked failure to the
+// network probe's count.
+func networkKind(syscall, errno, class string) string {
+	if class != "socket" && syscall != "connect" {
+		return ""
+	}
+	switch errno {
+	case "ECONNREFUSED":
+		return "refused"
+	case "ECONNRESET", "EPIPE":
+		return "reset"
+	case "ETIMEDOUT":
+		return "timeout"
+	case "ENETUNREACH", "EHOSTUNREACH", "EHOSTDOWN", "ENONET":
+		return "unreachable"
+	}
+	return ""
+}
+
 func nameSet(names ...string) map[string]bool {
 	m := make(map[string]bool, len(names))
 	for _, n := range names {

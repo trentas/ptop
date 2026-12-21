@@ -22,6 +22,9 @@ var (
 	tULong  = &btf.Int{Name: "long unsigned int", Size: 8}
 	tSizeT  = &btf.Typedef{Name: "size_t", Type: tULong}
 	tSock   = &btf.Struct{Name: "sock"}
+	tReq    = &btf.Struct{Name: "request_sock"}
+	tReason = &btf.Enum{Name: "sk_rst_reason", Size: 4,
+		Values: []btf.EnumValue{{Name: "SK_RST_REASON_NOT_SPECIFIED", Value: 0}, {Name: "SK_RST_REASON_TCP_ABORT_ON_CLOSE", Value: 11}, {Name: "SK_RST_REASON_MAX", Value: 25}}}
 	tSkBuff = &btf.Struct{Name: "sk_buff"}
 	tMsghdr = &btf.Struct{Name: "msghdr"}
 	tVoidP  = &btf.Pointer{Target: &btf.Void{}}
@@ -72,7 +75,10 @@ func kernel73() *fakeKernel {
 		fn("tcp_sendmsg", btf.FuncParam{Name: "sk", Type: ptr(tSock)},
 			btf.FuncParam{Name: "msg", Type: ptr(tMsghdr)}, btf.FuncParam{Name: "size", Type: tSizeT}).
 		fn("tcp_cleanup_rbuf", btf.FuncParam{Name: "sk", Type: ptr(tSock)}, btf.FuncParam{Name: "copied", Type: tInt}).
-		event("tcp_receive_reset", btf.FuncParam{Type: ptr(tSock)}).
+		event("tcp_send_reset", btf.FuncParam{Type: ptr(&btf.Const{Type: tSock})},
+			btf.FuncParam{Type: ptr(&btf.Const{Type: tSkBuff})}, btf.FuncParam{Type: &btf.Const{Type: tReason}}).
+		event("tcp_retransmit_synack", btf.FuncParam{Type: ptr(&btf.Const{Type: tSock})},
+			btf.FuncParam{Type: ptr(&btf.Const{Type: tReq})}).
 		event("tcp_retransmit_skb", btf.FuncParam{Type: ptr(&btf.Const{Type: tSock})},
 			btf.FuncParam{Type: ptr(&btf.Const{Type: tSkBuff})}, btf.FuncParam{Type: tInt}).
 		event("sock_send_length", btf.FuncParam{Type: ptr(tSock)}, btf.FuncParam{Type: tInt}, btf.FuncParam{Type: tInt}).
@@ -89,12 +95,31 @@ func syms(plain ...string) map[string]*symState {
 
 func TestAttachCheckTracepointIsWhole(t *testing.T) {
 	v := kernelView{btf: kernel73().spec(t)}
-	got := v.check(point(t, "handle_tcp_reset"))
+	got := v.check(point(t, "handle_synack_retransmit"))
 	if got.Refused != "" || len(got.Gaps) != 0 {
 		t.Fatalf("a tracepoint whose prototype matches is whole: %+v", got)
 	}
-	if got.Point() != "tcp:tcp_receive_reset" {
+	if got.Point() != "tcp:tcp_retransmit_synack" {
 		t.Errorf("point = %q", got.Point())
+	}
+}
+
+// The reason a reset was sent: 6.10's tcp_send_reset has it, an enum, and the
+// program is told so; the event before it is no mismatch (#236).
+func TestAttachCheckResetReason(t *testing.T) {
+	got := kernelView{btf: kernel73().spec(t)}.check(point(t, "handle_send_reset"))
+	if got.Refused != "" || !got.Has["reason"] {
+		t.Fatalf("7.3's prototype carries the reason: %+v", got)
+	}
+	old := (&fakeKernel{}).event("tcp_send_reset",
+		btf.FuncParam{Type: ptr(&btf.Const{Type: tSock})}, btf.FuncParam{Type: ptr(&btf.Const{Type: tSkBuff})})
+	got = kernelView{btf: old.spec(t)}.check(point(t, "handle_send_reset"))
+	if got.Refused != "" || got.Has["reason"] {
+		t.Fatalf("a prototype without the reason is the event before 6.10, not a mismatch: %+v", got)
+	}
+	names := resetReasonNames(kernel73().spec(t))
+	if names[11] != "tcp_abort_on_close" || names[0] != "not_specified" || len(names) != 2 {
+		t.Fatalf("reasons named from the kernel's enum, without MAX: %v", names)
 	}
 }
 
@@ -119,10 +144,13 @@ func TestAttachCheckRefusesWhatWouldReadTheWrongArgument(t *testing.T) {
 		k             *fakeKernel
 		want          string
 	}{
-		{"no such event", "handle_tcp_reset", &fakeKernel{}, "no such event"},
-		{"event's first argument is not a socket", "handle_tcp_reset",
-			(&fakeKernel{}).event("tcp_receive_reset", btf.FuncParam{Type: ptr(tSkBuff)}),
+		{"no such event", "handle_send_reset", &fakeKernel{}, "no such event"},
+		{"event's first argument is not a socket", "handle_send_reset",
+			(&fakeKernel{}).event("tcp_send_reset", btf.FuncParam{Type: ptr(tSkBuff)}),
 			"argument 1 (unnamed) is struct sk_buff *, and the program reads it as struct sock *"},
+		{"the request is not a request", "handle_synack_retransmit",
+			(&fakeKernel{}).event("tcp_retransmit_synack", btf.FuncParam{Type: ptr(tSock)}, btf.FuncParam{Type: ptr(tSock)}),
+			"argument 2 (unnamed) is struct sock *, and the program reads it as struct request_sock *"},
 		{"no prototype", "handle_tcp_sendmsg", &fakeKernel{}, "no prototype in the kernel's BTF"},
 		// A signature change: the size moved, and the program would read a
 		// pointer as a byte count.
@@ -269,7 +297,7 @@ func TestAttachOutlookCoverage(t *testing.T) {
 	}
 	a.NetKprobeLane = false
 	_, gaps := a.coverage("network")
-	if len(gaps) != 2 || !strings.Contains(gaps[0], "tcp:tcp_receive_reset not attached: this kernel has no such event") {
+	if len(gaps) != 3 || !strings.Contains(gaps[0], "tcp:tcp_retransmit_skb not attached: this kernel has no such event") {
 		t.Fatalf("a missing error event is a gap: %q", gaps)
 	}
 }

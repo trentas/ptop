@@ -183,6 +183,10 @@ type SyscallFailure struct {
 	Count   uint64
 	// First and Last bound the key's failures since attach.
 	First, Last time.Time
+	// NetworkKind is the network probe's kind for the same failure, seen from
+	// the connection (#236): "refused", "reset", "timeout", "unreachable", or
+	// "" when it counts none. One event, two views: never add the two.
+	NetworkKind string
 }
 
 // ErrorExpectation is what the table of expected errors says of a failure.
@@ -287,22 +291,61 @@ type NetThroughputSample struct {
 	// between a total and a total known to be complete.
 	DroppedConnections uint64 `json:"dropped_connections"`
 
+	// PeerIdle is each peer's idle histograms, cumulative since Start (#236).
+	// eBPF lane only.
+	PeerIdle []PeerIdle `json:"peer_idle,omitempty"`
+	// PeerIdleLost is how many idle samples the kernel had no room for,
+	// cumulative.
+	PeerIdleLost uint64 `json:"peer_idle_lost,omitempty"`
+	// SkippedRuns is how many runs of the probe's programs the kernel
+	// skipped, by the event each hooks, cumulative (#236). What an event
+	// counts is short by at most its number. Only events that skipped a run
+	// have a key. eBPF lane only.
+	SkippedRuns map[string]uint64 `json:"skipped_runs,omitempty"`
+
 	Timestamp time.Time `json:"timestamp"`
 }
 
-// NetError is a kernel-observed network failure (#56), correlated to a
-// connection by its peer 5-tuple. Kind is "refused" (RST while still
-// connecting), "reset" (RST mid-stream), or "retransmit" (a tcp_retransmit_skb
-// fired). DetailMs is the latency from the relevant baseline to the RST
-// (SYN_SENT→RST for refused, ESTABLISHED→RST for reset); 0 for retransmit.
-// Retransmits is the connection's running retransmit count at event time — the
-// live count for "retransmit", or how many retransmits preceded an RST.
+// PeerIdleBuckets is how many buckets a PeerIdle histogram has: 0 is under one
+// second, b >= 1 is [2^(b-1), 2^b) seconds, and the last is open-ended.
+const PeerIdleBuckets = 16
+
+// PeerIdle is how long connections to one peer had been quiet before a send,
+// split by what followed it (#236): Reset, sends a reset answered within a
+// second; Answered, sends a received byte answered, from one second of silence
+// up. Peer is the remote address, without a port.
+type PeerIdle struct {
+	Peer     string                  `json:"peer"`
+	Reset    [PeerIdleBuckets]uint64 `json:"reset"`
+	Answered [PeerIdleBuckets]uint64 `json:"answered"`
+}
+
+// NetError is a kernel-observed failure of one of the target's TCP
+// connections (#56, #236), correlated to it by its 4-tuple. The kinds and the
+// fields are NetErrorEvent's in proto/event.proto: "refused", "timeout",
+// "unreachable", "abandoned", "reset", "error", "reset_sent", "retransmit",
+// "synack_retransmit". Retransmits is the connection's running count at the
+// event, or a repeated SYN-ACK's request's.
 type NetError struct {
 	Timestamp   time.Time
 	Kind        string
+	Phase       string // "handshake" | "established" | "after_idle"
 	Remote      string // peer host:port
+	Local       string // the target's end, host:port
 	Retransmits uint32
-	DetailMs    float64
+	// DetailMs is since the SYN in the handshake, since establishment after
+	// it; 0 when the probe did not see that moment.
+	DetailMs float64
+	Errno    string // the errno the kernel recorded on the socket; "" none
+	Reason   string // reset_sent only: why the kernel sent it
+	// IdleMs is since a byte last moved either way; nil when the silence has
+	// no start the probe saw.
+	IdleMs *float64
+	// SendGapMs is the silence before a send nothing had answered; nil when
+	// none was unanswered, or its silence has no known start.
+	SendGapMs *float64
+	// AfterSend: a reset within a second of that send, which it answered.
+	AfterSend bool
 }
 
 // TLSPayload is plaintext observed around a TLS call (#55), captured via libssl

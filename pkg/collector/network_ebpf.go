@@ -10,6 +10,8 @@ import (
 	"sort"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/trentas/ptop/internal/bpf"
 )
 
@@ -21,8 +23,11 @@ import (
 //   - one byte lane — the sock_{send,recv}_length tracepoints where the kernel
 //     has them, kprobes on tcp_sendmsg/tcp_cleanup_rbuf otherwise.
 //
-//   - kprobes on tcp_reset/tcp_retransmit_skb — network errors (#56), delivered
-//     per-event via a ring buffer.
+//   - a connection's failure where it reaches CLOSE, from the errno the
+//     kernel recorded on the socket, and tp_btf events for a retransmit, a
+//     reset the target sent and a SYN-ACK its listener repeated (#56, #236),
+//     delivered per event via a ring buffer. Each peer's idle histograms
+//     ride the throughput sample.
 //
 // Which sockets are the target's is decided in the kernel, by evidence rather
 // than by whichever task a softirq interrupted (#135): the target connected
@@ -134,6 +139,35 @@ func (c *NetworkEBPFCollector) start(t bpf.Target, pid int) error {
 	return nil
 }
 
+// syncListeners hands the program the target's listening endpoints (#236). A
+// SYN-ACK a listener repeats is counted only for the target's listeners: the
+// program knows the ones listen()ed on while it watched, and these are the
+// rest. In the target's network namespace, so another pod's listener on the
+// same port is not the target's.
+func (c *NetworkEBPFCollector) syncListeners(listeners []netEndpoint, atAttach bool) {
+	ns, err := netnsInode(c.pid)
+	if err != nil {
+		return
+	}
+	eps := make([]bpf.NetListenEndpoint, 0, len(listeners))
+	for _, l := range listeners {
+		eps = append(eps, bpf.NetListenEndpoint{Family: l.family, Addr: l.addr, Port: l.port})
+	}
+	if err := c.tracer.SyncListeners(ns, eps); err != nil && atAttach {
+		fmt.Fprintf(os.Stderr, "network: seeding the target's listeners: %v\n", err)
+	}
+}
+
+// netnsInode is the inode of the target's network namespace, which the kernel
+// names a socket's namespace by (ns.inum).
+func netnsInode(pid int) (uint32, error) {
+	var st unix.Stat_t
+	if err := unix.Stat(fmt.Sprintf("/proc/%d/ns/net", pid), &st); err != nil {
+		return 0, err
+	}
+	return uint32(st.Ino), nil
+}
+
 func (c *NetworkEBPFCollector) Stop() {
 	close(c.stop)
 	if c.tracer != nil {
@@ -187,9 +221,7 @@ func (c *NetworkEBPFCollector) readLoop(tracer *bpf.NetTracer) {
 			}
 			continue // transient (short/garbled record) — keep reading
 		}
-		ne := decodeNetError(time.Now(), rec.Key.DAddr, rec.Key.DPort,
-			rec.Key.Family, rec.Kind, rec.Retransmits, rec.DetailNs)
-		publish(c.ch, ne)
+		publish(c.ch, decodeNetError(time.Now(), rec, tracer.ResetReasons))
 	}
 }
 
@@ -232,6 +264,7 @@ func (c *NetworkEBPFCollector) bootstrapFromProc(atAttach bool) seedReport {
 	}
 	rep.sockets = len(inodes)
 	if len(inodes) == 0 {
+		c.syncListeners(nil, atAttach)
 		return rep
 	}
 	// Resolve via SocketResolver. The resolver has a 2s cache, but we call it
@@ -255,6 +288,7 @@ func (c *NetworkEBPFCollector) bootstrapFromProc(atAttach bool) seedReport {
 		}
 		conns = append(conns, info)
 	}
+	c.syncListeners(listeners, atAttach)
 	for _, info := range conns {
 		key := bpf.NetConnKey{
 			DAddr:  info.DAddr,
@@ -338,6 +372,13 @@ func (c *NetworkEBPFCollector) snapshot() ([]NetConn, NetThroughputSample) {
 	}
 	if n, err := c.tracer.InsertFailures(); err == nil {
 		tput.DroppedConnections = n
+	}
+	if raw, err := c.tracer.PeerIdle(); err == nil {
+		tput.PeerIdle = peerIdle(raw)
+	}
+	tput.SkippedRuns = c.tracer.SkippedRuns()
+	if n, err := c.tracer.PeerIdleLost(); err == nil {
+		tput.PeerIdleLost = n
 	}
 
 	// Most recent activity first, so rows do not jump around in the terminal.

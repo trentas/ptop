@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync/atomic"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -29,7 +30,7 @@ type NetConnKey struct {
 	_      uint16 // pad
 }
 
-// NetConnVal mirrors `struct net_val`. 72 bytes.
+// NetConnVal mirrors `struct net_val`. 104 bytes.
 type NetConnVal struct {
 	FirstSeenNs   uint64
 	LastSeenNs    uint64
@@ -41,7 +42,12 @@ type NetConnVal struct {
 	State         uint32
 	Retransmits   uint32 // #56 — running tcp_retransmit_skb count
 	Flags         uint32 // netFlag*
-	_             uint32
+	TxSeq         uint32 // #236: the socket's write_seq after the last send recorded; 0 unknown
+	// #236: the row's silence, kept by the program.
+	LastIONs     uint64
+	UnansweredNs uint64
+	SendGapNs    uint64
+	LastTxNs     uint64
 }
 
 // Flags on a net_val — must match NET_F_* in programs/network.bpf.c.
@@ -67,25 +73,6 @@ func netOrigin(flags uint32) NetOrigin {
 		return NetOriginAccepted
 	}
 	return NetOriginUnknown
-}
-
-// Net error kinds — must match NET_ERR_* in programs/network.bpf.c.
-const (
-	NetErrRefused    uint32 = 0
-	NetErrReset      uint32 = 1
-	NetErrRetransmit uint32 = 2
-)
-
-// NetErrorRecord is the 1:1 layout of struct net_error_event in
-// programs/network.bpf.c. Fixed size 64 bytes; binary.LittleEndian parses it
-// directly from the ring buffer. Key is the connection 5-tuple (network-order
-// addrs, host-order ports), decoded the same way as net_conn_map keys.
-type NetErrorRecord struct {
-	TsNs        uint64
-	Key         NetConnKey // 40 bytes
-	Kind        uint32
-	Retransmits uint32
-	DetailNs    uint64
 }
 
 // NetSnapshot is the user-friendly format returned by Stats() — the 5-tuple
@@ -116,14 +103,27 @@ type NetSnapshot struct {
 // tracepoint plus one byte lane (see attachByteLane), and exposes Stats() to
 // read the map.
 type NetTracer struct {
-	coll     *ebpf.Collection
-	links    []link.Link
-	cmap     *ebpf.Map
-	statsMap *ebpf.Map       // net_stats: what the map refused to hold (#133)
-	rb       *ringbuf.Reader // #56 — net_error_events channel
+	coll      *ebpf.Collection
+	links     []link.Link
+	cmap      *ebpf.Map
+	statsMap  *ebpf.Map       // net_stats: what the map refused to hold (#133)
+	rb        *ringbuf.Reader // #56 — net_error_events channel
+	peerMap   *ebpf.Map       // peer_idle (#236)
+	listenMap *ebpf.Map       // listen_eps (#236)
+	// seeded are the listening endpoints SyncListeners wrote, so a later call
+	// removes the ones gone without touching the ones the program added.
+	seeded map[netListenKey]struct{}
+	// ResetReasons names the kernel's reasons for a reset it sends, from its
+	// BTF (enum sk_rst_reason), without the SK_RST_REASON_ prefix and in
+	// lower case. Nil where tcp_send_reset carries no reason, which every
+	// reset then reads as NetResetReasonUnsupported.
+	ResetReasons map[uint32]string
 	// ByteLane names what counts the bytes: NetByteLaneTracepoint or
 	// NetByteLaneKprobe.
 	ByteLane string
+	// hooks names the event each loaded program hooks, by program, for
+	// SkippedRuns.
+	hooks map[string]string
 	// Gaps say what the tracer attached and still cannot see (#210): an error
 	// event that did not attach, and the kprobe byte lane, whose coverage no
 	// host can prove. Empty when every point it hooks is a tracepoint that
@@ -132,10 +132,25 @@ type NetTracer struct {
 }
 
 // netErrorEvents are the tp_btf programs behind the error events, and what is
-// not counted without each.
+// not counted without each. Refusals, resets, timeouts and the rest of a
+// connection's failures need none: they are read at its CLOSE (#236).
 var netErrorEvents = []struct{ prog, counts string }{
-	{"handle_tcp_reset", "refused connections and resets"},
 	{"handle_tcp_retransmit", "retransmits"},
+	{"handle_send_reset", "resets the target sent"},
+	{"handle_synack_retransmit", "SYN-ACKs its listeners repeated"},
+}
+
+// ignoreResetReason makes the tracer leave tcp_send_reset's reason unread, as
+// on a kernel before 6.10.
+var ignoreResetReason atomic.Bool
+
+// IgnoreResetReasonForSelftest makes every network tracer opened from now on
+// read no reason from tcp_send_reset, until restore is called: the path a
+// kernel before 6.10 takes, which no CI kernel has. The selftest's connfail
+// case is its one caller.
+func IgnoreResetReasonForSelftest() (restore func()) {
+	ignoreResetReason.Store(true)
+	return func() { ignoreResetReason.Store(false) }
 }
 
 // The two ways the tracer can count bytes.
@@ -200,6 +215,16 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 				return nil, fmt.Errorf("set retransmit_has_err: %w", err)
 			}
 		}
+		if ev.prog == "handle_send_reset" && v.Has["reason"] && !ignoreResetReason.Load() {
+			if err := spec.Variables["send_reset_has_reason"].Set(uint32(1)); err != nil {
+				return nil, fmt.Errorf("set send_reset_has_reason: %w", err)
+			}
+			t.ResetReasons = resetReasonNames(view.btf)
+		}
+	}
+	t.hooks = make(map[string]string, len(spec.Programs))
+	for name, ps := range spec.Programs {
+		t.hooks[name] = hookOf(ps.SectionName)
 	}
 	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{Cache: view.cache})
 	if err != nil {
@@ -224,9 +249,11 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 
 	t.statsMap = coll.Maps["net_stats"]
 	t.cmap = coll.Maps["net_conn_map"]
-	if t.cmap == nil {
+	t.peerMap = coll.Maps["peer_idle"]
+	t.listenMap = coll.Maps["listen_eps"]
+	if t.cmap == nil || t.peerMap == nil || t.listenMap == nil {
 		t.Close()
-		return nil, errors.New("net_conn_map missing")
+		return nil, errors.New("net_conn_map, peer_idle or listen_eps missing")
 	}
 
 	tpProg := coll.Programs["handle_inet_set_state"]
@@ -282,6 +309,34 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 	t.rb = rb
 
 	return t, nil
+}
+
+// SkippedRuns is how many runs of each of the tracer's programs the kernel
+// skipped since the load, by the event the program hooks (#236): its
+// recursion_misses. The kernel runs a program once per CPU at a time, and
+// skips a run that finds it running there already. On 7.3 a tracepoint calls
+// its callbacks without disabling preemption (include/linux/tracepoint.h):
+// perf's callback, the classic tracepoint's, disables it itself, and the BPF
+// one does not. So a BTF tracepoint's program can be preempted, and every
+// other thread that reaches the event on that CPU meanwhile skips it: a burst
+// of resets sent from many threads at once loses some (the selftest's
+// connfail). Only the events that skipped a run are keys.
+func (t *NetTracer) SkippedRuns() map[string]uint64 {
+	if t == nil || t.coll == nil {
+		return nil
+	}
+	var out map[string]uint64
+	for name, p := range t.coll.Programs {
+		st, err := p.Stats()
+		if err != nil || st.RecursionMisses == 0 {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]uint64)
+		}
+		out[t.hooks[name]] += st.RecursionMisses
+	}
+	return out
 }
 
 // attachByteLane attaches what counts the bytes: the sock_{send,recv}_length
@@ -388,7 +443,7 @@ func (t *NetTracer) NextError() (NetErrorRecord, error) {
 		}
 		return rec, err
 	}
-	if len(r.RawSample) < 64 {
+	if len(r.RawSample) < netErrorRecordSize {
 		return rec, fmt.Errorf("short net error event: %d bytes", len(r.RawSample))
 	}
 	if err := binary.Read(bytes.NewReader(r.RawSample), binary.LittleEndian, &rec); err != nil {
@@ -483,6 +538,104 @@ func (t *NetTracer) DeleteConns(keys []NetConnKey) error {
 	return nil
 }
 
+// PeerIdle reads every peer's idle histograms (#236), cumulative since the
+// attach.
+func (t *NetTracer) PeerIdle() ([]NetPeerIdle, error) {
+	if t == nil || t.peerMap == nil {
+		return nil, errors.New("tracer not initialized")
+	}
+	var out []NetPeerIdle
+	var k netPeerKey
+	var v netPeerIdleRaw
+	iter := t.peerMap.Iterate()
+	for iter.Next(&k, &v) {
+		out = append(out, NetPeerIdle{Family: k.Family, Addr: k.Addr, Reset: v.Reset, Answered: v.OK})
+	}
+	return out, iter.Err()
+}
+
+// netPeerKey mirrors struct peer_key.
+type netPeerKey struct {
+	Addr   [16]byte
+	Family uint16
+	_      uint16
+}
+
+// netPeerIdleRaw mirrors struct peer_idle.
+type netPeerIdleRaw struct {
+	Reset [NetIdleBuckets]uint64
+	OK    [NetIdleBuckets]uint64
+}
+
+// netListenKey mirrors struct listen_key.
+type netListenKey struct {
+	NetNS  uint32
+	Family uint16
+	Port   uint16
+	Addr   [16]byte
+}
+
+// SyncListeners makes the target's listening endpoints the program knows of
+// those in eps, in the network namespace netns (#236): the program counts a
+// SYN-ACK a listener repeats only when the listener is the target's. It knows
+// the ones the target listen()ed on while watched already, and adds and
+// removes those itself. These are the rest: endpoints that were listening
+// before the capture, found in the target's fds. One this call wrote before
+// and eps no longer has is removed; one the program wrote is left alone.
+func (t *NetTracer) SyncListeners(netns uint32, eps []NetListenEndpoint) error {
+	if t == nil || t.listenMap == nil {
+		return errors.New("tracer not initialized")
+	}
+	now := make(map[netListenKey]struct{}, len(eps))
+	one := uint8(1)
+	var firstErr error
+	for _, ep := range eps {
+		k := netListenKey{NetNS: netns, Family: ep.Family, Port: ep.Port, Addr: ep.Addr}
+		now[k] = struct{}{}
+		if _, ok := t.seeded[k]; ok {
+			continue
+		}
+		if err := t.listenMap.Update(&k, &one, ebpf.UpdateAny); err != nil && firstErr == nil {
+			firstErr = err
+			continue
+		}
+	}
+	for k := range t.seeded {
+		if _, ok := now[k]; ok {
+			continue
+		}
+		if err := t.listenMap.Delete(&k); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	t.seeded = now
+	return firstErr
+}
+
+// PeerIdleLost is how many idle samples the program had no room for in
+// peer_idle, summed over CPUs since attach.
+func (t *NetTracer) PeerIdleLost() (uint64, error) {
+	s, err := t.stats()
+	return s.PeerIdleFull, err
+}
+
+func (t *NetTracer) stats() (netStatsRaw, error) {
+	var sum netStatsRaw
+	if t == nil || t.statsMap == nil {
+		return sum, errors.New("tracer not initialized")
+	}
+	var key uint32
+	var perCPU []netStatsRaw
+	if err := t.statsMap.Lookup(&key, &perCPU); err != nil {
+		return sum, err
+	}
+	for _, s := range perCPU {
+		sum.ConnInsertFailed += s.ConnInsertFailed
+		sum.PeerIdleFull += s.PeerIdleFull
+	}
+	return sum, nil
+}
+
 // InsertFailures is how many connections the kernel could not record because
 // net_conn_map was full, summed over CPUs since attach.
 //
@@ -492,24 +645,14 @@ func (t *NetTracer) DeleteConns(keys []NetConnKey) error {
 // claim rather than an assumption, and what keeps a saturated map from going
 // quietly blind if the pruning is ever outrun (#112).
 func (t *NetTracer) InsertFailures() (uint64, error) {
-	if t == nil || t.statsMap == nil {
-		return 0, errors.New("tracer not initialized")
-	}
-	var key uint32
-	var perCPU []netStatsRaw
-	if err := t.statsMap.Lookup(&key, &perCPU); err != nil {
-		return 0, err
-	}
-	var total uint64
-	for _, s := range perCPU {
-		total += s.ConnInsertFailed
-	}
-	return total, nil
+	s, err := t.stats()
+	return s.ConnInsertFailed, err
 }
 
 // netStatsRaw mirrors struct net_stats. Keep byte-for-byte.
 type netStatsRaw struct {
 	ConnInsertFailed uint64
+	PeerIdleFull     uint64
 }
 
 // ipFromKey converts the addr bytes (already in network order) to net.IP.

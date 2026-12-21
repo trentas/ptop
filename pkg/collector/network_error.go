@@ -3,28 +3,33 @@ package collector
 import (
 	"fmt"
 	"net"
+	"strconv"
 	"time"
-)
 
-// Net error kind codes — must match NET_ERR_* in network.bpf.c and the
-// NetErr* constants in internal/bpf/network.go. Duplicated here (rather than
-// imported from internal/bpf) so this decode logic compiles and is unit-tested
-// on any OS, not only the linux+ebpf lane — the same split heap_agg.go uses.
-const (
-	netErrKindRefused    uint32 = 0
-	netErrKindReset      uint32 = 1
-	netErrKindRetransmit uint32 = 2
+	"github.com/trentas/ptop/internal/bpf"
 )
 
 // netErrKind maps the kernel kind code to the public NetError.Kind string.
 func netErrKind(kind uint32) string {
 	switch kind {
-	case netErrKindRefused:
+	case bpf.NetErrRefused:
 		return "refused"
-	case netErrKindReset:
+	case bpf.NetErrReset:
 		return "reset"
-	case netErrKindRetransmit:
+	case bpf.NetErrRetransmit:
 		return "retransmit"
+	case bpf.NetErrTimeout:
+		return "timeout"
+	case bpf.NetErrUnreachable:
+		return "unreachable"
+	case bpf.NetErrAbandoned:
+		return "abandoned"
+	case bpf.NetErrError:
+		return "error"
+	case bpf.NetErrResetSent:
+		return "reset_sent"
+	case bpf.NetErrSynackRetransmit:
+		return "synack_retransmit"
 	default:
 		return "?"
 	}
@@ -44,16 +49,93 @@ func formatRemote(addr [16]byte, port uint16, family uint16) string {
 	return fmt.Sprintf("[%s]:%d", ip.String(), port)
 }
 
-// decodeNetError builds a NetError from the raw fields of a net_error_event
-// record. ts is the wall-clock capture time (stamped by the collector when the
-// event is drained — the kernel ts_ns is monotonic, not wall-clock). daddr/
-// dport/family identify the peer; detailNs is converted to milliseconds.
-func decodeNetError(ts time.Time, daddr [16]byte, dport, family uint16, kind, retransmits uint32, detailNs uint64) NetError {
-	return NetError{
-		Timestamp:   ts,
-		Kind:        netErrKind(kind),
-		Remote:      formatRemote(daddr, dport, family),
-		Retransmits: retransmits,
-		DetailMs:    float64(detailNs) / 1e6,
+// formatAddr renders an address alone, as a peer of PeerIdle is named.
+func formatAddr(addr [16]byte, family uint16) string {
+	if family == 2 {
+		return net.IPv4(addr[0], addr[1], addr[2], addr[3]).To4().String()
 	}
+	ip := make(net.IP, 16)
+	copy(ip, addr[:])
+	return ip.String()
+}
+
+// idleFloor is the silence from which a connection is "after_idle", and from
+// which an answered send counts in its peer's histogram (NET_IDLE_FLOOR_NS).
+const idleFloor = uint64(time.Second)
+
+// netErrPhase says where in a connection's life an event fell. The handshake
+// is the kernel's flag. After it, the silence decides: before the unanswered
+// send when there was one, since the last byte otherwise.
+func netErrPhase(rec bpf.NetErrorRecord) string {
+	switch {
+	case rec.Flags&bpf.NetEvHandshake != 0:
+		return "handshake"
+	case rec.SendGapNs != bpf.NetNsUnknown:
+		if rec.SendGapNs >= idleFloor {
+			return "after_idle"
+		}
+	case rec.IdleNs != bpf.NetNsUnknown && rec.IdleNs >= idleFloor:
+		return "after_idle"
+	}
+	return "established"
+}
+
+// resetReasonName names a sent reset's reason by the running kernel's enum
+// (names, nil where the event carries no reason). A value the kernel does not
+// name is its number: the enum grows, and a guess would be a wrong name.
+func resetReasonName(code uint32, names map[uint32]string) string {
+	if code == bpf.NetResetReasonUnsupported || names == nil {
+		return "unsupported_kernel"
+	}
+	if n, ok := names[code]; ok {
+		return n
+	}
+	return strconv.FormatUint(uint64(code), 10)
+}
+
+func optMs(ns uint64) *float64 {
+	if ns == bpf.NetNsUnknown {
+		return nil
+	}
+	ms := float64(ns) / 1e6
+	return &ms
+}
+
+// decodeNetError builds a NetError from a net_error_event record. ts is the
+// wall-clock capture time (stamped by the collector when the event is drained
+// — the kernel ts_ns is monotonic, not wall-clock). reasons is the tracer's
+// ResetReasons.
+func decodeNetError(ts time.Time, rec bpf.NetErrorRecord, reasons map[uint32]string) NetError {
+	k := rec.Key
+	e := NetError{
+		Timestamp:   ts,
+		Kind:        netErrKind(rec.Kind),
+		Phase:       netErrPhase(rec),
+		Remote:      formatRemote(k.DAddr, k.DPort, k.Family),
+		Local:       formatRemote(k.SAddr, k.SPort, k.Family),
+		Retransmits: rec.Retransmits,
+		DetailMs:    float64(rec.DetailNs) / 1e6,
+		IdleMs:      optMs(rec.IdleNs),
+		SendGapMs:   optMs(rec.SendGapNs),
+		AfterSend:   rec.Flags&bpf.NetEvAfterSend != 0,
+	}
+	if rec.Err > 0 {
+		e.Errno = errnoName(int(rec.Err))
+	}
+	if rec.Kind == bpf.NetErrResetSent {
+		e.Reason = resetReasonName(rec.Reason, reasons)
+	}
+	return e
+}
+
+// peerIdle names the tracer's histograms.
+func peerIdle(raw []bpf.NetPeerIdle) []PeerIdle {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]PeerIdle, 0, len(raw))
+	for _, r := range raw {
+		out = append(out, PeerIdle{Peer: formatAddr(r.Addr, r.Family), Reset: r.Reset, Answered: r.Answered})
+	}
+	return out
 }

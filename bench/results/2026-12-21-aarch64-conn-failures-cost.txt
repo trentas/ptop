@@ -1,0 +1,104 @@
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.6
+ptop          eBPF build (-tags=ebpf), two arms:
+                main     the network probe as on main (9552d58): refusals and
+                         resets from tcp:tcp_receive_reset, a tp_btf program
+                branch   the probe classing a failure at CLOSE from sk_err,
+                         with the idle tracking, the peer histograms, the
+                         write_seq of each send, tcp_send_reset and
+                         tcp_retransmit_synack (#236)
+target        a C loop, single-threaded, against a server in a child process
+              on loopback, in one of three modes:
+                rr       a 1-byte request and response on one connection
+                churn    connect, one exchange, close
+                refuse   connect to a port nobody listens on
+command       paired: ptop-<arm> --pid <target> --for 14s/12s --probes network,
+              the second arm started 1.5s after the first; probecost -window 6s
+              from 3s later, patched to print each program's id, so the arm
+              started first is the one with the lower ids. The order
+              alternates by round.
+              rate: the target alone, then under each arm alone, 11s each;
+              the target's operations a second over seconds 4-9.
+
+The branch was measured before its in-flight rule was limited to ESTABLISHED
+and CLOSE_WAIT. That adds a comparison on a reset's CLOSE only, which no mode
+here reaches.
+
+ns/run, main against branch, paired
+-----------------------------------
+
+rr: no transition; every send and receive runs the byte tracepoints.
+
+round first    send_length main  branch    recv_length main  branch
+1     main                   85      70                175     129
+2     branch                 67      93                113     162
+3     main                   88      68                157     113
+4     branch                 71      94                110     146
+
+churn: two transitions a connection on the target's side, one send, one
+receive.
+
+round first    send_length main  branch    inet_sock_set_state main  branch    recv_length main  branch
+1     main                  115     110                        249     240                232     184
+2     branch                 99     114                        230     271                163     223
+3     main                  112     110                        259     274                239     164
+4     branch                105     132                        242     277                177     232
+
+refuse: two transitions a connect (SYN_SENT, CLOSE), and the refusing RST.
+main emits the refusal from tcp_receive_reset, the branch from the CLOSE.
+tcp_send_reset fires for the RST the host sends back, with no socket.
+
+round first    inet_sock_set_state main  branch    tcp_receive_reset main    tcp_send_reset branch
+1     main                         161    1406                     2883                        17
+2     branch                       150    1453                     2866                        18
+3     main                         171    1440                     2990                        20
+4     branch                       241    2297                     4582                        32
+
+Per refused connect (two transitions and one reset program):
+
+round   main   branch
+1       3205     2829
+2       3166     2924
+3       3332     2900
+4       5064     4626
+
+- The arm attached first pays more: in rr, +15 to +26ns on send_length and
+  +36 to +49 on recv_length, whichever arm it is. Two rounds of each order,
+  averaged:
+  - send_length: rr 78 against 81 (+3), churn 108 against 117 (+9). The
+    branch reads write_seq after each send.
+  - recv_length: rr 139 against 138, churn 203 against 201. The idle
+    tracking on a receive does not separate from main.
+  - inet_sock_set_state, churn: 245 against 266 (+20), -9 to +41 by round.
+    The CLOSE reads sk_err and writes closed_sock.
+- A refused connect costs the branch 240 to 440ns less (-8 to -13%). Both
+  arms emit one ring record per refusal, which is most of the cost: main's
+  tcp_receive_reset ran ~2.9us, and the branch's CLOSE ~2.7us. The branch
+  does it in a program it already runs, and drops one.
+- Round 4 of refuse ran on a busier host: every figure in it is inflated
+  alike, and its runs are about half of the others'.
+
+The target's rate, ops/s
+------------------------
+
+mode    round   none     main     branch
+rr      1       46491    26257    29295
+rr      2       68684    47597    63245
+rr      3       41923    30384    30326
+rr      4       42145    40419    39029
+churn   1        9273     9067     8885
+churn   2        4789     4006     5536
+churn   3        7396     7713     7752
+churn   4        6888     6791     8441
+refuse  1      195797   105628    96101
+refuse  2      121942    90629    88447
+refuse  3      210995   108513   108802
+refuse  4      203901    93127   103962
+
+- The host's own noise is larger than either arm's cost: the target alone
+  read 41,923 to 68,684 in rr. In every mode main and branch do not
+  separate, round by round, beyond it.
+- refuse: either arm halves the target's connects a second, about as much.
+  That is the ring record per refusal, which main had too.

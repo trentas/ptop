@@ -535,18 +535,32 @@ message NetworkReport {
   uint32 total_conns = 7;
   uint64 omitted_tx_bytes = 8;
   uint64 omitted_rx_bytes = 9;
-  // Network errors over the window (#56), by kind and peer, ranked by count.
-  // Absent when nothing counted them: only the eBPF lane sees errors.
+  // Network errors over the window (#56, #236), by kind, phase and peer,
+  // ranked by count. Absent when nothing counted them: only the eBPF lane sees
+  // errors.
   optional uint64 errors = 10;
   repeated NetErrorCount error_counts = 11;
   uint64 omitted_errors = 12;
+  // Each peer's idle histograms over the window (#236): the last reading less
+  // the first. Ranked by resets, then answered sends; peers past the list's
+  // cap are dropped, their counts in omitted_peer_idle.
+  repeated PeerIdleHistogram peer_idle = 13;
+  uint64 omitted_peer_idle = 14;
+  // Idle samples the kernel had no room for over the window.
+  uint64 peer_idle_lost = 15;
+  // Runs of the probe's programs the kernel skipped over the window, by the
+  // event each hooks (NetThroughputSample.skipped_runs). What an event
+  // counts is short by at most its number. An event absent skipped nothing.
+  map<string, uint64> skipped_runs = 16;
 }
 
-// NetErrorCount is how often one kind of error happened with one peer.
+// NetErrorCount is how often one kind of error happened with one peer, in one
+// phase (NetErrorEvent.phase).
 message NetErrorCount {
   string kind = 1;
   string remote = 2;
   uint64 count = 3;
+  string phase = 4;
 }
 
 // ─── Locks ──────────────────────────────────────────────────────────────────

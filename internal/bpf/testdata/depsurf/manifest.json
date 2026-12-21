@@ -26,8 +26,9 @@
     "sock/inet_sock_set_state",
     "sock/sock_recv_length",
     "sock/sock_send_length",
-    "tp_btf/tcp_receive_reset",
-    "tp_btf/tcp_retransmit_skb"
+    "tp_btf/tcp_retransmit_skb",
+    "tp_btf/tcp_retransmit_synack",
+    "tp_btf/tcp_send_reset"
   ],
   "functions": [
     "tcp_cleanup_rbuf",

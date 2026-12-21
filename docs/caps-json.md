@@ -26,8 +26,8 @@ The gaps ptop knows how to find:
   call into another function, and never reaches a probe on `tcp_sendmsg`. The
   clones are named.
 - **A point the probe can do without that did not attach.** The network probe
-  without `tcp:tcp_receive_reset` still counts connections and bytes, and does
-  not count refused connections or resets. The lifecycle probe without
+  without `tcp:tcp_send_reset` still counts connections, bytes and why each
+  failed, and does not count the resets the target sent. The lifecycle probe without
   `oom:mark_victim` still follows the lineage, and names no OOM victim.
 
 What `partial` does **not** promise:
