@@ -42,6 +42,11 @@ type waitsEnv struct {
 	fd          func(fd int) (class uint32, device string)
 	memReadable bool
 	memErr      string
+	// sockets is the target's TCP sockets, nil when they were not read, and
+	// socketsErr why; jiffyNs is a kernel tick's length, 0 when not known.
+	sockets    *waitSockets
+	socketsErr string
+	jiffyNs    float64
 }
 
 // waitInfo is one asleep thread, classified.
@@ -55,6 +60,9 @@ type waitInfo struct {
 	direction   string
 	device      string
 	stack       []WaitFrame
+	// A socket wait on a TCP socket: the socket.
+	sock    *WaitSocket
+	sockIno uint64
 	// A futex wait on one word: its address, and what the stack says it is.
 	uaddr   uint64
 	flavor  LockFlavor
@@ -65,7 +73,8 @@ type waitInfo struct {
 // buildWaits turns one iterator pass into a snapshot.
 func buildWaits(tasks []bpf.WaitsTask, env waitsEnv) Waits {
 	w := Waits{ThresholdNs: env.threshold, Threads: len(tasks)}
-	w.Coverage = WaitsCoverage{MemoryReadable: env.memReadable, MemoryError: env.memErr}
+	w.Coverage = WaitsCoverage{MemoryReadable: env.memReadable, MemoryError: env.memErr,
+		SocketsRead: env.sockets != nil, SocketsError: env.socketsErr}
 
 	live := make(map[uint32]bool, len(tasks))
 	byTID := make(map[uint32]bpf.WaitsTask, len(tasks))
@@ -263,9 +272,18 @@ func buildWaits(tasks []bpf.WaitsTask, env waitsEnv) Waits {
 			Kind: wi.kind, Syscall: wi.syscall, FDClass: waitFDClassName(wi.fdClass), Direction: wi.direction,
 			Device: wi.device, Uninterruptible: wi.task.State&bpf.TaskUninterruptible != 0,
 			Stopped: wi.task.State&(bpf.TaskStopped|bpf.TaskTraced) != 0, IOWait: wi.task.Flags&bpf.WaitsFlagIOWait != 0,
-			LockID: lockID[wi.uaddr], Stack: wi.stack,
+			LockID: lockID[wi.uaddr], Socket: wi.sock, Stack: wi.stack,
 		}
 		w.Blocked = append(w.Blocked, bt)
+	}
+	if env.sockets != nil {
+		threads := map[uint64][]int{}
+		for _, wi := range blocked {
+			if wi.sock != nil {
+				threads[wi.sockIno] = append(threads[wi.sockIno], outer(wi.task.TID))
+			}
+		}
+		w.Pending, w.PendingTotal = env.sockets.pending(env.threshold, env.listCap, env.jiffyNs, threads)
 	}
 	w.LocksTotal = len(lockOrder)
 	for _, ua := range lockOrder {
@@ -336,6 +354,12 @@ func classifyWait(t bpf.WaitsTask, env waitsEnv) *waitInfo {
 	case OffCPUNet:
 		wi.kind = WaitKindSocket
 		wi.direction = socketDirection(wi.syscall)
+		if env.sockets != nil && fdFirstArg(wi.syscall) {
+			if s, ok := env.sockets.fd(int(int32(t.Args[0]))); ok {
+				ws := env.sockets.waitSocketOf(s, env.jiffyNs)
+				wi.sock, wi.sockIno = &ws, s.Ino
+			}
+		}
 	case OffCPUPoll:
 		wi.kind = WaitKindPoll
 	case OffCPUDisk:

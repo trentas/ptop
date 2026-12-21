@@ -1015,7 +1015,7 @@ func TestConfigReadsIsTheLastReading(t *testing.T) {
 }
 
 // The waits section is the window's last snapshot, its lists cut to the top
-// N with the totals intact; the most threads blocked in any snapshot rides
+// N with the totals intact, the pending connections' too; the most threads blocked in any snapshot rides
 // beside it (#244).
 func TestWaitsIsTheLastSnapshot(t *testing.T) {
 	b := New(Config{TopN: 2})
@@ -1028,7 +1028,12 @@ func TestWaitsIsTheLastSnapshot(t *testing.T) {
 	}
 	b.Emit(ev(1, snap(1, 10)))
 	b.Emit(ev(2, snap(7, 20, 21, 22)))
-	b.Emit(ev(3, snap(3, 30, 31, 32)))
+	third := snap(3, 30, 31, 32)
+	third.PendingTotal = 3
+	for _, ns := range []uint64{9e9, 8e9, 7e9} {
+		third.Pending = append(third.Pending, &pb.PendingConnection{WaitedNs: ns})
+	}
+	b.Emit(ev(3, third))
 	r := b.Report(nil, Window{Start: time.Unix(0, at(0)), End: time.Unix(0, at(3.5))})
 	w := r.GetWaits()
 	if w == nil {
@@ -1039,6 +1044,9 @@ func TestWaitsIsTheLastSnapshot(t *testing.T) {
 	}
 	if got := w.GetLast(); got.GetBlockedTotal() != 3 || len(got.GetBlocked()) != 2 || got.GetBlocked()[0].GetTid() != 30 {
 		t.Errorf("last = %v, want the third snapshot cut to 2", got)
+	}
+	if got := w.GetLast(); got.GetPendingTotal() != 3 || len(got.GetPending()) != 2 || got.GetPending()[0].GetWaitedNs() != 9e9 {
+		t.Errorf("pending = %v of %d, want the longest 2 of 3", got.GetPending(), got.GetPendingTotal())
 	}
 	if New(Config{TopN: 2}).Report(nil, Window{}).GetWaits() != nil {
 		t.Error("a window with no snapshot has a waits section")

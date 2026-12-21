@@ -463,7 +463,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `network.bpf.c` — sock tracepoints, plus kprobes for the bytes on kernels before 6.4; why each connection failed, read where it reached CLOSE from the errno the kernel left on the socket: refused, timed out, unreachable, abandoned, reset, with the silence a reset answered (#236); retransmits, resets the target sent with the kernel's reason, and SYN-ACKs its listeners repeated at the kernel's BTF tracepoints `tcp_retransmit_skb`, `tcp_send_reset` and `tcp_retransmit_synack` (#210, #236); reads the socket's address through the kernel's BTF; says who opened each connection, connected or accepted (#195)
 - `threads.bpf.c` — sched_switch → per-thread time on-CPU, asleep and runnable (by `prev_state`), with the interval still open counted at read time (#150); sched_wakeup ends a sleep where it ends, and every wait for a CPU goes into a log2 histogram (#151)
 - `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
-- `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a pthread mutex, a priority-inheritance one), and folds the owners into deadlocks and the roots of convoys. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
+- `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a pthread mutex, a priority-inheritance one), and folds the owners into deadlocks and the roots of convoys. A second iterator walks the target's fds (6.1+): each TCP socket with the kernel's stamps of the last data each way and the last ACK, so a thread blocked on a socket names its peer, and a connection waiting on an answer is listed whether or not a thread waits on it. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
 - `futex.bpf.c` — wait/wake → lock graph; `signal:signal_deliver` settles a wait a signal stopped (#164)
 - `memory.bpf.c` — mmap/munmap/brk counters, on `raw_syscalls` (#264). Page faults come from `/proc` (#205)
 - `heap.bpf.c` — libc malloc/free uprobes → live-heap + lifetime + leak suspects
@@ -541,6 +541,11 @@ iterator walks the target's threads alone; before, it walks every task on the
 host and says so in the probe's caveat. The stack walks and futex reads go
 through `/proc/<pid>/mem`, which holds the target's `mmap_lock` for reading for
 each one; no slowdown of a mapping-heavy target showed above the host's noise.
+The socket list
+([`2026-12-21-aarch64-waits-sockets-cost.txt`](bench/results/2026-12-21-aarch64-waits-sockets-cost.txt))
+costs ptop 33µs a read for a target holding 100 sockets, 0.18ms for 1,000 and
+3.4ms for 10,000, plus ~0.85ms to rank 10,000; a target read nonstop showed no
+slowdown above the host's noise.
 
 **The heap probe samples**, and the last two columns are why. A uprobe runs on
 the thread that tripped it, so a stack walk per allocation lands in the
@@ -1002,7 +1007,7 @@ envelope):
 | `SIGNAL` | `SignalEvent` | signals delivered to the target, with the sending process |
 | `PROCESS` | `ProcContext` | namespace + cgroup + uid/gid (container/execution context) |
 | `THREAD` | `RunqLatency` | every wait for a CPU the target's threads finished, by length (log2 µs histogram, cumulative) (#151) |
-| `THREAD` | `Waits` | the threads blocked right now, at least 5s long: what each waits on (lock, condition, socket, poll, disk, sleep, fault), how long (exact, or since the attach and flagged), its stack; the locks they wait on and who holds each, or why that is unknown; deadlocks; and where each chain of owners ends, with the threads behind it (a snapshot, every second) (#244) |
+| `THREAD` | `Waits` | the threads blocked right now, at least 5s long: what each waits on (lock, condition, socket, poll, disk, sleep, fault), how long (exact, or since the attach and flagged), its stack; the locks they wait on and who holds each, or why that is unknown; deadlocks; and where each chain of owners ends, with the threads behind it. A thread blocked on a TCP socket carries its peer and how long since each side last spoke; the connections waiting on an answer are listed, sent without reply (acknowledged by the peer's kernel or not) or received without reply, longest first, whether or not a thread waits on them (a snapshot, every second) (#244) |
 | `THREAD` | `OffCpu` | where the threads' asleep time went: by reason (lock, disk, net, poll, sleep, fault, other) with a histogram each, and by call site; the reasons add up to the threads' asleep time, a futex wait's site is the lock probe's, `partial` when a stack was lost (cumulative) (#228) |
 | `PROCESS` | `CaptureCost` | the heap probe's estimated cost to the target and ptop's own CPU, every second, with the estimate's basis (#154) |
 | `PROCESS` | `HostSample` | host steal per second; the target cgroup's limits re-read (#153), its CPU throttling and its PSI for cpu, memory and io (#151); the host's pace (#273) |

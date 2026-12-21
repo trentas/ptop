@@ -707,8 +707,15 @@ type Waits struct {
 	Cycles []WaitCycle
 	// Roots are the waits at the end of each chain of known owners, with how
 	// many blocked threads sit behind each, most first.
-	Roots    []RootWait
-	Coverage WaitsCoverage
+	Roots []RootWait
+	// Pending is the target's TCP connections where one side sent last and
+	// nothing has answered for at least ThresholdNs, longest first, cut at
+	// the list cap; PendingTotal counts them all. It is the view for a
+	// runtime that parks no thread per request: a stuck request is a
+	// connection there, not a thread.
+	Pending      []PendingConnection
+	PendingTotal int
+	Coverage     WaitsCoverage
 }
 
 // WaitKind is what a thread waits on. Everything but the futex kinds follows
@@ -763,7 +770,74 @@ type BlockedThread struct {
 	Stopped         bool
 	IOWait          bool
 	LockID          int // the WaitLock its futex wait is on; 0 for none
-	Stack           []WaitFrame
+	// Socket is the TCP socket a socket wait is on; nil for any other wait,
+	// a socket that is not TCP, or a snapshot without the socket list.
+	Socket *WaitSocket
+	Stack  []WaitFrame
+}
+
+// WaitSocket is one TCP socket of the target as the kernel keeps it at the
+// snapshot (#244). The ages come from the kernel's own stamps, the ones
+// tcp_info reports, kept in ticks of its clock (jiffies). AgesKnown is false
+// when the tick's length has not been measured yet.
+type WaitSocket struct {
+	FD     int
+	Local  string
+	Remote string
+	State  string // "ESTABLISHED", "CLOSE_WAIT"…
+	// Origin is ConnOriginAccepted when the socket's local endpoint is one
+	// the target listens on, ConnOriginConnected otherwise (#195's rule). A
+	// listener closed since the accept reads connected.
+	Origin        string
+	AgesKnown     bool
+	SentAgoNs     uint64 // since the last data segment sent, retransmissions included
+	ReceivedAgoNs uint64 // since the last data segment received
+	AckedAgoNs    uint64 // since the peer last acknowledged anything
+	UnackedBytes  uint32 // sent and not acknowledged
+	UnsentBytes   uint32 // written by the target and not sent yet: the peer's window, or the congestion window
+	UnreadBytes   uint32 // received and not read by the target yet
+	Retransmits   int    // retransmission timeouts since the peer last acknowledged new data
+}
+
+// PendingKind is which side of a connection sent last.
+type PendingKind int
+
+const (
+	PendingUnknown PendingKind = iota
+	// PendingSentWithoutReply: the target sent last and nothing came back.
+	// Acknowledged, the peer's kernel has the data and its application has
+	// not answered; not acknowledged, the network or the peer is gone.
+	PendingSentWithoutReply
+	// PendingReceivedWithoutReply: a connection the target accepted, where
+	// the peer sent last and the target has not answered: a request it
+	// holds.
+	PendingReceivedWithoutReply
+)
+
+var pendingKindNames = [...]string{"unknown", "sent_without_reply", "received_without_reply"}
+
+func (k PendingKind) String() string {
+	if int(k) < len(pendingKindNames) {
+		return pendingKindNames[k]
+	}
+	return "unknown"
+}
+
+// PendingConnection is one connection waiting on an answer.
+type PendingConnection struct {
+	Kind PendingKind
+	// WaitedNs is how long it has waited. Sent without reply and
+	// acknowledged: since the last data sent. Not acknowledged: since the
+	// peer last acknowledged anything, which is how long it has been silent.
+	// Received without reply: since the last data received.
+	WaitedNs uint64
+	// Acknowledged: everything the target sent was acknowledged. Only for
+	// PendingSentWithoutReply.
+	Acknowledged bool
+	Socket       WaitSocket
+	// Threads are the blocked threads waiting on its fd, in ptop's pid
+	// namespace.
+	Threads []int
 }
 
 // LockFlavor is what a futex word is, as the stack says.
@@ -858,6 +932,11 @@ type WaitsCoverage struct {
 	// allows it.
 	MemoryReadable bool
 	MemoryError    string
+	// SocketsRead: the target's TCP sockets were read, so socket waits carry
+	// their socket and Pending is a measurement. SocketsError says why not:
+	// the list needs a kernel that links an iterator to one process (6.1+).
+	SocketsRead  bool
+	SocketsError string
 }
 
 // ─── Locks (futex) ───────────────────────────────────────────────────────────

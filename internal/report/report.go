@@ -956,6 +956,9 @@ func (a *waitsAgg) report(n int, end time.Time) *pb.WaitsReport {
 		if len(last.Roots) > n {
 			last.Roots = last.Roots[:n]
 		}
+		if len(last.Pending) > n {
+			last.Pending = last.Pending[:n]
+		}
 	}
 	return &pb.WaitsReport{
 		Readings:   a.readings,

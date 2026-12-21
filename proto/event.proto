@@ -980,6 +980,21 @@ message Waits {
   // waits on something else, is one root with N threads behind it.
   repeated RootWait roots = 8;
   WaitsCoverage coverage = 9;
+  // The target's TCP connections where one side sent last and nothing has
+  // answered for at least threshold_ns, longest first, cut at the list cap;
+  // pending_total counts them all. The view for a runtime that parks no
+  // thread per request (Go, Node, Netty, asyncio): a stuck request is a
+  // connection there, not a thread. Present only where coverage.sockets_read.
+  //
+  // Which side sent last is read from the kernel's stamps of the last data
+  // each way, which are ticks. A send and a receive in one tick are ordered
+  // by the sequence space: by whether the peer has sent data since it last
+  // acknowledged the target.
+  //
+  // What it cannot tell apart: a long poll, a stream and a replication link
+  // have the same shape as a stuck request.
+  repeated PendingConnection pending = 10;
+  uint32 pending_total = 11;
 }
 
 enum WaitKind {
@@ -1017,6 +1032,59 @@ message BlockedThread {
   // target's memory. Only the pc (and the link register on arm64) when the
   // memory was unreadable; short where a frame has no frame pointer.
   repeated StackFrame stack = 14;
+  // The TCP socket a socket wait is on. Absent for any other wait, a socket
+  // that is not TCP (a unix socket), or a snapshot without the socket list.
+  WaitSocket socket = 15;
+}
+
+// WaitSocket is one TCP socket of the target as the kernel keeps it at the
+// snapshot. The ages come from the stamps the kernel keeps on every TCP
+// socket, the ones tcp_info reports, in ticks of its clock: nothing is added
+// to the packet path to read them. They are absent until the tick's length
+// has been measured, never 0.
+message WaitSocket {
+  uint32 fd = 1;
+  string local = 2;
+  string remote = 3;
+  string state = 4; // "ESTABLISHED", "CLOSE_WAIT", "LISTEN"…
+  // CONN_ORIGIN_ACCEPTED when its local endpoint is one the target listens
+  // on (#195's rule), CONN_ORIGIN_CONNECTED otherwise. A listener closed
+  // since the accept reads connected.
+  ConnOrigin origin = 5;
+  optional uint64 sent_ago_ns = 6; // since the last data segment sent, retransmissions included
+  optional uint64 received_ago_ns = 7; // since the last data segment received
+  optional uint64 acked_ago_ns = 8; // since the peer last acknowledged anything
+  uint32 unacked_bytes = 9; // sent and not acknowledged
+  uint32 unsent_bytes = 10; // written by the target and not sent yet: the peer's window, or the congestion window
+  uint32 unread_bytes = 11; // received and not read by the target yet
+  uint32 retransmits = 12; // retransmission timeouts since the peer last acknowledged new data
+}
+
+enum PendingKind {
+  PENDING_KIND_UNSPECIFIED = 0;
+  // The target sent last and nothing came back. Acknowledged: the peer's
+  // kernel has the data and its application has not answered. Not
+  // acknowledged: the network or the peer is gone.
+  PENDING_KIND_SENT_WITHOUT_REPLY = 1;
+  // A connection the target accepted, where the peer sent last and the
+  // target has not answered: a request it holds.
+  PENDING_KIND_RECEIVED_WITHOUT_REPLY = 2;
+}
+
+// PendingConnection is one connection waiting on an answer.
+message PendingConnection {
+  PendingKind kind = 1;
+  // How long it has waited. Sent without reply and acknowledged: since the
+  // last data sent. Not acknowledged: since the peer last acknowledged
+  // anything, which is how long it has been silent. Received without reply:
+  // since the last data received.
+  uint64 waited_ns = 2;
+  // Everything the target sent was acknowledged. Only for
+  // SENT_WITHOUT_REPLY.
+  bool acknowledged = 3;
+  WaitSocket socket = 4;
+  // The blocked threads waiting on its fd.
+  repeated uint32 threads = 5;
 }
 
 enum LockFlavor {
@@ -1089,6 +1157,11 @@ message WaitsCoverage {
   // CAP_SYS_PTRACE, or the target's own user where Yama allows it.
   bool memory_readable = 1;
   string memory_error = 2;
+  // The target's TCP sockets were read, so socket waits carry their socket
+  // and pending is a measurement. sockets_error says why not: the list needs
+  // a kernel that links an iterator to one process (6.1+).
+  bool sockets_read = 3;
+  string sockets_error = 4;
 }
 
 message RunqLatency {

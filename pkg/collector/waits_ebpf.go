@@ -33,7 +33,10 @@ const waitsStackDepth = 32
 //   - the target's memory, /proc/<pid>/mem: each stack, walked by its frame
 //     pointers, and the futex words. The kernel's ptrace-attach check decides
 //     whether ptop may read it; when it may not, the snapshot says so and
-//     carries no stack beyond the pc and no owner.
+//     carries no stack beyond the pc and no owner;
+//   - the waits socket iterator: the target's TCP sockets and the stamps the
+//     kernel keeps on each, where the kernel links an iterator to one
+//     process (6.1+).
 //
 // A stack is walked once per wait: it is cached by the registers, which do
 // not change while the thread sleeps.
@@ -50,6 +53,7 @@ type WaitsEBPFCollector struct {
 	keys      *taskKeys
 	mem       *os.File
 	memErr    string
+	clock     jiffyClock
 
 	ch   chan interface{}
 	stop chan struct{}
@@ -123,6 +127,14 @@ func (c *WaitsEBPFCollector) Start(pid int) error {
 	}
 	c.threads, c.tracer, c.pid = t, it, pid
 	c.keys = newTaskKeys(pid)
+	// The baseline a kernel tick's length is measured from, by the first
+	// snapshot a second later.
+	if tasks, err := it.Snapshot(); err == nil && len(tasks) > 0 {
+		c.clock.observe(tasks[0].Jiffies, time.Now())
+	}
+	if e := it.SocketsError(); e != "" {
+		fmt.Fprintf(os.Stderr, "waits: no socket list for pid %d: %s\n", pid, e)
+	}
 	if f, err := os.Open(fmt.Sprintf("/proc/%d/mem", pid)); err == nil {
 		c.mem = f
 	} else {
@@ -172,6 +184,9 @@ func (c *WaitsEBPFCollector) Caveat() string {
 	if n := c.tracer.Caveat(); n != "" {
 		notes = append(notes, n)
 	}
+	if n := c.tracer.SocketsError(); n != "" {
+		notes = append(notes, "no socket list: "+n)
+	}
 	return strings.Join(notes, "; ")
 }
 
@@ -203,6 +218,19 @@ func (c *WaitsEBPFCollector) read() (Waits, error) {
 	if err != nil {
 		return Waits{}, err
 	}
+	var jiffyNs float64
+	if len(tasks) > 0 {
+		jiffyNs = c.clock.observe(tasks[0].Jiffies, time.Now())
+	}
+	var sockets *waitSockets
+	socketsErr := c.tracer.SocketsError()
+	if socketsErr == "" {
+		if socks, err := c.tracer.Sockets(); err == nil {
+			sockets = indexWaitSockets(socks)
+		} else {
+			socketsErr = err.Error()
+		}
+	}
 	outer := c.outerTIDs()
 	live := make(map[uint32]bool, len(tasks))
 	for _, t := range tasks {
@@ -232,6 +260,9 @@ func (c *WaitsEBPFCollector) read() (Waits, error) {
 		fd:          c.fd,
 		memReadable: c.mem != nil,
 		memErr:      c.memErr,
+		sockets:     sockets,
+		socketsErr:  socketsErr,
+		jiffyNs:     jiffyNs,
 	})
 	w.Timestamp = time.Now()
 	return w, nil

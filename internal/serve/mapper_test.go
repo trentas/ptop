@@ -592,6 +592,50 @@ func TestWaitsEnumsMatchTheWire(t *testing.T) {
 	if n := len(pb.OwnerUnknown_name); n != int(collector.OwnerMemoryUnreadable)+1 {
 		t.Errorf("the wire has %d reasons, the collector %d", n, collector.OwnerMemoryUnreadable+1)
 	}
+	for k := collector.PendingSentWithoutReply; k <= collector.PendingReceivedWithoutReply; k++ {
+		if got := strings.ToLower(strings.TrimPrefix(pb.PendingKind(k).String(), "PENDING_KIND_")); got != k.String() {
+			t.Errorf("pending kind %d: collector %q, wire %q", k, k, got)
+		}
+	}
+	if n := len(pb.PendingKind_name); n != int(collector.PendingReceivedWithoutReply)+1 {
+		t.Errorf("the wire has %d pending kinds, the collector %d", n, collector.PendingReceivedWithoutReply+1)
+	}
+}
+
+// A socket's ages ride only once they are known; a pending connection carries
+// its socket and the threads waiting on it.
+func TestToEventWaitsSockets(t *testing.T) {
+	sock := collector.WaitSocket{FD: 7, Local: "127.0.0.1:40000", Remote: "127.0.0.1:8080", State: "ESTABLISHED",
+		Origin: collector.ConnOriginConnected, AgesKnown: true, SentAgoNs: 3e9, ReceivedAgoNs: 4e9, AckedAgoNs: 3e9, UnreadBytes: 2}
+	unaged := sock
+	unaged.AgesKnown, unaged.SentAgoNs = false, 0
+	ev := toEvent(1, "", collector.Waits{
+		Blocked:      []collector.BlockedThread{{TID: 10, Kind: collector.WaitKindSocket, Socket: &sock}, {TID: 11, Socket: &unaged}, {TID: 12}},
+		Pending:      []collector.PendingConnection{{Kind: collector.PendingSentWithoutReply, WaitedNs: 3e9, Acknowledged: true, Socket: sock, Threads: []int{10}}},
+		PendingTotal: 1,
+		Coverage:     collector.WaitsCoverage{SocketsRead: true},
+	})
+	w := ev.GetWaits()
+	if w == nil {
+		t.Fatal("no waits payload")
+	}
+	b := w.GetBlocked()
+	if s := b[0].GetSocket(); s.GetRemote() != "127.0.0.1:8080" || s.GetOrigin() != pb.ConnOrigin_CONN_ORIGIN_CONNECTED ||
+		s.SentAgoNs == nil || s.GetSentAgoNs() != 3e9 || s.GetUnreadBytes() != 2 || s.GetFd() != 7 {
+		t.Errorf("socket: %v", s)
+	}
+	if s := b[1].GetSocket(); s == nil || s.SentAgoNs != nil || s.ReceivedAgoNs != nil || s.AckedAgoNs != nil {
+		t.Errorf("a socket with no tick length carries ages: %v", s)
+	}
+	if b[2].GetSocket() != nil {
+		t.Errorf("a wait with no socket carries one: %v", b[2].GetSocket())
+	}
+	p := w.GetPending()
+	if len(p) != 1 || p[0].GetKind() != pb.PendingKind_PENDING_KIND_SENT_WITHOUT_REPLY || !p[0].GetAcknowledged() ||
+		p[0].GetWaitedNs() != 3e9 || len(p[0].GetThreads()) != 1 || p[0].GetThreads()[0] != 10 || w.GetPendingTotal() != 1 ||
+		!w.GetCoverage().GetSocketsRead() {
+		t.Errorf("pending: %v total %d coverage %v", p, w.GetPendingTotal(), w.GetCoverage())
+	}
 }
 
 // A lock with an owner carries it; one without has no owner field at all,

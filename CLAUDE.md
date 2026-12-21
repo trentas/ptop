@@ -112,7 +112,7 @@ ptop/
 │   │   │   ├── threads.bpf.h      tid_state and the offcpu classifier's hand-off, shared with offcpu.bpf.c (#228)
 │   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150); charges each sleep to its class (#228)
 │   │   │   ├── offcpu.bpf.c       tail-called at a sleep: the syscall, the fd's class, iowait, the user stack (#228)
-│   │   │   ├── waits.bpf.c        task iterator: each target thread's state, syscall and stack-walk registers (#244)
+│   │   │   ├── waits.bpf.c        task iterator: each target thread's state, syscall and stack-walk registers; task_file iterator: its TCP sockets (#244)
 │   │   │   ├── memory.bpf.c       mmap/munmap/brk on raw_syscalls (#264); no kprobe left (#210)
 │   │   │   ├── heap.bpf.c         libc malloc/free uprobes → lifetime + leak
 │   │   │   ├── goalloc.bpf.c      runtime.mallocgc uprobe → Go alloc sites, byte-sampled (#108)
@@ -158,7 +158,7 @@ ptop/
 │   │   ├── threads.go             sched_switch loader; Totals() adds the open interval
 │   │   ├── offcpu.go              the classifier, loaded into the threads tracer's tail-call slot (#228)
 │   │   ├── offcpu_spec.go         the class layout and the readings (build-tag-free)
-│   │   ├── waits.go               the iterator, linked to the target's threads (6.1+) or walking the host's (#244)
+│   │   ├── waits.go               the iterators, linked to the target (6.1+); before, the threads' walks the host's and there is no socket list (#244)
 │   │   ├── waits_spec.go          the record and the task states (build-tag-free)
 │   │   ├── futex.go               futex wait/wake loader + contention stacks
 │   │   ├── signal.go              signal_generate loader (#58)
@@ -235,6 +235,7 @@ ptop/
 │       ├── offcpu_ebpf.go         OffCPU every second; threads asleep since before the attach, from /proc (#228)
 │       ├── waits.go               blocked threads: kind, owner, cycles, roots, the frame-pointer walk (build-tag-free, #244)
 │       ├── waits_ebpf.go          Waits every second; stacks and futex words through /proc/<pid>/mem (#244)
+│       ├── waits_sockets.go       the target's TCP sockets: who sent last, the tick measured, the pending list (build-tag-free, #244)
 │       ├── mem_proc.go            statm + RssAnon + faults, each named for what it is (#205)
 │       ├── mem_ebpf.go            mmap/munmap/brk counts from raw_syscalls
 │       ├── heap_ebpf.go           libc malloc/free pairing, or the Go lane (#53)
@@ -2210,8 +2211,7 @@ the deadlocks, and the roots of the convoys. A snapshot, not a total.
   program a goroutine blocked on a `sync.Mutex` is on no thread's stack. Its
   thread is parked in the runtime, a condition with `runtime_lock`.
 - **Pid mode only.** A 32-bit target is refused, as io refuses one. musl's
-  owners, a socket's peer and age, and the trigger (#235) are #244's second
-  part.
+  owners and the trigger (#235) are left for later.
 - **The cost is ptop's** (`bench/results/2026-12-19-aarch64-waits-cost.txt`).
   A snapshot takes ~0.5ms for 200 threads, 4-6ms for 2,000, and up to 37ms
   for the first, which symbolizes every stack. A stack is walked again only
@@ -2244,6 +2244,104 @@ parks a Go thread behind a `sync.Mutex` in the selftest itself
 - only the leaf frame consulted: 9 checks, the Go thread's included. glibc
   2.43's leaf frames are unnamed;
 - the waiter-as-owner read as stale: the cycle of one is gone.
+
+### A stuck request is a connection, not a thread (#244)
+
+A pool that parks a thread per request shows a hang as a thread blocked in a
+socket read. Go, Node, Netty and asyncio park none: the goroutine is on no
+thread's stack, and the thread sits in epoll. So `Waits` also lists the
+target's TCP connections waiting on an answer (`pending`), and a thread
+blocked on a TCP socket carries it (`BlockedThread.socket`).
+
+- **A second iterator, `iter/task_file`, linked to the target (6.1+).**
+  - `waits_sock` visits each fd of the target and keeps TCP over IPv4 or
+    IPv6: the inode's mode, then `sk_family`, `sk_type` and `sk_protocol`.
+  - It writes the kernel's own state: the 4-tuple, the sequence numbers, the
+    data segment counts, the retransmission timeouts, and three stamps. They
+    are the last data sent (`lsndtime`), the last data received
+    (`icsk_ack.lrcvtime`) and the last ACK (`rcv_tstamp`).
+  - It reads no user memory and adds nothing to the packet path.
+  - Unscoped it would walk every fd on the host. So an older kernel gets no
+    socket list (`sockets_read` false, `sockets_error` naming 6.1), and the
+    thread view is unchanged.
+- **The stamps are ticks, so the tick is measured.** `CONFIG_HZ` is in no
+  file every kernel has.
+  - Each record carries `bpf_jiffies64()`.
+  - `jiffyClock` times the ticks against Go's monotonic clock, from a
+    reading taken at `Start`, over 500ms at least.
+  - It snaps to 100, 250, 300 or 1000Hz when within 5%.
+  - Until then the ages are absent, never 0, and nothing is pending.
+- **Who sent last (`targetSpokeLast`):**
+  - The stamps decide when they differ.
+  - A connection that carried data one way is ordered by that.
+  - A send and a receive in one tick are ordered by the sequence space.
+    `snd_wl1` is the sequence of the peer's segment that last moved the
+    target's ack or window. At `rcv_nxt`, the peer has sent no data since it
+    last acknowledged the target, so the target spoke last. Behind it, the
+    peer's data came with or after that acknowledgement.
+  - In a tie, a send the peer has not acknowledged is the last word: the
+    peer's data cannot have answered it.
+  - The first version read a tie as answered. A server that speaks first
+    (SMTP, MySQL, FTP) gets its client's command within a tick of its
+    greeting, and a tick is 4ms at 250Hz. Both of the selftest's greetings
+    landed in one tick in every run read here.
+- **The rules (`pendingOf`):**
+  - Sent and not acknowledged past a retransmission timeout:
+    `sent_without_reply`, not acknowledged, whichever side opened it. It
+    waited since the peer's last ACK, which is how long the peer has been
+    silent; a retransmission moves `lsndtime`, so the send is no clock.
+    Before the first timeout it is a send in flight.
+  - A connection the target opened, its last data the target's, all
+    acknowledged: `sent_without_reply`, acknowledged, since the send. The
+    peer's kernel has the request and its application has not answered.
+  - A connection the target accepted, its last data the peer's:
+    `received_without_reply`, since the receive. A request the target holds.
+  - A client that received last and a server that sent last are answered.
+- **Accepted or connected is #195's rule:** the local endpoint is one a
+  listener of the target holds, in the same pass. A listener closed since
+  the accept reads connected.
+- **A socket is listed once**, at its lowest fd, by inode. A pending
+  connection lists the blocked threads reading it.
+- **The peer goes on the wire** as `NetConn.remote` does.
+- **Only what is listed is formatted.** Ranking 10,000 sockets costs ~0.85ms
+  and 0.9 MB. Formatting every pending connection before the cut cost 19ms
+  and 10 MB.
+- **What it cannot say:**
+  - A long poll, a stream and a replication link have the shape of a stuck
+    request.
+  - A peer's window update after its own last data moves `snd_wl1` to
+    `rcv_nxt`. In a tie that reads as the target speaking last. A peer sends
+    one when its application frees much of its receive buffer at once.
+  - UDP, unix sockets and QUIC keep no such state.
+- **The cost is ptop's**
+  (`bench/results/2026-12-21-aarch64-waits-sockets-cost.txt`). A read costs
+  33µs for 100 sockets, 0.18ms for 1,000 and 3.4ms for 10,000. The iterator
+  takes a reference on each file under RCU and reads the socket with no
+  lock. A target read nonstop showed no slowdown above the host's noise.
+
+The `waits` case runs a C program (`testdata/waitsock.c`) against peers in
+the selftest, another process. Every age is graded against the selftest's
+own clock, within 150ms.
+- A client whose peer greets it, then reads its request and never answers.
+  The blocked thread names the peer and how long ago it sent. The
+  connection is `sent_without_reply`, acknowledged, with that thread.
+- A client whose peer drops every segment (`SO_ATTACH_FILTER`): not
+  acknowledged, 100 bytes unacked, retransmitted, silent since the
+  handshake.
+- A request the program accepted and never reads, and one that followed its
+  greeting: `received_without_reply`, 100 bytes unread, since each arrived.
+- Controls: a client that got its answer and a server that gave one. Each
+  thread is named on its socket, and neither connection is pending.
+- The iterator unscoped (`bpf.UnscopedWaitsForSelftest`): no socket list,
+  naming 6.1, and the socket wait still listed.
+
+Each rule undone fails its own check:
+- a tie read as answered: the acknowledged request and the greeted one (3
+  checks);
+- the origin ignored: the held and greeted requests, and the server that
+  answered reads pending (4);
+- an unacknowledged send read as acknowledged: the dropped request (2);
+- the tick fixed at 250Hz on a 1000Hz kernel: every age 4x (5).
 
 ### A slower machine is not a slower process (#273)
 
