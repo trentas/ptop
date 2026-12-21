@@ -17,8 +17,8 @@ import (
 // same numbers at compile time.
 func TestWaitsTaskMatchesTheProgramsLayout(t *testing.T) {
 	var w WaitsTask
-	if got := unsafe.Sizeof(w); got != 88 {
-		t.Fatalf("WaitsTask is %d bytes, the program's struct is 88", got)
+	if got := unsafe.Sizeof(w); got != 96 {
+		t.Fatalf("WaitsTask is %d bytes, the program's struct is 96", got)
 	}
 	for _, f := range []struct {
 		name      string
@@ -28,6 +28,7 @@ func TestWaitsTaskMatchesTheProgramsLayout(t *testing.T) {
 		{"pc", unsafe.Offsetof(w.PC), 40},
 		{"lr", unsafe.Offsetof(w.LR), 64},
 		{"comm", unsafe.Offsetof(w.Comm), 72},
+		{"jiffies", unsafe.Offsetof(w.Jiffies), 88},
 	} {
 		if f.got != f.want {
 			t.Errorf("WaitsTask's %s at %d, the program's at %d", f.name, f.got, f.want)
@@ -42,6 +43,29 @@ func TestWaitsTaskMatchesTheProgramsLayout(t *testing.T) {
 	}
 	if m := spec.Maps["waits_cfg"]; m == nil || m.ValueSize != uint32(unsafe.Sizeof(struct{ NsInum, Tgid uint32 }{})) {
 		t.Errorf("waits_cfg: %+v, the loader writes 8 bytes", m)
+	}
+}
+
+// The socket iterator's records are copied the same way.
+func TestWaitsSockMatchesTheProgramsLayout(t *testing.T) {
+	var s WaitsSock
+	if got := unsafe.Sizeof(s); got != 104 {
+		t.Fatalf("WaitsSock is %d bytes, the program's struct is 104", got)
+	}
+	for _, f := range []struct {
+		name      string
+		got, want uintptr
+	}{
+		{"lsndtime", unsafe.Offsetof(s.LsndTime), 12},
+		{"data_segs_in", unsafe.Offsetof(s.DataSegsIn), 44},
+		{"saddr", unsafe.Offsetof(s.Saddr), 52},
+		{"snd_wl1", unsafe.Offsetof(s.SndWl1), 84},
+		{"ino", unsafe.Offsetof(s.Ino), 88},
+		{"jiffies", unsafe.Offsetof(s.Jiffies), 96},
+	} {
+		if f.got != f.want {
+			t.Errorf("WaitsSock's %s at %d, the program's at %d", f.name, f.got, f.want)
+		}
 	}
 }
 

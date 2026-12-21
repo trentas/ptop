@@ -554,15 +554,25 @@ func toWaits(x collector.Waits) *pb.Waits {
 		Threads:      uint32(x.Threads),
 		BlockedTotal: uint32(x.BlockedTotal),
 		LocksTotal:   uint32(x.LocksTotal),
-		Coverage:     &pb.WaitsCoverage{MemoryReadable: x.Coverage.MemoryReadable, MemoryError: x.Coverage.MemoryError},
+		PendingTotal: uint32(x.PendingTotal),
+		Coverage: &pb.WaitsCoverage{MemoryReadable: x.Coverage.MemoryReadable, MemoryError: x.Coverage.MemoryError,
+			SocketsRead: x.Coverage.SocketsRead, SocketsError: x.Coverage.SocketsError},
 	}
 	for _, b := range x.Blocked {
 		out.Blocked = append(out.Blocked, &pb.BlockedThread{
 			Tid: uint32(b.TID), Name: b.Name, WaitedNs: b.WaitedNs, SinceAttach: b.SinceAttach,
 			Kind: pb.WaitKind(b.Kind), Syscall: b.Syscall, FdClass: b.FDClass, Direction: b.Direction,
 			Device: b.Device, Uninterruptible: b.Uninterruptible, Stopped: b.Stopped, Iowait: b.IOWait,
-			LockId: uint32(b.LockID), Stack: waitFrames(b.Stack),
+			LockId: uint32(b.LockID), Socket: waitSocket(b.Socket), Stack: waitFrames(b.Stack),
 		})
+	}
+	for _, p := range x.Pending {
+		pc := &pb.PendingConnection{Kind: pb.PendingKind(p.Kind), WaitedNs: p.WaitedNs, Acknowledged: p.Acknowledged,
+			Socket: waitSocket(&p.Socket)}
+		for _, t := range p.Threads {
+			pc.Threads = append(pc.Threads, uint32(t))
+		}
+		out.Pending = append(out.Pending, pc)
 	}
 	for _, l := range x.Locks {
 		wl := &pb.WaitLock{Id: uint32(l.ID), Flavor: pb.LockFlavor(l.Flavor), OwnerUnknown: pb.OwnerUnknown(l.Unknown)}
@@ -587,6 +597,23 @@ func toWaits(x collector.Waits) *pb.Waits {
 			Tid: uint32(r.TID), Name: r.Name, Running: r.Running, Kind: pb.WaitKind(r.Kind), Syscall: r.Syscall,
 			WaitedNs: r.WaitedNs, SinceAttach: r.SinceAttach, Behind: uint32(r.Behind), Stack: waitFrames(r.Stack),
 		})
+	}
+	return out
+}
+
+// waitSocket maps a TCP socket of a waits snapshot. Its ages are absent
+// until a kernel tick's length is known, never 0.
+func waitSocket(s *collector.WaitSocket) *pb.WaitSocket {
+	if s == nil {
+		return nil
+	}
+	out := &pb.WaitSocket{
+		Fd: uint32(s.FD), Local: s.Local, Remote: s.Remote, State: s.State, Origin: connOrigins[s.Origin],
+		UnackedBytes: s.UnackedBytes, UnsentBytes: s.UnsentBytes, UnreadBytes: s.UnreadBytes, Retransmits: uint32(s.Retransmits),
+	}
+	if s.AgesKnown {
+		sent, recv, acked := s.SentAgoNs, s.ReceivedAgoNs, s.AckedAgoNs
+		out.SentAgoNs, out.ReceivedAgoNs, out.AckedAgoNs = &sent, &recv, &acked
 	}
 	return out
 }

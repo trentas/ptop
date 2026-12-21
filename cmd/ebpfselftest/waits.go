@@ -223,6 +223,7 @@ func checkWaits(g *grader, _ int) {
 	checkWaitsPlanted(g, bin)
 	checkWaitsStripped(g, stripped)
 	checkWaitsGo(g)
+	checkWaitsSockets(g, dir)
 }
 
 // checkWaitsPlanted grades every wait waits.c plants, from one snapshot.

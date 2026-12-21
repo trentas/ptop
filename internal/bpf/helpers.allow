@@ -176,6 +176,7 @@ tls.bpf.o       bpf_probe_read_user
 tls.bpf.o       bpf_ringbuf_reserve
 tls.bpf.o       bpf_ringbuf_submit
 
+waits.bpf.o     bpf_jiffies64
 waits.bpf.o     bpf_map_lookup_elem
 waits.bpf.o     bpf_probe_read_kernel
 waits.bpf.o     bpf_seq_write

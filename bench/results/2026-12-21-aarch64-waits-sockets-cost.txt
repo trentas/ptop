@@ -1,0 +1,56 @@
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work:
+              load average 1.3-1.6 over the runs)
+kernel        7.3.6, CONFIG_HZ=1000
+ptop          feat/244-socket-waits against main (4e6d6bc), eBPF build (-tags=ebpf)
+targets       Python, N TCP connections to a listener in the test's process,
+              each with 10 bytes sent; N = 100, 1,000, 10,000
+              the 10,000 also ping-pong one byte on a loopback pair of their
+              own, counting round trips
+
+What a socket read costs ptop
+-----------------------------
+A throwaway test in internal/bpf (not committed) opened the waits tracer on
+the target and timed 50 reads of WaitsTracer.Sockets (the task_file
+iterator, linked to the target, and the decode), and of the thread iterator
+beside it for scale:
+
+N         socket read p50 / p90 / max        thread read p50
+100       33µs / 42µs / 108µs                3.0µs
+1,000     178µs / 274µs / 708µs              3.4µs
+10,000    3.4ms / 4.5ms / 8.8ms              8.1µs
+
+The iterator walks every fd of the target and stops at the sockets: a file
+that is not one costs a mode check. A TCP socket costs ~0.3µs, its CO-RE
+reads and a 104-byte record.
+
+BenchmarkWaitSocketsPending (pkg/collector, committed): 10,000 sockets on one
+listener port, indexed and run through the pending rules, 64 listed. Five
+runs: 0.76-0.91ms, 0.9 MB and 569 allocations a snapshot. Only the
+connections listed are formatted. The first version formatted every pending
+connection before the cut, and kept two maps of whole records: 19ms and
+10 MB a snapshot, measured on the same host under load 15, where every
+figure doubles; 6ms and 1.2 MB with the records indexed by position.
+
+At one snapshot a second, 10,000 sockets cost ptop ~4.3ms a second: 0.4% of
+a core. 1,000 cost ~0.3ms.
+
+What it costs the target
+------------------------
+The iterator is attached to nothing that fires. It takes a reference on each
+file it visits, under RCU, and reads the socket with no lock: the target's
+socket calls do not wait for it.
+
+The 10,000-socket target's ping-pong rate over 4s, with nothing reading it,
+then with the tracer reading its sockets nonstop (~200 reads a second,
+against one a second in use), alternating:
+
+round   no reader     reader nonstop   reads
+0       46,488/s      98,487/s         983
+1       62,484/s      83,482/s         877
+2       72,487/s      68,456/s         462
+
+The rate moves by 50% between rounds of the same arm, and goes up under the
+reader in two of three: a busy CPU keeps the guest's vCPUs fast (#273). No
+slowdown shows above that noise, at 200 times the rate ptop reads.
