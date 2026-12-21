@@ -1,5 +1,11 @@
 package bpf
 
+import (
+	"strings"
+
+	"github.com/cilium/ebpf/btf"
+)
+
 // Who opened a connection, as the network program records it (#195).
 // Build-tag-free: the collector converts the tracer's rows in both builds.
 
@@ -18,3 +24,114 @@ const (
 	// which it got by accept().
 	NetOriginAccepted
 )
+
+// Net error kinds, as network.bpf.c's NET_ERR_* (#56, #236). Build-tag-free:
+// the collector names them in both builds.
+const (
+	NetErrRefused          uint32 = 0 // ECONNREFUSED: an RST or ICMP port unreachable to the SYN
+	NetErrReset            uint32 = 1 // ECONNRESET or EPIPE: an RST received after the handshake
+	NetErrRetransmit       uint32 = 2 // an skb was retransmitted
+	NetErrTimeout          uint32 = 3 // ETIMEDOUT: the kernel gave up retransmitting
+	NetErrUnreachable      uint32 = 4 // an ICMP net or host unreachable ended it
+	NetErrAbandoned        uint32 = 5 // the target closed it while it was connecting
+	NetErrError            uint32 = 6 // another errno ended it
+	NetErrResetSent        uint32 = 7 // the target's socket sent an RST
+	NetErrSynackRetransmit uint32 = 8 // the target's listener repeated a SYN-ACK
+)
+
+// Flags on a net error record, as NET_EV_*.
+const (
+	// NetEvHandshake: the connection never established.
+	NetEvHandshake uint32 = 1
+	// NetEvAfterSend: the failure came within a second of a send no received
+	// byte had answered.
+	NetEvAfterSend uint32 = 2
+)
+
+// NetNsUnknown is a duration the program has no start for: a silence that
+// began before anything it saw.
+const NetNsUnknown = ^uint64(0)
+
+// NetResetReasonUnsupported is the reason of a reset sent on a kernel whose
+// tcp_send_reset carries none (before 6.10).
+const NetResetReasonUnsupported = ^uint32(0)
+
+// NetIdleBuckets is how many buckets a peer's idle histograms have: 0 is under
+// one second, b >= 1 is [2^(b-1), 2^b) seconds, and the last is open-ended.
+const NetIdleBuckets = 16
+
+// NetPeerIdle is one peer's idle histograms, cumulative since the attach
+// (#236). Reset counts, by the silence before it, each send no received byte
+// answered before a reset arrived within a second of it. Answered counts each
+// send a received byte answered, by the silence before it, from one second up.
+type NetPeerIdle struct {
+	Family   uint16
+	Addr     [16]byte // network order; the first 4 bytes for IPv4
+	Reset    [NetIdleBuckets]uint64
+	Answered [NetIdleBuckets]uint64
+}
+
+// NetListenEndpoint is a listening endpoint as /proc/<pid>/net/tcp{,6} shows
+// it: the address it is bound to (zero for a wildcard), network order, and its
+// port.
+type NetListenEndpoint struct {
+	Family uint16
+	Addr   [16]byte
+	Port   uint16
+}
+
+// resetReasonNames reads enum sk_rst_reason from the kernel's BTF:
+// SK_RST_REASON_TCP_ABORT_ON_CLOSE is "tcp_abort_on_close". The enum grew
+// between 6.10 and 6.12, so the names are the running kernel's, never a list
+// in this file. SK_RST_REASON_MAX is not a reason.
+func resetReasonNames(spec *btf.Spec) map[uint32]string {
+	out := map[uint32]string{}
+	var e *btf.Enum
+	if spec == nil || spec.TypeByName("sk_rst_reason", &e) != nil {
+		return out
+	}
+	for _, v := range e.Values {
+		name := strings.TrimPrefix(v.Name, "SK_RST_REASON_")
+		if name == "MAX" {
+			continue
+		}
+		out[uint32(v.Value)] = strings.ToLower(name)
+	}
+	return out
+}
+
+// NetErrorRecord is the 1:1 layout of struct net_error_event in
+// programs/network.bpf.c. Fixed size 96 bytes; binary.LittleEndian parses it
+// directly from the ring buffer. Key is the connection 5-tuple (network-order
+// addrs, host-order ports), decoded the same way as net_conn_map keys. Kind is
+// one of NetErr*, Flags of NetEv*.
+type NetErrorRecord struct {
+	TsNs        uint64
+	Key         NetConnKey // 40 bytes
+	Kind        uint32
+	Retransmits uint32
+	DetailNs    uint64
+	IdleNs      uint64 // NetNsUnknown when the silence has no start
+	SendGapNs   uint64 // NetNsUnknown unless a send was unanswered
+	Err         int32  // sk_err at the close, a positive errno
+	Reason      uint32 // a sent reset's reason; NetResetReasonUnsupported
+	Flags       uint32
+	_           uint32
+}
+
+// netErrorRecordSize is sizeof(struct net_error_event).
+const netErrorRecordSize = 96
+
+// hookOf names the event a program's section hooks: "group:event" for a
+// tracepoint, the event alone for a BTF tracepoint, a kprobe's function.
+// tcp_send_reset is in the tcp group, but a tp_btf section does not say so.
+func hookOf(section string) string {
+	parts := strings.Split(section, "/")
+	switch {
+	case len(parts) == 3 && parts[0] == "tracepoint":
+		return parts[1] + ":" + parts[2]
+	case len(parts) == 2 && parts[0] == "tp_btf" && strings.HasPrefix(parts[1], "tcp_"):
+		return "tcp:" + parts[1]
+	}
+	return parts[len(parts)-1]
+}

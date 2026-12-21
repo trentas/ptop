@@ -346,6 +346,15 @@ message SyscallErrorStat {
   // The first and last failure of the key since attach.
   int64 first_unix_nano = 9;
   int64 last_unix_nano = 10;
+  // The network probe's kind for the same failure, seen from the connection
+  // (#236): "refused", "reset", "timeout" or "unreachable". A connect that
+  // fails ECONNREFUSED here is a "refused" NetErrorEvent there, a read that
+  // fails ECONNRESET a "reset". One event, two views: never add the two.
+  // The views do not match one for one: a non-blocking connect's failure is
+  // read with getsockopt and fails no call, one reset can fail several, and a
+  // route the kernel refuses before any SYN fails connect with no network
+  // event. Empty when the network probe does not count this failure.
+  string network_kind = 11;
 }
 
 // ErrorExpectation is what the table of expected errors says of a failure.
@@ -486,20 +495,102 @@ message NetThroughputSample {
   // connections is exactly what this field exists to qualify: zero is the
   // difference between a total and a total known to be complete.
   uint64 dropped_connections = 5;
+  // Each peer's idle histograms, cumulative since the attach (#236). Absent on
+  // the /proc lane, which sees no send and no reset.
+  repeated PeerIdleHistogram peer_idle = 6;
+  // Idle samples the kernel had no room for, cumulative: a peer past the
+  // 1,024 it keeps. Non-zero means the histograms are short by that many.
+  uint64 peer_idle_lost = 7;
+  // Runs of the probe's programs the kernel skipped, by the event each one
+  // hooks ("tcp:tcp_send_reset"), cumulative since the attach (#236): each
+  // program's recursion_misses. The kernel runs a program once per CPU at a
+  // time and skips a run that finds it running there already. A BTF
+  // tracepoint's program can be preempted (7.3), and a thread preempted
+  // inside it skips it for every other thread on that CPU meanwhile. Each
+  // skipped run may be an event not counted, so what that event counts is
+  // short by at most this many. An event absent skipped nothing.
+  map<string, uint64> skipped_runs = 8;
 }
 
-// NetErrorEvent is a kernel-observed network failure (#56), correlated to a
-// connection by its peer 5-tuple. kind is "refused" (RST while still
-// connecting), "reset" (RST mid-stream), or "retransmit" (a tcp_retransmit_skb
-// fired). detail_ms is the latency from the relevant baseline to the RST
-// (SYN_SENT→RST for refused, ESTABLISHED→RST for reset); 0 for retransmit.
-// retransmits is the connection's running retransmit count at event time. The
-// event timestamp lives on the Event envelope.
+// PeerIdleHistogram is how long connections to one peer had been quiet before
+// a send, split by what followed the send (#236). A device in the path with an
+// idle timeout shorter than a client's pool keep-alive forgets the flow and
+// answers the next send with a reset: those resets land in `resets` at the
+// silence before the send, and the sends that the peer answered land in
+// `answered`. The second is the denominator: without it, "connections idle for
+// 60s die" and "most connections idle for 60s" read the same. Nothing here
+// infers a timeout or names a device.
+//
+// Both have 16 buckets. Bucket 0 is under one second, bucket b >= 1 is
+// [2^(b-1), 2^b) seconds, and bucket 15 is 16384s and up. `answered` counts
+// from one second up, so its bucket 0 is always 0. Silence is no byte either
+// way, which a slow response is too: a server's send after two quiet seconds
+// is two seconds idle to a device in the path.
+message PeerIdleHistogram {
+  string peer = 1; // the remote address; no port, since a server's clients each have their own
+  // Sends nothing answered before a reset arrived within one second of them,
+  // by the silence before the send.
+  repeated uint64 resets = 2;
+  // Sends a received byte answered, by the silence before the send, from one
+  // second up.
+  repeated uint64 answered = 3;
+}
+
+// NetErrorEvent is a kernel-observed failure of one of the target's TCP
+// connections (#56, #236), correlated to it by its 4-tuple. The event
+// timestamp lives on the Event envelope. kind is:
+//   - "refused": the connect got ECONNREFUSED, an RST or an ICMP port
+//     unreachable answering its SYN;
+//   - "timeout": ETIMEDOUT, the kernel gave up retransmitting: the SYNs
+//     (phase handshake), the data or the keep-alives;
+//   - "unreachable": an ICMP net or host unreachable ended it (ENETUNREACH,
+//     EHOSTUNREACH, EHOSTDOWN, ENONET), at once or at the timeout it fed;
+//   - "abandoned": the target closed the socket while it was connecting. Its
+//     own connect timeout, usually: the kernel retries a SYN for about two
+//     minutes, and a client gives up long before;
+//   - "reset": an RST received after the handshake (ECONNRESET, or EPIPE in
+//     CLOSE_WAIT);
+//   - "error": another errno ended the connection (ECONNABORTED from a socket
+//     destroyed by `ss -K`, for one); errno says which;
+//   - "reset_sent": the target's socket sent an RST, with the kernel's reason;
+//   - "retransmit": a segment was retransmitted, the conn's running count in
+//     retransmits;
+//   - "synack_retransmit": the target's listener repeated its SYN-ACK to a
+//     client whose ACK had not arrived, the request's count in retransmits (1
+//     for its first). A slow or incomplete passive open: the ACK may still
+//     arrive. remote is the client, local the listener's endpoint.
+// Every kind but the last two is read where the connection reached CLOSE, from
+// the errno the kernel recorded on the socket.
 message NetErrorEvent {
   string kind = 1;
   string remote = 2; // peer host:port
   uint32 retransmits = 3;
+  // Since the SYN for phase "handshake", since the connection was established
+  // otherwise. 0 when the probe did not see that moment.
   double detail_ms = 4;
+  // "handshake": the connection never established. "after_idle": it had been
+  // quiet for a second or more, before the unanswered send when there was one.
+  // "established" otherwise.
+  string phase = 5;
+  string local = 6; // the target's end, host:port
+  // The errno the kernel recorded on the socket, by its own name; empty when
+  // none ("abandoned", "reset_sent", the retransmits).
+  string errno = 7;
+  // reset_sent only: the kernel's reason, as the running kernel names it
+  // (enum sk_rst_reason, "tcp_abort_on_close"), its number where the kernel
+  // does not name it, "not_specified" where the kernel gave none, and
+  // "unsupported_kernel" before 6.10, whose event carries no reason. The reason
+  // describes the sender: a reset received never has one.
+  string reason = 8;
+  // Since a byte last moved either way. Absent when the probe saw no byte and
+  // no establishment, so the silence has no start it knows.
+  optional double idle_ms = 9;
+  // When a send was unanswered: the silence before it. Absent otherwise, or
+  // when that silence has no start the probe knows.
+  optional double send_gap_ms = 10;
+  // A reset that came within one second of a send nothing had answered: it
+  // answered that send. The peer's PeerIdleHistogram counts it in `resets`.
+  bool after_send = 11;
 }
 
 // TLSPayloadEvent is plaintext observed around a TLS call (#55), captured via

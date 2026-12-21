@@ -119,21 +119,50 @@ func netErrorMessage(e collector.NetError) string {
 		}
 		return fmt.Sprintf("refused → %s", e.Remote)
 	case "reset":
-		if e.DetailMs > 0 {
+		switch {
+		case e.Phase == "after_idle" && e.SendGapMs != nil:
+			return fmt.Sprintf("reset → %s on a send after %s idle", e.Remote, fmtIdle(*e.SendGapMs))
+		case e.Phase == "after_idle" && e.IdleMs != nil:
+			return fmt.Sprintf("reset → %s after %s idle", e.Remote, fmtIdle(*e.IdleMs))
+		case e.DetailMs > 0:
 			return fmt.Sprintf("reset → %s mid-stream (%.1fms)", e.Remote, e.DetailMs)
 		}
 		return fmt.Sprintf("reset → %s mid-stream", e.Remote)
+	case "timeout":
+		if e.Phase == "handshake" {
+			return fmt.Sprintf("connect timeout → %s (%s)", e.Remote, fmtIdle(e.DetailMs))
+		}
+		return fmt.Sprintf("timeout → %s", e.Remote)
+	case "unreachable":
+		return fmt.Sprintf("unreachable → %s (%s)", e.Remote, e.Errno)
+	case "abandoned":
+		return fmt.Sprintf("connect abandoned → %s after %s", e.Remote, fmtIdle(e.DetailMs))
+	case "error":
+		return fmt.Sprintf("%s → %s", e.Errno, e.Remote)
+	case "reset_sent":
+		return fmt.Sprintf("RST sent → %s (%s)", e.Remote, e.Reason)
 	case "retransmit":
 		return fmt.Sprintf("retransmit ×%d → %s", e.Retransmits, e.Remote)
+	case "synack_retransmit":
+		return fmt.Sprintf("SYN-ACK ×%d ← %s on %s", e.Retransmits, e.Remote, e.Local)
 	default:
 		return fmt.Sprintf("%s → %s", e.Kind, e.Remote)
 	}
 }
 
-// netErrorColor maps an error kind to a severity color: a fatal RST is red,
-// a retransmit (recoverable backoff) is amber.
+// fmtIdle is a duration in milliseconds, in the unit that reads at a glance.
+func fmtIdle(ms float64) string {
+	if ms >= 1000 {
+		return fmt.Sprintf("%.1fs", ms/1000)
+	}
+	return fmt.Sprintf("%.0fms", ms)
+}
+
+// netErrorColor maps an error kind to a severity color: a connection that
+// ended is red, a retransmit or a repeated SYN-ACK (recoverable backoff) is
+// amber.
 func netErrorColor(kind string) lipgloss.Color {
-	if kind == "retransmit" {
+	if kind == "retransmit" || kind == "synack_retransmit" {
 		return ColorAmber
 	}
 	return ColorRed

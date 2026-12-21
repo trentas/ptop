@@ -489,7 +489,7 @@ func mechanismString(m attachMechanism) string {
 // the kernel refuses blocks it; one it can do without, or a kprobe, makes it
 // partial. --caps says both before any target exists.
 func TestOutlookWithAttachPoints(t *testing.T) {
-	reset := AttachVerdict{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_receive_reset",
+	reset := AttachVerdict{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_send_reset",
 		Refused: "this kernel has no such event"}
 	retrans := AttachVerdict{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_retransmit_skb",
 		Has: map[string]bool{"err": true}}
@@ -499,7 +499,7 @@ func TestOutlookWithAttachPoints(t *testing.T) {
 	s := fullyPrivileged()
 	s.AttachPoints = &AttachOutlook{Verdicts: []AttachVerdict{reset, retrans, sendmsg}}
 	m := outlookFor(t, s)
-	if o := m["network"]; !o.WillRun || len(o.Partial) != 1 || !strings.Contains(o.Partial[0], "tcp:tcp_receive_reset not attached") {
+	if o := m["network"]; !o.WillRun || len(o.Partial) != 1 || !strings.Contains(o.Partial[0], "tcp:tcp_send_reset not attached") {
 		t.Fatalf("an error event missing makes network partial, not blocked: %+v", o)
 	}
 	if o := m["syscalls"]; !o.WillRun || len(o.Partial) != 0 {
@@ -538,7 +538,7 @@ func TestCapJSON(t *testing.T) {
 	s := fullyPrivileged()
 	s.KernelMajor, s.KernelMinor = 6, 1
 	s.AttachPoints = &AttachOutlook{NetKprobeLane: true, Verdicts: []AttachVerdict{
-		{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_receive_reset"},
+		{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_send_reset"},
 		{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_cleanup_rbuf", Lane: netKprobeLaneName, Required: true,
 			Clones: []string{"tcp_cleanup_rbuf.isra.0"},
 			Gaps:   []string{"callers of tcp_cleanup_rbuf.isra.0 never reach it", inliningGap}},
@@ -583,7 +583,7 @@ func TestCapJSON(t *testing.T) {
 	if !net || len(got.AttachPoints) != 2 {
 		t.Fatalf("network %v, attach points %v", net, got.AttachPoints)
 	}
-	if p := got.AttachPoints[0]; p.Point != "tcp:tcp_receive_reset" || p.Kind != "tp_btf" || !p.Used || p.Verdict != "whole" {
+	if p := got.AttachPoints[0]; p.Point != "tcp:tcp_send_reset" || p.Kind != "tp_btf" || !p.Used || p.Verdict != "whole" {
 		t.Errorf("event = %+v", p)
 	}
 	if p := got.AttachPoints[1]; p.Verdict != "partial" || !p.Used || len(p.Clones) != 1 {

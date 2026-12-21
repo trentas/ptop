@@ -148,3 +148,24 @@ func TestSortFailures(t *testing.T) {
 		t.Errorf("order %q, want %q", got, want)
 	}
 }
+
+// A failed call the network probe also counts says so (#236), so a consumer
+// adding the two views of one failure is told not to.
+func TestNetworkKindMarksTheOverlap(t *testing.T) {
+	for _, c := range []struct{ syscall, errno, class, want string }{
+		{"connect", "ECONNREFUSED", "socket", "refused"},
+		{"connect", "ETIMEDOUT", "socket", "timeout"},
+		{"connect", "EHOSTUNREACH", "unclassified", "unreachable"},
+		{"read", "ECONNRESET", "socket", "reset"},
+		{"write", "EPIPE", "socket", "reset"},
+		{"sendto", "ENETUNREACH", "socket", "unreachable"},
+		// Not the network probe's: a pipe's EPIPE, a socket's readiness loop.
+		{"write", "EPIPE", "pipe", ""},
+		{"read", "EAGAIN", "socket", ""},
+		{"openat", "ETIMEDOUT", "other", ""},
+	} {
+		if got := networkKind(c.syscall, c.errno, c.class); got != c.want {
+			t.Errorf("%s %s on %s: %q, want %q", c.syscall, c.errno, c.class, got, c.want)
+		}
+	}
+}

@@ -75,6 +75,9 @@ const (
 	argSockPtr argKind = iota + 1
 	// argInt: an integer of at most 8 bytes, read as one.
 	argInt
+	// argReqSockPtr: a pointer to struct request_sock, a passive open's
+	// request (#236).
+	argReqSockPtr
 )
 
 func (k argKind) String() string {
@@ -83,6 +86,8 @@ func (k argKind) String() string {
 		return "struct sock *"
 	case argInt:
 		return "an integer"
+	case argReqSockPtr:
+		return "struct request_sock *"
 	}
 	return "?"
 }
@@ -120,12 +125,20 @@ type attachPoint struct {
 // reads. TestAttachPointsMatchPrograms reads the .bpf.c sources back, so a new
 // SEC("kprobe/…") or SEC("tp_btf/…") without a row here fails.
 var attachPoints = []attachPoint{
-	{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_receive_reset", Program: "handle_tcp_reset",
-		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}}},
 	{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_retransmit_skb", Program: "handle_tcp_retransmit",
 		Args: []argWant{
 			{Index: 0, Name: "sk", Kind: argSockPtr},
 			{Index: 2, Name: "err", Kind: argInt, Optional: true},
+		}},
+	{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_send_reset", Program: "handle_send_reset",
+		Args: []argWant{
+			{Index: 0, Name: "sk", Kind: argSockPtr},
+			{Index: 2, Name: "reason", Kind: argInt, Optional: true},
+		}},
+	{Collector: "network", Kind: AttachKindRawTP, Group: "tcp", Name: "tcp_retransmit_synack", Program: "handle_synack_retransmit",
+		Args: []argWant{
+			{Index: 0, Name: "sk", Kind: argSockPtr},
+			{Index: 1, Name: "req", Kind: argReqSockPtr},
 		}},
 	{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_sendmsg", Program: "handle_tcp_sendmsg",
 		Lane: netKprobeLaneName, Required: true,
@@ -424,13 +437,17 @@ func sameParams(protos []*btf.FuncProto) bool {
 
 func matches(t btf.Type, k argKind) bool {
 	switch k {
-	case argSockPtr:
+	case argSockPtr, argReqSockPtr:
+		want := "sock"
+		if k == argReqSockPtr {
+			want = "request_sock"
+		}
 		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
 		if !ok {
 			return false
 		}
 		s, ok := btf.UnderlyingType(ptr.Target).(*btf.Struct)
-		return ok && s.Name == "sock"
+		return ok && s.Name == want
 	case argInt:
 		switch u := btf.UnderlyingType(t).(type) {
 		case *btf.Int:

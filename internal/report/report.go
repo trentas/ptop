@@ -186,8 +186,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.net.addConns(ts, p.Network)
 	case *pb.Event_NetError:
 		e := p.NetError
-		b.netErr.add(e.GetKind()+"\x00"+e.GetRemote(), func() *pb.NetErrorCount {
-			return &pb.NetErrorCount{Kind: e.GetKind(), Remote: e.GetRemote()}
+		b.netErr.add(e.GetKind()+"\x00"+e.GetPhase()+"\x00"+e.GetRemote(), func() *pb.NetErrorCount {
+			return &pb.NetErrorCount{Kind: e.GetKind(), Phase: e.GetPhase(), Remote: e.GetRemote()}
 		})
 	case *pb.Event_Locks:
 		b.locks.add(ts, p.Locks, b.listCap)
@@ -1611,6 +1611,25 @@ type netAgg struct {
 	tx, rx, dropped mono
 	conns           span
 	rows            map[string]*connRow
+	peers           map[string]*peerRow
+	peerLost        mono
+	skipped         map[string]*mono // by event; absent from a reading is 0
+}
+
+// peerRow is one peer's idle histograms (#236), each bucket its own counter.
+// A peer first seen after the baseline had nothing at it: the kernel's
+// histograms are cumulative since the attach, so its base is 0.
+type peerRow struct {
+	peer            string
+	reset, answered [collector.PeerIdleBuckets]mono
+}
+
+func (p *peerRow) totals() (reset, answered uint64) {
+	for i := range p.reset {
+		reset += p.reset[i].delta()
+		answered += p.answered[i].delta()
+	}
+	return reset, answered
 }
 
 func (a *netAgg) addThroughput(ts int64, s *pb.NetThroughputSample) {
@@ -1618,6 +1637,75 @@ func (a *netAgg) addThroughput(ts int64, s *pb.NetThroughputSample) {
 	a.tx.see(s.GetTxBytes(), base)
 	a.rx.see(s.GetRxBytes(), base)
 	a.dropped.see(s.GetDroppedConnections(), base)
+	a.peerLost.see(s.GetPeerIdleLost(), base)
+	for ev, n := range s.GetSkippedRuns() {
+		if a.skipped == nil {
+			a.skipped = make(map[string]*mono)
+		}
+		m := a.skipped[ev]
+		if m == nil {
+			// An event first seen past the baseline skipped nothing before.
+			m = &mono{}
+			a.skipped[ev] = m
+		}
+		m.see(n, base)
+	}
+	if len(s.GetPeerIdle()) > 0 && a.peers == nil {
+		a.peers = make(map[string]*peerRow)
+	}
+	for _, h := range s.GetPeerIdle() {
+		r := a.peers[h.GetPeer()]
+		if r == nil {
+			r = &peerRow{peer: h.GetPeer()}
+			a.peers[h.GetPeer()] = r
+		}
+		for i, v := range h.GetResets() {
+			if i < len(r.reset) {
+				r.reset[i].see(v, base)
+			}
+		}
+		for i, v := range h.GetAnswered() {
+			if i < len(r.answered) {
+				r.answered[i].see(v, base)
+			}
+		}
+	}
+}
+
+// peerIdle is each peer's histograms over the window, the peers whose
+// histograms moved, ranked by resets, then answered sends.
+func (a *netAgg) peerIdle(n int) (top []*pb.PeerIdleHistogram, omitted uint64) {
+	rows := make([]*peerRow, 0, len(a.peers))
+	for _, p := range a.peers {
+		if r, ok := p.totals(); r+ok > 0 {
+			rows = append(rows, p)
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		ri, oi := rows[i].totals()
+		rj, oj := rows[j].totals()
+		if ri != rj {
+			return ri > rj
+		}
+		if oi != oj {
+			return oi > oj
+		}
+		return rows[i].peer < rows[j].peer
+	})
+	for i, p := range rows {
+		if i >= n {
+			r, ok := p.totals()
+			omitted += r + ok
+			continue
+		}
+		h := &pb.PeerIdleHistogram{Peer: p.peer,
+			Resets: make([]uint64, len(p.reset)), Answered: make([]uint64, len(p.answered))}
+		for b := range p.reset {
+			h.Resets[b], h.Answered[b] = p.reset[b].delta(), p.answered[b].delta()
+		}
+		top = append(top, h)
+	}
+	return top, omitted
 }
 
 func (a *netAgg) addConns(ts int64, s *pb.NetworkSnapshot) {
@@ -1680,6 +1768,16 @@ func (b *Builder) netReport(target *pb.TargetInfo, n int) *pb.NetworkReport {
 	if b.netErr.seen() || measured {
 		r.Errors = proto.Uint64(b.netErr.total)
 		r.ErrorCounts, r.OmittedErrors = b.netErr.top(n)
+	}
+	r.PeerIdle, r.OmittedPeerIdle = a.peerIdle(n)
+	r.PeerIdleLost = a.peerLost.delta()
+	for ev, m := range a.skipped {
+		if d := m.delta(); d > 0 {
+			if r.SkippedRuns == nil {
+				r.SkippedRuns = make(map[string]uint64)
+			}
+			r.SkippedRuns[ev] = d
+		}
 	}
 	return r
 }

@@ -69,6 +69,7 @@ func TestNetErrorsNewestFirstCapped(t *testing.T) {
 
 // TestNetErrorMessage covers the one-line rendering per error kind.
 func TestNetErrorMessage(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
 	cases := []struct {
 		name string
 		e    collector.NetError
@@ -82,6 +83,20 @@ func TestNetErrorMessage(t *testing.T) {
 			"reset → 1.2.3.4:443 mid-stream (42.0ms)"},
 		{"retransmit count", collector.NetError{Kind: "retransmit", Remote: "1.2.3.4:443", Retransmits: 7},
 			"retransmit ×7 → 1.2.3.4:443"},
+		{"reset on an idle send", collector.NetError{Kind: "reset", Phase: "after_idle", Remote: "1.2.3.4:443",
+			IdleMs: f(2), SendGapMs: f(45000)}, "reset → 1.2.3.4:443 on a send after 45.0s idle"},
+		{"reset into silence", collector.NetError{Kind: "reset", Phase: "after_idle", Remote: "1.2.3.4:443",
+			IdleMs: f(2500)}, "reset → 1.2.3.4:443 after 2.5s idle"},
+		{"connect timeout", collector.NetError{Kind: "timeout", Phase: "handshake", Remote: "1.2.3.4:443", DetailMs: 3000},
+			"connect timeout → 1.2.3.4:443 (3.0s)"},
+		{"unreachable", collector.NetError{Kind: "unreachable", Remote: "1.2.3.4:443", Errno: "EHOSTUNREACH"},
+			"unreachable → 1.2.3.4:443 (EHOSTUNREACH)"},
+		{"abandoned", collector.NetError{Kind: "abandoned", Remote: "1.2.3.4:443", DetailMs: 250},
+			"connect abandoned → 1.2.3.4:443 after 250ms"},
+		{"reset sent", collector.NetError{Kind: "reset_sent", Remote: "1.2.3.4:443", Reason: "tcp_abort_on_close"},
+			"RST sent → 1.2.3.4:443 (tcp_abort_on_close)"},
+		{"synack", collector.NetError{Kind: "synack_retransmit", Remote: "1.2.3.4:51000", Local: "10.0.0.9:8080", Retransmits: 2},
+			"SYN-ACK ×2 ← 1.2.3.4:51000 on 10.0.0.9:8080"},
 		{"unknown kind", collector.NetError{Kind: "weird", Remote: "h:1"}, "weird → h:1"},
 	}
 	for _, c := range cases {

@@ -26,15 +26,18 @@ import (
 // attaches and still misses every call site the compiler inlined, and every
 // call into a .isra/.constprop clone: DepSurf found tcp_retransmit_skb
 // compiled to a clone on some builds, where the probe counted nothing and
-// said active. They are BTF tracepoints now, and this case grades them
-// against what the target's own sockets saw:
+// said active. A retransmit is a BTF tracepoint now, and a refusal or a reset
+// is read where the connection reaches CLOSE, from the errno the kernel left
+// on the socket (#236). This case grades them against what the target's own
+// sockets saw:
 //
 //   - connects to a port nobody listens on, each refused (ECONNREFUSED);
 //   - connections a peer in another process resets (SO_LINGER 0), each read
 //     ending in ECONNRESET;
 //   - connects to a peer whose accept queue is full: its kernel drops each
 //     SYN, and the target's retransmits it. The count is the kernel's own,
-//     tcpi_total_retrans, read from each socket by the target.
+//     tcpi_total_retrans, read from each socket by the target. The target
+//     then closes each one still connecting: one abandoned connect each.
 //
 // Two controls: another process's refused connects to the same port, and the
 // peer's own SYN retransmits, must not be counted. Last, the probe the
@@ -194,6 +197,18 @@ func kindName(k uint32) string {
 		return "reset"
 	case bpf.NetErrRetransmit:
 		return "retransmit"
+	case bpf.NetErrTimeout:
+		return "timeout"
+	case bpf.NetErrUnreachable:
+		return "unreachable"
+	case bpf.NetErrAbandoned:
+		return "abandoned"
+	case bpf.NetErrError:
+		return "error"
+	case bpf.NetErrResetSent:
+		return "reset_sent"
+	case bpf.NetErrSynackRetransmit:
+		return "synack_retransmit"
 	}
 	return fmt.Sprintf("kind %d", k)
 }
@@ -347,17 +362,21 @@ func checkNetErrors(g *grader, pid int) {
 	var gotRefused, foreign int
 	gotResets := map[bpf.NetConnKey]int{}
 	gotRetrans := map[bpf.NetConnKey]int{}
+	gotAbandoned := map[bpf.NetConnKey]int{}
 	lastRunning := map[bpf.NetConnKey]uint32{}
 	var foreignSeen []string
 	for _, r := range recs {
 		switch {
-		case r.Kind == bpf.NetErrRefused && r.Key.DPort == uint16(refusedPort):
+		case r.Kind == bpf.NetErrRefused && r.Key.DPort == uint16(refusedPort) &&
+			r.Err == int32(unix.ECONNREFUSED) && r.Flags&bpf.NetEvHandshake != 0:
 			gotRefused++
-		case r.Kind == bpf.NetErrReset && resetKeys[r.Key]:
+		case r.Kind == bpf.NetErrReset && resetKeys[r.Key] && r.Err == int32(unix.ECONNRESET):
 			gotResets[r.Key]++
-		case r.Kind == bpf.NetErrRetransmit && hasKey(wantRetrans, r.Key):
+		case r.Kind == bpf.NetErrRetransmit && hasKey(wantRetrans, r.Key) && r.Flags&bpf.NetEvHandshake != 0:
 			gotRetrans[r.Key]++
 			lastRunning[r.Key] = r.Retransmits
+		case r.Kind == bpf.NetErrAbandoned && hasKey(wantRetrans, r.Key) && r.Flags&bpf.NetEvHandshake != 0:
+			gotAbandoned[r.Key]++
 		default:
 			foreign++
 			if len(foreignSeen) < 4 {
@@ -366,28 +385,33 @@ func checkNetErrors(g *grader, pid int) {
 		}
 	}
 
-	if !attached("tcp_receive_reset") {
-		g.skip("neterrors", "refused connects and resets", "this kernel does not attach tcp:tcp_receive_reset")
+	// Refusals and resets are read at CLOSE, which the probe always hooks.
+	if refused != netErrRefuse || otherErr != nil {
+		g.broken("neterrors", "plant refused connects", fmt.Errorf("%d of %d refused here; the other process: %v", refused, netErrRefuse, otherErr))
 	} else {
-		if refused != netErrRefuse || otherErr != nil {
-			g.broken("neterrors", "plant refused connects", fmt.Errorf("%d of %d refused here; the other process: %v", refused, netErrRefuse, otherErr))
-		} else {
-			g.check("neterrors", "each refused connect is one refusal, and another process's are not counted",
-				gotRefused == netErrRefuse, fmt.Sprintf("%d (not %d)", netErrRefuse, 2*netErrRefuse), strconv.Itoa(gotRefused))
-		}
-		if resets != netErrReset {
-			g.broken("neterrors", "plant resets", fmt.Errorf("%d of %d reads ended in ECONNRESET", resets, netErrReset))
-		} else {
-			one := 0
-			for k := range resetKeys {
-				if gotResets[k] == 1 {
-					one++
-				}
+		g.check("neterrors", "each refused connect is one refusal, ECONNREFUSED in the handshake, and another process's are not counted",
+			gotRefused == netErrRefuse, fmt.Sprintf("%d (not %d)", netErrRefuse, 2*netErrRefuse), strconv.Itoa(gotRefused))
+	}
+	if resets != netErrReset {
+		g.broken("neterrors", "plant resets", fmt.Errorf("%d of %d reads ended in ECONNRESET", resets, netErrReset))
+	} else {
+		one := 0
+		for k := range resetKeys {
+			if gotResets[k] == 1 {
+				one++
 			}
-			g.check("neterrors", "each reset connection has one reset, on its own 4-tuple",
-				one == netErrReset, fmt.Sprintf("%d of %d", netErrReset, netErrReset), fmt.Sprintf("%d of %d", one, netErrReset))
+		}
+		g.check("neterrors", "each reset connection has one reset, ECONNRESET, on its own 4-tuple",
+			one == netErrReset, fmt.Sprintf("%d of %d", netErrReset, netErrReset), fmt.Sprintf("%d of %d", one, netErrReset))
+	}
+	abandoned := 0
+	for k := range wantRetrans {
+		if gotAbandoned[k] == 1 {
+			abandoned++
 		}
 	}
+	g.check("neterrors", "each socket closed while still connecting is one abandoned connect (#236)",
+		abandoned == netErrSYN, fmt.Sprintf("%d of %d", netErrSYN, netErrSYN), fmt.Sprintf("%d of %d", abandoned, netErrSYN))
 
 	if !attached("tcp_retransmit_skb") {
 		g.skip("neterrors", "SYN retransmits", "this kernel does not attach tcp:tcp_retransmit_skb")

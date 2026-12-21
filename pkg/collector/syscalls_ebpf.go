@@ -197,6 +197,8 @@ func (c *SyscallsEBPFCollector) failures() (map[uint32][]SyscallFailure, error) 
 			Count:     v.Count,
 			First:     wall(v.FirstNs),
 			Last:      wall(v.LastNs),
+
+			NetworkKind: networkKind(name, errno, class),
 		})
 	}
 	for _, f := range out {

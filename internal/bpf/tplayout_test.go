@@ -200,7 +200,7 @@ func TestTracepointEvent(t *testing.T) {
 	for sec, want := range map[string]string{
 		"tracepoint/sched/sched_switch": "sched sched_switch",
 		"tp/raw_syscalls/sys_enter":     "raw_syscalls sys_enter",
-		"tp_btf/tcp_receive_reset":      "",
+		"tp_btf/tcp_send_reset":         "",
 		"tracepoint/sched":              "",
 		"kprobe/tcp_sendmsg":            "",
 	} {

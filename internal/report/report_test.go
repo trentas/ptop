@@ -1,6 +1,7 @@
 package report
 
 import (
+	"maps"
 	"testing"
 	"time"
 
@@ -368,6 +369,72 @@ func TestNetwork(t *testing.T) {
 		State: pb.ProbeState_PROBE_STATE_PARTIAL, Source: "eBPF", Detail: "bytes ride kprobes"}}}
 	if got := build(t, Config{}, partial, events...).GetNetwork(); got.Errors == nil || got.GetErrors() != 2 {
 		t.Errorf("a partial probe's errors = %v, want its section, 2", got.Errors)
+	}
+}
+
+// A peer's idle histograms are the window's (#236): the last reading less the
+// first, bucket by bucket. A peer first seen after the baseline had nothing at
+// it, and a peer whose histograms did not move is not listed.
+func TestNetworkPeerIdle(t *testing.T) {
+	h := func(peer string, reset, answered map[int]uint64) *pb.PeerIdleHistogram {
+		out := &pb.PeerIdleHistogram{Peer: peer, Resets: make([]uint64, 16), Answered: make([]uint64, 16)}
+		for b, n := range reset {
+			out.Resets[b] = n
+		}
+		for b, n := range answered {
+			out.Answered[b] = n
+		}
+		return out
+	}
+	r := build(t, Config{TopN: 2}, probes(collector.SubsystemNetwork),
+		ev(0, &pb.NetThroughputSample{PeerIdleLost: 3, PeerIdle: []*pb.PeerIdleHistogram{
+			h("10.0.0.1", map[int]uint64{6: 4}, map[int]uint64{2: 10}),
+			h("10.0.0.2", nil, map[int]uint64{1: 5}),
+		}}),
+		ev(1, &pb.NetThroughputSample{PeerIdleLost: 5, PeerIdle: []*pb.PeerIdleHistogram{
+			h("10.0.0.1", map[int]uint64{6: 7}, map[int]uint64{2: 12}),
+			h("10.0.0.2", nil, map[int]uint64{1: 5}),
+			h("10.0.0.3", nil, map[int]uint64{3: 1}),
+			h("10.0.0.4", map[int]uint64{2: 1}, nil),
+		}}),
+	).GetNetwork()
+	got := r.GetPeerIdle()
+	if len(got) != 2 || got[0].GetPeer() != "10.0.0.1" || got[1].GetPeer() != "10.0.0.4" {
+		t.Fatalf("peers = %v, want 10.0.0.1 then 10.0.0.4, ranked by resets", got)
+	}
+	if got[0].GetResets()[6] != 3 || got[0].GetAnswered()[2] != 2 || got[1].GetResets()[2] != 1 {
+		t.Errorf("deltas %v / %v, want 3 resets at bucket 6, 2 answered at 2; 1 reset at 2", got[0], got[1])
+	}
+	if r.GetOmittedPeerIdle() != 1 || r.GetPeerIdleLost() != 2 {
+		t.Errorf("omitted %d lost %d, want 1 (10.0.0.3; 10.0.0.2 did not move) and 2", r.GetOmittedPeerIdle(), r.GetPeerIdleLost())
+	}
+}
+
+// A skipped run is a difference too (#236): the first reading is the
+// baseline, an event that appears later skipped nothing before it, and one
+// that did not move over the window has no key.
+func TestNetworkSkippedRuns(t *testing.T) {
+	r := build(t, Config{}, probes(collector.SubsystemNetwork),
+		ev(0, &pb.NetThroughputSample{SkippedRuns: map[string]uint64{"tcp:tcp_send_reset": 4, "tcp:tcp_retransmit_skb": 2}}),
+		ev(1, &pb.NetThroughputSample{SkippedRuns: map[string]uint64{"tcp:tcp_send_reset": 9, "tcp:tcp_retransmit_skb": 2, "sock:inet_sock_set_state": 1}}),
+	).GetNetwork()
+	want := map[string]uint64{"tcp:tcp_send_reset": 5, "sock:inet_sock_set_state": 1}
+	if got := r.GetSkippedRuns(); !maps.Equal(got, want) {
+		t.Errorf("skipped runs %v, want %v", got, want)
+	}
+}
+
+// The phase is part of an error's key: a reset in the handshake and one after
+// an idle stretch call for different fixes.
+func TestNetworkErrorPhases(t *testing.T) {
+	r := build(t, Config{}, probes(collector.SubsystemNetwork),
+		ev(0.1, &pb.NetErrorEvent{Kind: "reset", Phase: "after_idle", Remote: "10.0.0.3:80"}),
+		ev(0.2, &pb.NetErrorEvent{Kind: "reset", Phase: "after_idle", Remote: "10.0.0.3:80"}),
+		ev(0.3, &pb.NetErrorEvent{Kind: "reset", Phase: "established", Remote: "10.0.0.3:80"}),
+	).GetNetwork()
+	c := r.GetErrorCounts()
+	if r.GetErrors() != 3 || len(c) != 2 || c[0].GetPhase() != "after_idle" || c[0].GetCount() != 2 || c[1].GetPhase() != "established" {
+		t.Errorf("errors %d, counts %v: want after_idle 2 and established 1", r.GetErrors(), c)
 	}
 }
 

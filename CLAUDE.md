@@ -108,7 +108,7 @@ ptop/
 │   │   │   ├── cpu.bpf.c          sched_switch → target on-CPU nanoseconds
 │   │   │   ├── cpuprof.bpf.c      perf_event sampler → on-CPU stacks, per function (#125)
 │   │   │   ├── io.bpf.c           read/write + fs semantics, on raw_syscalls (#159); file inode + opens (#162); counts kept in the kernel (#181); a full ring's drops counted (#270)
-│   │   │   ├── network.bpf.c      sock tracepoints; errors at tp_btf tracepoints, kprobes only for bytes before 6.4 (#210); socket ownership by evidence (#135); who opened it (#195)
+│   │   │   ├── network.bpf.c      sock tracepoints; errors at tp_btf tracepoints, kprobes only for bytes before 6.4 (#210); socket ownership by evidence (#135); who opened it (#195); why it failed, read at CLOSE, and the silence a reset answered (#236)
 │   │   │   ├── threads.bpf.h      tid_state and the offcpu classifier's hand-off, shared with offcpu.bpf.c (#228)
 │   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150); charges each sleep to its class (#228)
 │   │   │   ├── offcpu.bpf.c       tail-called at a sleep: the syscall, the fd's class, iowait, the user stack (#228)
@@ -695,6 +695,167 @@ origin fails. Without the listener rule, the two accepted connections nobody
 touched fail. The old report key folds four connections to one peer into one
 row.
 
+### Why a connection failed (#236)
+
+The network probe told three failures apart: a refused connect, a reset and
+a retransmit. A connect that timed out, one an ICMP ended and one the client
+gave up on read as nothing at all, and a reset did not say where in its
+connection's life it came.
+
+- **Read at CLOSE, from the socket's errno.** Every way the kernel ends a
+  TCP connection in failure sets `sk_err` before `tcp_done()` moves it to
+  CLOSE: `tcp_reset`, `tcp_write_err`, an ICMP in `tcp_v4_err`. So
+  `inet_sock_set_state`, which the probe always hooks, classes the end:
+  - ECONNREFUSED is `refused`; ECONNRESET or EPIPE `reset`; ETIMEDOUT
+    `timeout`;
+  - ENETUNREACH, EHOSTUNREACH, EHOSTDOWN and ENONET are `unreachable`;
+  - any other errno is `error`, with its name;
+  - no errno, from SYN_SENT, is `abandoned`: the target closed it while
+    connecting, usually its own connect timeout. The kernel retries a SYN
+    for about two minutes, and a client gives up long before. No errno from
+    any other state is an orderly close, and no event.
+
+  `tcp:tcp_receive_reset` is gone. It told a reset from a refusal by the
+  state, and this one hook does that and the rest.
+- **The phase.** `handshake` when the connection never established. After
+  it, the silence decides: `after_idle` when the connection was quiet for a
+  second or more, before the unanswered send when there was one, and
+  `established` otherwise.
+- **A reset that answers a send.** A NAT or a load balancer whose idle
+  timeout is shorter than a client pool's keep-alive forgets the flow, and
+  answers the next send with a reset. Each row keeps its last byte either
+  way, the first send nothing has answered yet, and the silence that send
+  ended. A reset within 1s of that send answered it (`after_send`), and its
+  peer's histogram counts it at that silence (`PeerIdleHistogram.resets`).
+- **A send still in flight is a send.** The byte tracepoint fires when a
+  send returns. On loopback the peer's reset is processed when the sender
+  releases the socket, inside its own sendmsg. A write blocked on a full
+  buffer is in flight for as long as it blocks. Either way the reset reaches
+  CLOSE before the send's record, and read as no send: the first runs of the
+  case read one reset in three without `after_send`, 2 runs in 4.
+  - Each row keeps the socket's `write_seq` after the last send recorded
+    (`tx_seq`). A reset that finds the socket past it answers a send made
+    then.
+  - A FIN moves `write_seq` too, and carries no data. So only a socket that
+    could still send, ESTABLISHED or CLOSE_WAIT, is read so.
+  - The kprobe lane records a send at its entry, so it has no such race,
+    and keeps no `tx_seq`.
+- **The denominator rides beside it.** A send that a received byte answered
+  counts in `answered`, at its own silence, from one second up. Without it,
+  "resets after 60s idle" and "most sends after 60s idle" read the same.
+  - The histograms are cumulative, by the remote address alone, since a
+    server's clients each have their own port.
+  - The kernel keeps 1,024 peers, and counts a sample past them
+    (`peer_idle_lost`).
+  - Nothing infers a timeout or names a device.
+- **A reset the target sent** is `tcp:tcp_send_reset` (`reset_sent`).
+  - Its reason, from 6.10, is named from the running kernel's
+    `enum sk_rst_reason` in its BTF. A value the enum does not name is its
+    number.
+  - A load-time constant decides whether the program reads the argument, as
+    `err` decides for retransmits. Before 6.10 the reason is
+    `unsupported_kernel`.
+  - A close with unread data moves the socket to CLOSE before it sends the
+    reset. So the reset finds its connection through `closed_sock`, an LRU
+    the CLOSE handler writes, checked against the 4-tuple.
+- **A SYN-ACK the target's listener repeated** is
+  `tcp:tcp_retransmit_synack` (`synack_retransmit`): a client whose ACK has
+  not arrived. It runs in a timer, so `current` proves nothing. The listener
+  is the target's when its listen() was seen (`sock_to_key`), or when its
+  endpoint is in `listen_eps`. The collector seeds that from the target's
+  listeners in `/proc`, keyed by the inode of the target's network
+  namespace, so another pod's listener on the same port is not the
+  target's.
+- **A run the kernel skipped is counted.** The kernel runs a program once per
+  CPU at a time, and skips a run that finds it already running there.
+  - On 7.3 a tracepoint calls its callbacks with preemption on
+    (`include/linux/tracepoint.h`). perf's callback, the classic
+    tracepoint's, turns it off itself. The BPF one does not.
+  - So a `tp_btf` program can be preempted. Every other thread that reaches
+    its event on that CPU meanwhile skips it.
+  - 40 resets sent at once from as many threads: in 28 runs, 6 lost 1 to 8
+    resets. Every lost reset was a skipped run of `tcp_send_reset`, and no
+    other program skipped one.
+  - The programs' `recursion_misses`, by event, ride
+    `NetThroughputSample.skipped_runs` and the report. What an event counts
+    is short by at most its number.
+  - A classic tracepoint is no way out. Its programs share one counter per
+    CPU with every kprobe and tracepoint program, so an event in a softirq
+    is skipped whenever it interrupts any of them.
+- **One failure, two views (#242).** A connect that fails ECONNREFUSED is a
+  failed syscall and a refused connection. `SyscallErrorStat.network_kind`
+  marks the keys the network probe also counts, and the two are never
+  added. They do not match one for one:
+  - a non-blocking connect's failure is read with getsockopt, and fails no
+    call;
+  - one reset can fail several reads and writes;
+  - a route the kernel refuses before any SYN fails connect, and ends no
+    connection.
+- **What it cannot say:**
+  - An ICMP error that does not end the connection reaches only a socket
+    with `IP_RECVERR`, and is left out. The `sk_err` it leaves can make a
+    later orderly close read as `error` or `unreachable`.
+  - Two threads reading one socket at once can count an answered send
+    twice.
+  - Left for later: a third party's connect to a port the target does not
+    listen on, accept-queue overflows, the passive opens that never
+    completed, and node mode.
+
+The selftest's `connfail` case plants each failure against a peer in another
+process, and grades it against the target's own sockets and clock:
+- connects to a full accept queue with `TCP_SYNCNT` 1: one `timeout` each,
+  in the handshake, its retransmits `tcpi_total_retrans`'s;
+- a SYN read off a raw socket and answered with a crafted ICMP host
+  unreachable that quotes it: one `unreachable` each, EHOSTUNREACH;
+- connects closed 300ms in: one `abandoned` each;
+- a peer on 127.0.0.2 that forgets a connection quiet for 1.8s. Each
+  connection sends after 1.1s of silence (answered) and after 3s (reset).
+  The peer's histograms must read one answered send at [1,2)s and one reset
+  at [2,4)s per connection, and each reset's `send_gap` the target's own;
+- blocking writes of 4 MiB into a peer on 127.0.0.3 that reads nothing and
+  resets each connection 500ms in: one `reset` each, `after_send`, though
+  the write had not returned;
+- 40 closes with unread data at once, from as many threads: `reset_sent`,
+  `tcp_abort_on_close`, short by no more than the probe's
+  `skipped_runs`, which must hold every skip the program's own count has.
+  Also `unsupported_kernel` from a tracer told its kernel gives no reason
+  (`bpf.IgnoreResetReasonForSelftest`);
+- two `TCP_DEFER_ACCEPT` listeners, one listening before the attach and one
+  after, each repeating its SYN-ACK to clients in another process;
+- controls: the peers' own resets and their listener's repeated SYN-ACKs,
+  and nothing else counted.
+
+`neterrors` grades each socket it closed while connecting as one
+`abandoned`.
+
+On the arm64 dev host (7.3), the full suite passed, and `connfail` passed
+12 runs of 12 after its raw socket was filtered to SYNs. Unfiltered, the case's
+own traffic filled the socket's buffer, and the SYN was dropped or read
+after the connect had repeated it. Each rule undone fails its own check:
+- the CLOSE ignoring `sk_err`: no refusal, reset, timeout or unreachable is
+  counted, and every failed connect reads `abandoned` (10 checks);
+- no `closed_sock`: 0 of 40 resets sent, and none from the tracer without
+  the reason;
+- no listener seed: 2 clients of 4, the listener before the attach missed;
+- answered sends not counted: the histogram's `answered` reads 0;
+- the silence at the reset, not before the send: phase `established`, and
+  the reset in bucket 0;
+- no listener ownership: the peer's own repeated SYN-ACK counted;
+- no `tx_seq`: the blocked writes' resets read no `after_send`, and
+  127.0.0.3's histogram is empty;
+- `skipped_runs` not published: 34 and 39 of 40 with 0 skipped, in the 2
+  runs of 8 where the kernel skipped one.
+
+The cost (`bench/results/2026-12-21-aarch64-conn-failures-cost.txt`, main
+and the branch attached to one target at once):
+- a send pays +3 to +9ns for its `write_seq`; a receive's idle tracking does
+  not separate from main;
+- a transition, +20ns: the CLOSE reads `sk_err` and writes `closed_sock`;
+- a refused connect costs 240 to 440ns less. Its one ring record moved from
+  `tcp_receive_reset` into the CLOSE, which the probe ran anyway;
+- the target's rate under either arm does not separate beyond the host's
+  noise.
+
 ### A probe that attached can still miss calls (#210)
 
 `active` said a probe attached, and a kprobe attaches in cases where it sees
@@ -712,7 +873,8 @@ target did not make.
   - The network error events moved from kprobes on `tcp_reset` and
     `tcp_retransmit_skb` to the kernel's own events, `tcp:tcp_receive_reset`
     and `tcp:tcp_retransmit_skb`, as BTF tracepoints (`tp_btf`). A tracepoint
-    is in the code wherever the compiler put it.
+    is in the code wherever the compiler put it. #236 then moved refusals and
+    resets to the CLOSE transition, which the probe always hooks.
   - The byte lane before 6.4 (`tcp_sendmsg`, `tcp_cleanup_rbuf`) is the only
     kprobe left.
 - **Each point is checked against the running kernel before it attaches**

@@ -326,8 +326,9 @@ does not depend on privileges:
 
 ```
 attach points on this kernel
-  ✓ tp_btf tcp:tcp_receive_reset        network   attaches whole: a tracepoint
   ✓ tp_btf tcp:tcp_retransmit_skb       network   attaches whole: a tracepoint (its prototype has err)
+  ✓ tp_btf tcp:tcp_send_reset           network   attaches whole: a tracepoint (its prototype has reason)
+  ✓ tp_btf tcp:tcp_retransmit_synack    network   attaches whole: a tracepoint
   - kprobe tcp_sendmsg                  network   not used here (bytes, on kernels before 6.4)
   - kprobe tcp_cleanup_rbuf             network   not used here (bytes, on kernels before 6.4)
 ```
@@ -459,7 +460,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `syscalls.bpf.c` — raw_syscalls/sys_{enter,exit}
 - `cpu.bpf.c` — sched_switch → the target's on-CPU nanoseconds
 - `io.bpf.c` — read/write + filesystem semantics (denials/deletes/renames), on `raw_syscalls` (#159)
-- `network.bpf.c` — sock tracepoints, plus kprobes for the bytes on kernels before 6.4; refused connects, resets and retransmits at the kernel's BTF tracepoints `tcp_receive_reset` and `tcp_retransmit_skb` (#210); reads the socket's address through the kernel's BTF; says who opened each connection, connected or accepted (#195)
+- `network.bpf.c` — sock tracepoints, plus kprobes for the bytes on kernels before 6.4; why each connection failed, read where it reached CLOSE from the errno the kernel left on the socket: refused, timed out, unreachable, abandoned, reset, with the silence a reset answered (#236); retransmits, resets the target sent with the kernel's reason, and SYN-ACKs its listeners repeated at the kernel's BTF tracepoints `tcp_retransmit_skb`, `tcp_send_reset` and `tcp_retransmit_synack` (#210, #236); reads the socket's address through the kernel's BTF; says who opened each connection, connected or accepted (#195)
 - `threads.bpf.c` — sched_switch → per-thread time on-CPU, asleep and runnable (by `prev_state`), with the interval still open counted at read time (#150); sched_wakeup ends a sleep where it ends, and every wait for a CPU goes into a log2 histogram (#151)
 - `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a pthread mutex, a priority-inheritance one), and folds the owners into deadlocks and the roots of convoys. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
@@ -994,7 +995,7 @@ envelope):
 | Category | Event | What it captures |
 |---|---|---|
 | `MEMORY` | `HeapEvent` / `HeapSnapshot` | allocations by call site (symbolized). libc lane: malloc/free paired → live-heap, lifetime, leak suspects. Go lane: rate + volume, `live_measured=false` |
-| `NETWORK` | `NetErrorEvent` | TCP failures: connection refused, reset, retransmits |
+| `NETWORK` | `NetErrorEvent` | TCP failures, by phase: refused, timeout, unreachable, abandoned, reset, a reset sent with its reason, retransmits, repeated SYN-ACKs (#236) |
 | `NETWORK` | `TLSPayloadEvent` | pre-encryption / post-decryption plaintext (opt-in `--tls`) |
 | `IO` | `FSEvent` | filesystem semantics: permission denials, deletes, renames (real paths) |
 | `IO` | `ConfigReads` | the target's ConfigMap, Secret and projected volumes, found from its mount table: each key's opens since the attach, the kubelet's replacements of each volume (seen by polling `..data`, so placed in an interval), and per key whether its last open got the current payload, told by the inode; sub-path mounts flagged, never a file's content (a snapshot, every second, pid mode) (#245) |

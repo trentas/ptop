@@ -4,8 +4,9 @@
 == 5.8.0-25-generic-amd64
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
-tp_btf     tcp:tcp_receive_reset       network    used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tp_btf     tcp:tcp_retransmit_synack   network    used   whole
+tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   unused absent
 tracepoint oom:mark_victim             lifecycle  used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
@@ -36,8 +37,9 @@ dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tc
 == 5.11.0-16-generic-amd64
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
-tp_btf     tcp:tcp_receive_reset       network    used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tp_btf     tcp:tcp_retransmit_synack   network    used   whole
+tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
@@ -68,8 +70,9 @@ dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tc
 == 5.13.0-19-generic-amd64
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
-tp_btf     tcp:tcp_receive_reset       network    used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tp_btf     tcp:tcp_retransmit_synack   network    used   whole
+tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
@@ -100,8 +103,9 @@ dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tc
 == 5.15.0-25-generic-amd64
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
-tp_btf     tcp:tcp_receive_reset       network    used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tp_btf     tcp:tcp_retransmit_synack   network    used   whole
+tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
@@ -132,8 +136,9 @@ dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tc
 == 5.19.0-21-generic-amd64
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
-tp_btf     tcp:tcp_receive_reset       network    used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tp_btf     tcp:tcp_retransmit_synack   network    used   whole
+tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
@@ -164,8 +169,9 @@ dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tc
 == 6.2.0-20-generic-amd64
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
-tp_btf     tcp:tcp_receive_reset       network    used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tp_btf     tcp:tcp_retransmit_synack   network    used   whole
+tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
@@ -196,8 +202,9 @@ dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tc
 == 6.5.0-9-generic-amd64
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
-tp_btf     tcp:tcp_receive_reset       network    used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tp_btf     tcp:tcp_retransmit_synack   network    used   whole
+tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
@@ -228,8 +235,9 @@ dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tc
 == 6.8.0-31-generic-amd64
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
-tp_btf     tcp:tcp_receive_reset       network    used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tp_btf     tcp:tcp_retransmit_synack   network    used   whole
+tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
