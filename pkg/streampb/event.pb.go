@@ -2262,7 +2262,7 @@ type SyscallSnapshot struct {
 	// 0 when the source does not judge failures.
 	ExpectedTableVersion uint32 `protobuf:"varint,2,opt,name=expected_table_version,json=expectedTableVersion,proto3" json:"expected_table_version,omitempty"`
 	// Which families of calls this lane gives a target class, and which it
-	// does not: a path's class needs the mounted-volume recognition of #245.
+	// does not. A path's class is its directory's, for an absolute path only.
 	ClassifiedFamilies   []string `protobuf:"bytes,3,rep,name=classified_families,json=classifiedFamilies,proto3" json:"classified_families,omitempty"`
 	UnclassifiedFamilies []string `protobuf:"bytes,4,rep,name=unclassified_families,json=unclassifiedFamilies,proto3" json:"unclassified_families,omitempty"`
 	unknownFields        protoimpl.UnknownFields
@@ -2340,8 +2340,19 @@ type SyscallErrorStat struct {
 	Family string `protobuf:"bytes,4,opt,name=family,proto3" json:"family,omitempty"`
 	// The target class within the family. An fd's class: "anon", "socket",
 	// "pipe", "file", "char", "other", or "unknown" when the fd held no file
-	// (EBADF). "process" and "memory" for those families. "unclassified" where
-	// this lane cannot tell: a path, and every call of the "other" family.
+	// (EBADF). "process" and "memory" for those families. A path's, from the
+	// path as the call passed it (expected table 2 on):
+	//
+	//	"system": under /bin, /dev, /etc, /lib, /lib32, /lib64, /libx32, /proc,
+	//	  /sbin, /sys or /usr;
+	//	"volume": in a kubelet volume the target mounts, any plugin, under a
+	//	  system directory too (the deepest mount point decides);
+	//	"other": any other absolute path;
+	//	"unclassified": a relative path, one that could not be read, or an
+	//	  absolute path outside the system directories where the target's
+	//	  mounts were not read (cgroup mode).
+	//
+	// "unclassified" for every call of the "other" family.
 	TargetClass string `protobuf:"bytes,5,opt,name=target_class,json=targetClass,proto3" json:"target_class,omitempty"`
 	// The fd was O_NONBLOCK when the call failed: EAGAIN there is a readiness
 	// loop, and on a blocking fd a timeout. The fd family only.

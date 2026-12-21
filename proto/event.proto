@@ -309,7 +309,7 @@ message SyscallSnapshot {
   // 0 when the source does not judge failures.
   uint32 expected_table_version = 2;
   // Which families of calls this lane gives a target class, and which it
-  // does not: a path's class needs the mounted-volume recognition of #245.
+  // does not. A path's class is its directory's, for an absolute path only.
   repeated string classified_families = 3;
   repeated string unclassified_families = 4;
 }
@@ -326,8 +326,17 @@ message SyscallErrorStat {
   string family = 4;
   // The target class within the family. An fd's class: "anon", "socket",
   // "pipe", "file", "char", "other", or "unknown" when the fd held no file
-  // (EBADF). "process" and "memory" for those families. "unclassified" where
-  // this lane cannot tell: a path, and every call of the "other" family.
+  // (EBADF). "process" and "memory" for those families. A path's, from the
+  // path as the call passed it (expected table 2 on):
+  //   "system": under /bin, /dev, /etc, /lib, /lib32, /lib64, /libx32, /proc,
+  //     /sbin, /sys or /usr;
+  //   "volume": in a kubelet volume the target mounts, any plugin, under a
+  //     system directory too (the deepest mount point decides);
+  //   "other": any other absolute path;
+  //   "unclassified": a relative path, one that could not be read, or an
+  //     absolute path outside the system directories where the target's
+  //     mounts were not read (cgroup mode).
+  // "unclassified" for every call of the "other" family.
   string target_class = 5;
   // The fd was O_NONBLOCK when the call failed: EAGAIN there is a readiness
   // loop, and on a blocking fd a timeout. The fd family only.

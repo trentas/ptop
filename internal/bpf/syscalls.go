@@ -5,6 +5,7 @@ package bpf
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 
 	"github.com/cilium/ebpf"
@@ -30,8 +31,8 @@ type SyscallStat struct {
 type SyscallErrorKey struct {
 	SyscallID uint32
 	Errno     uint16
-	FdClass   uint8 // FD_CLASS_*: 0 outside the fd family, where the collector classes it
-	Flags     uint8 // SyscallErrNonblock
+	Class     uint8 // FD_CLASS_* in the fd family; PathClass* with SyscallErrPath; 0 elsewhere, where the collector classes it
+	Flags     uint8 // SyscallErrNonblock, SyscallErrPath
 }
 
 // SyscallErrNonblock is the key's flag for a call that failed on an fd opened
@@ -78,6 +79,16 @@ type SyscallTracer struct {
 	syscallMap *ebpf.Map
 	fdclassMap *ebpf.Map // nil from an object older than #176
 	errorsMap  *ebpf.Map
+	pathMap    *ebpf.Map // path_classes: the prefixes a failed path call is classed by
+
+	pathMu  sync.Mutex
+	pathSet map[string]uint8 // what pathMap holds
+}
+
+// pathKey mirrors `struct path_key` in syscalls.bpf.c: an LPM trie key.
+type pathKey struct {
+	Prefixlen uint32 // in bits
+	Data      [PathClassLen]byte
 }
 
 // OpenSyscallTracer opens the tracer for target — a pid or a cgroup subtree,
@@ -131,9 +142,10 @@ func OpenSyscallTracer(target Target) (*SyscallTracer, error) {
 	t.syscallMap = coll.Maps["syscall_count"]
 	t.fdclassMap = coll.Maps["syscall_fdclass"]
 	t.errorsMap = coll.Maps["syscall_errors"]
-	if t.syscallMap == nil || t.errorsMap == nil {
+	t.pathMap = coll.Maps["path_classes"]
+	if t.syscallMap == nil || t.errorsMap == nil || t.pathMap == nil {
 		t.Close()
-		return nil, errors.New("syscall_count or syscall_errors map not found")
+		return nil, errors.New("syscall_count, syscall_errors or path_classes map not found")
 	}
 
 	enterProg := coll.Programs["handle_sys_enter"]
@@ -223,6 +235,56 @@ func (t *SyscallTracer) ErrorStats() (map[SyscallErrorKey]SyscallErrorStat, erro
 	return out, iter.Err()
 }
 
+// SetPathClasses makes classes the prefixes a failed path call's path is
+// classed by (#242): each a path ending in '/', the longest that the path
+// begins with deciding its PathClass*. A path no prefix covers is
+// unclassified. Prefixes no longer in classes are deleted. A prefix longer
+// than PathClassLen-1 bytes, or not absolute, is refused, the rest written.
+func (t *SyscallTracer) SetPathClasses(classes map[string]uint8) error {
+	if t == nil || t.pathMap == nil {
+		return errors.New("tracer not initialized")
+	}
+	t.pathMu.Lock()
+	defer t.pathMu.Unlock()
+	key := func(prefix string) pathKey {
+		var k pathKey
+		k.Prefixlen = uint32(len(prefix)) * 8
+		copy(k.Data[:], prefix)
+		return k
+	}
+	var errs []error
+	for prefix := range t.pathSet {
+		if _, keep := classes[prefix]; keep {
+			continue
+		}
+		k := key(prefix)
+		if err := t.pathMap.Delete(&k); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
+			errs = append(errs, fmt.Errorf("delete %q: %w", prefix, err))
+			continue
+		}
+		delete(t.pathSet, prefix)
+	}
+	if t.pathSet == nil {
+		t.pathSet = map[string]uint8{}
+	}
+	for prefix, class := range classes {
+		if len(prefix) == 0 || len(prefix) >= PathClassLen || prefix[0] != '/' || prefix[len(prefix)-1] != '/' {
+			errs = append(errs, fmt.Errorf("path class prefix %q: not absolute, not ending in '/', or past %d bytes", prefix, PathClassLen-1))
+			continue
+		}
+		if cur, ok := t.pathSet[prefix]; ok && cur == class {
+			continue
+		}
+		k, v := key(prefix), uint32(class)
+		if err := t.pathMap.Put(&k, &v); err != nil {
+			errs = append(errs, fmt.Errorf("write %q: %w", prefix, err))
+			continue
+		}
+		t.pathSet[prefix] = class
+	}
+	return errors.Join(errs...)
+}
+
 // Close detaches the programs, frees maps and returns kernel resources.
 // Idempotent; safe to call multiple times.
 func (t *SyscallTracer) Close() error {
@@ -248,6 +310,7 @@ func (t *SyscallTracer) Close() error {
 		t.syscallMap = nil
 		t.fdclassMap = nil
 		t.errorsMap = nil
+		t.pathMap = nil
 	}
 	return errors.Join(errs...)
 }

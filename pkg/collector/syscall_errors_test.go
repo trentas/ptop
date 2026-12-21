@@ -49,10 +49,10 @@ func TestErrnoNamesCoverKernelHeaders(t *testing.T) {
 	}
 }
 
-// TestJudgeErrorTableV1 pins every row of table version 1, and the pairs
+// TestJudgeErrorTable pins every row of table version 2, and the pairs
 // beside each row that the table must NOT cover.
-func TestJudgeErrorTableV1(t *testing.T) {
-	if ExpectedErrorsVersion != 1 {
+func TestJudgeErrorTable(t *testing.T) {
+	if ExpectedErrorsVersion != 2 {
 		t.Fatalf("the table is version %d: a new version needs its own rows here", ExpectedErrorsVersion)
 	}
 	cases := []struct {
@@ -74,13 +74,22 @@ func TestJudgeErrorTableV1(t *testing.T) {
 		{"futex", "ETIMEDOUT", "unclassified", false, ErrorExpected},
 		{"futex", "EAGAIN", "unclassified", false, ErrorExpected},
 		{"futex", "EINVAL", "unclassified", false, ErrorUnexpected},
-		// ENOENT on a lookup needs the path's class (#245).
+		// ENOENT on a lookup is decided by the path's class: a search moves
+		// on under a system directory, and a volume's missing file is a
+		// finding. Anywhere else, and for a relative path, nothing says.
 		{"openat", "ENOENT", "unclassified", false, ErrorUndetermined},
+		{"openat", "ENOENT", "other", false, ErrorUndetermined},
 		{"openat", "ENOENT", "system", false, ErrorExpected},
 		{"openat", "ENOENT", "volume", false, ErrorUnexpected},
+		{"newfstatat", "ENOENT", "system", false, ErrorExpected},
+		{"execve", "ENOENT", "system", false, ErrorExpected},
 		{"execve", "ENOENT", "unclassified", false, ErrorUndetermined},
+		// Not a search: removing what is not there.
 		{"unlinkat", "ENOENT", "unclassified", false, ErrorUnexpected},
-		{"openat", "EMFILE", "unclassified", false, ErrorUnexpected},
+		{"unlinkat", "ENOENT", "system", false, ErrorUnexpected},
+		{"openat", "EACCES", "system", false, ErrorUnexpected},
+		{"openat", "EACCES", "volume", false, ErrorUnexpected},
+		{"openat", "EMFILE", "system", false, ErrorUnexpected},
 		{"read", "EINTR", "pipe", false, ErrorExpected},
 		{"epoll_pwait", "EINTR", "unclassified", false, ErrorExpected},
 		{"wait4", "ECHILD", "process", false, ErrorExpected},
@@ -97,22 +106,28 @@ func TestJudgeErrorTableV1(t *testing.T) {
 }
 
 func TestErrorFamily(t *testing.T) {
-	cases := []struct{ syscall, fdClass, family, class string }{
-		{"read", "pipe", "fd", "pipe"},
-		{"connect", "socket", "fd", "socket"},
-		{"read", "unknown", "fd", "unknown"}, // EBADF: no file at the fd
-		{"clone", "", "process", "process"},
-		{"wait4", "", "process", "process"},
-		{"mmap", "", "memory", "memory"},
-		{"brk", "", "memory", "memory"},
-		{"openat", "", "path", "unclassified"},
-		{"execve", "", "path", "unclassified"},
-		{"epoll_pwait", "", "other", "unclassified"},
+	cases := []struct{ syscall, fdClass, pathClass, family, class string }{
+		{"read", "pipe", "", "fd", "pipe"},
+		{"connect", "socket", "", "fd", "socket"},
+		{"read", "unknown", "", "fd", "unknown"}, // EBADF: no file at the fd
+		{"clone", "", "", "process", "process"},
+		{"wait4", "", "", "process", "process"},
+		{"mmap", "", "", "memory", "memory"},
+		{"brk", "", "", "memory", "memory"},
+		{"openat", "", "system", "path", "system"},
+		{"openat", "", "volume", "path", "volume"},
+		{"openat", "", "other", "path", "other"},
+		{"openat", "", "unclassified", "path", "unclassified"},
+		// A key the probe did not class: an object older than the path
+		// classes.
+		{"openat", "", "", "path", "unclassified"},
+		{"execve", "", "", "path", "unclassified"},
+		{"epoll_pwait", "", "", "other", "unclassified"},
 	}
 	for _, c := range cases {
-		f, cl := errorFamily(c.syscall, c.fdClass)
+		f, cl := errorFamily(c.syscall, c.fdClass, c.pathClass)
 		if f != c.family || cl != c.class {
-			t.Errorf("%s/%q: %s/%s, want %s/%s", c.syscall, c.fdClass, f, cl, c.family, c.class)
+			t.Errorf("%s/%q/%q: %s/%s, want %s/%s", c.syscall, c.fdClass, c.pathClass, f, cl, c.family, c.class)
 		}
 	}
 }

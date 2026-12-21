@@ -10,8 +10,8 @@
 #   bpf_send_signal(_thread) signals the current task, whoever it is
 #
 # bpf_probe_read_user and bpf_probe_read_user_str read a process's memory.
-# They are listed for io (the paths a call passed) and tls (the plaintext)
-# only. TestUserReadsAreFiltered proves every such call is reached through the
+# They are listed for io (the paths a call passed), syscalls (a failed path
+# call's path, #242) and tls (the plaintext) only. TestUserReadsAreFiltered proves every such call is reached through the
 # target filter, and pins the programs that make one.
 #
 # One "<object> <helper>" per line; an object alone calls no helper. Every
@@ -148,6 +148,7 @@ syscalls.bpf.o  bpf_map_delete_elem
 syscalls.bpf.o  bpf_map_lookup_elem
 syscalls.bpf.o  bpf_map_update_elem
 syscalls.bpf.o  bpf_probe_read_kernel
+syscalls.bpf.o  bpf_probe_read_user_str
 
 offcpu.bpf.o    bpf_get_current_task
 offcpu.bpf.o    bpf_get_current_task_btf

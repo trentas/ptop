@@ -26,24 +26,33 @@ func newConfigWatch(pid, listCap int, now time.Time) *configWatch {
 	return w
 }
 
-// rescan adds the volumes mounted since the last scan. One already watched
-// keeps its counts.
-func (w *configWatch) rescan(now time.Time) {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", w.pid))
+// readMountTables reads the target's mount table, and the host's views of
+// its mounts: pid 1's table, then ptop's own.
+func readMountTables(pid int) (target []mountEntry, hosts [][]mountEntry, err error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", pid))
 	if err != nil {
-		return
+		return nil, nil, err
 	}
-	var hosts [][]mountEntry
 	for _, p := range []string{"/proc/1/mountinfo", "/proc/self/mountinfo"} {
 		if b, err := os.ReadFile(p); err == nil {
 			hosts = append(hosts, parseMountinfo(b))
 		}
 	}
+	return parseMountinfo(data), hosts, nil
+}
+
+// rescan adds the volumes mounted since the last scan. One already watched
+// keeps its counts.
+func (w *configWatch) rescan(now time.Time) {
+	target, hosts, err := readMountTables(w.pid)
+	if err != nil {
+		return
+	}
 	have := map[string]bool{}
 	for _, v := range w.vols {
 		have[v.point] = true
 	}
-	for _, v := range discoverVolumes(parseMountinfo(data), hosts, now) {
+	for _, v := range discoverVolumes(target, hosts, now) {
 		if !have[v.point] {
 			w.vols = append(w.vols, v)
 			have[v.point] = true

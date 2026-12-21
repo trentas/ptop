@@ -28,20 +28,25 @@ var sysErrorsSource []byte
 // What syserrors.c plants. Each value reaches it as a -D define. Every count
 // is distinct, so a failure credited to the wrong key reads as a wrong number.
 const (
-	plantENOENT         = 7 // openat a missing file
-	plantRefused        = 5 // connect to a closed port
-	plantEMFILE         = 9 // openat past RLIMIT_NOFILE
-	plantENOSPC         = 6 // write to a full tmpfs
-	plantClone          = 4 // clone at pids.max
-	plantEagainNonblock = 8 // read a non-blocking empty socket
-	plantEagainTimeout  = 3 // read a blocking socket past SO_RCVTIMEO
-	plantEINTR          = 5 // read interrupted, no SA_RESTART
-	plantRerun          = 6 // read interrupted and re-run: no failure
+	plantENOENT         = 7  // openat a missing file outside every class: other
+	plantENOENTSystem   = 10 // … under /usr/lib: system
+	plantENOENTVolume   = 11 // … in a kubelet volume mounted at /dev/shm: volume
+	plantENOENTRelative = 12 // … by a relative path: unclassified
+	plantRefused        = 5  // connect to a closed port
+	plantEMFILE         = 9  // openat past RLIMIT_NOFILE
+	plantENOSPC         = 6  // write to a full tmpfs
+	plantClone          = 4  // clone at pids.max
+	plantEagainNonblock = 8  // read a non-blocking empty socket
+	plantEagainTimeout  = 3  // read a blocking socket past SO_RCVTIMEO
+	plantEINTR          = 5  // read interrupted, no SA_RESTART
+	plantRerun          = 6  // read interrupted and re-run: no failure
 )
 
 func sysErrorsDefines() []string {
 	d := map[string]int{
-		"N_ENOENT": plantENOENT, "N_REFUSED": plantRefused, "N_EMFILE": plantEMFILE,
+		"N_ENOENT": plantENOENT, "N_ENOENT_SYSTEM": plantENOENTSystem,
+		"N_ENOENT_VOLUME": plantENOENTVolume, "N_ENOENT_RELATIVE": plantENOENTRelative,
+		"N_REFUSED": plantRefused, "N_EMFILE": plantEMFILE,
 		"N_ENOSPC": plantENOSPC, "N_CLONE": plantClone,
 		"N_EAGAIN_NONBLOCK": plantEagainNonblock, "N_EAGAIN_TIMEOUT": plantEagainTimeout,
 		"N_EINTR": plantEINTR, "N_RERUN": plantRerun,
@@ -72,9 +77,12 @@ func failureKey(syscall string, f collector.SyscallFailure) string {
 
 func plantedErrors(clone bool) []plantedError {
 	p := []plantedError{
-		{"openat", "ENOENT", "path", "unclassified", false, collector.ErrorUndetermined, plantENOENT},
+		{"openat", "ENOENT", "path", "other", false, collector.ErrorUndetermined, plantENOENT},
+		{"openat", "ENOENT", "path", "system", false, collector.ErrorExpected, plantENOENTSystem},
+		{"openat", "ENOENT", "path", "volume", false, collector.ErrorUnexpected, plantENOENTVolume},
+		{"openat", "ENOENT", "path", "unclassified", false, collector.ErrorUndetermined, plantENOENTRelative},
 		{"connect", "ECONNREFUSED", "fd", "socket", false, collector.ErrorUnexpected, plantRefused},
-		{"openat", "EMFILE", "path", "unclassified", false, collector.ErrorUnexpected, plantEMFILE},
+		{"openat", "EMFILE", "path", "system", false, collector.ErrorUnexpected, plantEMFILE}, // /dev/null
 		{"write", "ENOSPC", "fd", "file", false, collector.ErrorUnexpected, plantENOSPC},
 		{"read", "EAGAIN", "fd", "socket", true, collector.ErrorExpected, plantEagainNonblock},
 		{"read", "EAGAIN", "fd", "socket", false, collector.ErrorUnexpected, plantEagainTimeout},
@@ -125,12 +133,12 @@ func (r errorsReading) perCallTotal() (sum uint64) {
 // runSysErrors runs the program once under a syscalls collector and returns
 // its last reading. short says no reading held every failure planted within
 // the wait: the reading is still graded, so a miss is printed with its size.
-func runSysErrors(bin, fill string, cgroup *os.File, want uint64) (r errorsReading, short bool, err error) {
+func runSysErrors(bin, fill, volume string, cgroup *os.File, want uint64) (r errorsReading, short bool, err error) {
 	mode := "noclone"
 	if cgroup != nil {
 		mode = "clone"
 	}
-	cmd := exec.Command(bin, fill, mode)
+	cmd := exec.Command(bin, fill, mode, volume)
 	if cgroup != nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cgroup.Fd())}
 	}
@@ -233,7 +241,9 @@ func pidsCgroup() (dir *os.File, cleanup func(), why string, err error) {
 }
 
 // checkSyscallErrors grades the failed calls a C program plants: each key's
-// count, family, class and verdict; that nothing else failed; that a call the
+// count, family, class and verdict, a path's class among them (system, a
+// kubelet volume under a system directory, other, relative); that nothing
+// else failed; that a call the
 // kernel re-ran is one call with no failure, and one that returned EINTR is
 // one failure; that the totals agree; and, with the kernel's key table shrunk
 // to 3, that what overflows it is still counted.
@@ -260,6 +270,13 @@ func checkSyscallErrors(g *grader, pid int) {
 		return
 	}
 	defer unix.Unmount(fill, unix.MNT_DETACH)
+	// A kubelet volume, laid out as the kubelet does under a scratch root:
+	// the program binds it at /dev/shm in a mount namespace of its own.
+	volume := filepath.Join(dir, "kubelet", "pods", configPodUID, "volumes", "kubernetes.io~empty-dir", "scratch")
+	if err := os.MkdirAll(volume, 0o755); err != nil {
+		g.broken("errors", "the kubelet's layout", err)
+		return
+	}
 
 	cg, cleanup, why, err := pidsCgroup()
 	if err != nil {
@@ -276,7 +293,7 @@ func checkSyscallErrors(g *grader, pid int) {
 		total += p.count
 	}
 
-	r, short, err := runSysErrors(bin, fill, cg, total)
+	r, short, err := runSysErrors(bin, fill, volume, cg, total)
 	if err != nil {
 		g.broken("errors", "plant and read", err)
 		return
@@ -315,7 +332,7 @@ func checkSyscallErrors(g *grader, pid int) {
 
 	// The kernel's key table full: what it has no room for is counted unkeyed.
 	restore := bpf.SyscallErrorKeysForSelftest(3)
-	r, short, err = runSysErrors(bin, fill, cg, total)
+	r, short, err = runSysErrors(bin, fill, volume, cg, total)
 	restore()
 	if err != nil {
 		g.broken("errors", "plant and read with 3 keys", err)
