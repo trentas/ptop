@@ -58,7 +58,9 @@ const offRounds = 12
 // Around a call through syscall.Syscall it also counts the runtime's own
 // sleep when sysmon took the P during the call and exitsyscall had to park
 // (measured: 13 for 12 socket reads). The waits that sleep once by
-// construction are graded against the rounds; the rest are raw syscalls.
+// construction are graded against the rounds. The rest are counted calls
+// (countedOffDisk and the others), with nothing the runtime can stop at
+// between the two readings.
 type offWait struct {
 	fn         string // the planted function, as the symbolizer names it
 	reason     collector.OffCPUReason
@@ -91,9 +93,59 @@ func (w *offWait) timeWait(call func() error) error {
 	return err
 }
 
+// addCounted adds a counted call to w: its length by the thread's clock,
+// from t, and the sleeps between its two readings.
+func (w *offWait) addCounted(t time.Time, ru *[2]unix.Rusage) {
+	w.own += time.Since(t)
+	w.sleeps += ru[1].Nvcsw - ru[0].Nvcsw
+}
+
+// threadRusageRaw reads the calling thread's rusage with a raw syscall: no
+// entersyscall, and no stack check.
+//
+//go:nosplit
+func threadRusageRaw(ru *unix.Rusage) {
+	unix.RawSyscall(unix.SYS_GETRUSAGE, unix.RUSAGE_THREAD, uintptr(unsafe.Pointer(ru)), 0)
+}
+
+// The counted calls read the thread's voluntary switches, make the planted
+// call, and read them again. Nothing between the two readings has a stack
+// check. The runtime marks a goroutine for preemption after 10ms on a CPU
+// without a reschedule, and at a stop-the-world. The goroutine stops at its
+// next stack check, and a locked thread then parks in a futex. That is a
+// voluntary switch of the thread's, and no sleep of the call's. Traced on
+// arm64 (7.3), inside the fault's window: morestack, goschedImpl,
+// stoplockedm, futex, 1 to 5 times in 12 rounds. The planted threads block
+// signals (quietThread), so nothing else can stop them there.
+
+//go:nosplit
+func countedOffDisk(ru *[2]unix.Rusage, fd int, b []byte, off int64) unix.Errno {
+	threadRusageRaw(&ru[0])
+	e := plantedOffDisk(fd, b, off)
+	threadRusageRaw(&ru[1])
+	return e
+}
+
+//go:nosplit
+func countedOffSplice(ru *[2]unix.Rusage, fd, pipe int, off *int64, n int) unix.Errno {
+	threadRusageRaw(&ru[0])
+	e := plantedOffSplice(fd, pipe, off, n)
+	threadRusageRaw(&ru[1])
+	return e
+}
+
+//go:nosplit
+func countedOffFault(ru *[2]unix.Rusage, m []byte, off int64) byte {
+	threadRusageRaw(&ru[0])
+	b := plantedOffFault(m, off)
+	threadRusageRaw(&ru[1])
+	return b
+}
+
 // The planted functions: each makes one blocking call, and its name is the
 // site the wait must be charged to. The rounds around them are in functions
-// of their own.
+// of their own. The three a counted call makes are nosplit, and return an
+// Errno: an error interface would allocate.
 
 //go:noinline
 func plantedOffSleep(ts *unix.Timespec) error { return unix.Nanosleep(ts, nil) }
@@ -117,27 +169,24 @@ func plantedOffLock(addr uintptr) {
 // which on a disk is short.
 //
 //go:noinline
-func plantedOffDisk(fd int, b []byte, off int64) error {
+//go:nosplit
+func plantedOffDisk(fd int, b []byte, off int64) unix.Errno {
 	_, _, e := unix.RawSyscall6(unix.SYS_PREAD64, uintptr(fd), uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)), uintptr(off), 0, 0)
-	if e != 0 {
-		return e
-	}
-	return nil
+	return e
 }
 
 // plantedOffSplice moves a page of a cold file into a pipe. splice is not a
 // read: only the kernel's I/O wait flag says the sleep was the disk's.
 //
 //go:noinline
-func plantedOffSplice(fd, pipe int, off int64) error {
-	_, _, e := unix.RawSyscall6(unix.SYS_SPLICE, uintptr(fd), uintptr(unsafe.Pointer(&off)), uintptr(pipe), 0, uintptr(os.Getpagesize()), 0)
-	if e != 0 {
-		return e
-	}
-	return nil
+//go:nosplit
+func plantedOffSplice(fd, pipe int, off *int64, n int) unix.Errno {
+	_, _, e := unix.RawSyscall6(unix.SYS_SPLICE, uintptr(fd), uintptr(unsafe.Pointer(off)), uintptr(pipe), 0, uintptr(n), 0)
+	return e
 }
 
 //go:noinline
+//go:nosplit
 func plantedOffFault(m []byte, off int64) byte { return m[off] }
 
 func offSleepRounds(w *offWait) {
@@ -218,8 +267,12 @@ func offDiskRounds(w *offWait, fd int, size int64) {
 			return
 		}
 		off := rand.Int64N(size/page) * page
-		if err := w.timeWait(func() error { return plantedOffDisk(fd, buf, off) }); err != nil {
-			w.err = err
+		var ru [2]unix.Rusage
+		t := time.Now()
+		e := countedOffDisk(&ru, fd, buf, off)
+		w.addCounted(t, &ru)
+		if e != 0 {
+			w.err = e
 			return
 		}
 	}
@@ -241,8 +294,12 @@ func offSpliceRounds(w *offWait, fd int, size int64) {
 			return
 		}
 		off := rand.Int64N(size/page) * page
-		if err := w.timeWait(func() error { return plantedOffSplice(fd, p[1], off) }); err != nil {
-			w.err = err
+		var ru [2]unix.Rusage
+		t := time.Now()
+		e := countedOffSplice(&ru, fd, p[1], &off, int(page))
+		w.addCounted(t, &ru)
+		if e != 0 {
+			w.err = e
 			return
 		}
 		_, _ = unix.Read(p[0], drain)
@@ -264,7 +321,10 @@ func offFaultRounds(w *offWait, fd int, size int64) {
 			return
 		}
 		off := rand.Int64N(size/page) * page
-		_ = w.timeWait(func() error { offFaultSink += plantedOffFault(m, off); return nil })
+		var ru [2]unix.Rusage
+		t := time.Now()
+		offFaultSink += countedOffFault(&ru, m, off)
+		w.addCounted(t, &ru)
 		_ = unix.Munmap(m)
 	}
 }
@@ -328,10 +388,9 @@ func offDiskFile(size int64) (string, error) {
 	return "", nil
 }
 
-// offReading is one published OffCPU value and when it arrived.
+// offReading is one published OffCPU value.
 type offReading struct {
-	at time.Time
-	v  collector.OffCPU
+	v collector.OffCPU
 }
 
 func offReason(v collector.OffCPU, r collector.OffCPUReason) collector.OffCPUReasonStat {
@@ -503,7 +562,7 @@ func checkOffCPU(g *grader, pid int) {
 			case v := <-ch:
 				if o, ok := v.(collector.OffCPU); ok {
 					mu.Lock()
-					readings = append(readings, offReading{at: time.Now(), v: o})
+					readings = append(readings, offReading{v: o})
 					mu.Unlock()
 				}
 			case <-done:
@@ -751,7 +810,9 @@ func checkOffCPU(g *grader, pid int) {
 
 	// Asleep since before the attach: read from /proc, the whole span.
 	n0, n1 := offReason(first.v, collector.OffCPUNet), offReason(last.v, collector.OffCPUNet)
-	span := last.at.Sub(first.at)
+	// The readings' own stamps, not when they arrived: a reading's fold, which
+	// symbolizes, runs after its counts were read.
+	span := last.v.Timestamp.Sub(first.v.Timestamp)
 	since := time.Duration(sub0(n1.SinceAttachNs, n0.SinceAttachNs))
 	g.check(axis, "a socket read since before the attach is net, all the span long (from /proc)",
 		since >= span*95/100-20*time.Millisecond && since <= span*105/100+20*time.Millisecond,

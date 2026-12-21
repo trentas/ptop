@@ -1904,7 +1904,12 @@ It grades each site's count and reason. A wait that sleeps once by
 construction is graded against the rounds, the rest against the thread's own
 count of voluntary switches (`RUSAGE_THREAD`), which is exactly its switch-outs
 asleep. Around `syscall.Syscall` that count also holds the runtime's own park
-when sysmon took the P (13 for 12 socket reads), hence raw syscalls there.
+when sysmon took the P (13 for 12 socket reads), hence raw syscalls there. So
+does a stack check between the two readings. A goroutine marked for preemption
+(10ms on a CPU, or a stop-the-world) stops at the next one, and a locked
+thread parks in a futex. Traced inside the fault's window on arm64, 1 to 5
+times in 12 rounds. So the counted calls read the rusage raw, with no stack
+check between the readings (`//go:nosplit`).
 The time lies between the delays asked for and the thread's own clock. A
 second tracer reads `classes ≤ closed asleep ≤ classes` twice, exactly. A
 two-entry stack map must make a reading partial. Each rule undone fails its
