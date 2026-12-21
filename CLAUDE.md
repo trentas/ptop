@@ -1866,7 +1866,9 @@ sleep, fault, other.
 - **Open waits count up to the reading,** as #150's open intervals do. A
   reading takes the ended waits first, then the open ones: a wait that ends in
   between is in neither and shows up in the next reading. Never in both, so a
-  high-water mark downstream never keeps a count that was not there.
+  high-water mark downstream never keeps a count that was not there. A
+  reading is stamped when the maps are read, not after the fold, which
+  symbolizes.
 - **A thread asleep since before the attach is read from `/proc`.** The kernel
   never saw it go to sleep. `task/<tid>/syscall` gives the syscall and its
   first argument, and the fd's link gives the class. Its time goes to its
