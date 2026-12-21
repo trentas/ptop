@@ -159,12 +159,17 @@ func (c *OffCPUEBPFCollector) loop() {
 }
 
 // read takes one reading: the kernel's maps, then /proc for the threads the
-// kernel has never seen go to sleep.
+// kernel has never seen go to sleep. The reading is stamped when the maps were
+// read, which is the moment its counts run to. The fold symbolizes, slowest
+// on the first reading, and stamped after it the span between two readings
+// read 0.19 to 0.25s short of the 3s they covered (the selftest, on a host
+// under memory pressure).
 func (c *OffCPUEBPFCollector) read() (OffCPU, error) {
 	r, err := c.tracer.OffCPU()
 	if err != nil {
 		return OffCPU{}, err
 	}
+	at := time.Now()
 	taskDir := fmt.Sprintf("/proc/%d/task", c.pid)
 	entries, err := os.ReadDir(taskDir)
 	if err != nil {
@@ -206,7 +211,7 @@ func (c *OffCPUEBPFCollector) read() (OffCPU, error) {
 		sinceAttach: c.sinceAttach,
 		threads:     threads,
 	})
-	v.Timestamp = time.Now()
+	v.Timestamp = at
 	return v, nil
 }
 
