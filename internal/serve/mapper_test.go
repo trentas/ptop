@@ -631,3 +631,56 @@ func TestToEventWaits(t *testing.T) {
 		t.Errorf("cycles %v roots %v", w.GetCycles(), w.GetRoots())
 	}
 }
+
+func TestConfigReadsEnumsMatchTheWire(t *testing.T) {
+	for k := collector.ConfigKindConfigMap; k <= collector.ConfigKindProjected; k++ {
+		if got := strings.ToLower(strings.TrimPrefix(pb.ConfigKind(k).String(), "CONFIG_KIND_")); got != k.String() {
+			t.Errorf("kind %d: collector %q, wire %q", k, k, got)
+		}
+	}
+	if n := len(pb.ConfigKind_name); n != int(collector.ConfigKindProjected)+1 {
+		t.Errorf("the wire has %d kinds, the collector %d", n, collector.ConfigKindProjected+1)
+	}
+	for f := collector.ConfigRereadAfterReplacement; f <= collector.ConfigNoReplacementObserved; f++ {
+		if got := strings.ToLower(strings.TrimPrefix(pb.ConfigFact(f).String(), "CONFIG_FACT_")); got != f.String() {
+			t.Errorf("fact %d: collector %q, wire %q", f, f, got)
+		}
+	}
+	if n := len(pb.ConfigFact_name); n != int(collector.ConfigNoReplacementObserved)+1 {
+		t.Errorf("the wire has %d facts, the collector %d", n, collector.ConfigNoReplacementObserved+1)
+	}
+}
+
+// A volume never replaced carries no replacement interval, and a file never
+// opened no open times: absent, not the epoch.
+func TestToEventConfigReads(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	ev := toEvent(1, "", collector.ConfigReads{Timestamp: t0, Volumes: []collector.ConfigVolume{
+		{Name: "cfg", Kind: collector.ConfigKindConfigMap, MountPoint: "/etc/app", ObservedFrom: t0,
+			Files: []collector.ConfigFile{
+				{Name: "a", Opens: 2, FirstOpen: t0, LastOpen: t0.Add(time.Second), Fact: collector.ConfigNoReplacementObserved},
+				{Name: "b", Fact: collector.ConfigNotOpenedSince},
+			}, TotalFiles: 2},
+		{Name: "tls", Kind: collector.ConfigKindSecret, ObservedFrom: t0, Replacements: 1,
+			ReplacedAfter: t0, ReplacedBy: t0.Add(time.Second)},
+	}})
+	if ev.Category != pb.Category_CATEGORY_IO {
+		t.Errorf("category %v", ev.Category)
+	}
+	vs := ev.GetConfigReads().GetVolumes()
+	if len(vs) != 2 {
+		t.Fatalf("volumes %v", vs)
+	}
+	if vs[0].ReplacedAfterUnixNano != nil || vs[0].ReplacedByUnixNano != nil {
+		t.Errorf("a volume never replaced carries an interval: %v", vs[0])
+	}
+	if f := vs[0].Files[1]; f.FirstOpenUnixNano != nil || f.LastOpenUnixNano != nil || f.Fact != pb.ConfigFact_CONFIG_FACT_NOT_OPENED_SINCE {
+		t.Errorf("a file never opened: %v", f)
+	}
+	if f := vs[0].Files[0]; f.GetLastOpenUnixNano() != t0.Add(time.Second).UnixNano() || f.Opens != 2 {
+		t.Errorf("an opened file: %v", f)
+	}
+	if vs[1].GetReplacedAfterUnixNano() != t0.UnixNano() || vs[1].GetReplacedByUnixNano() != t0.Add(time.Second).UnixNano() || vs[1].Kind != pb.ConfigKind_CONFIG_KIND_SECRET {
+		t.Errorf("a replaced volume: %v", vs[1])
+	}
+}

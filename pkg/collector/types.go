@@ -1157,6 +1157,51 @@ type GraceUnseen struct {
 	Threads int
 }
 
+// ConfigReads is what the target opened in the volumes the kubelet manages
+// for it (ConfigMap, Secret, projected), and whether it opened them again
+// after the kubelet replaced them (#245). A snapshot: each reading stands
+// alone, and a consumer keeps the last.
+type ConfigReads struct {
+	Timestamp time.Time
+	Volumes   []ConfigVolume
+}
+
+// ConfigVolume is one kubelet-managed volume the target mounts.
+type ConfigVolume struct {
+	Name       string // the volume's name in the pod spec
+	Kind       ConfigKind
+	PodUID     string
+	MountPoint string // in the target's mount namespace
+	// SubPath: the mount is bound to one file, and never follows a swap.
+	SubPath bool
+	// ObservedFrom is when the watch began. A replacement before it is
+	// unknown, never absent.
+	ObservedFrom time.Time
+	// Replacements seen since then. The last one happened after
+	// ReplacedAfter and by ReplacedBy: the swap is seen by polling.
+	Replacements  int
+	ReplacedAfter time.Time
+	ReplacedBy    time.Time
+	// Files are the volume's keys and whatever else the target opened in it,
+	// the opened ones first, cut at the list cap. TotalFiles counts them all,
+	// and OmittedOpens is the opens of the ones cut.
+	Files        []ConfigFile
+	TotalFiles   int
+	OmittedOpens uint64
+}
+
+// ConfigFile is one file of a volume: its name (the key the manifest wrote),
+// its opens since the watch began, and its fact. Nothing about its content.
+type ConfigFile struct {
+	Name      string
+	Opens     uint64
+	FirstOpen time.Time // zero when not opened
+	LastOpen  time.Time
+	Fact      ConfigFact
+	// Removed: opened, and no longer in the volume.
+	Removed bool
+}
+
 // OOMKill is a task of the target's subtree the OOM killer chose (#241).
 // The current task when the kernel chooses is whichever task's allocation
 // ran out, so nothing here comes from it.

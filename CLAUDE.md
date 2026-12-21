@@ -249,6 +249,8 @@ ptop/
 │       ├── io_agg_linux.go        the kernel's per-file counts → rows; a key's lives told apart by gen (#181)
 │       ├── io_snapshot.go         IOEBPFSnapshot + the lost row's name (build-tag-free)
 │       ├── io_names_linux.go      a file named as it was when the call ran: (fd, inode) + its open (#162)
+│       ├── configread.go          kubelet volumes from mountinfo, each key's opens, ..data's swaps, the facts (#245, build-tag-free)
+│       ├── configread_linux.go    the target's mount table read against pid 1's and ptop's, every 10s (#245)
 │       ├── network_ebpf.go        connections + RTT + bytes
 │       ├── syscalls_ebpf.go       per-syscall counts + latency
 │       ├── futex_ebpf.go          lock graph from futex tracking (#89 call site)
@@ -1298,6 +1300,84 @@ because past the ring the collector's queue can shed fs events too. #272
 counts those, and the `shed` case grades them.
 With the counter removed, both checks fail: 2,469 `fd=N` writes against 0
 counted, and 7 unlinks of 500 with 0 dropped.
+
+### What a process read of its kubelet volumes (#245)
+
+A ConfigMap or Secret updated in the cluster reaches a running pod's
+volume, and nothing tells whether the process read it again. `ConfigReads`
+says so, in pid mode, every second, from the io probe.
+
+- **The volumes come from the target's mount table.** A mount whose path
+  on the host is `…/pods/<uid>/volumes/kubernetes.io~{configmap,secret,
+  projected}/<vol>` is one, and a `volume-subpaths` path, or a root below
+  the volume's directory, is a sub-path mount. The host path comes from
+  pid 1's table and ptop's: a ConfigMap's bind has the directory as its
+  root, but a Secret is a tmpfs whose root is `/`, and only the host's
+  table says where the kubelet mounted it. A mount whose own mount point
+  is in the kubelet's tree is the kubelet's, not a consumer's: a target
+  in the host's namespace would otherwise own every pod's Secrets. The
+  table is read again every 10s for a volume mounted since.
+- **The opens are io's open records, matched by path in userspace.** No
+  new kernel code but a timestamp: an open record carries when the open
+  returned, in the slot a gen has elsewhere. The other candidate, the
+  file's mount id read in the kernel, would add a read to every open of
+  every file for a question about a handful. The match costs 12-16ns
+  per open outside every volume, with no allocation, and ~150-290ns for
+  one inside (`BenchmarkConfigWatchOpened`, four volumes, arm64). A key
+  is the path below the volume, the writer's `..data` or `..<timestamp>`
+  dropped, so an open through the link and one through `..data` count as
+  one key.
+- **A replacement is seen by polling `..data`** (`configPoll`, 1s, at
+  the end of an io window). A new target is a swap between two polls,
+  so it has an interval, never an instant.
+- **Which payload an open got is told by its inode.** The atomic writer
+  writes every key anew, so a key's inode changes with each payload. An
+  open whose inode is the key's now read the current payload. Without an
+  inode, the time decides, and an open inside the interval is
+  `unspecified`. A key removed by an update has no current inode, so its
+  fact goes by time.
+- **The facts:** `reread_after_replacement`, `not_reread`,
+  `not_opened_since` (the watch began at the attach; before it is
+  unknown), `no_replacement_observed`. `never_opened` needs the exec and
+  waits for #226. A sub-path mount is bound to one file and no update
+  reaches it, so it is always `no_replacement_observed`, flagged.
+- **Nothing reads a file's content.** The watch reads links, directory
+  listings and inode numbers, through `/proc/<pid>/root`.
+- **Bounded.** A volume's files are cut at the list cap, opened ones
+  first, with `total_files` and `omitted_opens`. In pid mode a reading
+  goes out with no volume too, which is a measurement. The report keeps
+  the last reading (`config_reads`), retracted with io's eBPF lane.
+- Node mode (`config_replaced` on the failure ring) waits for #214 and
+  #234.
+
+The selftest's `configread` case needs no Kubernetes. Under a scratch
+kubelet root it writes a ConfigMap on the disk and a Secret on a tmpfs
+in the atomic writer's layout. `testdata/configread.c` binds them into a
+mount namespace of its own, with one key as a sub-path mount, and
+detaches the Secret's tmpfs there. It plants opens through a key's link,
+through `..data`, through the sub-path mount and outside every volume,
+then an update: a new payload with a key added and one removed.
+`other.conf` is opened just before the rename and `app.conf` just after,
+both inside the poll's interval, where only the inode can tell them
+apart. It grades the volumes found, every key's count, the interval
+around the rename, and each fact. A second watch with its list cut at 2
+must list the two latest opens, and those listed plus `omitted_opens`
+must be the planted count. Then the Secret is renewed and not read
+again. Its tmpfs is mounted `strictatime`, so a read of a key moves its
+atime: the key nobody opens must keep its atime, old payload and new.
+Last, a plain process in the host's mount namespace, which sees the
+Secret's tmpfs at the kubelet's path, must read no volume.
+
+On the arm64 dev host (7.3), 27 of 27, the interval 1.01s wide. Each
+rule undone fails its own check:
+- the timestamped directory kept in the key: `other.conf` reads 0 opens;
+- no host table: the Secret is not found;
+- the time alone: both opens beside the rename read `unspecified`;
+- no `..data` poll: no replacement, every fact `no_replacement_observed`;
+- a removed key's inode kept: `gone.conf` reads `reread_after_replacement`;
+- the kubelet's own mounts taken: the host process owns the Secret;
+- the cut files' opens not counted: 3 + 0 for 6 planted;
+- the watch reading a key's content: its atime moves, 2.6s and 3.0s.
 
 ### A total charged when an interval ends reads a long one as zero (#150)
 

@@ -78,6 +78,10 @@ message CaptureReport {
   // The threads blocked at the end of the window (#244): the last snapshot
   // the waits probe took. Absent when the probe did not run.
   WaitsReport waits = 22;
+  // What the target opened in its kubelet volumes at the end of the window
+  // (#245): the last reading. Absent when the io probe did not run on eBPF
+  // in pid mode.
+  ConfigReadsReport config_reads = 23;
 }
 
 // WindowEnd is how a capture window ended.
@@ -304,6 +308,15 @@ message WaitsReport {
   Waits last = 3;
   // The most threads blocked in any one snapshot of the window.
   uint32 max_blocked = 4;
+}
+
+// ConfigReadsReport is the window's last config_reads reading. Its opens
+// count from the watch's start, which is the probe's attach, not the
+// window's.
+message ConfigReadsReport {
+  uint32 readings = 1;
+  uint64 age_ns = 2; // how long before the window's end it was taken
+  ConfigReads last = 3;
 }
 
 // OffCpuReasonSummary is one reason over the span.

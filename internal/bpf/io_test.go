@@ -39,7 +39,8 @@ func TestDecodeIORecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Kind != IORecOpen || r.Dfd != -100 || r.Path != "logs/app.log" || r.Ino != 77 {
+	// An open has no gen: the slot carries when it returned (#245).
+	if r.Kind != IORecOpen || r.Dfd != -100 || r.Path != "logs/app.log" || r.Ino != 77 || r.At != 42 || r.Gen != 0 {
 		t.Errorf("open decoded as %+v", r)
 	}
 

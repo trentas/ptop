@@ -86,6 +86,7 @@ type Builder struct {
 	jvmGC   histAgg // and its collections
 	offcpu  offCPUAgg
 	waits   waitsAgg
+	config  configAgg
 	mem     memAgg
 	heap    heapAgg
 	sys     sysAgg
@@ -162,6 +163,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.offcpu.add(ts, p.OffCpu)
 	case *pb.Event_Waits:
 		b.waits.add(ts, p.Waits)
+	case *pb.Event_ConfigReads:
+		b.config.add(ts, p.ConfigReads)
 	case *pb.Event_Memory:
 		b.mem.add(ts, p.Memory)
 	case *pb.Event_Heap:
@@ -239,6 +242,7 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 		Fds:          b.fds.report(),
 		OffCpu:       b.offcpu.report(n),
 		Waits:        b.waits.report(n, w.End),
+		ConfigReads:  b.config.report(w.End),
 	}
 	if d := b.cpu.dist(); d != nil {
 		r.Cpu = &pb.CpuReport{UsagePct: d}
@@ -325,6 +329,7 @@ func (b *Builder) retract(name string) {
 	case collector.SubsystemIO:
 		b.io = ioAgg{readBps: b.io.readBps, writeBps: b.io.writeBps, wait: b.io.wait}
 		b.fs = fsAgg{}
+		b.config = configAgg{}
 	case collector.SubsystemNetwork:
 		b.net, b.netErr = netAgg{}, counts[*pb.NetErrorCount]{}
 	case collector.SubsystemFutex:
@@ -360,7 +365,7 @@ func payloadProbe(p any) string {
 		return collector.SubsystemHeap
 	case *pb.Event_Syscalls:
 		return collector.SubsystemSyscalls
-	case *pb.Event_Io, *pb.Event_FsEvent:
+	case *pb.Event_Io, *pb.Event_FsEvent, *pb.Event_ConfigReads:
 		return collector.SubsystemIO
 	case *pb.Event_NetThroughput, *pb.Event_Network, *pb.Event_NetError:
 		return collector.SubsystemNetwork
@@ -887,6 +892,33 @@ func (h *histAgg) report() *pb.LatencyHistogram {
 }
 
 // ─── Off-CPU (#228) ─────────────────────────────────────────────────────────
+
+// configAgg keeps the window's last kubelet volume reading (#245). Like a
+// waits snapshot it stands alone: its counts run from the watch's start, and
+// nothing is differenced. The collector cuts its file lists already.
+type configAgg struct {
+	readings uint32
+	last     *pb.ConfigReads
+	lastTs   int64
+}
+
+func (a *configAgg) add(ts int64, c *pb.ConfigReads) {
+	a.readings++
+	if ts >= a.lastTs {
+		a.last, a.lastTs = c, ts
+	}
+}
+
+func (a *configAgg) report(end time.Time) *pb.ConfigReadsReport {
+	if a.readings == 0 || a.last == nil {
+		return nil
+	}
+	return &pb.ConfigReadsReport{
+		Readings: a.readings,
+		AgeNs:    uint64(max(end.UnixNano()-a.lastTs, 0)),
+		Last:     a.last,
+	}
+}
 
 // waitsAgg keeps the window's last waits snapshot (#244). A snapshot is a
 // state, not a count: it is neither summed nor differenced. What it adds over

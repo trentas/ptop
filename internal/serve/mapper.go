@@ -294,6 +294,11 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.Category = pb.Category_CATEGORY_THREAD
 		ev.Payload = &pb.Event_Waits{Waits: toWaits(x)}
 
+	case collector.ConfigReads:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_IO
+		ev.Payload = &pb.Event_ConfigReads{ConfigReads: toConfigReads(x)}
+
 	case collector.JVMPauses:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_THREAD
@@ -490,6 +495,48 @@ func toOffCPU(x collector.OffCPU) *pb.OffCpu {
 			}
 		}
 		out.Sites = append(out.Sites, site)
+	}
+	return out
+}
+
+// toConfigReads maps a kubelet volume reading (#245). The collector's enums
+// are declared in the wire's order, which TestConfigReadsEnumsMatchTheWire
+// pins.
+func toConfigReads(x collector.ConfigReads) *pb.ConfigReads {
+	out := &pb.ConfigReads{}
+	opt := func(t time.Time) *int64 {
+		if t.IsZero() {
+			return nil
+		}
+		n := t.UnixNano()
+		return &n
+	}
+	for _, v := range x.Volumes {
+		pv := &pb.ConfigVolume{
+			Name:                 v.Name,
+			Kind:                 pb.ConfigKind(v.Kind),
+			PodUid:               v.PodUID,
+			MountPoint:           v.MountPoint,
+			SubPath:              v.SubPath,
+			ObservedFromUnixNano: v.ObservedFrom.UnixNano(),
+			Replacements:         uint32(v.Replacements),
+			TotalFiles:           uint32(v.TotalFiles),
+			OmittedOpens:         v.OmittedOpens,
+		}
+		if v.Replacements > 0 {
+			pv.ReplacedAfterUnixNano, pv.ReplacedByUnixNano = opt(v.ReplacedAfter), opt(v.ReplacedBy)
+		}
+		for _, f := range v.Files {
+			pv.Files = append(pv.Files, &pb.ConfigFile{
+				Name:              f.Name,
+				Opens:             f.Opens,
+				FirstOpenUnixNano: opt(f.FirstOpen),
+				LastOpenUnixNano:  opt(f.LastOpen),
+				Fact:              pb.ConfigFact(f.Fact),
+				Removed:           f.Removed,
+			})
+		}
+		out.Volumes = append(out.Volumes, pv)
 	}
 	return out
 }

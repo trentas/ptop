@@ -18,3 +18,5 @@ func (*IOEBPFCollector) StartCgroup(string) error {
 
 func (*IOEBPFCollector) Stop()                         {}
 func (*IOEBPFCollector) Subscribe() <-chan interface{} { return nil }
+
+func (*IOEBPFCollector) SetListCap(int) {}

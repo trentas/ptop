@@ -49,6 +49,8 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_OffCpu{OffCpu: p}
 	case *pb.Waits:
 		e.Payload = &pb.Event_Waits{Waits: p}
+	case *pb.ConfigReads:
+		e.Payload = &pb.Event_ConfigReads{ConfigReads: p}
 	case *pb.SignalEvent:
 		e.Payload = &pb.Event_Signal{Signal: p}
 	case *pb.FSEvent:
@@ -620,7 +622,7 @@ func TestAProbeThatFailsMidWindowTakesBackItsReadings(t *testing.T) {
 		collector.SubsystemSecurity, collector.SubsystemNetwork, collector.SubsystemSignals, collector.SubsystemHeap),
 		ev(0, &pb.CpuSample{UsagePct: 0}), ev(1, &pb.CpuSample{UsagePct: 0}),
 		ev(0, zero), ev(1, zero),
-		ev(0, &pb.IoSnapshot{}), iowait(0, 4), iowait(1, 6),
+		ev(0, &pb.IoSnapshot{}), iowait(0, 4), iowait(1, 6), ev(1, &pb.ConfigReads{}),
 		ev(0, &pb.HeapSnapshot{AllocRate: 10}), ev(1, &pb.HeapSnapshot{AllocRate: 10}),
 		ev(2, blind(collector.SubsystemCPU)), ev(2, blind(collector.SubsystemSyscalls)), ev(2, ioProc),
 		ev(2, blind(collector.SubsystemSecurity)), ev(2, blind(collector.SubsystemNetwork)),
@@ -636,6 +638,9 @@ func TestAProbeThatFailsMidWindowTakesBackItsReadings(t *testing.T) {
 	io := r.GetIo()
 	if io == nil || io.GetIoWaitPct().GetN() != 2 || io.GetReadings() != 0 || io.GetFs() != nil {
 		t.Errorf("io = %v, want iowait's two readings and nothing from the eBPF lane", io)
+	}
+	if r.GetConfigReads() != nil {
+		t.Errorf("config reads = %v, want none: io's eBPF lane read them", r.GetConfigReads())
 	}
 	if r.GetHeap() == nil {
 		t.Error("a probe detached by its budget lost what it measured")
@@ -920,6 +925,25 @@ func TestSyscallFailuresAbsentWhenNotCounted(t *testing.T) {
 	).GetSyscalls()
 	if r.Errors != nil || r.Failures != nil || r.GetSyscalls()[0].Errors != nil {
 		t.Errorf("errors %v failures %v row %v: want all absent", r.Errors, r.Failures, r.GetSyscalls()[0].Errors)
+	}
+}
+
+// The config section is the window's last reading, whole: its counts run from
+// the watch's start, so nothing is differenced (#245).
+func TestConfigReadsIsTheLastReading(t *testing.T) {
+	b := New(Config{TopN: 2})
+	reading := func(opens uint64) *pb.ConfigReads {
+		return &pb.ConfigReads{Volumes: []*pb.ConfigVolume{{Name: "cfg", Files: []*pb.ConfigFile{{Name: "a", Opens: opens}}}}}
+	}
+	b.Emit(ev(1, reading(3)))
+	b.Emit(ev(2, reading(5)))
+	r := b.Report(nil, Window{Start: time.Unix(0, at(0)), End: time.Unix(0, at(2.25))})
+	c := r.GetConfigReads()
+	if c.GetReadings() != 2 || c.GetAgeNs() != uint64(0.25e9) || c.GetLast().GetVolumes()[0].GetFiles()[0].GetOpens() != 5 {
+		t.Errorf("config reads = %v, want the second of 2 readings, 0.25s old, 5 opens", c)
+	}
+	if New(Config{}).Report(nil, Window{}).GetConfigReads() != nil {
+		t.Error("a window with no reading has a config section")
 	}
 }
 
