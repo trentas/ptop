@@ -137,6 +137,7 @@ ptop/
 │   │   ├── capjson.go             --caps=json: the same inventory, for a preflight script (#210)
 │   │   ├── attachcheck.go         every kprobe and tp_btf point against the running kernel: BTF prototype, clones, inlining (#210)
 │   │   ├── tplayout.go            each tracepoint program's record against the event's format; every loader parses through it (#210)
+│   │   ├── testdata/depsurf/      the DepSurf dataset's records of what ptop hooks, 8 kernels; the checks' verdicts on each (#210)
 │   │   ├── helperguard.go         which helpers each compiled program calls; user reads behind the filter (#211)
 │   │   ├── helpers.allow          the helpers each program may call: CI's list, published per release
 │   │   ├── uprobe_caps.go         uprobe attach errors that name the capability
@@ -800,7 +801,7 @@ between LTS versions, and one of ptop's had.
     (`trace_event_raw_sched_process_fork___ptop`).
   - Found by reading `include/trace/events/` at each tag from 5.4 to 7.0.
     Within 5.8+ no other field ptop reads moved. `sched_wakeup`'s
-    `target_cpu` sits at 36 on 5.8 and 5.10, and no program reads it.
+    `target_cpu` sat at 36 before 5.14, and no program reads it.
     `inet_sock_set_state`'s `protocol` was a `__u8` before 5.8.
 - **Every tracepoint program is checked before it loads** (`tplayout.go`).
   - Its context struct is in the object's BTF, member by member.
@@ -858,6 +859,37 @@ The selftest's `tplayout` case:
   - `mark_victim`'s `pid` must leave lifecycle `partial`.
 
   `--caps` must predict each, and each control must pass.
+
+### Against kernels no host here runs (#210)
+
+Every check above judges the kernel it runs on, and CI runs two. DepSurf
+(EuroSys '25) published what its study read from 25 kernel builds: each
+tracepoint's record and prototype, each function's BTF prototype, and from
+DWARF whether a function was inlined at any call site.
+
+- **An excerpt is committed** (`internal/bpf/testdata/depsurf`): the records
+  of every event and kprobe target ptop's programs hook, for the amd64
+  builds of 5.8 to 6.8 (Ubuntu), at a pinned commit. `make depsurf`
+  re-fetches it, and is needed after a new `SEC("tracepoint/…")`,
+  `SEC("tp_btf/…")` or `SEC("kprobe/…")`; the test names what is missing.
+- **`TestAttachPointsAcrossDepSurfKernels` rebuilds each kernel** as the
+  checks see one: a BTF from the records, a kallsyms from the symbols, a
+  format per event. Then it runs `--caps`'s own judgement over it
+  (`kernelView.outlook`). The dataset names a typedef without its
+  definition, so typedefs resolve through the host's BTF: the C ABI's, the
+  same on every 64-bit kernel.
+- **The verdicts are pinned** in `verdicts.txt`, so a change to a program,
+  to the checks or to the pin shows in review as a verdict that changed on a
+  named kernel. `-update` rewrites it.
+- **It replays the old programs on the kernels they would have met:**
+  - the fork program before #210 is refused on all 8, child_pid at 44;
+  - a `sched_wakeup` record naming `target_cpu` is refused on 5.8, 5.11 and
+    5.13, where it sat at 36. `success` left in 5.14.
+- **What it found:** on all 8, every tracepoint program is whole and
+  network's two kprobes are inlined at no call site, with no clone. The
+  runtime cannot know that, so it still calls every kprobe a gap.
+- **What it cannot say:** the dataset ends at 6.8 and has no arm64 build
+  past 5.4, and its records are Ubuntu's configuration.
 
 ### The observer's cost is charged to the target
 

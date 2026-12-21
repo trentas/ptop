@@ -1,0 +1,258 @@
+# ShawnZhong/DepSurf-dataset at e7786080583f40e6b2dc6cadc65012e5d5ad7650, through ptop's own checks.
+# Regenerate: go test -tags ebpf -run DepSurf ./internal/bpf -update
+
+== 5.8.0-25-generic-amd64
+kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     tcp:tcp_receive_reset       network    used   whole
+tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tracepoint avc:selinux_audited         security   unused absent
+tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint raw_syscalls:sys_enter      futex      used   whole
+tracepoint raw_syscalls:sys_enter      io         used   whole
+tracepoint raw_syscalls:sys_enter      memory     used   whole
+tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_exit       futex      used   whole
+tracepoint raw_syscalls:sys_exit       io         used   whole
+tracepoint raw_syscalls:sys_exit       syscalls   used   whole
+tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          threads    used   whole
+tracepoint signal:signal_deliver       futex      used   whole
+tracepoint signal:signal_generate      lifecycle  used   whole
+tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:sock_recv_length       network    unused absent
+tracepoint sock:sock_send_length       network    unused absent
+network bytes on the kprobes
+dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
+dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+
+== 5.11.0-16-generic-amd64
+kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     tcp:tcp_receive_reset       network    used   whole
+tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tracepoint avc:selinux_audited         security   used   whole
+tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint raw_syscalls:sys_enter      futex      used   whole
+tracepoint raw_syscalls:sys_enter      io         used   whole
+tracepoint raw_syscalls:sys_enter      memory     used   whole
+tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_exit       futex      used   whole
+tracepoint raw_syscalls:sys_exit       io         used   whole
+tracepoint raw_syscalls:sys_exit       syscalls   used   whole
+tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          threads    used   whole
+tracepoint signal:signal_deliver       futex      used   whole
+tracepoint signal:signal_generate      lifecycle  used   whole
+tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:sock_recv_length       network    unused absent
+tracepoint sock:sock_send_length       network    unused absent
+network bytes on the kprobes
+dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
+dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+
+== 5.13.0-19-generic-amd64
+kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     tcp:tcp_receive_reset       network    used   whole
+tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tracepoint avc:selinux_audited         security   used   whole
+tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint raw_syscalls:sys_enter      futex      used   whole
+tracepoint raw_syscalls:sys_enter      io         used   whole
+tracepoint raw_syscalls:sys_enter      memory     used   whole
+tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_exit       futex      used   whole
+tracepoint raw_syscalls:sys_exit       io         used   whole
+tracepoint raw_syscalls:sys_exit       syscalls   used   whole
+tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          threads    used   whole
+tracepoint signal:signal_deliver       futex      used   whole
+tracepoint signal:signal_generate      lifecycle  used   whole
+tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:sock_recv_length       network    unused absent
+tracepoint sock:sock_send_length       network    unused absent
+network bytes on the kprobes
+dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
+dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+
+== 5.15.0-25-generic-amd64
+kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     tcp:tcp_receive_reset       network    used   whole
+tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tracepoint avc:selinux_audited         security   used   whole
+tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint raw_syscalls:sys_enter      futex      used   whole
+tracepoint raw_syscalls:sys_enter      io         used   whole
+tracepoint raw_syscalls:sys_enter      memory     used   whole
+tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_exit       futex      used   whole
+tracepoint raw_syscalls:sys_exit       io         used   whole
+tracepoint raw_syscalls:sys_exit       syscalls   used   whole
+tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          threads    used   whole
+tracepoint signal:signal_deliver       futex      used   whole
+tracepoint signal:signal_generate      lifecycle  used   whole
+tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:sock_recv_length       network    unused absent
+tracepoint sock:sock_send_length       network    unused absent
+network bytes on the kprobes
+dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
+dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+
+== 5.19.0-21-generic-amd64
+kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     tcp:tcp_receive_reset       network    used   whole
+tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tracepoint avc:selinux_audited         security   used   whole
+tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint raw_syscalls:sys_enter      futex      used   whole
+tracepoint raw_syscalls:sys_enter      io         used   whole
+tracepoint raw_syscalls:sys_enter      memory     used   whole
+tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_exit       futex      used   whole
+tracepoint raw_syscalls:sys_exit       io         used   whole
+tracepoint raw_syscalls:sys_exit       syscalls   used   whole
+tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          threads    used   whole
+tracepoint signal:signal_deliver       futex      used   whole
+tracepoint signal:signal_generate      lifecycle  used   whole
+tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:sock_recv_length       network    unused absent
+tracepoint sock:sock_send_length       network    unused absent
+network bytes on the kprobes
+dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
+dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+
+== 6.2.0-20-generic-amd64
+kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     tcp:tcp_receive_reset       network    used   whole
+tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tracepoint avc:selinux_audited         security   used   whole
+tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint raw_syscalls:sys_enter      futex      used   whole
+tracepoint raw_syscalls:sys_enter      io         used   whole
+tracepoint raw_syscalls:sys_enter      memory     used   whole
+tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_exit       futex      used   whole
+tracepoint raw_syscalls:sys_exit       io         used   whole
+tracepoint raw_syscalls:sys_exit       syscalls   used   whole
+tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          threads    used   whole
+tracepoint signal:signal_deliver       futex      used   whole
+tracepoint signal:signal_generate      lifecycle  used   whole
+tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:sock_recv_length       network    unused absent
+tracepoint sock:sock_send_length       network    unused absent
+network bytes on the kprobes
+dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
+dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+
+== 6.5.0-9-generic-amd64
+kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     tcp:tcp_receive_reset       network    used   whole
+tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tracepoint avc:selinux_audited         security   used   whole
+tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint raw_syscalls:sys_enter      futex      used   whole
+tracepoint raw_syscalls:sys_enter      io         used   whole
+tracepoint raw_syscalls:sys_enter      memory     used   whole
+tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_exit       futex      used   whole
+tracepoint raw_syscalls:sys_exit       io         used   whole
+tracepoint raw_syscalls:sys_exit       syscalls   used   whole
+tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          threads    used   whole
+tracepoint signal:signal_deliver       futex      used   whole
+tracepoint signal:signal_generate      lifecycle  used   whole
+tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:sock_recv_length       network    used   whole
+tracepoint sock:sock_send_length       network    used   whole
+network bytes on the tracepoints
+dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
+dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+
+== 6.8.0-31-generic-amd64
+kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     tcp:tcp_receive_reset       network    used   whole
+tp_btf     tcp:tcp_retransmit_skb      network    used   whole
+tracepoint avc:selinux_audited         security   used   whole
+tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint raw_syscalls:sys_enter      futex      used   whole
+tracepoint raw_syscalls:sys_enter      io         used   whole
+tracepoint raw_syscalls:sys_enter      memory     used   whole
+tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_exit       futex      used   whole
+tracepoint raw_syscalls:sys_exit       io         used   whole
+tracepoint raw_syscalls:sys_exit       syscalls   used   whole
+tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          threads    used   whole
+tracepoint signal:signal_deliver       futex      used   whole
+tracepoint signal:signal_generate      lifecycle  used   whole
+tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:sock_recv_length       network    used   whole
+tracepoint sock:sock_send_length       network    used   whole
+network bytes on the tracepoints
+dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
+dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]

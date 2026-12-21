@@ -86,7 +86,7 @@ struct sched_switch_args {
 // Layout of the sched:sched_wakeup tracepoint. pid is the woken task's, in
 // the root namespace; `current` is the waker, so the filter is root2ns.
 // /sys/kernel/tracing/events/sched/sched_wakeup/format
-// target_cpu, unread, sits at 36 on 5.8 and 5.10 (after `success`), at 32 by 5.15.
+// target_cpu, unread, sits at 36 before 5.14 (after `success`), at 32 from it.
 struct sched_wakeup_args {
     unsigned long long _pad;
     char _comm[16];  // offset 8

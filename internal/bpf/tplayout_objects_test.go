@@ -379,8 +379,8 @@ func namedMember(s *btf.Struct, off, size uint32) (string, bool) {
 // The other half of the rule: a member named in a context struct is one the
 // object reads. A member declared and never read would be compared all the
 // same, and refuse a program on a kernel that moved only that field:
-// sched_wakeup's target_cpu sits at 36 on 5.8 and 5.10, and threads reads
-// only pid. Unread, it is named as padding.
+// sched_wakeup's target_cpu sat at 36 before 5.14, and threads reads only
+// pid. Unread, it is named as padding.
 func TestEveryNamedMemberIsRead(t *testing.T) {
 	type key struct{ object, ctx string }
 	structs := map[key]*btf.Struct{}
@@ -585,8 +585,8 @@ func TestMeasureTracepointsAgainstTheObjects(t *testing.T) {
 		t.Errorf("prev_state moved, refused: %v", refused)
 	}
 
-	// A member declared and never read is not compared. 5.8 and 5.10 put
-	// sched_wakeup's target_cpu at 36, and threads, which reads only pid,
+	// A member declared and never read is not compared. Before 5.14
+	// sched_wakeup's target_cpu sat at 36, and threads, which reads only pid,
 	// runs there.
 	moved["sched/sched_switch"] = formats["sched/sched_switch"]
 	moved["sched/sched_wakeup"] = maps.Clone(formats["sched/sched_wakeup"])

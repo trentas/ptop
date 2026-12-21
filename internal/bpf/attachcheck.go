@@ -499,11 +499,19 @@ func MeasureAttachPoints() *AttachOutlook {
 	if err != nil {
 		return &AttachOutlook{Err: err.Error()}
 	}
+	return v.outlook(tracepointObjects(), readTracepointFormat)
+}
+
+// outlook judges every attach point and tracepoint program against one
+// kernel: its BTF and kallsyms in v, its tracepoint formats through format.
+// MeasureAttachPoints hands it the running kernel; the DepSurf test hands it
+// kernels described by the dataset (testdata/depsurf).
+func (v kernelView) outlook(objs []tpObject, format func(group, event string) (map[string]tpField, error)) *AttachOutlook {
 	out := &AttachOutlook{NetKprobeLane: !v.hasEvents("sock_send_length", "sock_recv_length")}
 	for _, ap := range attachPoints {
 		out.Verdicts = append(out.Verdicts, v.check(ap))
 	}
-	tps, errText := measureTracepoints(tracepointObjects(), v.btf, readTracepointFormat)
+	tps, errText := measureTracepoints(objs, v.btf, format)
 	out.TracepointsErr = errText
 	for _, tp := range tps {
 		if tp.Lane == netTracepointLaneName && tp.Refused != "" {

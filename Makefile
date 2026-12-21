@@ -1,4 +1,4 @@
-.PHONY: all build build-ebpf run gen proto proto-lint syscalls clean dev test test-all vet lint install install-bare install-ebpf uninstall ebpf-selftest check-helpers bench probe-cost uprobe-multi
+.PHONY: all build build-ebpf run gen proto proto-lint syscalls depsurf clean dev test test-all vet lint install install-bare install-ebpf uninstall ebpf-selftest check-helpers bench probe-cost uprobe-multi
 
 .DEFAULT_GOAL := all
 
@@ -210,6 +210,15 @@ proto-lint:
 # tables without fetching.
 syscalls:
 	$(GO) run ./internal/syscalltbl/gen.go -fetch
+
+# Re-fetch the excerpt of the DepSurf dataset that
+# TestAttachPointsAcrossDepSurfKernels reads (#210): every tracepoint and
+# kprobe target ptop's programs hook, in each 5.8+ kernel the dataset
+# describes. Needs network; the test never does — the excerpt is committed.
+# Run it after adding a SEC("tracepoint/…"), SEC("tp_btf/…") or
+# SEC("kprobe/…"), or after moving the pin in its gen.go.
+depsurf:
+	$(GO) run ./internal/bpf/testdata/depsurf/gen.go
 
 # ─── builds ──────────────────────────────────────────────────────────────────
 
