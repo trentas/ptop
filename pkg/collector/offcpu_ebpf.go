@@ -42,6 +42,12 @@ type OffCPUEBPFCollector struct {
 	stop chan struct{}
 	done chan struct{}
 
+	// readMu orders the readings: the loop's, and the lifecycle collector's
+	// at a SIGTERM and at the exit (#241). released is set under it once the
+	// tracer is let go.
+	readMu   sync.Mutex
+	released bool
+
 	mu          sync.Mutex
 	siteCache   map[int32]lockSite
 	stackCache  map[int32][]symbol.Frame
@@ -119,7 +125,10 @@ func (c *OffCPUEBPFCollector) Stop() {
 		return
 	}
 	<-c.done
+	c.readMu.Lock()
+	c.released = true
 	c.share.release()
+	c.readMu.Unlock()
 	c.mu.Lock()
 	if c.sym != nil {
 		_ = c.sym.Close()
@@ -139,7 +148,10 @@ func (c *OffCPUEBPFCollector) loop() {
 		case <-c.stop:
 			return
 		case <-tick.C:
-			if v, err := c.read(); err == nil {
+			c.readMu.Lock()
+			v, err := c.read()
+			c.readMu.Unlock()
+			if err == nil {
 				publish(c.ch, v)
 			}
 		}
@@ -196,6 +208,57 @@ func (c *OffCPUEBPFCollector) read() (OffCPU, error) {
 	})
 	v.Timestamp = time.Now()
 	return v, nil
+}
+
+// graceMark is the reading at the target's first SIGTERM (#241): the waits so
+// far by reason, with the open ones up to now, and the threads asleep since
+// before the attach, which the kernel will not charge.
+func (c *OffCPUEBPFCollector) graceMark(termNs uint64) (*graceMark, error) {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+	if c.released || c.tracer == nil {
+		return nil, errors.New("offcpu: not running")
+	}
+	r, err := c.tracer.OffCPU()
+	if err != nil {
+		return nil, err
+	}
+	taskDir := fmt.Sprintf("/proc/%d/task", c.pid)
+	entries, err := os.ReadDir(taskDir)
+	if err != nil {
+		return nil, err
+	}
+	m := &graceMark{termNs: termNs, at: r.At, base: graceTotals(r, c.table, true)}
+	for _, e := range entries {
+		tid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		m.threads++
+		key, ok := c.keys.key(taskDir, e.Name(), uint32(tid))
+		if !ok || r.Known[key] {
+			continue
+		}
+		if reason, ok := c.procReason(filepath.Join(taskDir, e.Name())); ok {
+			m.unseen[reason]++
+		}
+	}
+	return m, nil
+}
+
+// graceWaits is the window since m, read at the target's exit: by then every
+// thread has gone, and the kernel has charged every wait.
+func (c *OffCPUEBPFCollector) graceWaits(m *graceMark) (*GraceWaits, error) {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+	if c.released || c.tracer == nil {
+		return nil, errors.New("offcpu: not running")
+	}
+	r, err := c.tracer.OffCPU()
+	if err != nil {
+		return nil, err
+	}
+	return graceDiff(m, graceTotals(r, c.table, false)), nil
 }
 
 // procReason is the reason a thread the kernel has not seen go to sleep has

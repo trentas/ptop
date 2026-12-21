@@ -42,7 +42,10 @@
 //
 // Two more tracepoints, both rare:
 //   signal/signal_generate  the first SIGTERM to a tracked process, and
-//                           whether a SIGKILL followed: the grace window
+//                           whether a SIGKILL followed: the grace window.
+//                           The first SIGTERM is also a record, so the
+//                           collector can read what the process waits on
+//                           from then until its exit (#241)
 //   oom/mark_victim         the OOM killer chose a tracked task; from 6.9 the
 //                           event carries the victim's memory composition
 //
@@ -61,6 +64,7 @@ char LICENSE[] SEC("license") = "GPL";
 #define PROC_EXEC 1
 #define PROC_EXIT 2
 #define PROC_OOM  3
+#define PROC_TERM 4 // the first SIGTERM to a tracked process (#241)
 
 // exit_flags bits, mirrored in pkg/collector/proclifecycle_decode.go.
 #define EXIT_GROUP_DEAD     (1u << 0) // the last thread of its process
@@ -162,8 +166,8 @@ struct signal_generate_args {
 // layout — keep in sync with ProcRecord in internal/bpf/proc.go.
 struct proc_event {
     __u64 ts_ns;
-    __u32 kind; // PROC_FORK | PROC_EXEC | PROC_EXIT | PROC_OOM
-    __s32 pid;  // subject: child for fork, the task itself for exec/exit, the victim for oom
+    __u32 kind; // PROC_FORK | PROC_EXEC | PROC_EXIT | PROC_OOM | PROC_TERM
+    __s32 pid;  // subject: child for fork, the task itself for exec/exit, the victim for oom, the receiver for term
     __s32 ppid; // parent (fork only; 0 otherwise)
     __u32 _pad;
     char comm[COMM_LEN];
@@ -333,7 +337,9 @@ int handle_exit(struct sched_process_exit_args *ctx)
 // The grace window: the first SIGTERM a tracked process is sent, and whether a
 // SIGKILL followed it. Keyed by the receiver the event names, which is the
 // process (its leader's pid) for a signal sent to the process; a SIGTERM sent
-// to one thread with tgkill is not noted.
+// to one thread with tgkill is not noted. The first one is a record too: the
+// collector reads the target's off-CPU waits there, and again at the exit
+// (#241). A later SIGTERM finds the note and sends nothing.
 SEC("tracepoint/signal/signal_generate")
 int handle_signal(struct signal_generate_args *ctx)
 {
@@ -344,7 +350,16 @@ int handle_signal(struct signal_generate_args *ctx)
         return 0;
     if (ctx->sig == SIG_TERM) {
         struct term_note n = { .ts_ns = bpf_ktime_get_ns() };
-        bpf_map_update_elem(&proc_term, &pid, &n, BPF_NOEXIST);
+        if (bpf_map_update_elem(&proc_term, &pid, &n, BPF_NOEXIST) != 0)
+            return 0;
+        struct proc_event *e = bpf_ringbuf_reserve(&proc_events, sizeof(*e), 0);
+        if (!e)
+            return 0;
+        __builtin_memset(e, 0, sizeof(*e));
+        e->ts_ns = n.ts_ns;
+        e->kind = PROC_TERM;
+        e->pid = (__s32)pid;
+        bpf_ringbuf_submit(e, 0);
         return 0;
     }
     struct term_note *n = bpf_map_lookup_elem(&proc_term, &pid);

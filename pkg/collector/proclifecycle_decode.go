@@ -13,6 +13,7 @@ const (
 	procKindExec = 1
 	procKindExit = 2
 	procKindOOM  = 3
+	procKindTerm = 4 // the first SIGTERM to a tracked process; never published
 )
 
 // The flags of an exit or OOM record: EXIT_* and OOM_COMPOSITION in

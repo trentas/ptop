@@ -106,6 +106,7 @@ func suite() []selfCase {
 		{"restart", "a read or futex wait the kernel re-runs after a signal counts once; one that returned EINTR counts apart (#160, #164)", checkRestart},
 		{"errors", "failed syscalls counted by syscall, errno and target class, judged by the table of expected errors; a re-run call is one call, an EINTR one failure; a full key table counts the rest (#242)", checkSyscallErrors},
 		{"exits", "a child's exit status, signal and core dump as its parent's wait() reads them; a grace window; an OOM kill at its own and at an ancestor's limit, sent by the kernel (#241)", checkExits},
+		{"gracewaits", "between a SIGTERM and the exit, each planted wait is charged to its reason from the SIGTERM on, a wait older than the attach is named apart, and nothing is read without offcpu (#241)", checkGraceWaits},
 		{"saturation", "a burner capped at 20% CPU is throttled and stalls; lifting the cap shows mid-capture (#151, #153)", checkSaturation},
 		{"hostpace", "a slower machine is not a slower process: the pace is the work's CPU time, and contention does not move it (#273)", checkHostPace},
 		{"net", "socket ownership and bytes, against a peer in another process (#135, #142)", checkNetwork},

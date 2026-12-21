@@ -1414,6 +1414,46 @@ message ExitStatus {
   // Before 6.16 the kernel's exit event does not say which thread is the
   // last; it was derived from the process's thread count.
   bool last_thread_derived = 7;
+  // What the process's threads waited on between the SIGTERM and the exit.
+  // Present only on the target's own exit, with the offcpu probe on: offcpu
+  // follows the target process alone.
+  GraceWaits grace_waits = 8;
+}
+
+// GraceWaits is where a process's threads were asleep while it was meant to
+// shut down: from its first SIGTERM to its exit, by off-CPU reason (#241).
+// The offcpu probe is read when the SIGTERM's record arrives and again at the
+// exit; this is the difference.
+message GraceWaits {
+  // How long after the SIGTERM the first reading was taken. A wait in that
+  // gap is in no reason.
+  uint64 mark_lag_ns = 1;
+  // The process's threads at the first reading.
+  uint32 threads = 2;
+  // The reasons with any time in the window, most time first. A wait open at
+  // the first reading counts from it. The time is summed over threads, so it
+  // can exceed term_to_exit_ns.
+  repeated GraceReason reasons = 3;
+  // Threads asleep at the first reading since before the probe attached, by
+  // reason: the kernel never saw them go to sleep, so the time they slept on
+  // from the reading is in no reason. A later sleep of theirs is.
+  repeated GraceUnseen unseen = 4;
+}
+
+// GraceReason is one reason's waits in the grace window.
+message GraceReason {
+  OffCpuReason reason = 1;
+  // Waits that ended in the window: every one, since the exit ended them.
+  uint64 count = 2;
+  // Their time within the window.
+  uint64 sum_ns = 3;
+}
+
+// GraceUnseen is how many threads asleep since before the attach waited for
+// one reason at the first reading, read from /proc.
+message GraceUnseen {
+  OffCpuReason reason = 1;
+  uint32 threads = 2;
 }
 
 // OomKillEvent is a task of the target's subtree that the OOM killer chose

@@ -74,6 +74,9 @@ type ProcTracer struct {
 	// Missing says, for each tracepoint that did not attach, what the probe
 	// does not see and why. Each one is a gap (#210).
 	Missing []string
+	// TargetTGID is the target's pid as the kernel numbers it globally, the
+	// numbering the records carry.
+	TargetTGID int32
 }
 
 func OpenProcTracer(pid int) (*ProcTracer, error) {
@@ -109,7 +112,7 @@ func OpenProcTracer(pid int) (*ProcTracer, error) {
 		}
 		return nil, fmt.Errorf("load proc collection: %w", err)
 	}
-	t := &ProcTracer{coll: coll}
+	t := &ProcTracer{coll: coll, TargetTGID: int32(globalPID(pid))}
 
 	trackedMap := coll.Maps["proc_tracked"]
 	if trackedMap == nil {

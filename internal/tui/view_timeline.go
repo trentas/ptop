@@ -41,6 +41,14 @@ func exitMessage(x *collector.ExitStatus) string {
 			s += " and SIGKILL"
 		}
 	}
+	if g := x.GraceWaits; g != nil && len(g.Reasons) > 0 {
+		// The two reasons with the most time: what it waited on meanwhile.
+		parts := make([]string, 0, 2)
+		for _, r := range g.Reasons[:min(2, len(g.Reasons))] {
+			parts = append(parts, fmt.Sprintf("%s %s", r.Reason, fmtNs(float64(r.SumNs))))
+		}
+		s += ", asleep on " + strings.Join(parts, ", ")
+	}
 	return s
 }
 
