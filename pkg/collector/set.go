@@ -394,6 +394,7 @@ func NewSet(cfg SetConfig) *Set {
 		})
 
 		c2 := NewIOEBPFCollector()
+		c2.SetListCap(cfg.ListCap)
 		startEBPF(SubsystemIO, c2, func() {
 			s.IOEBPF = c2
 			s.Sources.IOFiles = "eBPF"

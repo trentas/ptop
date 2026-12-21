@@ -42,6 +42,9 @@ type ioAgg struct {
 	hist   [2][bpf.IOBuckets]uint64 // the kernel's cumulative histogram, as last read
 	lost   bpf.IOTotals             // its lost_* and ring_lost_* counts, as last read
 	round  uint64                   // map reads so far
+	// config is the target's kubelet-managed volumes, fed every open (#245);
+	// nil in cgroup mode, where nothing is named.
+	config *configWatch
 }
 
 type ioLife struct {
@@ -87,12 +90,31 @@ func newIOAgg(pid int) *ioAgg {
 func (a *ioAgg) record(r bpf.IORecord, now time.Time) {
 	switch r.Kind {
 	case bpf.IORecOpen:
-		a.names.opened(r.FD, r.Ino, r.Dfd, r.Path, now)
+		name := a.names.opened(r.FD, r.Ino, r.Dfd, r.Path, now)
+		if a.config != nil {
+			if v, key, ok := a.config.match(name); ok {
+				v.count(key, r.Ino, openedAt(r.At, now))
+			}
+		}
 	case bpf.IORecSeen:
 		a.life(ioLife{r.Key(), r.Gen}, now)
 	case bpf.IORecClose:
 		a.end(ioLife{r.Key(), r.Gen}, r.Stat, now)
 	}
+}
+
+// openedAt is when an open returned, on the wall clock: the kernel stamps it
+// on CLOCK_MONOTONIC, and the record is read up to a window later. The two
+// clocks are read back to back. The record's own time would not do: the
+// namer reads the fd's link and fdinfo in between, and the selftest saw an
+// open after a rename stamped 8ms before it.
+func openedAt(at uint64, now time.Time) time.Time {
+	wall := time.Now()
+	mono, err := bpf.MonotonicNanos()
+	if err != nil || at == 0 || at > mono {
+		return now
+	}
+	return wall.Add(-time.Duration(mono - at))
 }
 
 // read adds what one read of io_stats shows, and returns the keys idle for

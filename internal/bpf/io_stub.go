@@ -32,9 +32,13 @@ type IORecord struct {
 	Dfd  int32
 	Ino  uint64
 	Gen  uint64
+	At   uint64
 	Path string
 	Stat IOStat
 }
+
+// MonotonicNanos has no BPF clock to match in this build.
+func MonotonicNanos() (uint64, error) { return 0, errIOStub }
 
 func (r IORecord) Key() IOKey { return IOKey{TGID: r.TGID, FD: r.FD, Ino: r.Ino} }
 

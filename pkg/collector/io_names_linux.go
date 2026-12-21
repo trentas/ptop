@@ -75,11 +75,11 @@ func newFileNames(pid int) *fileNames {
 }
 
 // opened records the file a successful open installed at fd: path as the
-// program passed it, relative to dfd.
-func (n *fileNames) opened(fd uint32, ino uint64, dfd int32, path string, now time.Time) {
+// program passed it, relative to dfd. It returns the name, "" for none.
+func (n *fileNames) opened(fd uint32, ino uint64, dfd int32, path string, now time.Time) string {
 	n.prune(now)
 	if ino == 0 || n.pid <= 0 {
-		return // no identity to key it by; the events on fd fall back to the link
+		return "" // no identity to key it by; the events on fd fall back to the link
 	}
 	name := ""
 	if link, ok := n.linkIfIno(fd, ino); ok && !strings.HasSuffix(link, " (deleted)") {
@@ -88,9 +88,10 @@ func (n *fileNames) opened(fd uint32, ino uint64, dfd int32, path string, now ti
 		name = n.absolute(dfd, path)
 	}
 	if name == "" {
-		return
+		return ""
 	}
 	n.byKey[fileKey{fd, ino}] = &fileName{name: name, used: now}
+	return name
 }
 
 // name is the file behind fd for an event that read inode ino there, or "" when

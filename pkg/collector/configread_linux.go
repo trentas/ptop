@@ -1,0 +1,52 @@
+//go:build linux
+
+package collector
+
+import (
+	"fmt"
+	"os"
+	"time"
+)
+
+// configPoll is how often the watch reads the volumes' ..data links: the
+// width of the interval a swap is placed in. configRescan is how often it
+// reads the target's mount table again for a volume mounted since.
+const (
+	configPoll   = time.Second
+	configRescan = 10 * time.Second
+)
+
+// newConfigWatch finds the target's kubelet-managed volumes (#245). The host's
+// view of each mount comes from pid 1's table, then ptop's own: a Secret is a
+// tmpfs the target sees from its root, and only the host's table says the
+// kubelet mounted it under the pod's directory.
+func newConfigWatch(pid, listCap int, now time.Time) *configWatch {
+	w := &configWatch{pid: pid, fs: osConfigFS, listCap: listCap}
+	w.rescan(now)
+	return w
+}
+
+// rescan adds the volumes mounted since the last scan. One already watched
+// keeps its counts.
+func (w *configWatch) rescan(now time.Time) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", w.pid))
+	if err != nil {
+		return
+	}
+	var hosts [][]mountEntry
+	for _, p := range []string{"/proc/1/mountinfo", "/proc/self/mountinfo"} {
+		if b, err := os.ReadFile(p); err == nil {
+			hosts = append(hosts, parseMountinfo(b))
+		}
+	}
+	have := map[string]bool{}
+	for _, v := range w.vols {
+		have[v.point] = true
+	}
+	for _, v := range discoverVolumes(parseMountinfo(data), hosts, now) {
+		if !have[v.point] {
+			w.vols = append(w.vols, v)
+			have[v.point] = true
+		}
+	}
+}

@@ -178,7 +178,8 @@ struct io_record {
     __u32 fd;
     __s32 dfd;  // REC_OPEN: the directory fd the path is relative to
     __u64 ino;
-    __u64 gen;  // REC_SEEN, REC_CLOSE: the key's gen
+    __u64 gen;  // REC_SEEN, REC_CLOSE: the key's gen. REC_OPEN: when the
+                // open returned, CLOCK_MONOTONIC (#245)
 };
 
 // REC_OPEN: fd is the descriptor the open returned, path as the program
@@ -391,7 +392,7 @@ static __always_inline void emit_open(__u32 fd, __s32 dfd, __u64 path, __u32 tgi
     o->h.fd    = fd;
     o->h.dfd   = dfd;
     o->h.ino   = fd_ino(fd);
-    o->h.gen   = 0;
+    o->h.gen   = bpf_ktime_get_ns();
     o->path[0] = '\0';
     if (path)
         bpf_probe_read_user_str(o->path, sizeof(o->path), (const void *)path);

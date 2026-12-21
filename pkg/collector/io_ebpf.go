@@ -26,6 +26,18 @@ type IOEBPFCollector struct {
 	ch       chan interface{}
 	wg       sync.WaitGroup
 	stopOnce sync.Once
+	listCap  int
+	// configAt and rescanAt pace the kubelet volume watch; only the loop
+	// touches them.
+	configAt, rescanAt time.Time
+}
+
+// SetListCap sets how many files a kubelet volume's reading carries (#245).
+// 0 keeps the default. Call it before Start.
+func (c *IOEBPFCollector) SetListCap(n int) {
+	if n > 0 {
+		c.listCap = n
+	}
 }
 
 const (
@@ -39,7 +51,8 @@ func NewIOEBPFCollector() *IOEBPFCollector {
 	return &IOEBPFCollector{
 		// Buffered for the 500ms snapshot plus bursty per-event fs events
 		// (#57); all senders drop on overflow.
-		ch: make(chan interface{}, 64),
+		ch:      make(chan interface{}, 64),
+		listCap: DefaultListCap,
 	}
 }
 
@@ -61,8 +74,12 @@ func (c *IOEBPFCollector) start(t bpf.Target, pid int) error {
 		return fmt.Errorf("io eBPF: %w", err)
 	}
 	c.tracer = tracer
+	a := newIOAgg(pid)
+	if pid > 0 {
+		a.config = newConfigWatch(pid, c.listCap, time.Now())
+	}
 	c.wg.Add(2)
-	go c.loop(tracer, newIOAgg(pid))
+	go c.loop(tracer, a)
 	go c.fsReadLoop(tracer)
 	return nil
 }
@@ -147,7 +164,31 @@ func (c *IOEBPFCollector) window(t *bpf.IOTracer, a *ioAgg) bool {
 		}
 	}
 	publish(c.ch, a.snapshot(totals, terr == nil))
+	c.configWindow(a, now)
 	return true
+}
+
+// configWindow polls the target's kubelet volumes and publishes what it
+// opened in them, every configPoll (#245). In pid mode a reading goes out
+// with no volume too: that the target mounts none is a measurement.
+//
+// It runs at a window's end, and window ends are ioWindow apart give or take
+// the drain, so the test allows half a window early. Against configPoll
+// itself, a window ending a little short of it waited for the next one, and
+// the poll ran every 1.5s about as often as every 1s: CI read a swap's
+// interval 1.5s wide.
+func (c *IOEBPFCollector) configWindow(a *ioAgg, now time.Time) {
+	w := a.config
+	if w == nil || now.Sub(c.configAt) < configPoll-ioWindow/2 {
+		return
+	}
+	if now.Sub(c.rescanAt) >= configRescan-ioWindow/2 {
+		w.rescan(now)
+		c.rescanAt = now
+	}
+	c.configAt = now
+	w.poll(now)
+	publish(c.ch, w.reading(now))
 }
 
 // fsReadLoop drains the fs-semantics ring buffer (#57), decoding each record

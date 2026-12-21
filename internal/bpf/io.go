@@ -33,8 +33,11 @@ type IORecord struct {
 	// Ino is the inode number of the file behind FD — what
 	// /proc/<pid>/fdinfo/<fd> prints as `ino:`. 0 when the fd table could not
 	// be read.
-	Ino  uint64
-	Gen  uint64 // IORecSeen, IORecClose: the key's IOStat.Gen
+	Ino uint64
+	Gen uint64 // IORecSeen, IORecClose: the key's IOStat.Gen
+	// At is when an open returned, CLOCK_MONOTONIC (#245). The record keeps
+	// it where the others keep the gen, which an open has none of.
+	At   uint64
 	Path string // IORecOpen
 	Stat IOStat // IORecClose: the key's counts when its fd was closed
 }
@@ -315,6 +318,7 @@ func decodeIORecord(raw []byte) (IORecord, error) {
 			path = path[:i]
 		}
 		r.Path = string(path)
+		r.At, r.Gen = r.Gen, 0
 	case IORecClose:
 		if len(body) < ioStatSize {
 			return r, fmt.Errorf("short close record: %d bytes", len(raw))
