@@ -322,7 +322,8 @@ vet:
 
 clean:
 	rm -rf bin/
-	find . -name "*.bpf.o" -delete
+	# testdata/ holds a committed object (forbidden.bpf.o), not a build output.
+	find . -name "*.bpf.o" -not -path "./internal/bpf/testdata/*" -delete
 	rm -rf internal/bpf/programs/obj
 
 lint:
