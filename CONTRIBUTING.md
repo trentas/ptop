@@ -52,6 +52,12 @@ sudo ./bin/ebpf-selftest -list                   # what the cases are
 sudo ./bin/ebpf-selftest -run cpu                # one of them
 ```
 
+Some cases need more than root, and fail without it: a C compiler (`heap`,
+`waits` and others), `musl-gcc` (`waitsmusl`), and a JDK through `JAVA_HOME`
+(`jvmpause`; `sudo env JAVA_HOME="$JAVA_HOME" ./bin/ebpf-selftest`).
+`make ebpf-selftest` also fetches a pinned Alpine musl loader into
+`bin/alpine-musl` once, for `waitsmusl`.
+
 Always run `make` before submitting a PR, and the selftest when you touch an
 eBPF program or a collector. CI runs both lanes on `ubuntu-latest` and the
 selftest as root on amd64 and arm64. `main` has no required checks, so a red run

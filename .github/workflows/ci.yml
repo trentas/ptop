@@ -90,7 +90,9 @@ jobs:
       - name: install eBPF toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang libbpf-dev
+          # musl-tools: the waitsmusl case compiles its program with musl-gcc
+          # and runs it under a pinned Alpine loader (make ebpf-selftest).
+          sudo apt-get install -y --no-install-recommends clang libbpf-dev musl-tools
 
       # The jvmpause case's target is a real HotSpot JVM (#189). Temurin's
       # libjvm.so carries both lanes: SafepointSynchronize in .symtab, and the

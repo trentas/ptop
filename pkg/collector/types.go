@@ -870,10 +870,10 @@ const (
 	OwnerKnown            OwnerUnknown = iota
 	OwnerNotALock                      // a condition: nothing owns it
 	OwnerRuntimeLock                   // the Go runtime stores no owner
-	OwnerNotRecorded                   // the lock does not record one (rwlock readers, libc-internal locks, an elided mutex), or it was released as it was read
+	OwnerNotRecorded                   // the lock does not record one (rwlock readers, libc-internal locks, an elided mutex, musl's normal mutex), or it was released as it was read
 	OwnerStaleTID                      // the recorded owner is not a live thread of the target: it exited holding it, or the lock is shared with another process
 	OwnerUnsymbolized                  // the stack does not say which libc primitive this is
-	OwnerNotRecognized                 // a futex the stack names no primitive for: a raw futex, or a libc this does not read yet
+	OwnerNotRecognized                 // a futex the stack names no primitive for (a raw futex), or a mutex in a libc the stack does not name
 	OwnerMemoryUnreadable              // the target's memory could not be read
 )
 
