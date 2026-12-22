@@ -48,6 +48,11 @@ type NetConnVal struct {
 	UnansweredNs uint64
 	SendGapNs    uint64
 	LastTxNs     uint64
+	// #229: when the round trip was last read (0: never), what it read in
+	// µs, and the bursts of sends the connection made.
+	RTTAtNs uint64
+	SRTTUs  uint32
+	Bursts  uint32
 }
 
 // Flags on a net_val — must match NET_F_* in programs/network.bpf.c.
@@ -97,6 +102,11 @@ type NetSnapshot struct {
 	RTTMeasured bool
 	// Origin is who opened the connection, when the tracer saw it opened.
 	Origin NetOrigin
+	// SRTTUs is the kernel's smoothed round trip at the target's last
+	// sampled send or receive on the connection, or its close (#229). A
+	// reading only where SRTTMeasured: none was read since the attach.
+	SRTTUs       uint32
+	SRTTMeasured bool
 }
 
 // NetTracer loads network.bpf.o, attaches the sock:inet_sock_set_state
@@ -110,6 +120,8 @@ type NetTracer struct {
 	rb        *ringbuf.Reader // #56 — net_error_events channel
 	peerMap   *ebpf.Map       // peer_idle (#236)
 	listenMap *ebpf.Map       // listen_eps (#236)
+	healthMap *ebpf.Map       // peer_health (#229)
+	acceptMap *ebpf.Map       // accept_ports (#229)
 	// seeded are the listening endpoints SyncListeners wrote, so a later call
 	// removes the ones gone without touching the ones the program added.
 	seeded map[netListenKey]struct{}
@@ -251,9 +263,11 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 	t.cmap = coll.Maps["net_conn_map"]
 	t.peerMap = coll.Maps["peer_idle"]
 	t.listenMap = coll.Maps["listen_eps"]
-	if t.cmap == nil || t.peerMap == nil || t.listenMap == nil {
+	t.healthMap = coll.Maps["peer_health"]
+	t.acceptMap = coll.Maps["accept_ports"]
+	if t.cmap == nil || t.peerMap == nil || t.listenMap == nil || t.healthMap == nil || t.acceptMap == nil {
 		t.Close()
-		return nil, errors.New("net_conn_map, peer_idle or listen_eps missing")
+		return nil, errors.New("net_conn_map, peer_idle, listen_eps, peer_health or accept_ports missing")
 	}
 
 	tpProg := coll.Programs["handle_inet_set_state"]
@@ -506,6 +520,9 @@ func (t *NetTracer) Stats() ([]NetSnapshot, error) {
 
 			RTTMeasured: v.Flags&netFlagRTT != 0,
 			Origin:      netOrigin(v.Flags),
+
+			SRTTUs:       v.SRTTUs,
+			SRTTMeasured: v.RTTAtNs != 0,
 		})
 	}
 	if err := iter.Err(); err != nil {
@@ -552,6 +569,73 @@ func (t *NetTracer) PeerIdle() ([]NetPeerIdle, error) {
 		out = append(out, NetPeerIdle{Family: k.Family, Addr: k.Addr, Reset: v.Reset, Answered: v.OK})
 	}
 	return out, iter.Err()
+}
+
+// PeerHealth reads every peer's health record (#229), cumulative since the
+// attach.
+func (t *NetTracer) PeerHealth() ([]NetPeerHealth, error) {
+	if t == nil || t.healthMap == nil {
+		return nil, errors.New("tracer not initialized")
+	}
+	var out []NetPeerHealth
+	var k netHealthKey
+	var v netPeerHealthRaw
+	iter := t.healthMap.Iterate()
+	for iter.Next(&k, &v) {
+		origin := NetOriginUnknown
+		if k.Origin == netPeerConnected {
+			origin = NetOriginConnected
+		}
+		out = append(out, NetPeerHealth{
+			Family: k.Family, Addr: k.Addr, Origin: origin,
+			Opened: v.Opened, ConnectSumNs: v.ConnectSumNs, Closed: v.Closed,
+			RTTSamples: v.RTTSamples, RTTSumUs: v.RTTSumUs,
+			Connect: v.Connect, RTT: v.RTT, Lifetime: v.Lifetime, Bytes: v.Bytes, Requests: v.Requests,
+		})
+	}
+	return out, iter.Err()
+}
+
+// AcceptPorts reads the connections the target accepted, by local port
+// (#229), cumulative since the attach.
+func (t *NetTracer) AcceptPorts() ([]NetAcceptPort, error) {
+	if t == nil || t.acceptMap == nil {
+		return nil, errors.New("tracer not initialized")
+	}
+	var out []NetAcceptPort
+	var port uint32
+	var n uint64
+	iter := t.acceptMap.Iterate()
+	for iter.Next(&port, &n) {
+		out = append(out, NetAcceptPort{Port: uint16(port), Accepted: n})
+	}
+	return out, iter.Err()
+}
+
+// netPeerConnected is health_key.origin for connections the target connected
+// (NET_PEER_CONNECTED); 0 is the unknown origin.
+const netPeerConnected = 1
+
+// netHealthKey mirrors struct health_key.
+type netHealthKey struct {
+	Addr   [16]byte
+	Family uint16
+	Origin uint8
+	_      uint8
+}
+
+// netPeerHealthRaw mirrors struct peer_health.
+type netPeerHealthRaw struct {
+	Opened       uint64
+	ConnectSumNs uint64
+	Closed       uint64
+	RTTSamples   uint64
+	RTTSumUs     uint64
+	Connect      [NetHistBuckets]uint64
+	RTT          [NetHistBuckets]uint64
+	Lifetime     [NetHistBuckets]uint64
+	Bytes        [NetHistBuckets]uint64
+	Requests     [NetHistBuckets]uint64
 }
 
 // netPeerKey mirrors struct peer_key.
@@ -619,6 +703,14 @@ func (t *NetTracer) PeerIdleLost() (uint64, error) {
 	return s.PeerIdleFull, err
 }
 
+// PeerHealthLost is how many samples the program had no room for in
+// peer_health, and accepts in accept_ports, summed over CPUs since attach
+// (#229).
+func (t *NetTracer) PeerHealthLost() (health, accepts uint64, err error) {
+	s, err := t.stats()
+	return s.PeerHealthFull, s.AcceptPortsFull, err
+}
+
 func (t *NetTracer) stats() (netStatsRaw, error) {
 	var sum netStatsRaw
 	if t == nil || t.statsMap == nil {
@@ -632,6 +724,8 @@ func (t *NetTracer) stats() (netStatsRaw, error) {
 	for _, s := range perCPU {
 		sum.ConnInsertFailed += s.ConnInsertFailed
 		sum.PeerIdleFull += s.PeerIdleFull
+		sum.PeerHealthFull += s.PeerHealthFull
+		sum.AcceptPortsFull += s.AcceptPortsFull
 	}
 	return sum, nil
 }
@@ -653,6 +747,8 @@ func (t *NetTracer) InsertFailures() (uint64, error) {
 type netStatsRaw struct {
 	ConnInsertFailed uint64
 	PeerIdleFull     uint64
+	PeerHealthFull   uint64
+	AcceptPortsFull  uint64
 }
 
 // ipFromKey converts the addr bytes (already in network order) to net.IP.

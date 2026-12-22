@@ -82,6 +82,9 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 				Preexisting: c.Preexisting, Origin: connOrigins[c.Origin],
 			}
 			// Absent unless measured: an untimed handshake is not a 0ms one.
+			if c.SRTTMeasured {
+				conns[i].SrttMs = proto.Float64(c.SRTTMs)
+			}
 			if c.RTTMeasured {
 				conns[i].LatencyMs = proto.Float64(c.LatencyMs)
 			}
@@ -108,6 +111,10 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			PeerIdle:           peerIdlePB(x.PeerIdle),
 			PeerIdleLost:       x.PeerIdleLost,
 			SkippedRuns:        x.SkippedRuns,
+			PeerHealth:         peerHealthPB(x.PeerHealth),
+			AcceptPorts:        acceptPortsPB(x.AcceptPorts),
+			PeerHealthLost:     x.PeerHealthLost,
+			AcceptPortsLost:    x.AcceptPortsLost,
 		}}
 
 	case collector.NetError:
@@ -820,6 +827,38 @@ func peerIdlePB(in []collector.PeerIdle) []*pb.PeerIdleHistogram {
 	for _, p := range in {
 		out = append(out, &pb.PeerIdleHistogram{Peer: p.Peer,
 			Resets: append([]uint64(nil), p.Reset[:]...), Answered: append([]uint64(nil), p.Answered[:]...)})
+	}
+	return out
+}
+
+// peerHealthPB maps each peer's connections (#229) onto the wire.
+func peerHealthPB(in []collector.PeerHealth) []*pb.PeerHealth {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]*pb.PeerHealth, 0, len(in))
+	for _, p := range in {
+		h := &pb.PeerHealth{Peer: p.Peer,
+			Opened: p.Opened, ConnectSumNs: p.ConnectSumNs, Connect: append([]uint64(nil), p.Connect[:]...),
+			Closed: p.Closed, Lifetime: append([]uint64(nil), p.Lifetime[:]...),
+			Bytes: append([]uint64(nil), p.Bytes[:]...), Requests: append([]uint64(nil), p.Requests[:]...),
+			RttSamples: p.RTTSamples, RttSumUs: p.RTTSumUs, Rtt: append([]uint64(nil), p.RTT[:]...)}
+		if p.Origin == collector.ConnOriginConnected {
+			h.Origin = pb.ConnOrigin_CONN_ORIGIN_CONNECTED
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
+// acceptPortsPB maps the target's accepts by local port (#229) onto the wire.
+func acceptPortsPB(in []collector.AcceptPort) []*pb.AcceptPort {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]*pb.AcceptPort, 0, len(in))
+	for _, a := range in {
+		out = append(out, &pb.AcceptPort{Port: uint32(a.Port), Accepted: a.Accepted})
 	}
 	return out
 }

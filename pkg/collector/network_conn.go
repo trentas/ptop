@@ -59,6 +59,9 @@ func netConnFromRow(s bpf.NetSnapshot, preexisting, seenOnListener bool) (NetCon
 	if s.RTTMeasured {
 		nc.LatencyMs, nc.RTTMeasured = float64(s.RTTNs)/1e6, true
 	}
+	if s.SRTTMeasured {
+		nc.SRTTMs, nc.SRTTMeasured = float64(s.SRTTUs)/1e3, true
+	}
 	return nc, true
 }
 

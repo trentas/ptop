@@ -24,6 +24,9 @@ type NetSnapshot struct {
 
 	RTTMeasured bool
 	Origin      NetOrigin
+
+	SRTTUs       uint32
+	SRTTMeasured bool
 }
 
 type NetConnKey struct {

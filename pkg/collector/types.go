@@ -235,8 +235,13 @@ type NetConn struct {
 	// and must not be read as a 0ms handshake.
 	LatencyMs   float64
 	RTTMeasured bool
-	TxBytes     uint64
-	RxBytes     uint64
+	// SRTTMs is the kernel's smoothed round trip for the connection, read at
+	// the target's last sampled send or receive on it (#229), and a reading
+	// only where SRTTMeasured. eBPF lane only.
+	SRTTMs       float64
+	SRTTMeasured bool
+	TxBytes      uint64
+	RxBytes      uint64
 	// Preexisting marks a connection that was already open when the capture
 	// started (#142). Its handshake was never observable; its byte counters
 	// start at the attach like every other connection's, so a zero is a
@@ -302,6 +307,14 @@ type NetThroughputSample struct {
 	// counts is short by at most its number. Only events that skipped a run
 	// have a key. eBPF lane only.
 	SkippedRuns map[string]uint64 `json:"skipped_runs,omitempty"`
+	// PeerHealth is each peer's connections, cumulative since Start (#229);
+	// AcceptPorts the connections the target accepted, by local port. The
+	// samples and accepts the kernel had no room for are counted, cumulative.
+	// eBPF lane only.
+	PeerHealth      []PeerHealth `json:"peer_health,omitempty"`
+	AcceptPorts     []AcceptPort `json:"accept_ports,omitempty"`
+	PeerHealthLost  uint64       `json:"peer_health_lost,omitempty"`
+	AcceptPortsLost uint64       `json:"accept_ports_lost,omitempty"`
 
 	Timestamp time.Time `json:"timestamp"`
 }
@@ -318,6 +331,46 @@ type PeerIdle struct {
 	Peer     string                  `json:"peer"`
 	Reset    [PeerIdleBuckets]uint64 `json:"reset"`
 	Answered [PeerIdleBuckets]uint64 `json:"answered"`
+}
+
+// PeerHealthBuckets is how many buckets each PeerHealth histogram has. A
+// time's (Connect, Lifetime, RTT) bucket i counts [2^i, 2^(i+1)) µs, bucket 0
+// also under 1 µs, the last everything longer. A count's (Bytes, Requests)
+// bucket 0 counts 0, bucket b >= 1 [2^(b-1), 2^b), the last open-ended.
+const PeerHealthBuckets = 32
+
+// PeerHealth is one peer's connections, cumulative since Start (#229). Peer
+// is the remote address, without a port. Origin is ConnOriginConnected for
+// the connections the target was seen to connect(), or "" for the ones older
+// than the capture that sit on none of its listeners, whose record carries
+// round trips alone. A connection the target accepted is a caller, and in no
+// record.
+type PeerHealth struct {
+	Peer   string `json:"peer"`
+	Origin string `json:"origin,omitempty"`
+	// Opened is the handshakes completed; Connect their lengths.
+	Opened       uint64                    `json:"opened"`
+	ConnectSumNs uint64                    `json:"connect_sum_ns"`
+	Connect      [PeerHealthBuckets]uint64 `json:"connect"`
+	// Closed is the connections the target was seen to open, closed, each
+	// once in Lifetime, Bytes (sent + received) and Requests (bursts of
+	// sends, which a received byte ends).
+	Closed   uint64                    `json:"closed"`
+	Lifetime [PeerHealthBuckets]uint64 `json:"lifetime"`
+	Bytes    [PeerHealthBuckets]uint64 `json:"bytes"`
+	Requests [PeerHealthBuckets]uint64 `json:"requests"`
+	// The kernel's smoothed round trip, sampled at the sends and receives
+	// (at most every 100ms per connection) and at the close.
+	RTTSamples uint64                    `json:"rtt_samples"`
+	RTTSumUs   uint64                    `json:"rtt_sum_us"`
+	RTT        [PeerHealthBuckets]uint64 `json:"rtt"`
+}
+
+// AcceptPort is how many connections the target accepted on one local port,
+// cumulative since Start (#229).
+type AcceptPort struct {
+	Port     uint16 `json:"port"`
+	Accepted uint64 `json:"accepted"`
 }
 
 // NetError is a kernel-observed failure of one of the target's TCP

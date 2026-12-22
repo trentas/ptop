@@ -160,6 +160,23 @@
 // the event fired for before it had the argument: the loader sets
 // retransmit_has_err from the prototype. send_reset_has_reason is set the same
 // way.
+//
+// PEER HEALTH (#229)
+//
+// Each peer the target opens connections to has a record, counted where the
+// connections open and close, so a connection that lived between two readings
+// is in it like any other: how many opened and how long each took, how long
+// each lived, what it carried and how many requests it sent (a request is a
+// burst of sends, which a received byte ends), and the round trip on the path
+// while they were in use. The round trip is the kernel's own estimate
+// (tcp_sock.srtt_us), read at a send or a receive the byte lane already
+// catches, at most once every NET_RTT_EVERY_NS per connection, and at the
+// close: no probe on the packet path. A connection the target accepted is a
+// caller, not a peer: it counts in accept_ports, by local port, and nowhere
+// here. A connection older than the capture whose open nobody saw has its
+// round trip counted in a record of its own (origin unknown), unless its local
+// endpoint is one of the target's listeners, which makes it accepted, as the
+// collector's rule for its row says (#195).
 
 #include <linux/bpf.h>
 #include <linux/ptrace.h>
@@ -186,6 +203,19 @@ char LICENSE[] SEC("license") = "GPL";
 #define TCP_CLOSE_WAIT  8
 #define TCP_LAST_ACK    9
 #define TCP_LISTEN      10
+
+// Histograms of peer_health. A time's bucket i counts [2^i, 2^(i+1)) µs,
+// bucket 0 also those under 1 µs, and the last everything longer: the
+// RunqLatency layout. A count's (bytes, requests) bucket 0 counts 0 and bucket
+// b >= 1 counts [2^(b-1), 2^b), the last open-ended.
+#define NET_HIST_BUCKETS 32
+// A connection's round trip is sampled at most this often at its sends and
+// receives, so a busy connection does not outweigh a quiet one.
+#define NET_RTT_EVERY_NS 100000000ULL
+// The record a peer's sample goes in: health_key.origin.
+#define NET_PEER_UNKNOWN   0 // the open was not seen: older than the capture
+#define NET_PEER_CONNECTED 1 // the target connect()ed it
+#define NET_PEER_NONE      (-1) // accepted: a caller, in no peer's record
 
 // The errnos sk_err holds at a close (asm-generic, so the same on x86_64 and
 // arm64).
@@ -236,9 +266,11 @@ struct sock___ptop {
     int sk_err;
 } __attribute__((preserve_access_index));
 
-// The tail of what the user has written into a TCP socket (#236).
+// The tail of what the user has written into a TCP socket (#236), and the
+// kernel's smoothed round trip, in µs shifted left by 3 (#229).
 struct tcp_sock___ptop {
     __u32 write_seq;
+    __u32 srtt_us;
 } __attribute__((preserve_access_index));
 
 static __always_inline __u32 write_seq_of(const void *sk)
@@ -324,6 +356,11 @@ struct net_val {
     __u64 unanswered_ns;
     __u64 send_gap_ns;
     __u64 last_tx_ns;
+    // #229: when the round trip was last read, what it read (µs; 0 never),
+    // and the bursts of sends: a send nothing has answered yet begins one.
+    __u64 rtt_at_ns;
+    __u32 srtt_us;
+    __u32 bursts;
 };
 
 // Net error kinds — must match NetErr* in internal/bpf/network.go and
@@ -386,6 +423,33 @@ struct peer_key {
 struct peer_idle {
     __u64 reset[NET_IDLE_BUCKETS];
     __u64 ok[NET_IDLE_BUCKETS];
+};
+
+// A peer's health record (#229): the remote address, and whether the target
+// was seen to open the connections it counts (NET_PEER_*).
+struct health_key {
+    __u8  addr[16];
+    __u16 family;
+    __u8  origin;
+    __u8  _pad;
+};
+
+// peer_health: one peer's connections, cumulative since the attach (#229).
+// connect: each handshake the target completed, by its length. lifetime,
+// bytes and requests: each connection it opened, at its close. rtt: the
+// kernel's smoothed round trip, sampled (see the header). An unknown-origin
+// record has rtt alone: nothing saw those connections open.
+struct peer_health {
+    __u64 opened;
+    __u64 connect_sum_ns;
+    __u64 closed;
+    __u64 rtt_samples;
+    __u64 rtt_sum_us;
+    __u64 connect[NET_HIST_BUCKETS];
+    __u64 rtt[NET_HIST_BUCKETS];
+    __u64 lifetime[NET_HIST_BUCKETS];
+    __u64 bytes[NET_HIST_BUCKETS];
+    __u64 requests[NET_HIST_BUCKETS];
 };
 
 // A listening endpoint, in its network namespace, as /proc/<pid>/net/tcp{,6}
@@ -490,6 +554,23 @@ struct {
     __uint(max_entries, 1024);
 } peer_idle SEC(".maps");
 
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, struct health_key);
+    __type(value, struct peer_health);
+    __uint(max_entries, 1024);
+} peer_health SEC(".maps");
+
+// accept_ports: connections the target accepted, by its local port (#229),
+// cumulative. Counted when the program learns a socket was accepted, which is
+// when the target first touches it.
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, __u32);
+    __type(value, __u64);
+    __uint(max_entries, 256);
+} accept_ports SEC(".maps");
+
 // net_stats counts what this program could not record (#133).
 //
 // net_conn_map is a fixed-size HASH, and a full one refuses an insert with
@@ -505,6 +586,8 @@ struct {
 struct net_stats {
     __u64 conn_insert_failed;
     __u64 peer_idle_full; // #236: idle samples of a peer peer_idle had no room for
+    __u64 peer_health_full; // #229: samples of a peer peer_health had no room for
+    __u64 accept_ports_full; // #229: accepts of a port accept_ports had no room for
 };
 
 struct {
@@ -580,6 +663,26 @@ static __always_inline void listen_key_of(const void *skp, struct listen_key *lk
     }
 }
 
+// listen_key_at names an endpoint in sk's network namespace, with the address
+// and port of a connection's key (#229). Not the socket's own: at a CLOSE the
+// kernel has released the port before the tracepoint fires. tcp_set_state()
+// calls inet_put_port(), which zeroes inet_num, and only then
+// inet_sk_state_store(), which runs the tracepoint, so skc_num reads 0 there
+// unless the port was bound explicitly. The key's port is the tracepoint's
+// sport (inet_sport, which the kernel leaves), or what the socket read when it
+// was owned.
+static __always_inline void listen_key_at(const void *skp, const struct net_key *k,
+                                          struct listen_key *lk)
+{
+    const struct sock___ptop *sk = skp;
+
+    __builtin_memset(lk, 0, sizeof(*lk));
+    lk->netns  = BPF_CORE_READ(sk, __sk_common.skc_net.net, ns.inum);
+    lk->family = k->family;
+    lk->port   = k->sport;
+    __builtin_memcpy(lk->addr, k->saddr, sizeof(lk->addr));
+}
+
 // key_from_ctx names the socket a state transition is about, from the
 // tracepoint's own fields — no socket read. Never valid at SYN_SENT, where the
 // source port is still 0 (see the file header).
@@ -612,6 +715,183 @@ static __always_inline int net_key_eq(const struct net_key *a, const struct net_
         if (x[i] != y[i])
             return 0;
     return 1;
+}
+
+// ─── Peer health (#229) ─────────────────────────────────────────────────────
+
+// log2_floor: the index of the highest bit set, 0 for 0 and 1.
+static __always_inline __u32 log2_floor(__u64 v)
+{
+    __u32 r = 0;
+    if (v >> 32) { v >>= 32; r += 32; }
+    if (v >> 16) { v >>= 16; r += 16; }
+    if (v >> 8)  { v >>= 8;  r += 8; }
+    if (v >> 4)  { v >>= 4;  r += 4; }
+    if (v >> 2)  { v >>= 2;  r += 2; }
+    if (v >> 1)  r += 1;
+    return r;
+}
+
+// time_bucket: a duration in µs in a time histogram's bucket. Bucket i counts
+// [2^i, 2^(i+1)) µs, bucket 0 also under 1 µs, the last everything longer.
+static __always_inline __u32 time_bucket(__u64 us)
+{
+    __u32 b = log2_floor(us);
+    return b < NET_HIST_BUCKETS ? b : NET_HIST_BUCKETS - 1;
+}
+
+// count_bucket: a count in a count histogram's bucket. Bucket 0 counts 0,
+// bucket b >= 1 counts [2^(b-1), 2^b), the last is open-ended.
+static __always_inline __u32 count_bucket(__u64 n)
+{
+    if (!n)
+        return 0;
+    __u32 b = log2_floor(n) + 1;
+    return b < NET_HIST_BUCKETS ? b : NET_HIST_BUCKETS - 1;
+}
+
+static __always_inline void note_stat_full(int accepts)
+{
+    __u32 z = 0;
+    struct net_stats *st = bpf_map_lookup_elem(&net_stats, &z);
+    if (!st)
+        return;
+    if (accepts)
+        st->accept_ports_full += 1;
+    else
+        st->peer_health_full += 1;
+}
+
+static const struct peer_health peer_health_zero;
+
+// health_of is the peer's record of the given origin, created at zero and
+// counted into (#251). Full, NULL, and the sample is counted lost.
+static __always_inline struct peer_health *health_of(const struct net_key *k, int origin)
+{
+    struct health_key hk = {};
+    __builtin_memcpy(hk.addr, k->daddr, sizeof(hk.addr));
+    hk.family = k->family;
+    hk.origin = (__u8)origin;
+    struct peer_health *h = bpf_map_lookup_elem(&peer_health, &hk);
+    if (h)
+        return h;
+    bpf_map_update_elem(&peer_health, &hk, &peer_health_zero, BPF_NOEXIST);
+    h = bpf_map_lookup_elem(&peer_health, &hk);
+    if (!h)
+        note_stat_full(0);
+    return h;
+}
+
+// note_accept counts a connection the target accepted, at its local port.
+static __always_inline void note_accept(const struct net_key *k)
+{
+    __u32 port = k->sport;
+    __u64 *n = bpf_map_lookup_elem(&accept_ports, &port);
+    if (!n) {
+        __u64 zero = 0;
+        bpf_map_update_elem(&accept_ports, &port, &zero, BPF_NOEXIST);
+        n = bpf_map_lookup_elem(&accept_ports, &port);
+        if (!n) {
+            note_stat_full(1);
+            return;
+        }
+    }
+    __sync_fetch_and_add(n, 1);
+}
+
+// listening_on says whether a connection's local endpoint is one the target
+// listens on: a listener's child, so a connection it accepted, whether or not
+// the program saw the accept (the collector's listensOn, #195). The listener
+// is bound to that address or to the wildcard.
+static __always_inline int listening_on(const void *sk, const struct net_key *k)
+{
+    struct listen_key lk;
+    listen_key_at(sk, k, &lk);
+    if (bpf_map_lookup_elem(&listen_eps, &lk))
+        return 1;
+    __builtin_memset(lk.addr, 0, sizeof(lk.addr));
+    return bpf_map_lookup_elem(&listen_eps, &lk) != 0;
+}
+
+// peer_origin is the record a connection's samples go in: NET_PEER_NONE for
+// one the target accepted, which is a caller.
+static __always_inline int peer_origin(const void *sk, const struct net_val *v,
+                                       const struct net_key *k)
+{
+    if (v->flags & NET_F_CONNECTED)
+        return NET_PEER_CONNECTED;
+    if ((v->flags & NET_F_ACCEPTED) || listening_on(sk, k))
+        return NET_PEER_NONE;
+    return NET_PEER_UNKNOWN;
+}
+
+// rtt_sample reads the socket's smoothed round trip into its row and its
+// peer's record, and returns the record it counted in, if any.
+static __always_inline struct peer_health *rtt_sample(const void *sk, struct net_val *v,
+                                                      const struct net_key *k, __u64 now)
+{
+    __u32 raw = BPF_CORE_READ((const struct tcp_sock___ptop *)sk, srtt_us);
+    if (!raw)
+        return 0; // no round trip measured yet
+    __u32 us = raw >> 3;
+    v->rtt_at_ns = now;
+    v->srtt_us = us;
+    int origin = peer_origin(sk, v, k);
+    if (origin == NET_PEER_NONE)
+        return 0;
+    __u32 b = time_bucket(us);
+    if (b >= NET_HIST_BUCKETS)
+        return 0;
+    struct peer_health *h = health_of(k, origin);
+    if (!h)
+        return 0;
+    __sync_fetch_and_add(&h->rtt_samples, 1);
+    __sync_fetch_and_add(&h->rtt_sum_us, us);
+    __sync_fetch_and_add(&h->rtt[b], 1);
+    return h;
+}
+
+// peer_opened counts a handshake the target completed, and how long it took.
+static __always_inline void peer_opened(const struct net_key *k, __u64 ns)
+{
+    __u32 b = time_bucket(ns / 1000);
+    if (b >= NET_HIST_BUCKETS)
+        return;
+    struct peer_health *h = health_of(k, NET_PEER_CONNECTED);
+    if (!h)
+        return;
+    __sync_fetch_and_add(&h->opened, 1);
+    __sync_fetch_and_add(&h->connect_sum_ns, ns);
+    __sync_fetch_and_add(&h->connect[b], 1);
+}
+
+// conn_closed counts an owned connection's close in its peer's record: its
+// round trip a last time, and, for one the target was seen to open, how long it
+// lived, what it carried and how many requests it sent. A connection that
+// never established is a failed connect, which the errors count.
+static __always_inline void conn_closed(const void *sk, struct net_val *v, const struct net_key *k,
+                                        int oldstate, __u64 now)
+{
+    if (oldstate == TCP_SYN_SENT || oldstate == TCP_SYN_RECV)
+        return;
+    struct peer_health *h = rtt_sample(sk, v, k, now);
+    if (!(v->flags & NET_F_CONNECTED) || !v->established_ns || now < v->established_ns)
+        return;
+    // A connected row's samples go in its connected record: the same one.
+    if (!h)
+        h = health_of(k, NET_PEER_CONNECTED);
+    if (!h)
+        return;
+    __sync_fetch_and_add(&h->closed, 1);
+    __u32 b = time_bucket((now - v->established_ns) / 1000);
+    if (b < NET_HIST_BUCKETS)
+        __sync_fetch_and_add(&h->lifetime[b], 1);
+    b = count_bucket(v->tx_bytes + v->rx_bytes);
+    if (b < NET_HIST_BUCKETS)
+        __sync_fetch_and_add(&h->bytes[b], 1);
+    b = count_bucket(v->bursts);
+    if (b < NET_HIST_BUCKETS)
+        __sync_fetch_and_add(&h->requests[b], 1);
 }
 
 // own_sock records that the target owns `sk`: it makes sure the socket's row
@@ -662,6 +942,8 @@ static __always_inline struct net_val *own_sock(__u64 skaddr, struct net_key *k,
                 return 0;
             }
         } else {
+            if (origin == NET_F_ACCEPTED)
+                note_accept(k);
             v = bpf_map_lookup_elem(&net_conn_map, k);
             if (!v)
                 return 0;
@@ -673,6 +955,8 @@ static __always_inline struct net_val *own_sock(__u64 skaddr, struct net_key *k,
     // row, and the SYN_SENT time the seed could not know gives the row its
     // handshake too.
     if (origin && (v->flags & NET_F_ORIGIN) != origin) {
+        if (origin == NET_F_ACCEPTED)
+            note_accept(k);
         v->flags = (v->flags & ~NET_F_ORIGIN) | origin;
         if (syn && !v->syn_sent_ns && !(v->flags & NET_F_RTT))
             v->syn_sent_ns = *syn;
@@ -702,19 +986,31 @@ static __always_inline struct net_val *owned_row(__u64 skaddr, struct net_key *k
     return v;
 }
 
-// adopt_by_tuple is evidence 3: a socket nobody registered whose 4-tuple names
-// a row that already exists — seeded from /proc/<pid>/fd, or created by one of
-// the other kinds of evidence. A live 4-tuple names one socket, so the row's
-// owner is this socket's owner. Registers the socket on a hit.
+// proven_row is evidence 3: a row that already exists for this 4-tuple —
+// seeded from /proc/<pid>/fd, or created by one of the other kinds of
+// evidence. A live 4-tuple names one socket, so the row's owner is the
+// socket's owner. A row in CLOSE is a dead socket's, kept until the collector
+// prunes it, and its tuple can be bound again meanwhile: a listener's key has
+// remote 0.0.0.0:0, so another process listening next on the endpoint of one
+// the target closed has its key (#229).
+static __always_inline int proven_row(const struct net_key *k)
+{
+    struct net_val *v = bpf_map_lookup_elem(&net_conn_map, k);
+    return v && v->state != TCP_CLOSE;
+}
+
+// adopt_by_tuple owns a socket nobody registered on evidence 3. Registers
+// the socket on a hit.
 static __always_inline struct net_val *adopt_by_tuple(__u64 skaddr, struct net_key *k,
                                                       __u32 state, __u64 now)
 {
-    if (!bpf_map_lookup_elem(&net_conn_map, k))
+    if (!proven_row(k))
         return 0;
     return own_sock(skaddr, k, state, now);
 }
 
-static __always_inline void apply_state(struct net_val *v, __u32 state, __u64 now)
+static __always_inline void apply_state(struct net_val *v, const struct net_key *k, __u32 state,
+                                        __u64 now)
 {
     v->last_seen_ns = now;
     v->state = state;
@@ -722,6 +1018,7 @@ static __always_inline void apply_state(struct net_val *v, __u32 state, __u64 no
         v->established_ns = now;
         v->rtt_ns = now - v->syn_sent_ns;
         v->flags |= NET_F_RTT;
+        peer_opened(k, v->rtt_ns);
     }
 }
 
@@ -809,6 +1106,7 @@ static __always_inline void note_io(struct net_val *v, const struct net_key *k, 
         if (!v->unanswered_ns) {
             v->send_gap_ns = base ? (now > base ? now - base : 0) : NET_NS_UNKNOWN;
             v->unanswered_ns = now;
+            v->bursts += 1; // #229: a request begins
         }
         v->last_tx_ns = now;
     } else if (v->unanswered_ns) {
@@ -905,11 +1203,13 @@ static __always_inline void closed(const void *sk, struct net_val *v, struct net
     emit_net_error(k, kind, v->retransmits, detail, idle, gap, err, 0, flags);
 }
 
-// note_listener adds or removes a listener of the target's in listen_eps.
-static __always_inline void note_listener(const void *sk, int add)
+// note_listener adds or removes a listener of the target's in listen_eps, by
+// its key: its own port reads 0 at its CLOSE (listen_key_at), and the entry
+// of a listener on an ephemeral port was never removed.
+static __always_inline void note_listener(const void *sk, const struct net_key *k, int add)
 {
     struct listen_key lk;
-    listen_key_of(sk, &lk);
+    listen_key_at(sk, k, &lk);
     if (add) {
         __u8 one = 1;
         bpf_map_update_elem(&listen_eps, &lk, &one, BPF_ANY);
@@ -933,86 +1233,75 @@ int handle_inet_set_state(struct sock_set_state_args *ctx)
 
     // Already the target's: follow it, whatever context this runs in.
     struct net_val *v = owned_row(skaddr, &k);
-    if (v) {
-        apply_state(v, newstate, now);
-        // A passive open the target owned before it completed: a Fast Open
-        // child, which accept() hands over in SYN_RECV and the target can
-        // read before the handshake's last ACK. A simultaneous open passes
-        // SYN_RECV too, but it was owned out of `connecting`, as connected.
-        if (newstate == TCP_ESTABLISHED && ctx->oldstate == TCP_SYN_RECV &&
-            !(v->flags & NET_F_ORIGIN)) {
-            v->flags |= NET_F_ACCEPTED;
-            if (!v->established_ns)
-                v->established_ns = now;
-        }
-        if (newstate == TCP_CLOSE) {
-            bpf_map_delete_elem(&sock_to_key, &skaddr);
-            if (ctx->oldstate == TCP_LISTEN)
-                note_listener(ctx->skaddr, 0);
-            else
-                closed(ctx->skaddr, v, &k, ctx->oldstate, now);
-        }
-        if (newstate == TCP_LISTEN)
-            note_listener(ctx->skaddr, 1);
-        if (newstate != TCP_SYN_SENT)
-            bpf_map_delete_elem(&connecting, &skaddr);
-        return 0;
-    }
-
-    if (newstate == TCP_SYN_SENT) {
-        // Evidence 1, but no row yet: the source port is not chosen until
-        // after this transition (sport=0 here), so there is no key to give.
-        if (!is_net_target())
+    int owned = v != 0;
+    if (!v) {
+        if (newstate == TCP_SYN_SENT) {
+            // Evidence 1, but no row yet: the source port is not chosen until
+            // after this transition (sport=0 here), so there is no key to give.
+            if (!is_net_target())
+                return 0;
+            bpf_map_update_elem(&connecting, &skaddr, &now, BPF_ANY);
             return 0;
-        bpf_map_update_elem(&connecting, &skaddr, &now, BPF_ANY);
-        return 0;
-    }
-
-    if (!key_from_ctx(ctx, &k))
-        return 0;
-
-    // A connect() the target started, now leaving SYN_SENT — established in
-    // softirq, or refused. The port exists now.
-    if (bpf_map_lookup_elem(&connecting, &skaddr)) {
-        v = own_sock(skaddr, &k, newstate, now);
-        if (v) {
-            apply_state(v, newstate, now);
-            if (newstate == TCP_CLOSE)
-                closed(ctx->skaddr, v, &k, ctx->oldstate, now);
         }
-        bpf_map_delete_elem(&connecting, &skaddr);
-        return 0;
+        if (!key_from_ctx(ctx, &k))
+            return 0;
+        // A connect() the target started, now leaving SYN_SENT (established in
+        // softirq, or refused), is the target's: the port exists now.
+        if (!bpf_map_lookup_elem(&connecting, &skaddr)) {
+            // A passive open completing (#195). This runs in softirq, so
+            // nothing here says whose listener it is: note it, and let
+            // own_sock turn the note into the row's origin if the target turns
+            // out to own the socket. Before evidence 3, so that a socket
+            // adopted right here consumes its own note.
+            if (newstate == TCP_ESTABLISHED && ctx->oldstate == TCP_SYN_RECV) {
+                struct passive_note note = {.key = k, .established_ns = now};
+                bpf_map_update_elem(&passive_open, &skaddr, &note, BPF_ANY);
+            }
+            // Evidence 3: a row already proven names this socket. Else
+            // evidence 4: transitions only the owner's own syscalls make.
+            // Everything else may be softirq, where `current` proves nothing.
+            if (!proven_row(&k)) {
+                if (newstate != TCP_LISTEN && newstate != TCP_FIN_WAIT1 &&
+                    newstate != TCP_LAST_ACK)
+                    return 0;
+                if (!is_net_target())
+                    return 0;
+            }
+        }
+        // One call site, so that its stack is laid out once (#229).
+        v = own_sock(skaddr, &k, newstate, now);
+        if (!v) {
+            bpf_map_delete_elem(&connecting, &skaddr);
+            goto listener;
+        }
     }
 
-    // A passive open completing (#195). This runs in softirq, so nothing
-    // here says whose listener it is: note it, and let own_sock turn the note
-    // into the row's origin if the target turns out to own the socket. Before
-    // evidence 3, so that a socket adopted right here consumes its own note.
-    if (newstate == TCP_ESTABLISHED && ctx->oldstate == TCP_SYN_RECV) {
-        struct passive_note note = {.key = k, .established_ns = now};
-        bpf_map_update_elem(&passive_open, &skaddr, &note, BPF_ANY);
+    apply_state(v, &k, newstate, now);
+    // A passive open the target owned before it completed: a Fast Open child,
+    // which accept() hands over in SYN_RECV and the target can read before the
+    // handshake's last ACK. A simultaneous open passes SYN_RECV too, but it
+    // was owned out of `connecting`, as connected.
+    if (owned && newstate == TCP_ESTABLISHED && ctx->oldstate == TCP_SYN_RECV &&
+        !(v->flags & NET_F_ORIGIN)) {
+        v->flags |= NET_F_ACCEPTED;
+        note_accept(&k);
+        if (!v->established_ns)
+            v->established_ns = now;
     }
-
-    // Evidence 3: a row already proven names this socket.
-    v = adopt_by_tuple(skaddr, &k, newstate, now);
-    if (v) {
-        apply_state(v, newstate, now);
-        if (newstate == TCP_CLOSE)
+    if (newstate == TCP_CLOSE) {
+        if (owned)
+            bpf_map_delete_elem(&sock_to_key, &skaddr);
+        if (ctx->oldstate != TCP_LISTEN) {
+            conn_closed(ctx->skaddr, v, &k, ctx->oldstate, now);
             closed(ctx->skaddr, v, &k, ctx->oldstate, now);
-        return 0;
+        }
     }
-
-    // Evidence 4: transitions only the owner's own syscalls make. Everything
-    // else may be softirq, where `current` proves nothing.
-    if (newstate != TCP_LISTEN && newstate != TCP_FIN_WAIT1 && newstate != TCP_LAST_ACK)
-        return 0;
-    if (!is_net_target())
-        return 0;
-    v = own_sock(skaddr, &k, newstate, now);
-    if (v)
-        apply_state(v, newstate, now);
-    if (newstate == TCP_LISTEN)
-        note_listener(ctx->skaddr, 1);
+    if (newstate != TCP_SYN_SENT)
+        bpf_map_delete_elem(&connecting, &skaddr);
+listener:
+    // The target's listener opened, or closed.
+    if (newstate == TCP_LISTEN || (newstate == TCP_CLOSE && ctx->oldstate == TCP_LISTEN))
+        note_listener(ctx->skaddr, &k, newstate == TCP_LISTEN);
     return 0;
 }
 
@@ -1041,6 +1330,9 @@ static __always_inline void add_bytes(const void *sk, __u64 bytes, int is_tx, in
         __sync_fetch_and_add(&v->rx_bytes, bytes);
     v->last_seen_ns = now;
     note_io(v, &k, is_tx, now);
+    // #229: the path's round trip while the connection is in use.
+    if (!v->rtt_at_ns || now - v->rtt_at_ns >= NET_RTT_EVERY_NS)
+        rtt_sample(sk, v, &k, now);
     // Where the send left the socket. At a kprobe on the send's entry it has
     // not happened yet, and the tail tells nothing: unknown.
     if (is_tx)

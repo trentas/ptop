@@ -1,0 +1,88 @@
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work:
+              a load average of 6 to 10 throughout, node processes of another
+              session at 50-70% of a CPU each)
+kernel        7.3.6
+ptop          eBPF build (-tags=ebpf), two arms:
+                main     the network probe as on main (2201e94)
+                branch   the probe with each peer's record (#229): a handshake
+                         counted at ESTABLISHED, the round trip read at a send
+                         or a receive at most every 100ms per connection and at
+                         the close, the close's life, bytes and requests; the
+                         accepts by port; the listener's endpoint from the
+                         connection's key; a row in CLOSE no evidence
+target        the C loop of 2026-12-21-aarch64-conn-failures-cost.txt, against
+              a server in a child process on loopback:
+                rr       a 1-byte request and response on one connection
+                churn    connect, one exchange, close
+command       paired.sh, as there: both arms attached to one target at once,
+              the second 1.5s after the first, probecost -window 6s from 3s
+              later; the arm started first has the lower program ids, and the
+              order alternates by round. rate.sh: the target alone, then under
+              each arm alone, 11s each; the target's operations a second over
+              seconds 4-9.
+
+Every figure here is inflated by the host's load: main's inet_sock_set_state
+read 762-1137ns a run in churn, against 230-259ns on this host on 2026-12-21
+in the #236 measurement. Read the differences against main's figures in the
+same rounds, not as absolute costs.
+
+ns/run, paired
+--------------
+
+round first    mode   send_length main branch  inet_sock_set_state main branch  recv_length main branch
+1     main     rr             404    264                                          489    319
+2     branch   rr             248    359                                          248    338
+3     main     rr             437    296                                          410    287
+4     branch   rr             268    391                                          279    339
+5     main     rr             322    237                                          323    244
+6     branch   rr             226    327                                          230    316
+1     main     churn          544    557                908    794                 646    500
+2     branch   churn          484    921                949   1310                 484    689
+3     main     churn          745    628               1137    937                 640    483
+4     branch   churn          557    952                932   1296                 509    707
+5     main     churn          651    578                978    851                 585    456
+6     branch   churn          433    724                762   1003                 428    599
+
+(rr has no transition: inet_sock_set_state ran once or twice a round, for the
+loop's own connection, and is left out.)
+
+The arm attached first pays more, whichever it is: 85 to 200ns a run on
+send_length and recv_length. So each difference below is the mean of the
+three rounds of each order, averaged over the two orders.
+
+branch - main          main first   branch first   both orders
+rr     send_length         -122          +112            -5
+rr     recv_length         -124           +79           -22
+churn  send_length          -59          +374          +158
+churn  set_state           -147          +322           +88
+churn  recv_length         -144          +191           +24
+
+- rr: no difference. A connection's send or receive reads the round trip
+  only when 100ms have passed since the last reading, so a busy connection
+  pays a comparison per call.
+- churn: every connection is new, so its first send reads the round trip
+  (+158ns), and its handshake and close count into the peer's record. That is
+  +88ns a run of inet_sock_set_state, which ran 4.8 times a connection (the
+  server's transitions included, which leave at the target test). About
+  +0.6us a connection, against ~6us of the probe's own time a connection in
+  these rounds: ~10%.
+- A first version looked the peer's record up twice at a connection's close,
+  once for the round trip and once for the close. It is looked up once now;
+  the difference does not separate from this host's noise.
+
+The target's rate, ops/s
+------------------------
+
+mode    round   none     main     branch
+rr      1       28406    11660    19273
+rr      2       18511    25556    19220
+rr      3       22810    18977    21187
+churn   1        2716     2667     2341
+churn   2        2357     2318     2347
+churn   3        2593     2469     2522
+
+- The host's own noise is larger than either arm's cost: the target alone
+  read 18,511 to 28,406 in rr. In churn main and branch do not separate,
+  round by round, beyond it.

@@ -427,6 +427,11 @@ message NetConn {
   string local = 10;
   // Who opened the connection (#195).
   ConnOrigin origin = 11;
+  // The kernel's smoothed round trip for this connection (tcp_sock.srtt_us),
+  // read at the target's last sampled send or receive on it, at most every
+  // 100ms (#229). ABSENT when none was read: no send or receive since the
+  // attach, or a lane with no such reading.
+  optional double srtt_ms = 12;
 }
 
 // ConnOrigin is who opened a connection: the target, with connect(), or the
@@ -510,6 +515,65 @@ message NetThroughputSample {
   // skipped run may be an event not counted, so what that event counts is
   // short by at most this many. An event absent skipped nothing.
   map<string, uint64> skipped_runs = 8;
+  // Each peer's connections, cumulative since the attach (#229). Absent on
+  // the /proc lane.
+  repeated PeerHealth peer_health = 9;
+  // The connections the target accepted, by local port, cumulative since the
+  // attach (#229): callers, which are in no PeerHealth. Absent on the /proc
+  // lane.
+  repeated AcceptPort accept_ports = 10;
+  // Samples and accepts the kernel had no room for, cumulative: a peer past
+  // the 1,024 records it keeps, a port past 256. Non-zero means the records
+  // are short by that many.
+  uint64 peer_health_lost = 11;
+  uint64 accept_ports_lost = 12;
+}
+
+// PeerHealth is one peer's connections, cumulative since the attach (#229),
+// counted in the kernel where each connection opens and closes, so a
+// connection that lived between two readings is in it like any other.
+//
+// Histograms have 32 buckets. A time's (connect, lifetime, rtt) bucket i
+// counts [2^i, 2^(i+1)) µs, bucket 0 also those under 1 µs, and the last
+// everything longer: RunqLatency's layout. A count's (bytes, requests) bucket
+// 0 counts 0, and bucket b >= 1 counts [2^(b-1), 2^b), the last open-ended.
+message PeerHealth {
+  string peer = 1; // the remote address; no port
+  // CONNECTED: the connections the target was seen to connect(). UNSPECIFIED:
+  // the ones older than the capture whose open nobody saw, on none of the
+  // target's listeners; their record carries round trips alone. Never
+  // ACCEPTED: a connection the target accepted is a caller, counted in
+  // accept_ports, not a peer.
+  ConnOrigin origin = 2;
+  // Handshakes the target completed (connect() to ESTABLISHED), and their
+  // lengths.
+  uint64 opened = 3;
+  uint64 connect_sum_ns = 4;
+  repeated uint64 connect = 5;
+  // Connections the target was seen to open, closed. Each is counted once in
+  // lifetime (ESTABLISHED to CLOSE), bytes (sent + received) and requests:
+  // its bursts of sends, a burst being sends no received byte separated. A
+  // request is approximated that way, and a stream or a push protocol has no
+  // requests to count.
+  uint64 closed = 6;
+  repeated uint64 lifetime = 7;
+  repeated uint64 bytes = 8;
+  repeated uint64 requests = 9;
+  // The kernel's own smoothed round trip (tcp_sock.srtt_us), read at the
+  // target's sends and receives, at most every 100ms per connection, and at
+  // each close. No probe on the packet path. An idle connection is not
+  // sampled; its estimate does not move without traffic either.
+  uint64 rtt_samples = 10;
+  uint64 rtt_sum_us = 11;
+  repeated uint64 rtt = 12;
+}
+
+// AcceptPort is how many connections the target accepted on one local port,
+// cumulative since the attach (#229). Counted when the program learns a
+// socket was accepted, which is when the target first touches it.
+message AcceptPort {
+  uint32 port = 1;
+  uint64 accepted = 2;
 }
 
 // PeerIdleHistogram is how long connections to one peer had been quiet before

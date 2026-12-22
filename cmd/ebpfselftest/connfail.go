@@ -55,13 +55,17 @@ import (
 //
 // Controls: the peers' own resets and their listener's repeated SYN-ACKs must
 // not be counted, nor anything else; a tracer told the kernel has no reason
-// must say so.
+// must say so. One of those listeners is on the port of a listener the target
+// closed under the probe, an ephemeral one: the kernel has released its port
+// by the CLOSE, and its endpoint must leave the target's listeners all the
+// same (#229).
 
 const (
 	idleRstPeer  = "idlerst"    // 127.0.0.2: echo a byte, or reset a send after 1.8s of silence
 	talkerPeer   = "talker"     // write a byte on accept, then read until the end
 	sinkRstPeer  = "sinkrst"    // 127.0.0.3: read nothing, reset after sinkReset
 	deferPeer    = "deferpeer:" // deferpeer:<addr>,<addr>:<n>: a TCP_DEFER_ACCEPT listener, and n silent connects to each addr
+	deferOnPeer  = "deferon:"   // deferon:<port>: a TCP_DEFER_ACCEPT listener on 127.0.0.1:<port>
 	idleForget   = 1800 * time.Millisecond
 	idleAnswered = 1100 * time.Millisecond
 	idleReset    = 3 * time.Second
@@ -172,6 +176,14 @@ func runConnFailPeer(spec string) {
 			}
 		}
 		select {} // holds them until killed
+	case strings.HasPrefix(spec, deferOnPeer):
+		ln, err := deferListen("127.0.0.1:" + strings.TrimPrefix(spec, deferOnPeer))
+		if err != nil {
+			os.Exit(1)
+		}
+		defer ln.Close()
+		fmt.Println(ln.Addr().(*net.TCPAddr).Port)
+		select {}
 	}
 }
 
@@ -424,13 +436,16 @@ func checkConnFail(g *grader, pid int) {
 		blocked: map[bpf.NetConnKey]bool{},
 	}
 	var held []net.Conn
-	var stopDefer func()
+	var stopDefer, stopDeferOn func()
 	defer func() {
 		for _, c := range held {
 			_ = c.Close()
 		}
 		if stopDefer != nil {
 			stopDefer()
+		}
+		if stopDeferOn != nil {
+			stopDeferOn()
 		}
 	}()
 
@@ -465,6 +480,28 @@ func checkConnFail(g *grader, pid int) {
 			return
 		}
 		held = append(held, ctl)
+		// Another control: a listener of the target's on an ephemeral port,
+		// closed under the probe, then another process's on that port, which
+		// repeats its SYN-ACK to the target's silent connect.
+		lnC, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			p.fail(err)
+			return
+		}
+		portC := lnC.Addr().(*net.TCPAddr).Port
+		_ = lnC.Close()
+		_, stopOn, err := startServingPeer(fmt.Sprintf("%s%d", deferOnPeer, portC))
+		if err != nil {
+			p.fail(fmt.Errorf("deferon: %w", err))
+			return
+		}
+		stopDeferOn = stopOn
+		reused, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", portC))
+		if err != nil {
+			p.fail(err)
+			return
+		}
+		held = append(held, reused)
 		for _, ln := range []*net.TCPListener{lnA, lnB} {
 			run(func() {
 				_ = ln.SetDeadline(time.Now().Add(8 * time.Second))
@@ -706,7 +743,7 @@ func checkConnFail(g *grader, pid int) {
 	g.check("connfail", "each client of the target's listeners, the one before the attach and the one after, saw its SYN-ACK repeated",
 		got["synack_retransmit"] >= 2*failSynack && len(bad["synack_retransmit"]) == 0 && synackClients(errs, p.synack) == 2*failSynack,
 		fmt.Sprintf("%d clients", 2*failSynack), fmt.Sprintf("%d clients, %d events, wrong: %v", synackClients(errs, p.synack), got["synack_retransmit"], bad["synack_retransmit"]))
-	g.check("connfail", "nothing else is counted: the peers' resets, the peer listener's SYN-ACKs, the control connect",
+	g.check("connfail", "nothing else is counted: the peers' resets, the peer listeners' SYN-ACKs, one on the port of a listener the target closed, the control connects",
 		len(foreign) == 0, "none", fmt.Sprintf("%d %v", len(foreign), firstN(foreign, 6)))
 
 	// The idle peer's histograms: one answered send at [1,2)s and one reset at
