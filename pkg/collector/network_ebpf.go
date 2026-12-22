@@ -380,6 +380,15 @@ func (c *NetworkEBPFCollector) snapshot() ([]NetConn, NetThroughputSample) {
 	if n, err := c.tracer.PeerIdleLost(); err == nil {
 		tput.PeerIdleLost = n
 	}
+	if raw, err := c.tracer.PeerHealth(); err == nil {
+		tput.PeerHealth = peerHealth(raw)
+	}
+	if raw, err := c.tracer.AcceptPorts(); err == nil {
+		tput.AcceptPorts = acceptPorts(raw)
+	}
+	if h, a, err := c.tracer.PeerHealthLost(); err == nil {
+		tput.PeerHealthLost, tput.AcceptPortsLost = h, a
+	}
 
 	// Most recent activity first, so rows do not jump around in the terminal.
 	// Sorted before conversion: NetConn has no timestamp to sort on, and

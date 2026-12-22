@@ -552,6 +552,49 @@ message NetworkReport {
   // event each hooks (NetThroughputSample.skipped_runs). What an event
   // counts is short by at most its number. An event absent skipped nothing.
   map<string, uint64> skipped_runs = 16;
+  // Each peer's connections over the window (#229): the last reading less
+  // the first. Ranked by connections opened, then by round trips sampled;
+  // peers past the list's cap are cut, their opens in omitted_peer_opened.
+  repeated PeerHealthReport peer_health = 17;
+  uint32 total_peer_health = 18;
+  uint64 omitted_peer_opened = 19;
+  // The connections the target accepted over the window, by local port,
+  // ranked by count; the ports past the cap in omitted_accepts.
+  repeated AcceptPortReport accept_ports = 20;
+  uint64 omitted_accepts = 21;
+  // Samples and accepts the kernel had no room for over the window.
+  uint64 peer_health_lost = 22;
+  uint64 accept_ports_lost = 23;
+}
+
+// PeerHealthReport is one peer's connections over the window (#229),
+// PeerHealth's counters differenced. The histograms are PeerHealth's.
+message PeerHealthReport {
+  string peer = 1;
+  ConnOrigin origin = 2;
+  // Handshakes completed, and per second of the window: the churn.
+  uint64 opened = 3;
+  double opened_per_s = 4;
+  // The mean handshake, absent when none completed.
+  optional double connect_mean_ms = 5;
+  repeated uint64 connect = 6;
+  uint64 closed = 7;
+  repeated uint64 lifetime = 8;
+  repeated uint64 bytes = 9;
+  repeated uint64 requests = 10;
+  // The mean of the round trips sampled, absent when none was. Its least and
+  // greatest are where rtt's first and last non-empty buckets are.
+  uint64 rtt_samples = 11;
+  optional double rtt_mean_ms = 12;
+  repeated uint64 rtt = 13;
+}
+
+// AcceptPortReport is the connections the target accepted on one local port
+// over the window (#229).
+message AcceptPortReport {
+  uint32 port = 1;
+  uint64 accepted = 2;
+  double accepted_per_s = 3;
 }
 
 // NetErrorCount is how often one kind of error happened with one peer, in one

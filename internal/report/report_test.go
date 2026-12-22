@@ -410,6 +410,77 @@ func TestNetworkPeerIdle(t *testing.T) {
 	}
 }
 
+// A peer's record is the window's (#229): each counter and each bucket the
+// last reading less the first. A record first seen past the baseline had
+// nothing at it. A peer and its two origins are two records. The means are
+// the window's sums over its counts, and the churn is over the readings'
+// span.
+func TestNetworkPeerHealth(t *testing.T) {
+	buckets := func(at map[int]uint64) []uint64 {
+		out := make([]uint64, collector.PeerHealthBuckets)
+		for b, n := range at {
+			out[b] = n
+		}
+		return out
+	}
+	rec := func(peer string, origin pb.ConnOrigin, opened, connectNs, closed, rtt, rttUs uint64, lifetime map[int]uint64) *pb.PeerHealth {
+		return &pb.PeerHealth{Peer: peer, Origin: origin,
+			Opened: opened, ConnectSumNs: connectNs, Connect: buckets(map[int]uint64{14: opened}),
+			Closed: closed, Lifetime: buckets(lifetime), Bytes: buckets(map[int]uint64{8: closed}),
+			Requests:   buckets(map[int]uint64{1: closed}),
+			RttSamples: rtt, RttSumUs: rttUs, Rtt: buckets(map[int]uint64{14: rtt})}
+	}
+	conn, unk := pb.ConnOrigin_CONN_ORIGIN_CONNECTED, pb.ConnOrigin_CONN_ORIGIN_UNSPECIFIED
+	r := build(t, Config{TopN: 3}, probes(collector.SubsystemNetwork),
+		ev(0, &pb.NetThroughputSample{PeerHealthLost: 1, AcceptPortsLost: 2,
+			PeerHealth: []*pb.PeerHealth{
+				rec("10.0.0.1", conn, 10, 200e6, 9, 30, 600_000, map[int]uint64{10: 9}),
+				rec("10.0.0.2", conn, 5, 100e6, 5, 5, 100_000, nil),
+				rec("10.0.0.1", unk, 0, 0, 0, 4, 80_000, nil),
+			},
+			AcceptPorts: []*pb.AcceptPort{{Port: 8080, Accepted: 100}, {Port: 9090, Accepted: 7}}}),
+		ev(2, &pb.NetThroughputSample{PeerHealthLost: 1, AcceptPortsLost: 3,
+			PeerHealth: []*pb.PeerHealth{
+				rec("10.0.0.1", conn, 50, 1000e6, 48, 70, 1_400_000, map[int]uint64{10: 40, 11: 8}),
+				rec("10.0.0.2", conn, 5, 100e6, 5, 5, 100_000, nil),
+				rec("10.0.0.1", unk, 0, 0, 0, 10, 200_000, nil),
+				rec("10.0.0.3", conn, 2, 60e6, 0, 2, 50_000, nil),
+				rec("10.0.0.4", unk, 0, 0, 0, 1, 1_000, nil),
+			},
+			AcceptPorts: []*pb.AcceptPort{{Port: 8080, Accepted: 140}, {Port: 9090, Accepted: 7}, {Port: 7070, Accepted: 3}}}),
+	).GetNetwork()
+	got := r.GetPeerHealth()
+	if len(got) != 3 || got[0].GetPeer() != "10.0.0.1" || got[0].GetOrigin() != conn ||
+		got[1].GetPeer() != "10.0.0.3" || got[2].GetPeer() != "10.0.0.1" || got[2].GetOrigin() != unk {
+		t.Fatalf("peers = %v, want 10.0.0.1 connected, 10.0.0.3, then 10.0.0.1 unknown: by opens, then by samples", got)
+	}
+	a := got[0]
+	if a.GetOpened() != 40 || a.GetClosed() != 39 || a.GetOpenedPerS() != 20 ||
+		a.GetConnectMeanMs() != 20 || a.GetRttSamples() != 40 || a.GetRttMeanMs() != 20 {
+		t.Errorf("10.0.0.1: %v, want 40 opened (20/s), 39 closed, connect 20ms, 40 samples of 20ms", a)
+	}
+	if a.GetLifetime()[10] != 31 || a.GetLifetime()[11] != 8 || a.GetConnect()[14] != 40 || a.GetRequests()[1] != 39 {
+		t.Errorf("10.0.0.1's buckets: lifetime %v, connect %v, requests %v", a.GetLifetime()[10:12], a.GetConnect()[14], a.GetRequests()[1])
+	}
+	if b := got[1]; b.GetOpened() != 2 || b.GetConnectMeanMs() != 30 || b.GetRttMeanMs() != 25 {
+		t.Errorf("10.0.0.3, first seen past the baseline: %v, want all of its counts", b)
+	}
+	if c := got[2]; c.GetOpened() != 0 || c.ConnectMeanMs != nil || c.GetRttSamples() != 6 || c.GetRttMeanMs() != 20 {
+		t.Errorf("10.0.0.1 unknown: %v, want no handshake mean and 6 samples of 20ms", c)
+	}
+	if r.GetTotalPeerHealth() != 4 || r.GetOmittedPeerOpened() != 0 {
+		t.Errorf("total %d omitted %d, want 4 (10.0.0.2 did not move) and 0", r.GetTotalPeerHealth(), r.GetOmittedPeerOpened())
+	}
+	ports := r.GetAcceptPorts()
+	if len(ports) != 2 || ports[0].GetPort() != 8080 || ports[0].GetAccepted() != 40 || ports[0].GetAcceptedPerS() != 20 ||
+		ports[1].GetPort() != 7070 || ports[1].GetAccepted() != 3 {
+		t.Errorf("accepts = %v, want 8080: 40 (20/s), then 7070: 3; 9090 did not move", ports)
+	}
+	if r.GetPeerHealthLost() != 0 || r.GetAcceptPortsLost() != 1 {
+		t.Errorf("lost %d and %d, want 0 and 1", r.GetPeerHealthLost(), r.GetAcceptPortsLost())
+	}
+}
+
 // A skipped run is a difference too (#236): the first reading is the
 // baseline, an event that appears later skipped nothing before it, and one
 // that did not move over the window has no key.

@@ -108,7 +108,7 @@ ptop/
 │   │   │   ├── cpu.bpf.c          sched_switch → target on-CPU nanoseconds
 │   │   │   ├── cpuprof.bpf.c      perf_event sampler → on-CPU stacks, per function (#125)
 │   │   │   ├── io.bpf.c           read/write + fs semantics, on raw_syscalls (#159); file inode + opens (#162); counts kept in the kernel (#181); a full ring's drops counted (#270)
-│   │   │   ├── network.bpf.c      sock tracepoints; errors at tp_btf tracepoints, kprobes only for bytes before 6.4 (#210); socket ownership by evidence (#135); who opened it (#195); why it failed, read at CLOSE, and the silence a reset answered (#236)
+│   │   │   ├── network.bpf.c      sock tracepoints; errors at tp_btf tracepoints, kprobes only for bytes before 6.4 (#210); socket ownership by evidence (#135); who opened it (#195); why it failed, read at CLOSE, and the silence a reset answered (#236); each peer's connections, accepts by port (#229)
 │   │   │   ├── threads.bpf.h      tid_state and the offcpu classifier's hand-off, shared with offcpu.bpf.c (#228)
 │   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150); charges each sleep to its class (#228)
 │   │   │   ├── offcpu.bpf.c       tail-called at a sleep: the syscall, the fd's class, iowait, the user stack (#228)
@@ -636,7 +636,10 @@ it — it called `connect()` on it (`SYN_SENT` runs in the caller, and only note
 the socket in `connecting`, since there is no port to key on yet), it sent or
 received on it (the byte probes run in the caller), its 4-tuple matches a row
 already proven (the seed reads `/proc/<pid>/fd`), or it `listen()`ed on or
-closed it (states only the owner's syscalls set). Once owned (`sock_to_key`),
+closed it (states only the owner's syscalls set). A row in CLOSE proves
+nothing (`proven_row`, #229): it waits for the collector to prune it, and a
+listener's key has remote `0.0.0.0:0`, so another process listening next on
+the endpoint of one the target closed had its key, and was adopted. Once owned (`sock_to_key`),
 every transition follows the socket in any context. The probes that are handed
 only a pointer read the 4-tuple out of `sk->__sk_common` through CO-RE — the
 fields `/proc/net/tcp` prints, so a seeded key and an adopted one are equal.
@@ -766,7 +769,12 @@ connection's life it came.
   endpoint is in `listen_eps`. The collector seeds that from the target's
   listeners in `/proc`, keyed by the inode of the target's network
   namespace, so another pod's listener on the same port is not the
-  target's.
+  target's. A listener the program saw leaves `listen_eps` at its CLOSE,
+  by its key (#229). The socket's own port reads 0 there: `tcp_set_state()`
+  releases the port (`inet_put_port()` zeroes `inet_num`) before
+  `inet_sk_state_store()` runs the tracepoint, unless the port was bound
+  explicitly. Read from the socket, the endpoint of a listener on an
+  ephemeral port was never removed.
 - **A run the kernel skipped is counted.** The kernel runs a program once per
   CPU at a time, and skips a run that finds it already running there.
   - On 7.3 a tracepoint calls its callbacks with preemption on
@@ -842,6 +850,10 @@ after the connect had repeated it. Each rule undone fails its own check:
 - the silence at the reset, not before the send: phase `established`, and
   the reset in bucket 0;
 - no listener ownership: the peer's own repeated SYN-ACK counted;
+- the endpoint of a listener the target closed: its port read from the
+  socket at its CLOSE, or its row in CLOSE taken as evidence, and the
+  SYN-ACK another process's listener on that port repeated is counted
+  (#229);
 - no `tx_seq`: the blocked writes' resets read no `after_send`, and
   127.0.0.3's histogram is empty;
 - `skipped_runs` not published: 34 and 39 of 40 with 0 skipped, in the 2
@@ -854,6 +866,116 @@ and the branch attached to one target at once):
 - a transition, +20ns: the CLOSE reads `sk_err` and writes `closed_sock`;
 - a refused connect costs 240 to 440ns less. Its one ring record moved from
   `tcp_receive_reset` into the CLOSE, which the probe ran anyway;
+- the target's rate under either arm does not separate beyond the host's
+  noise.
+
+### Each peer's connections (#229)
+
+A dependency that got slow, and a client pool that stopped reusing its
+connections, both show up per peer. A peer's round trip moves in the first
+case. In the second its churn moves: connections opened a second, each
+carrying one request. The network probe now keeps one record per peer,
+counted in the kernel where connections open and close. It adds no hook.
+
+- **Keyed by the remote address and origin** (`peer_health`, no port).
+  - `CONNECTED`: connections the target was seen to `connect()`.
+  - `UNSPECIFIED`: connections older than the capture that sit on none of
+    its listeners. Nobody saw them open, so their record carries round
+    trips alone.
+- **What a record counts:**
+  - each handshake at the ESTABLISHED transition the probe already times;
+  - at CLOSE, each connection's life, its bytes (sent + received) and its
+    requests;
+  - the kernel's own smoothed round trip, `tcp_sock.srtt_us` (RTT<<3, in
+    µs).
+- **When the round trip is read:** at the byte tracepoints, at most every
+  100ms per connection, and once more at the close. It is never read on the
+  packet path. An idle connection is not sampled, and its estimate does not
+  move without traffic either. The connection's row carries its last reading
+  (`NetConn.srtt_ms`), absent when none was read.
+- **A request is a burst of sends** that a received byte ends: #236's
+  unanswered send, counted as each one begins. A request written in two
+  sends is one. A stream or a push protocol has no requests to count.
+- **A caller is not a peer.** A connection the target accepted is in no
+  record, by either of two rules:
+  - the flag the kernel set at the accept, which holds after the listener
+    closes;
+  - for a caller accepted before the capture, the listener table #236 seeds
+    (`listen_eps`). The endpoint is the connection's key, never the
+    socket's: at a CLOSE the kernel has already released the port, and
+    `skc_num` reads 0 (`listen_key_at`).
+
+  Accepted connections are counted by local port instead (`accept_ports`),
+  when the target first touches each one.
+- **Least and greatest are the histogram's ends.** The mean is exact
+  (sum over count). A min and a max per peer in the kernel would be one more
+  compare-and-swap loop on every sample, and the issue's question (has this
+  peer got slower) is the histogram's.
+- **Histograms are 32 buckets.**
+  - A time's bucket i counts [2^i, 2^(i+1)) µs, RunqLatency's layout.
+  - A count's bucket 0 counts 0, and bucket b counts [2^(b-1), 2^b).
+  - A bucket is a log2 by halving. The unrolled loop of compares it
+    replaced kept every comparison live, and the state handler passed the
+    program's 512 bytes of stack. The halving takes it back to 328, against
+    296 on main.
+- **Bounded, never silently.** 1,024 records and 256 ports, plain hashes.
+  Full, a hash refuses the new key and the sample is counted
+  (`peer_health_lost`, `accept_ports_lost`).
+- **The report** differences each record over the window
+  (`NetworkReport.peer_health`): opens per second (the churn), the mean
+  handshake and round trip, and the histograms. It ranks peers by opens,
+  then by samples. The accepts come by port, with a rate.
+- **What it cannot say:**
+  - The TLS handshake waits for #215.
+  - A busy connection and a quiet one weigh the same per 100ms of samples.
+  - A transition the kernel skipped (#236) is an open, a close or an accept
+    not counted. `skipped_runs` says how many.
+
+The selftest's `peerhealth` case puts a netem delay of 20ms on lo for
+packets to 127.0.0.4 (`delayLo`; lo must carry no qdisc of its own, and
+the case removes its own). It plants each shape against peers in another
+process:
+- 127.0.0.4: a keep-alive connection held open past the window, and 5
+  connections of one request each. Every handshake and every round trip
+  sampled must read the delay, and the held connection's row too. The
+  target's own `TCP_INFO` must read it as well, which checks the plant.
+- 127.0.0.5: 100 connections of one request each, the request in two
+  sends. One request each, 200 bytes each, short lives.
+- 127.0.0.6: one connection carrying 100 requests over 3s. One
+  connection, 100 requests, 20,000 bytes, and the life the target's own
+  clock measured.
+- 127.0.0.9, connected before the capture: round trips only, unknown
+  origin.
+- Callers: 10 accepted in the capture; one accepted before it and closed
+  in it; one on a listener opened under the probe, answered after that
+  listener closed. None is a peer, and the ones accepted in the capture
+  are counted on their listeners' ports.
+
+Every count must be exact, or short by no more than the transitions the
+probe says the kernel skipped. That number must hold every skip the state
+program's own count has. One run in ten here skipped one: the netem timer
+releases a SYN in softirq, which can interrupt a tracing program running on
+that CPU.
+
+On the arm64 dev host (7.3), 27 of 27 in every run after the skips were
+graded. Each rule undone fails its own check:
+- no sampling at the byte tracepoints: the held connection's row has no
+  round trip, 127.0.0.4 reads 5 samples, and 127.0.0.9 has no record;
+- `srtt_us` not shifted: a 177ms mean against a 20ms delay;
+- no accounting at the close: nothing closed, every one of 127.0.0.5's
+  histograms empty (6 checks);
+- each send counted as a request: 127.0.0.5 reads two requests each, and
+  127.0.0.6 a bucket too high;
+- no listener rule: the caller accepted before the capture is a peer;
+- the listener's port read from the socket: the same caller, at its close;
+- no accept flag: the caller answered after its listener closed is a peer.
+
+The cost (`bench/results/2026-12-21-aarch64-peer-health-cost.txt`, main and
+the branch attached to one target at once, on a loaded host):
+- a connection that lives: no difference, since a send or a receive reads
+  the round trip only every 100ms;
+- a connection per request: +158ns on its first send and +88ns a state
+  transition, about +0.6µs a connection against ~6µs of the probe's own;
 - the target's rate under either arm does not separate beyond the host's
   noise.
 

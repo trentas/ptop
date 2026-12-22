@@ -1616,7 +1616,39 @@ type netAgg struct {
 	rows            map[string]*connRow
 	peers           map[string]*peerRow
 	peerLost        mono
-	skipped         map[string]*mono // by event; absent from a reading is 0
+	skipped         map[string]*mono      // by event; absent from a reading is 0
+	health          map[string]*healthRow // #229, by peer and origin
+	accepts         map[uint32]*mono      // #229, by local port
+	healthLost      mono
+	acceptsLost     mono
+}
+
+// healthRow is one peer's record (#229), each counter and each bucket its own
+// counter. A record first seen past the baseline had nothing before it: the
+// kernel's counts are cumulative since the attach, so its base is 0.
+type healthRow struct {
+	key                                     string
+	peer                                    string
+	origin                                  pb.ConnOrigin
+	opened, connectSum, closed, rtt, rttSum mono
+	connectB, lifetimeB, bytesB, requestsB  [collector.PeerHealthBuckets]mono
+	rttB                                    [collector.PeerHealthBuckets]mono
+}
+
+func seeBuckets(b *[collector.PeerHealthBuckets]mono, v []uint64, base bool) {
+	for i, x := range v {
+		if i < len(b) {
+			b[i].see(x, base)
+		}
+	}
+}
+
+func bucketDeltas(b *[collector.PeerHealthBuckets]mono) []uint64 {
+	out := make([]uint64, len(b))
+	for i := range b {
+		out[i] = b[i].delta()
+	}
+	return out
 }
 
 // peerRow is one peer's idle histograms (#236), each bucket its own counter.
@@ -1652,6 +1684,40 @@ func (a *netAgg) addThroughput(ts int64, s *pb.NetThroughputSample) {
 			a.skipped[ev] = m
 		}
 		m.see(n, base)
+	}
+	a.healthLost.see(s.GetPeerHealthLost(), base)
+	a.acceptsLost.see(s.GetAcceptPortsLost(), base)
+	for _, h := range s.GetPeerHealth() {
+		if a.health == nil {
+			a.health = make(map[string]*healthRow)
+		}
+		k := h.GetPeer() + "\x00" + h.GetOrigin().String()
+		r := a.health[k]
+		if r == nil {
+			r = &healthRow{key: k, peer: h.GetPeer(), origin: h.GetOrigin()}
+			a.health[k] = r
+		}
+		r.opened.see(h.GetOpened(), base)
+		r.connectSum.see(h.GetConnectSumNs(), base)
+		r.closed.see(h.GetClosed(), base)
+		r.rtt.see(h.GetRttSamples(), base)
+		r.rttSum.see(h.GetRttSumUs(), base)
+		seeBuckets(&r.connectB, h.GetConnect(), base)
+		seeBuckets(&r.lifetimeB, h.GetLifetime(), base)
+		seeBuckets(&r.bytesB, h.GetBytes(), base)
+		seeBuckets(&r.requestsB, h.GetRequests(), base)
+		seeBuckets(&r.rttB, h.GetRtt(), base)
+	}
+	for _, p := range s.GetAcceptPorts() {
+		if a.accepts == nil {
+			a.accepts = make(map[uint32]*mono)
+		}
+		m := a.accepts[p.GetPort()]
+		if m == nil {
+			m = &mono{}
+			a.accepts[p.GetPort()] = m
+		}
+		m.see(p.GetAccepted(), base)
 	}
 	if len(s.GetPeerIdle()) > 0 && a.peers == nil {
 		a.peers = make(map[string]*peerRow)
@@ -1707,6 +1773,72 @@ func (a *netAgg) peerIdle(n int) (top []*pb.PeerIdleHistogram, omitted uint64) {
 			h.Resets[b], h.Answered[b] = p.reset[b].delta(), p.answered[b].delta()
 		}
 		top = append(top, h)
+	}
+	return top, omitted
+}
+
+// peerHealth is each peer's record over the window (#229), the records that
+// moved, ranked by connections opened, then by round trips sampled.
+func (a *netAgg) peerHealth(n int) (top []*pb.PeerHealthReport, total uint32, omittedOpened uint64) {
+	rows := make([]*healthRow, 0, len(a.health))
+	for _, r := range a.health {
+		if r.opened.delta()+r.closed.delta()+r.rtt.delta() > 0 {
+			rows = append(rows, r)
+		}
+	}
+	top0, rest := ranked(rows, n,
+		func(r *healthRow) float64 { return float64(r.opened.delta())*1e9 + float64(r.rtt.delta()) },
+		func(r *healthRow) string { return r.key })
+	secs := float64(a.tp.ms()) / 1e3
+	for _, r := range top0 {
+		h := &pb.PeerHealthReport{Peer: r.peer, Origin: r.origin,
+			Opened: r.opened.delta(), Connect: bucketDeltas(&r.connectB),
+			Closed: r.closed.delta(), Lifetime: bucketDeltas(&r.lifetimeB),
+			Bytes: bucketDeltas(&r.bytesB), Requests: bucketDeltas(&r.requestsB),
+			RttSamples: r.rtt.delta(), Rtt: bucketDeltas(&r.rttB)}
+		if secs > 0 {
+			h.OpenedPerS = float64(h.Opened) / secs
+		}
+		if h.Opened > 0 {
+			h.ConnectMeanMs = proto.Float64(float64(r.connectSum.delta()) / float64(h.Opened) / 1e6)
+		}
+		if h.RttSamples > 0 {
+			h.RttMeanMs = proto.Float64(float64(r.rttSum.delta()) / float64(h.RttSamples) / 1e3)
+		}
+		top = append(top, h)
+	}
+	for _, r := range rest {
+		omittedOpened += r.opened.delta()
+	}
+	return top, uint32(len(rows)), omittedOpened
+}
+
+// acceptPorts is the connections the target accepted over the window, by
+// local port (#229), ranked by count.
+func (a *netAgg) acceptPorts(n int) (top []*pb.AcceptPortReport, omitted uint64) {
+	type port struct {
+		port uint32
+		n    uint64
+	}
+	rows := make([]port, 0, len(a.accepts))
+	for p, m := range a.accepts {
+		if d := m.delta(); d > 0 {
+			rows = append(rows, port{p, d})
+		}
+	}
+	first, rest := ranked(rows, n,
+		func(p port) float64 { return float64(p.n) },
+		func(p port) string { return fmt.Sprintf("%05d", p.port) })
+	secs := float64(a.tp.ms()) / 1e3
+	for _, p := range first {
+		r := &pb.AcceptPortReport{Port: p.port, Accepted: p.n}
+		if secs > 0 {
+			r.AcceptedPerS = float64(p.n) / secs
+		}
+		top = append(top, r)
+	}
+	for _, p := range rest {
+		omitted += p.n
 	}
 	return top, omitted
 }
@@ -1774,6 +1906,9 @@ func (b *Builder) netReport(target *pb.TargetInfo, n int) *pb.NetworkReport {
 	}
 	r.PeerIdle, r.OmittedPeerIdle = a.peerIdle(n)
 	r.PeerIdleLost = a.peerLost.delta()
+	r.PeerHealth, r.TotalPeerHealth, r.OmittedPeerOpened = a.peerHealth(n)
+	r.AcceptPorts, r.OmittedAccepts = a.acceptPorts(n)
+	r.PeerHealthLost, r.AcceptPortsLost = a.healthLost.delta(), a.acceptsLost.delta()
 	for ev, m := range a.skipped {
 		if d := m.delta(); d > 0 {
 			if r.SkippedRuns == nil {

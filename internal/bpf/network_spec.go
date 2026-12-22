@@ -71,6 +71,45 @@ type NetPeerIdle struct {
 	Answered [NetIdleBuckets]uint64
 }
 
+// NetHistBuckets is how many buckets each of a peer's health histograms has
+// (#229). A time's bucket i counts [2^i, 2^(i+1)) µs, bucket 0 also under
+// 1 µs, the last everything longer: RunqLatency's layout. A count's bucket 0
+// counts 0, bucket b >= 1 [2^(b-1), 2^b), the last open-ended.
+const NetHistBuckets = 32
+
+// NetPeerHealth is one peer's connections, cumulative since the attach
+// (#229): the ones the target connect()ed (NetOriginConnected), or the ones
+// older than the capture whose open nobody saw and that are on none of the
+// target's listeners (NetOriginUnknown), which carry round trips alone. A
+// connection the target accepted is in no record: AcceptPorts counts it.
+type NetPeerHealth struct {
+	Family uint16
+	Addr   [16]byte // network order; the first 4 bytes for IPv4
+	Origin NetOrigin
+	// Opened: handshakes completed; Connect their lengths (times).
+	Opened       uint64
+	ConnectSumNs uint64
+	Connect      [NetHistBuckets]uint64
+	// Closed: connections the target was seen to open, closed; Lifetime,
+	// Bytes (sent + received) and Requests (bursts of sends) one each.
+	Closed   uint64
+	Lifetime [NetHistBuckets]uint64
+	Bytes    [NetHistBuckets]uint64
+	Requests [NetHistBuckets]uint64
+	// The kernel's smoothed round trip, sampled at sends and receives (at
+	// most every 100ms per connection) and at the close.
+	RTTSamples uint64
+	RTTSumUs   uint64
+	RTT        [NetHistBuckets]uint64
+}
+
+// NetAcceptPort is how many connections the target accepted on one local
+// port, cumulative since the attach (#229).
+type NetAcceptPort struct {
+	Port     uint16
+	Accepted uint64
+}
+
 // NetListenEndpoint is a listening endpoint as /proc/<pid>/net/tcp{,6} shows
 // it: the address it is bound to (zero for a wildcard), network order, and its
 // port.

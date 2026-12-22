@@ -3,6 +3,7 @@ package collector
 import (
 	"fmt"
 	"net"
+	"sort"
 	"strconv"
 	"time"
 
@@ -129,6 +130,44 @@ func decodeNetError(ts time.Time, rec bpf.NetErrorRecord, reasons map[uint32]str
 }
 
 // peerIdle names the tracer's histograms.
+// peerHealth converts the tracer's peer records (#229).
+func peerHealth(raw []bpf.NetPeerHealth) []PeerHealth {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]PeerHealth, 0, len(raw))
+	for _, r := range raw {
+		h := PeerHealth{Peer: formatAddr(r.Addr, r.Family),
+			Opened: r.Opened, ConnectSumNs: r.ConnectSumNs, Connect: r.Connect,
+			Closed: r.Closed, Lifetime: r.Lifetime, Bytes: r.Bytes, Requests: r.Requests,
+			RTTSamples: r.RTTSamples, RTTSumUs: r.RTTSumUs, RTT: r.RTT}
+		if r.Origin == bpf.NetOriginConnected {
+			h.Origin = ConnOriginConnected
+		}
+		out = append(out, h)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Peer != out[j].Peer {
+			return out[i].Peer < out[j].Peer
+		}
+		return out[i].Origin < out[j].Origin
+	})
+	return out
+}
+
+// acceptPorts converts the tracer's accept counts (#229), by port.
+func acceptPorts(raw []bpf.NetAcceptPort) []AcceptPort {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]AcceptPort, 0, len(raw))
+	for _, r := range raw {
+		out = append(out, AcceptPort{Port: r.Port, Accepted: r.Accepted})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
+	return out
+}
+
 func peerIdle(raw []bpf.NetPeerIdle) []PeerIdle {
 	if len(raw) == 0 {
 		return nil
