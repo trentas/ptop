@@ -21,7 +21,12 @@ const (
 	futexCmdWaitBitset = 9
 	futexCmdRequeuePI  = 11 // FUTEX_WAIT_REQUEUE_PI: a condition wait that ends on a PI mutex
 	futexCmdLockPI2    = 13
-	futexTIDMask       = 0x3fffffff // FUTEX_TID_MASK: the owner's tid in a PI word
+	futexTIDMask       = 0x3fffffff // FUTEX_TID_MASK: the owner's tid in a PI word, and in a musl mutex that records one
+	// musl's _m_type: the kind (normal 0, recursive 1, errorcheck 2), robust
+	// 4, priority inheritance 8, process-shared 128.
+	muslMutexKindBits = 15
+	muslMutexTypeBits = 15 | 128
+	muslOwnerDied     = 0x40000000 // in _m_lock: its owner exited holding it
 )
 
 // waitsEnv is everything buildWaits reads besides the iterator's records, as
@@ -66,6 +71,7 @@ type waitInfo struct {
 	// A futex wait on one word: its address, and what the stack says it is.
 	uaddr   uint64
 	flavor  LockFlavor
+	libc    libcKind // whose pthread_mutex_t the word is in, from the stack
 	futexOp uint64
 	unknown OwnerUnknown // when the stack already says there is no owner to read
 }
@@ -397,6 +403,47 @@ func classifyFutex(wi *waitInfo) {
 	}
 	flavor, kind, why := futexFlavor(wi.stack)
 	wi.flavor, wi.kind, wi.unknown = flavor, kind, why
+	wi.libc = libcOf(wi.stack)
+}
+
+// libcKind is the C library a futex wait went through.
+type libcKind int
+
+const (
+	libcUnknown libcKind = iota
+	libcGlibc
+	libcMusl
+)
+
+// libcOf says which libc a stack went through, on evidence only: the module a
+// frame is in, or a function only one of them has. The two lay a mutex out
+// differently, so a wrong guess would read another field as the owner, and a
+// wrong owner names an innocent thread.
+func libcOf(stack []WaitFrame) libcKind {
+	for _, f := range stack {
+		m := f.Module
+		if i := strings.LastIndexByte(m, '/'); i >= 0 {
+			if strings.Contains(m[:i+1], "/musl/") {
+				return libcMusl
+			}
+			m = m[i+1:]
+		}
+		switch {
+		case strings.HasPrefix(m, "ld-musl-"), strings.HasPrefix(m, "libc.musl-"):
+			return libcMusl
+		case strings.HasPrefix(m, "libc.so."), strings.HasPrefix(m, "libc-2."), strings.HasPrefix(m, "libpthread"):
+			return libcGlibc
+		}
+		// A static binary has no libc module: its internal names say.
+		switch f.Func {
+		case "__timedwait_cp", "__timedwait", "__syscall_cp_c", "__syscall_cp_asm", "__futexwait":
+			return libcMusl
+		case "__lll_lock_wait", "__lll_lock_wait_private", "__futex_abstimed_wait_common",
+			"__futex_abstimed_wait_common64", "__pthread_mutex_lock_full", "___pthread_mutex_lock":
+			return libcGlibc
+		}
+	}
+	return libcUnknown
 }
 
 // futexFlavor names a futex wait by the first frame, from the leaf, that is a
@@ -491,20 +538,46 @@ func futexOwner(wi *waitInfo, live map[uint32]bool, env waitsEnv) (uint32, LockF
 		return 0, wi.flavor, OwnerMemoryUnreadable
 	}
 	var owner uint32
-	if wi.flavor == LockFlavorPI {
+	switch {
+	case wi.flavor == LockFlavorPI:
 		owner = word & futexTIDMask
-	} else {
+	case word == 0:
+		return 0, wi.flavor, OwnerNotRecorded
+	case wi.libc == libcGlibc:
 		// glibc's pthread_mutex_t: __lock, __count, __owner. The waiter's
 		// stack went through pthread_mutex_*, so the word is __lock and
 		// __owner is 8 bytes on, on every 64-bit layout since 2.17.
-		if word == 0 {
-			return 0, wi.flavor, OwnerNotRecorded
-		}
 		o, ok := env.readU32(wi.uaddr + 8)
 		if !ok {
 			return 0, wi.flavor, OwnerMemoryUnreadable
 		}
 		owner = o
+	case wi.libc == libcMusl:
+		// musl's pthread_mutex_t: _m_type, _m_lock, _m_waiters… The word
+		// is _m_lock, and _m_type is the 4 bytes before it. A normal
+		// mutex stores EBUSY in the word, never a tid. A recursive,
+		// errorcheck or robust one stores its owner's tid in the low 30
+		// bits, and bit 31 says it has waiters. A thread that exits holding
+		// one leaves bit 30 and no tid (pthread_exit walks every such
+		// mutex the thread holds, robust or not).
+		typ, ok := env.readU32(wi.uaddr - 4)
+		if !ok {
+			return 0, wi.flavor, OwnerMemoryUnreadable
+		}
+		switch {
+		case typ&^muslMutexTypeBits != 0:
+			// Not a type musl writes: the word is not in a musl mutex.
+			return 0, wi.flavor, OwnerNotRecognized
+		case typ&muslMutexKindBits == 0:
+			return 0, wi.flavor, OwnerNotRecorded
+		}
+		owner = word & futexTIDMask
+		if owner == 0 && word&muslOwnerDied != 0 {
+			return 0, wi.flavor, OwnerStaleTID
+		}
+	default:
+		// A mutex in a libc the stack does not name: its layout is unknown.
+		return 0, wi.flavor, OwnerNotRecognized
 	}
 	switch {
 	case owner == 0:

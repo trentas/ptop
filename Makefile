@@ -1,4 +1,4 @@
-.PHONY: all build build-ebpf run gen proto proto-lint syscalls depsurf clean dev test test-all vet lint install install-bare install-ebpf uninstall ebpf-selftest check-helpers bench probe-cost uprobe-multi
+.PHONY: all build build-ebpf run gen proto proto-lint syscalls depsurf clean dev test test-all vet lint install install-bare install-ebpf uninstall ebpf-selftest alpine-musl check-helpers bench probe-cost uprobe-multi
 
 .DEFAULT_GOAL := all
 
@@ -269,9 +269,32 @@ dev: build
 # ebpf-selftest builds the eBPF self-diagnostic. Run the result as root:
 # `sudo ./bin/ebpf-selftest` — it reports whether the eBPF collectors can
 # observe the target process (useful inside containers / WSL).
-ebpf-selftest: gen
+ebpf-selftest: gen alpine-musl
 	$(GO) build -tags=ebpf -o bin/ebpf-selftest ./cmd/ebpfselftest
 	@echo "built bin/ebpf-selftest — run as root: sudo ./bin/ebpf-selftest"
+
+# Alpine's musl, for the selftest's waitsmusl case (#244): the loader of a
+# pinned Alpine release, the libc most musl containers run. It lands beside
+# the selftest, which runs a program under it. The case grades each
+# architecture against this build: aarch64's keeps frame records, so a lock
+# wait's stack names the mutex and its owner is read; x86_64's keeps none, so
+# the stack names nothing and no owner is read. A new pin re-checks both.
+# Fetched once, from Alpine's own release tree, which keeps every release.
+ALPINE_VERSION        := 3.25.1
+ALPINE_SHA256_aarch64 := ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964
+ALPINE_SHA256_x86_64  := b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53
+ALPINE_ARCH           := $(if $(filter arm64,$(GOARCH)),aarch64,x86_64)
+ALPINE_MUSL           := bin/alpine-musl/ld-musl-$(ALPINE_ARCH).so.1
+
+alpine-musl: $(ALPINE_MUSL)
+
+$(ALPINE_MUSL):
+	@mkdir -p $(@D)
+	curl -fsSL -o $(@D)/rootfs.tar.gz \
+		https://dl-cdn.alpinelinux.org/alpine/v$(basename $(ALPINE_VERSION))/releases/$(ALPINE_ARCH)/alpine-minirootfs-$(ALPINE_VERSION)-$(ALPINE_ARCH).tar.gz
+	echo "$(ALPINE_SHA256_$(ALPINE_ARCH))  $(@D)/rootfs.tar.gz" | sha256sum -c -
+	tar -xzf $(@D)/rootfs.tar.gz -C $(@D) --strip-components=2 ./lib/ld-musl-$(ALPINE_ARCH).so.1
+	rm -f $(@D)/rootfs.tar.gz
 
 # The helper guard (#211): every compiled program calls only the helpers
 # internal/bpf/helpers.allow lists for it, never one that writes a process's

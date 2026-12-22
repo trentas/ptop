@@ -2193,8 +2193,21 @@ the deadlocks, and the roots of the convoys. A snapshot, not a total.
     is `not_recognized`.
 - **An owner is read, never guessed.** A wrong owner names an innocent thread.
   - A PI word holds its owner's tid.
+  - Which libc a mutex is in is read from the stack: a frame's module
+    (`libc.so.6`, `ld-musl-*`), or in a static binary a name only one libc
+    has (`__lll_lock_wait`, `__timedwait_cp`). The two lay a mutex out
+    differently. A mutex in a libc the stack does not name is
+    `not_recognized`, and nothing past its word is read.
   - A glibc mutex's `__owner` sits 8 bytes past the word on every 64-bit
     layout since 2.17. It is read only when the word says locked.
+  - A musl mutex's word is `_m_lock`, with `_m_type` the 4 bytes before it.
+    An errorcheck, recursive or robust mutex keeps its owner's tid in the
+    word's low 30 bits. A normal one, the default, stores `EBUSY` there and
+    records no owner. A type musl never writes means the word is not in a
+    musl mutex: `not_recognized`.
+  - A thread that exits holding a musl mutex leaves bit 30 and no tid:
+    `pthread_exit` walks every mutex it holds that records an owner, robust
+    or not. That is `stale_tid` with no tid to test.
   - An owner that is not a live thread of the target is `stale_tid`: it
     exited holding the lock, or the lock is shared with another process.
   - An rwlock's readers, libc's internal locks and the Go runtime record none.
@@ -2210,8 +2223,15 @@ the deadlocks, and the roots of the convoys. A snapshot, not a total.
   parked on a condition variable is a long wait of kind condition. In a Go
   program a goroutine blocked on a `sync.Mutex` is on no thread's stack. Its
   thread is parked in the runtime, a condition with `runtime_lock`.
-- **Pid mode only.** A 32-bit target is refused, as io refuses one. musl's
-  owners and the trigger (#235) are left for later.
+- **musl is read on the stack's evidence.** Its configure builds it with
+  `-fomit-frame-pointer` unless `-g` is set, so whether a stack names a musl
+  primitive depends on how the distribution built it. Alpine's aarch64 musl
+  keeps frame records: its waits name their primitive and their function.
+  Its x86_64 musl keeps none, and Arch's aarch64 one none either, so a lock
+  wait there is `unsymbolized`, with no owner read. A PI mutex is known from
+  its op on every build.
+- **Pid mode only.** A 32-bit target is refused, as io refuses one. The
+  trigger (#235) is left for later.
 - **The cost is ptop's** (`bench/results/2026-12-19-aarch64-waits-cost.txt`).
   A snapshot takes ~0.5ms for 200 threads, 4-6ms for 2,000, and up to 37ms
   for the first, which symbolizes every stack. A stack is walked again only
@@ -2244,6 +2264,32 @@ parks a Go thread behind a `sync.Mutex` in the selftest itself
 - only the leaf frame consulted: 9 checks, the Go thread's included. glibc
   2.43's leaf frames are unnamed;
 - the waiter-as-owner read as stale: the cycle of one is gone.
+
+The `waitsmusl` case runs `testdata/waitsmusl.c`, built with `musl-gcc`,
+under a pinned Alpine release's loader: the libc most musl containers run.
+`make ebpf-selftest` fetches it (`make alpine-musl`, version and sha256 in the
+Makefile) into `bin/alpine-musl`, beside the selftest. Without it, or without
+`musl-gcc`, the case fails. It plants an errorcheck, a recursive, a robust, a
+normal and a PI mutex held by a known thread, an errorcheck mutex whose owner
+exited, an rwlock a writer holds, a condition variable, a semaphore and a join.
+- On both architectures: the PI mutex names its owner, and no wait names an
+  owner other than the one planted.
+- On aarch64, whose musl keeps frame records: each wait is named by its
+  primitive and reaches its own function. The errorcheck, recursive and
+  robust mutexes name their owners, the normal one `not_recorded`, the
+  exited owner `stale_tid`.
+- On x86_64, whose musl keeps none: every lock wait but PI's is
+  `futex_unclassified`, `unsymbolized` or `not_recognized`, with no owner.
+
+On the arm64 dev host (7.3), 12 of 12. Each rule undone fails its own check:
+- glibc's layout read in a musl mutex (`__owner` 8 bytes on): the
+  errorcheck, recursive and robust owners and the exited one read
+  `not_recorded` (4 checks);
+- the type ignored, every musl word read as a tid: the normal mutex's
+  `EBUSY` reads as tid 16, `stale_tid`;
+- the died bit ignored: the exited owner reads `not_recorded`.
+
+The x86_64 half runs on CI only: no x86_64 host here.
 
 ### A stuck request is a connection, not a thread (#244)
 

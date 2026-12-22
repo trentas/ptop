@@ -552,10 +552,10 @@ const (
 	OwnerUnknown_OWNER_UNKNOWN_UNSPECIFIED       OwnerUnknown = 0 // the owner is known
 	OwnerUnknown_OWNER_UNKNOWN_NOT_A_LOCK        OwnerUnknown = 1 // a condition: nothing owns it
 	OwnerUnknown_OWNER_UNKNOWN_RUNTIME_LOCK      OwnerUnknown = 2 // the Go runtime stores no owner
-	OwnerUnknown_OWNER_UNKNOWN_NOT_RECORDED      OwnerUnknown = 3 // the lock records none (rwlock readers, libc-internal locks, an elided mutex), or it was released as it was read
+	OwnerUnknown_OWNER_UNKNOWN_NOT_RECORDED      OwnerUnknown = 3 // the lock records none (rwlock readers, libc-internal locks, an elided mutex, musl's normal mutex), or it was released as it was read
 	OwnerUnknown_OWNER_UNKNOWN_STALE_TID         OwnerUnknown = 4 // the recorded owner is not a live thread of the target: it exited holding it, or the lock is shared with another process
 	OwnerUnknown_OWNER_UNKNOWN_UNSYMBOLIZED      OwnerUnknown = 5 // the stack does not say which libc primitive this is
-	OwnerUnknown_OWNER_UNKNOWN_NOT_RECOGNIZED    OwnerUnknown = 6 // a futex no known primitive owns: a raw futex, or a libc not read yet (musl)
+	OwnerUnknown_OWNER_UNKNOWN_NOT_RECOGNIZED    OwnerUnknown = 6 // a futex no known primitive owns (a raw futex), or a mutex in a libc the stack does not name, whose layout is unknown
 	OwnerUnknown_OWNER_UNKNOWN_MEMORY_UNREADABLE OwnerUnknown = 7 // the target's memory could not be read
 )
 

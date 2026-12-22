@@ -304,3 +304,69 @@ func TestWaitsSocketAndDisk(t *testing.T) {
 		t.Errorf("disk: %+v", b)
 	}
 }
+
+// Which libc a stack went through is read from its modules, or from a name
+// only one libc has; nothing else counts as evidence.
+func TestLibcOf(t *testing.T) {
+	cases := []struct {
+		name  string
+		stack []WaitFrame
+		want  libcKind
+	}{
+		{"Alpine's musl", []WaitFrame{{Module: "/lib/ld-musl-aarch64.so.1"}}, libcMusl},
+		{"musl through its libc link", []WaitFrame{{Module: "/lib/libc.musl-x86_64.so.1"}}, libcMusl},
+		{"a distribution's musl, named libc.so", []WaitFrame{{Module: "/usr/lib/musl/lib/libc.so"}}, libcMusl},
+		{"glibc", []WaitFrame{{Module: "/usr/lib/aarch64-linux-gnu/libc.so.6"}}, libcGlibc},
+		{"glibc before 2.34", []WaitFrame{{Module: "/lib/x86_64-linux-gnu/libpthread-2.31.so"}}, libcGlibc},
+		{"a static musl binary", []WaitFrame{{Module: "/app/srv"}, {Func: "__timedwait_cp", Module: "/app/srv"}}, libcMusl},
+		{"a static glibc binary", []WaitFrame{{Func: "__lll_lock_wait", Module: "/app/srv"}}, libcGlibc},
+		{"nothing either has", []WaitFrame{{Func: "pthread_mutex_lock", Module: "/app/srv"}, {Func: "main", Module: "/app/srv"}}, libcUnknown},
+		{"glibc's libc.so is a linker script, never mapped", []WaitFrame{{Module: "/usr/lib/libc.so"}}, libcUnknown},
+	}
+	for _, c := range cases {
+		if got := libcOf(c.stack); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+// musl keeps a mutex's owner in its word, and only for the kinds that need
+// one: the type before the word says which (#244).
+func TestWaitsMuslOwner(t *testing.T) {
+	musl := []WaitFrame{{Module: "/lib/ld-musl-aarch64.so.1"}, {Module: "/lib/ld-musl-aarch64.so.1"},
+		{Func: "pthread_mutex_timedlock", Module: "/lib/ld-musl-aarch64.so.1"}, {Func: "app", Module: "/app"}}
+	one := func(stk []WaitFrame, m mem) WaitLock {
+		t.Helper()
+		e := env(map[uint32][]WaitFrame{301: stk, 302: frames("nanosleep")}, m, nil)
+		w := buildWaits([]bpf.WaitsTask{task(t, 301, "futex", 0x10, 128, 0x80000000|302), task(t, 302, "nanosleep")}, e)
+		if len(w.Locks) != 1 || w.Locks[0].Flavor != LockFlavorMutex {
+			t.Fatalf("locks: %+v", w.Locks)
+		}
+		return w.Locks[0]
+	}
+	cases := []struct {
+		name  string
+		stk   []WaitFrame
+		m     mem
+		owner int
+		why   OwnerUnknown
+	}{
+		{"errorcheck: the word holds the owner, the waiters bit above it", musl, mem{0x0c: 2, 0x10: 0x80000000 | 302}, 302, OwnerKnown},
+		{"recursive, process-shared", musl, mem{0x0c: 1 | 128, 0x10: 302}, 302, OwnerKnown},
+		{"robust normal records its owner too", musl, mem{0x0c: 4, 0x10: 302}, 302, OwnerKnown},
+		{"a normal mutex stores EBUSY, never a tid", musl, mem{0x0c: 0, 0x10: 0x80000000 | 16}, 0, OwnerNotRecorded},
+		{"a process-shared normal mutex records none either", musl, mem{0x0c: 128, 0x10: 16}, 0, OwnerNotRecorded},
+		{"an owner not a live thread", musl, mem{0x0c: 6, 0x10: 999}, 0, OwnerStaleTID},
+		{"an owner that exited holding it: musl leaves the died bit, no tid", musl, mem{0x0c: 2, 0x10: 0xc0000000}, 0, OwnerStaleTID},
+		{"a type musl never writes: not a musl mutex", musl, mem{0x0c: 0xdead, 0x10: 302}, 0, OwnerNotRecognized},
+		{"the type unreadable", musl, mem{0x10: 302}, 0, OwnerMemoryUnreadable},
+		// glibc's layout read here would take 0x18 as the owner.
+		{"glibc's owner field is never read in a musl mutex", musl, mem{0x0c: 0, 0x10: 16, 0x18: 302}, 0, OwnerNotRecorded},
+		{"a libc the stack does not name", []WaitFrame{{Func: "pthread_mutex_lock", Module: "/app/srv"}}, mem{0x0c: 2, 0x10: 302, 0x18: 302}, 0, OwnerNotRecognized},
+	}
+	for _, c := range cases {
+		if l := one(c.stk, c.m); l.OwnerTID != c.owner || l.Unknown != c.why {
+			t.Errorf("%s: owner %d %q, want %d %q", c.name, l.OwnerTID, l.Unknown, c.owner, c.why)
+		}
+	}
+}

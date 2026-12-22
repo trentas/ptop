@@ -108,6 +108,12 @@ func buildC(dir, name string, source []byte, flags []string) (string, error) {
 	if cc == "" {
 		return "", errors.New("no C compiler on PATH (tried $CC, cc, gcc, clang)")
 	}
+	return buildCWith(cc, dir, name, flags)
+}
+
+// buildCWith compiles dir/name.c, already written, with the compiler cc.
+func buildCWith(cc, dir, name string, flags []string) (string, error) {
+	src := filepath.Join(dir, name+".c")
 	bin := filepath.Join(dir, name)
 	args := append(append([]string{}, flags...), "-o", bin, src)
 	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
