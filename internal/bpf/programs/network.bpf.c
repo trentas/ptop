@@ -177,6 +177,30 @@
 // round trip counted in a record of its own (origin unknown), unless its local
 // endpoint is one of the target's listeners, which makes it accepted, as the
 // collector's rule for its row says (#195).
+//
+// WHICH SIDE STOPPED READING (#229)
+//
+// A peer that stops reading fills its receive buffer and its window closes:
+// the target's data waits. The kernel times that itself, per socket: the
+// chronograph tcp_info reports as rwnd_limited (tcp_chrono_start() in
+// tcp_write_xmit, whenever the peer's window is what holds a send back). Its
+// closed intervals sit in tcp_sock.chrono_stat, the open one runs from
+// chrono_start while chrono_type says so, all in jiffies. It is read with the
+// round trip, at the same samples, and its growth goes into the connection's
+// row and its peer's record. A connection whose open was seen counts from 0;
+// an older one from its first sample, so a wait before the capture is not
+// counted. Ticks, not time: CONFIG_HZ is no constant a program can read, and
+// the collector converts with the tick it measures (each sample keeps the
+// jiffies and the clock it was taken at).
+//
+// The target stopping reading is the other side's chronograph, which only the
+// peer's kernel keeps. So net_sock, an iterator over the target's fds, reads
+// each TCP socket's windows and queues when the collector reads the map: what
+// the target's receive window still lets the peer send, the window the peer
+// last offered, the bytes unread and unsent, and the stamps that date a full
+// window (the last data received, which filled it) and the current wait on the
+// peer's (chrono_start). Linked to the target (6.1+, pid mode); without that
+// the fields are absent, never zero.
 
 #include <linux/bpf.h>
 #include <linux/ptrace.h>
@@ -261,16 +285,38 @@ struct sock_common___ptop {
     struct in6_addr___ptop skc_v6_rcv_saddr;
 } __attribute__((preserve_access_index));
 
+// sk_type and sk_protocol were bitfields before 5.6: read through the
+// bitfield relocations, which take a plain field too.
 struct sock___ptop {
     struct sock_common___ptop __sk_common;
     int sk_err;
+    __u16 sk_type;
+    __u16 sk_protocol;
 } __attribute__((preserve_access_index));
 
-// The tail of what the user has written into a TCP socket (#236), and the
-// kernel's smoothed round trip, in µs shifted left by 3 (#229).
+// The tail of what the user has written into a TCP socket (#236), the kernel's
+// smoothed round trip, in µs shifted left by 3, and the windows, queues and
+// chronograph (#229). chrono_type was a 2-bit field before 6.11: read through
+// the bitfield relocations, which take a plain field too.
 struct tcp_sock___ptop {
     __u32 write_seq;
     __u32 srtt_us;
+    __u8 chrono_type;
+    __u32 chrono_start;
+    __u32 chrono_stat[3];
+    __u32 rcv_nxt;
+    __u32 copied_seq;
+    __u32 rcv_wup;
+    __u32 rcv_wnd;
+    __u32 snd_wnd;
+    __u32 snd_nxt;
+} __attribute__((preserve_access_index));
+
+// icsk_ack is an anonymous struct: CO-RE matches it by the member's name.
+struct inet_connection_sock___ptop {
+    struct {
+        __u32 lrcvtime;
+    } icsk_ack;
 } __attribute__((preserve_access_index));
 
 static __always_inline __u32 write_seq_of(const void *sk)
@@ -330,6 +376,12 @@ struct net_key {
 #define NET_F_CONNECTED 2 // an active open: the target connect()ed it (evidence 1)
 #define NET_F_ACCEPTED  4 // a passive open: it is a listener's child, see passive_open
 #define NET_F_ORIGIN    (NET_F_CONNECTED | NET_F_ACCEPTED)
+#define NET_F_SAMPLED   8  // #229: a sample was taken: rwnd_seen is a baseline
+#define NET_F_SRTT      16 // #229: srtt_us holds a reading
+
+// tcp_sock.chrono_type: the kernel's tcp_chrono, RWND_LIMITED while the peer's
+// receive window holds a send back.
+#define TCP_CHRONO_RWND_LIMITED 2
 
 struct net_val {
     __u64 first_seen_ns;
@@ -356,11 +408,19 @@ struct net_val {
     __u64 unanswered_ns;
     __u64 send_gap_ns;
     __u64 last_tx_ns;
-    // #229: when the round trip was last read, what it read (µs; 0 never),
-    // and the bursts of sends: a send nothing has answered yet begins one.
-    __u64 rtt_at_ns;
+    // #229: when the socket was last sampled (the clock, and the jiffies,
+    // whose pair the collector measures a tick by), the round trip it read
+    // (µs, NET_F_SRTT), and the bursts of sends: a send nothing has answered
+    // yet begins one.
+    __u64 sample_ns;
+    __u64 sample_j;
     __u32 srtt_us;
     __u32 bursts;
+    // #229: the socket's rwnd chronograph at the last sample (jiffies), and
+    // its growth since the capture: the time the target's data waited on the
+    // peer's window.
+    __u32 rwnd_seen;
+    __u32 rwnd_j;
 };
 
 // Net error kinds — must match NetErr* in internal/bpf/network.go and
@@ -445,6 +505,10 @@ struct peer_health {
     __u64 closed;
     __u64 rtt_samples;
     __u64 rtt_sum_us;
+    // The time the target's data waited on the peer's window (jiffies), and
+    // the connections it opened that waited at all, counted at their close.
+    __u64 rwnd_j;
+    __u64 rwnd_conns;
     __u64 connect[NET_HIST_BUCKETS];
     __u64 rtt[NET_HIST_BUCKETS];
     __u64 lifetime[NET_HIST_BUCKETS];
@@ -825,29 +889,58 @@ static __always_inline int peer_origin(const void *sk, const struct net_val *v,
     return NET_PEER_UNKNOWN;
 }
 
-// rtt_sample reads the socket's smoothed round trip into its row and its
-// peer's record, and returns the record it counted in, if any.
-static __always_inline struct peer_health *rtt_sample(const void *sk, struct net_val *v,
-                                                      const struct net_key *k, __u64 now)
+// rwnd_raw is the socket's rwnd chronograph in jiffies: its closed intervals,
+// and the open one up to now_j. The kernel writes the three fields without a
+// lock, so a read can tear; the caller keeps a high-water mark.
+static __always_inline __u32 rwnd_raw(const void *sk, __u32 now_j)
 {
-    __u32 raw = BPF_CORE_READ((const struct tcp_sock___ptop *)sk, srtt_us);
-    if (!raw)
-        return 0; // no round trip measured yet
-    __u32 us = raw >> 3;
-    v->rtt_at_ns = now;
-    v->srtt_us = us;
+    const struct tcp_sock___ptop *tp = sk;
+    __u32 total = BPF_CORE_READ(tp, chrono_stat[TCP_CHRONO_RWND_LIMITED - 1]);
+    if (BPF_CORE_READ_BITFIELD_PROBED(tp, chrono_type) == TCP_CHRONO_RWND_LIMITED)
+        total += now_j - BPF_CORE_READ(tp, chrono_start);
+    return total;
+}
+
+// conn_sample reads the socket's smoothed round trip and its rwnd
+// chronograph into its row and its peer's record, and returns the record it
+// counted in, if any.
+static __always_inline struct peer_health *conn_sample(const void *sk, struct net_val *v,
+                                                       const struct net_key *k, __u64 now)
+{
+    __u64 j = bpf_jiffies64();
+    __u32 raw = rwnd_raw(sk, (__u32)j);
+    __u32 grew = 0;
+    if (!(v->flags & NET_F_SAMPLED) && !(v->flags & NET_F_ORIGIN))
+        v->rwnd_seen = raw; // older than the capture: its waits before are not ours
+    else if (raw > v->rwnd_seen) {
+        grew = raw - v->rwnd_seen;
+        v->rwnd_seen = raw;
+        v->rwnd_j += grew;
+    }
+    v->flags |= NET_F_SAMPLED;
+    v->sample_ns = now;
+    v->sample_j = j;
+    __u32 srtt = BPF_CORE_READ((const struct tcp_sock___ptop *)sk, srtt_us) >> 3;
+    if (srtt) { // 0: no round trip measured yet
+        v->srtt_us = srtt;
+        v->flags |= NET_F_SRTT;
+    }
+    if (!srtt && !grew)
+        return 0;
     int origin = peer_origin(sk, v, k);
     if (origin == NET_PEER_NONE)
-        return 0;
-    __u32 b = time_bucket(us);
-    if (b >= NET_HIST_BUCKETS)
         return 0;
     struct peer_health *h = health_of(k, origin);
     if (!h)
         return 0;
-    __sync_fetch_and_add(&h->rtt_samples, 1);
-    __sync_fetch_and_add(&h->rtt_sum_us, us);
-    __sync_fetch_and_add(&h->rtt[b], 1);
+    if (grew)
+        __sync_fetch_and_add(&h->rwnd_j, grew);
+    __u32 b = time_bucket(srtt);
+    if (srtt && b < NET_HIST_BUCKETS) {
+        __sync_fetch_and_add(&h->rtt_samples, 1);
+        __sync_fetch_and_add(&h->rtt_sum_us, srtt);
+        __sync_fetch_and_add(&h->rtt[b], 1);
+    }
     return h;
 }
 
@@ -874,7 +967,7 @@ static __always_inline void conn_closed(const void *sk, struct net_val *v, const
 {
     if (oldstate == TCP_SYN_SENT || oldstate == TCP_SYN_RECV)
         return;
-    struct peer_health *h = rtt_sample(sk, v, k, now);
+    struct peer_health *h = conn_sample(sk, v, k, now);
     if (!(v->flags & NET_F_CONNECTED) || !v->established_ns || now < v->established_ns)
         return;
     // A connected row's samples go in its connected record: the same one.
@@ -883,6 +976,8 @@ static __always_inline void conn_closed(const void *sk, struct net_val *v, const
     if (!h)
         return;
     __sync_fetch_and_add(&h->closed, 1);
+    if (v->rwnd_j)
+        __sync_fetch_and_add(&h->rwnd_conns, 1);
     __u32 b = time_bucket((now - v->established_ns) / 1000);
     if (b < NET_HIST_BUCKETS)
         __sync_fetch_and_add(&h->lifetime[b], 1);
@@ -1331,8 +1426,8 @@ static __always_inline void add_bytes(const void *sk, __u64 bytes, int is_tx, in
     v->last_seen_ns = now;
     note_io(v, &k, is_tx, now);
     // #229: the path's round trip while the connection is in use.
-    if (!v->rtt_at_ns || now - v->rtt_at_ns >= NET_RTT_EVERY_NS)
-        rtt_sample(sk, v, &k, now);
+    if (!v->sample_ns || now - v->sample_ns >= NET_RTT_EVERY_NS)
+        conn_sample(sk, v, &k, now);
     // Where the send left the socket. At a kprobe on the send's entry it has
     // not happened yet, and the tail tells nothing: unknown.
     if (is_tx)
@@ -1539,5 +1634,124 @@ int handle_synack_retransmit(__u64 *ctx)
     __u32 n = BPF_CORE_READ(req, num_retrans);
     emit_net_error(&k, NET_ERR_SYNACK_RETRANSMIT, n + 1, 0, NET_NS_UNKNOWN, NET_NS_UNKNOWN, 0, 0,
                    NET_EV_HANDSHAKE);
+    return 0;
+}
+
+// ─── The target's sockets: windows and queues (#229) ────────────────────────
+
+struct seq_file;
+struct bpf_iter_meta___net {
+    struct seq_file *seq;
+};
+// struct bpf_iter__task_file: each pointer is 8 bytes on every architecture
+// (__bpf_md_ptr), and fd sits between two of them.
+struct bpf_iter__task_file___net {
+    struct bpf_iter_meta___net *meta;
+    void *task;
+    __u32 fd;
+    void *file;
+};
+
+struct inode___net {
+    unsigned short i_mode;
+    unsigned long i_ino;
+} __attribute__((preserve_access_index));
+
+struct file___net {
+    struct inode___net *f_inode;
+    void *private_data; // a socket's file: its struct socket
+} __attribute__((preserve_access_index));
+
+struct socket___net {
+    void *sk;
+} __attribute__((preserve_access_index));
+
+#define NET_S_IFMT        0170000
+#define NET_S_IFSOCK      0140000
+#define NET_SOCK_STREAM   1
+#define NET_IPPROTO_TCP   6
+
+// net_sock is one of the target's TCP connections, as an fd of its holds it,
+// when the collector reads (see the header). Must match bpf.NetSock.
+struct net_sock {
+    struct net_key key;
+    __u64 ino;        // the socket's inode: one record a socket, however many fds
+    __u64 jiffies;    // when read, with ktime: a pair the tick is measured by
+    __u64 ktime;
+    __u32 rcv_nxt;    // the next byte expected from the peer
+    __u32 copied_seq; // the next byte the target reads
+    __u32 rcv_wup;    // rcv_nxt when the target last offered a window...
+    __u32 rcv_wnd;    // ...and the window it offered then
+    __u32 snd_wnd;    // the window the peer last offered
+    __u32 snd_nxt;    // the next byte to send
+    __u32 write_seq;  // the next byte the target writes
+    __u32 lrcvtime;   // jiffies: the last data received
+    __u32 chrono_start; // jiffies: the open chronograph interval's start
+    __u32 chrono_rwnd;  // jiffies: the rwnd chronograph's closed intervals
+    __u8 state;
+    __u8 chrono_type;
+    __u16 _pad;
+    __u32 _pad2;
+};
+
+// The layout bpf.NetSock reads (TestNetSockMatchesTheProgramsLayout pins the
+// same offsets).
+_Static_assert(sizeof(struct net_sock) == 112, "net_sock: bpf.NetSock is 112 bytes");
+_Static_assert(__builtin_offsetof(struct net_sock, ino) == 40, "net_sock.ino");
+_Static_assert(__builtin_offsetof(struct net_sock, jiffies) == 48, "net_sock.jiffies");
+_Static_assert(__builtin_offsetof(struct net_sock, ktime) == 56, "net_sock.ktime");
+_Static_assert(__builtin_offsetof(struct net_sock, rcv_nxt) == 64, "net_sock.rcv_nxt");
+_Static_assert(__builtin_offsetof(struct net_sock, copied_seq) == 68, "net_sock.copied_seq");
+_Static_assert(__builtin_offsetof(struct net_sock, rcv_wup) == 72, "net_sock.rcv_wup");
+_Static_assert(__builtin_offsetof(struct net_sock, rcv_wnd) == 76, "net_sock.rcv_wnd");
+_Static_assert(__builtin_offsetof(struct net_sock, snd_wnd) == 80, "net_sock.snd_wnd");
+_Static_assert(__builtin_offsetof(struct net_sock, snd_nxt) == 84, "net_sock.snd_nxt");
+_Static_assert(__builtin_offsetof(struct net_sock, write_seq) == 88, "net_sock.write_seq");
+_Static_assert(__builtin_offsetof(struct net_sock, lrcvtime) == 92, "net_sock.lrcvtime");
+_Static_assert(__builtin_offsetof(struct net_sock, chrono_start) == 96, "net_sock.chrono_start");
+_Static_assert(__builtin_offsetof(struct net_sock, chrono_rwnd) == 100, "net_sock.chrono_rwnd");
+_Static_assert(__builtin_offsetof(struct net_sock, state) == 104, "net_sock.state");
+_Static_assert(__builtin_offsetof(struct net_sock, chrono_type) == 105, "net_sock.chrono_type");
+
+// net_sock runs only when the collector reads it, linked to the target's
+// process: it visits the target's files and no one else's, so it needs no
+// filter. A listener has no peer (dport 0), and key_from_sock leaves it out.
+SEC("iter/task_file")
+int net_sock(struct bpf_iter__task_file___net *ctx)
+{
+    struct file___net *file = ctx->file;
+    if (!ctx->task || !file)
+        return 0;
+    unsigned short mode = BPF_CORE_READ(file, f_inode, i_mode);
+    if ((mode & NET_S_IFMT) != NET_S_IFSOCK)
+        return 0;
+    struct socket___net *sock = BPF_CORE_READ(file, private_data);
+    const struct sock___ptop *sk = sock ? BPF_CORE_READ(sock, sk) : 0;
+    if (!sk)
+        return 0;
+    struct net_sock rec = {};
+    if (!key_from_sock(sk, &rec.key))
+        return 0;
+    if (BPF_CORE_READ_BITFIELD_PROBED(sk, sk_type) != NET_SOCK_STREAM ||
+        BPF_CORE_READ_BITFIELD_PROBED(sk, sk_protocol) != NET_IPPROTO_TCP)
+        return 0;
+    const struct tcp_sock___ptop *tp = (const void *)sk;
+    rec.ino = BPF_CORE_READ(file, f_inode, i_ino);
+    rec.state = BPF_CORE_READ(sk, __sk_common.skc_state);
+    rec.rcv_nxt = BPF_CORE_READ(tp, rcv_nxt);
+    rec.copied_seq = BPF_CORE_READ(tp, copied_seq);
+    rec.rcv_wup = BPF_CORE_READ(tp, rcv_wup);
+    rec.rcv_wnd = BPF_CORE_READ(tp, rcv_wnd);
+    rec.snd_wnd = BPF_CORE_READ(tp, snd_wnd);
+    rec.snd_nxt = BPF_CORE_READ(tp, snd_nxt);
+    rec.write_seq = BPF_CORE_READ(tp, write_seq);
+    rec.lrcvtime = BPF_CORE_READ((const struct inet_connection_sock___ptop *)(const void *)sk,
+                                 icsk_ack.lrcvtime);
+    rec.chrono_type = BPF_CORE_READ_BITFIELD_PROBED(tp, chrono_type);
+    rec.chrono_start = BPF_CORE_READ(tp, chrono_start);
+    rec.chrono_rwnd = BPF_CORE_READ(tp, chrono_stat[TCP_CHRONO_RWND_LIMITED - 1]);
+    rec.jiffies = bpf_jiffies64();
+    rec.ktime = bpf_ktime_get_ns();
+    bpf_seq_write(ctx->meta->seq, &rec, sizeof(rec));
     return 0;
 }

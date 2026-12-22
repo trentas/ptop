@@ -85,6 +85,7 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			if c.SRTTMeasured {
 				conns[i].SrttMs = proto.Float64(c.SRTTMs)
 			}
+			netWindowsPB(conns[i], c.NetWindows)
 			if c.RTTMeasured {
 				conns[i].LatencyMs = proto.Float64(c.LatencyMs)
 			}
@@ -116,6 +117,9 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			PeerHealthLost:     x.PeerHealthLost,
 			AcceptPortsLost:    x.AcceptPortsLost,
 		}}
+		if x.TickNs > 0 {
+			ev.GetNetThroughput().TickNs = proto.Float64(x.TickNs)
+		}
 
 	case collector.NetError:
 		ev.TsUnixNano = tsNano(x.Timestamp)
@@ -842,7 +846,8 @@ func peerHealthPB(in []collector.PeerHealth) []*pb.PeerHealth {
 			Opened: p.Opened, ConnectSumNs: p.ConnectSumNs, Connect: append([]uint64(nil), p.Connect[:]...),
 			Closed: p.Closed, Lifetime: append([]uint64(nil), p.Lifetime[:]...),
 			Bytes: append([]uint64(nil), p.Bytes[:]...), Requests: append([]uint64(nil), p.Requests[:]...),
-			RttSamples: p.RTTSamples, RttSumUs: p.RTTSumUs, Rtt: append([]uint64(nil), p.RTT[:]...)}
+			RttSamples: p.RTTSamples, RttSumUs: p.RTTSumUs, Rtt: append([]uint64(nil), p.RTT[:]...),
+			RwndLimitedTicks: p.RwndTicks, RwndLimitedConns: p.RwndConns}
 		if p.Origin == collector.ConnOriginConnected {
 			h.Origin = pb.ConnOrigin_CONN_ORIGIN_CONNECTED
 		}
@@ -877,5 +882,23 @@ func SyscallFailurePB(syscall string, f collector.SyscallFailure) *pb.SyscallErr
 		FirstUnixNano: f.First.UnixNano(),
 		LastUnixNano:  f.Last.UnixNano(),
 		NetworkKind:   f.NetworkKind,
+	}
+}
+
+// netWindowsPB puts a connection's windows and queues on the wire (#229), each
+// absent where it was not read.
+func netWindowsPB(c *pb.NetConn, w collector.NetWindows) {
+	if w.WindowsRead {
+		c.UnreadBytes, c.UnsentBytes = proto.Uint64(w.UnreadBytes), proto.Uint64(w.UnsentBytes)
+		c.RecvWindow, c.SendWindow = proto.Uint32(w.RecvWindow), proto.Uint32(w.SendWindow)
+	}
+	if w.RecvFull {
+		c.RecvFullMs = proto.Float64(w.RecvFullMs)
+	}
+	if w.SendWaiting {
+		c.SendWaitMs = proto.Float64(w.SendWaitMs)
+	}
+	if w.RwndMeasured {
+		c.RwndLimitedMs = proto.Float64(w.RwndLimitedMs)
 	}
 }

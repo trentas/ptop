@@ -108,7 +108,7 @@ ptop/
 │   │   │   ├── cpu.bpf.c          sched_switch → target on-CPU nanoseconds
 │   │   │   ├── cpuprof.bpf.c      perf_event sampler → on-CPU stacks, per function (#125)
 │   │   │   ├── io.bpf.c           read/write + fs semantics, on raw_syscalls (#159); file inode + opens (#162); counts kept in the kernel (#181); a full ring's drops counted (#270)
-│   │   │   ├── network.bpf.c      sock tracepoints; errors at tp_btf tracepoints, kprobes only for bytes before 6.4 (#210); socket ownership by evidence (#135); who opened it (#195); why it failed, read at CLOSE, and the silence a reset answered (#236); each peer's connections, accepts by port (#229)
+│   │   │   ├── network.bpf.c      sock tracepoints; errors at tp_btf tracepoints, kprobes only for bytes before 6.4 (#210); socket ownership by evidence (#135); who opened it (#195); why it failed, read at CLOSE, and the silence a reset answered (#236); each peer's connections, accepts by port (#229); which side stopped reading: the rwnd chronograph at each sample, a task_file iterator on the windows (#229)
 │   │   │   ├── threads.bpf.h      tid_state and the offcpu classifier's hand-off, shared with offcpu.bpf.c (#228)
 │   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150); charges each sleep to its class (#228)
 │   │   │   ├── offcpu.bpf.c       tail-called at a sleep: the syscall, the fd's class, iowait, the user stack (#228)
@@ -150,7 +150,7 @@ ptop/
 │   │   ├── cpuprof.go             perf_event stack sampler loader (#125)
 │   │   ├── cpuprof_spec.go        sampling-rate policy (build-tag-free, #125)
 │   │   ├── syscalls.go            raw_syscalls tracepoint loader
-│   │   ├── network.go             loader: byte lane (tracepoint vs kprobe) + connection seeding
+│   │   ├── network.go             loader: byte lane (tracepoint vs kprobe) + connection seeding + the socket iterator, linked to the target (6.1+, #229)
 │   │   ├── io.go                  VFS syscall tracker loader
 │   │   ├── memory.go              memory counter loader
 │   │   ├── heap.go                libc allocator uprobe loader (#53)
@@ -978,6 +978,107 @@ the branch attached to one target at once, on a loaded host):
   transition, about +0.6µs a connection against ~6µs of the probe's own;
 - the target's rate under either arm does not separate beyond the host's
   noise.
+
+### Which side stopped reading (#229)
+
+A connection stalls the same way from either end when one side stops
+reading: its receive window fills, and the other side's data waits. Which
+side stopped tells a slow target from a slow dependency, and the kernel keeps
+both on the socket.
+
+- **The target's side is its receive window.**
+  - `rcv_wup + rcv_wnd − rcv_nxt` is what the target still lets the peer
+    send (`tcp_receive_window`). 0 is full: the peer cannot send until the
+    target reads.
+  - `rcv_nxt − copied_seq` is what it has not read, `SIOCINQ`.
+  - Full since the last data received (`icsk_ack.lrcvtime`): with the
+    window full, the last data is what filled it.
+- **The peer's side is the kernel's own chronograph.**
+  - `tcp_sock.chrono_stat[]` is what `tcp_info`'s `rwnd_limited` reads: the
+    time the target's data waited on the peer's window, cumulative, in
+    jiffies. An open interval runs from `chrono_start` to now.
+  - `chrono_type` is a 2-bit bitfield on most kernels and a byte on 7.3, so
+    it is read with `BPF_CORE_READ_BITFIELD_PROBED`.
+  - Beside it: the peer's offered window (`snd_wnd`) and the target's unsent
+    bytes (`write_seq − snd_nxt`, `SIOCOUTQNSD`).
+- **Read where the program runs already, and at each reading.**
+  - #229's round-trip samples (a send or a receive at most every 100ms per
+    connection, and the close) read the chronograph too. What it gained goes
+    to the row and to the peer's record (`rwnd_limited_ticks`). An open wait
+    counts at each sample, so a connection that keeps receiving while its
+    sends wait has the wait before it ends.
+  - A `task_file` iterator linked to the target (6.1+, pid mode), #244's
+    shape, reads every TCP socket's windows, queues and chronograph at each
+    reading (every 500ms). Its record carries `bpf_jiffies64()`, so an open
+    interval is measured to the reading.
+  - Nothing on the packet path.
+- **A wait before the capture is not the capture's.**
+  - A row whose open the program saw counts from 0.
+  - Any other row's first sample is its baseline, and what the chronograph
+    held then is left out. Before it, the row has no count, never 0.
+  - The collector applies the program's rule to the iterator's reading, so
+    a row reads the same before its first sample and after.
+- **The tick is measured** (`jiffyClock`, #244's). `CONFIG_HZ` is in no file
+  every kernel has. The samples and the iterator's records carry (jiffies,
+  clock) pairs. Until it is known the times are absent, and so is
+  `NetThroughputSample.tick_ns` beside the records' ticks. It needs the
+  target's TCP traffic or sockets over half a second.
+- **On the wire** (`NetConn`), each absent where it was not read:
+  `unread_bytes`, `unsent_bytes`, `recv_window`, `send_window`,
+  `recv_full_ms`, `send_wait_ms`, `rwnd_limited_ms`. A peer's record carries
+  `rwnd_limited_ticks` and `rwnd_limited_conns`: the connections the target
+  opened that waited at all, counted at their close.
+- **The report** differences a row's `rwnd_limited_ms` as it does its bytes,
+  and each peer's ticks into `rwnd_limited_ms`. `window_stalls` lists the
+  connections a zero window held at the last connection reading, ranked by
+  how long: the target's (`recv_window` 0) and the peer's (`send_window` 0,
+  its data waiting).
+- **What it cannot say:**
+  - The kernel keeps no chronograph for the receive side, so a stall of the
+    target's that ended between two readings is in no count. The issue
+    accepted that limit.
+  - A window that is not 0 can hold data back too. Only a 0 is a stall.
+  - Cgroup mode and kernels before 6.1 have no windows, and the probe's
+    caveat says so. The peer's waits are still counted from the samples.
+  - A connection older than the capture counts from its first sample.
+
+The selftest's `zerowindow` case plants each side against peers in another
+process. It grades a `--for` report and the readings on the bus against the
+target's own sockets (`TCP_INFO`, `SIOCINQ`, `SIOCOUTQNSD`):
+- 127.0.0.11, a dependency that reads nothing for 2.5s while the target
+  writes 8 MiB, and talks every 100ms meanwhile.
+  - Mid-stall: its window 0, and the row's wait `rwnd_limited` at the
+    reading. So is the peer's record, from the receives.
+  - After: the record's wait `rwnd_limited` to the tick, one connection.
+- 127.0.0.12, a dependency whose 4 MiB the target does not read, and
+  127.0.0.13, a caller whose upload it stops reading: window 0, the unread
+  bytes `SIOCINQ`'s exactly, full since `tcpi_last_data_recv`.
+- 127.0.0.14, a caller that reads none of the answer: the peer's window 0,
+  the unsent bytes `SIOCOUTQNSD`'s exactly, the wait the socket's.
+- The window's stalls are 12, 13 and 14, nothing else, and neither caller is
+  a peer.
+- 127.0.0.15, answered at once: no wait.
+- 127.0.0.16, which waited 1.5s before the capture: none of it counted, in
+  its row or its record.
+
+On the arm64 dev host (7.3), 23 of 23, run after run; 127.0.0.11's record
+read 2467ms against `rwnd_limited`'s 2467ms. Each rule undone fails its own
+check:
+- the open interval left out of the program's sample: the record reads 0
+  mid-stall;
+- no baseline for a row whose open was not seen: 127.0.0.16's record reads
+  the 1.5s before the capture;
+- the tick fixed at 250Hz on a 1000Hz kernel: every time 4x (6 checks);
+- the collector counting an unsampled row from 0 whatever its origin:
+  127.0.0.16's row counted before its first sample.
+
+The cost (`bench/results/2026-12-22-aarch64-zero-window-cost.txt`, main and
+the branch attached to one target at once):
+- a connection that lives: no difference, a sample every 100ms at most;
+- a connection per request: +75ns on its first send;
+- the iterator costs ptop what #244's does on the same target: ~7ms a second
+  at 10,000 sockets on a quiet host, ~0.4ms at 1,000. The target pays
+  nothing.
 
 ### A probe that attached can still miss calls (#210)
 
@@ -3370,7 +3471,7 @@ and only the first looks like a capability question:
   all. `TestOutlookPerfEventSamplerSurvivesTheOldSetcap` pins that, including
   the reason: adding a tracepoint or kprobe to `cpuprof.bpf.c` would move it
   under `CAP_DAC_READ_SEARCH` and take the property away.
-- **A task iterator** (`waits`, #244) loads as `BPF_PROG_TYPE_TRACING`, which
+- **A task iterator** (`waits`, #244; network's socket windows, #229) loads as `BPF_PROG_TYPE_TRACING`, which
   needs the kernel's BTF and neither read above. The collector also runs the
   threads tracer's tracepoints, which need tracefs. It reads the target's
   memory too: a ptrace attach, which Yama's `ptrace_scope=1` refuses for a

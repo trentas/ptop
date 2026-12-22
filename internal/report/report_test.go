@@ -481,6 +481,94 @@ func TestNetworkPeerHealth(t *testing.T) {
 	}
 }
 
+// Which side stopped reading (#229). A peer's wait is a difference of ticks,
+// read at the last tick measured; a row's is a difference of its own; and the
+// stalls are the connections a zero window held at the last reading.
+func TestNetworkWindows(t *testing.T) {
+	conn, unk := pb.ConnOrigin_CONN_ORIGIN_CONNECTED, pb.ConnOrigin_CONN_ORIGIN_UNSPECIFIED
+	row := func(local string, rwnd *float64, f func(*pb.NetConn)) *pb.NetConn {
+		c := &pb.NetConn{Type: "TCP", Local: local, Remote: "10.0.0.1:5432", State: "ESTABLISHED",
+			Origin: conn, RwndLimitedMs: rwnd, UnreadBytes: proto.Uint64(0), UnsentBytes: proto.Uint64(0),
+			RecvWindow: proto.Uint32(65536), SendWindow: proto.Uint32(65536)}
+		if f != nil {
+			f(c)
+		}
+		return c
+	}
+	peerStalled := func(ms float64) func(*pb.NetConn) {
+		return func(c *pb.NetConn) {
+			c.SendWindow, c.SendWaitMs, c.UnsentBytes = proto.Uint32(0), proto.Float64(ms), proto.Uint64(4096)
+		}
+	}
+	targetStalled := func(ms float64) func(*pb.NetConn) {
+		return func(c *pb.NetConn) {
+			c.RecvWindow, c.RecvFullMs, c.UnreadBytes = proto.Uint32(0), proto.Float64(ms), proto.Uint64(131072)
+		}
+	}
+	waitingOpen := func(c *pb.NetConn) { c.SendWaitMs = proto.Float64(900) } // a window that is not 0
+	r := build(t, Config{TopN: 2}, probes(collector.SubsystemNetwork),
+		ev(0, &pb.NetThroughputSample{PeerHealth: []*pb.PeerHealth{
+			{Peer: "10.0.0.1", Origin: conn, RwndLimitedTicks: 1000, RwndLimitedConns: 2},
+			{Peer: "10.0.0.9", Origin: unk, RwndLimitedTicks: 50}}}),
+		ev(0, &pb.NetworkSnapshot{Conns: []*pb.NetConn{
+			row("10.0.9.9:1", proto.Float64(300), nil),
+			row("10.0.9.9:2", nil, nil),
+			row("10.0.9.9:5", proto.Float64(0), peerStalled(100)), // stalled, then not: not listed
+		}}),
+		ev(1, &pb.NetThroughputSample{TickNs: proto.Float64(4e6), PeerHealth: []*pb.PeerHealth{
+			{Peer: "10.0.0.1", Origin: conn, RwndLimitedTicks: 1500, RwndLimitedConns: 3},
+			{Peer: "10.0.0.9", Origin: unk, RwndLimitedTicks: 50}}}),
+		ev(2, &pb.NetThroughputSample{PeerHealth: []*pb.PeerHealth{
+			{Peer: "10.0.0.1", Origin: conn, RwndLimitedTicks: 1750, RwndLimitedConns: 3},
+			{Peer: "10.0.0.9", Origin: unk, RwndLimitedTicks: 50}}}),
+		ev(2, &pb.NetworkSnapshot{Conns: []*pb.NetConn{
+			row("10.0.9.9:1", proto.Float64(1300), peerStalled(700)),
+			row("10.0.9.9:2", proto.Float64(400), targetStalled(2500)),
+			row("10.0.9.9:3", nil, targetStalled(1200)),
+			row("10.0.9.9:4", proto.Float64(0), waitingOpen),
+			row("10.0.9.9:5", proto.Float64(100), nil),
+		}}),
+	).GetNetwork()
+
+	var a *pb.PeerHealthReport
+	for _, h := range r.GetPeerHealth() {
+		if h.GetPeer() == "10.0.0.1" {
+			a = h
+		}
+		if h.GetPeer() == "10.0.0.9" {
+			t.Errorf("10.0.0.9 listed: %v, its wait did not move", h)
+		}
+	}
+	if a == nil || a.GetRwndLimitedMs() != 3000 || a.GetRwndLimitedConns() != 1 {
+		t.Fatalf("10.0.0.1: %v, want 750 ticks at 4ms (3000ms) and 1 connection", a)
+	}
+	stalls := r.GetWindowStalls()
+	if r.GetTotalWindowStalls() != 3 || len(stalls) != 2 ||
+		stalls[0].GetLocal() != "10.0.9.9:2" || stalls[1].GetLocal() != "10.0.9.9:3" {
+		t.Fatalf("stalls %v of %d, want :2 (2.5s, the target's) then :3 (1.2s) of 3: :1 waits 0.7s, :4's window is open, :5's stall ended", stalls, r.GetTotalWindowStalls())
+	}
+	if stalls[0].GetRwndLimitedMs() != 400 {
+		t.Errorf("a stall's row waited %v over the window, want 400 as in conns", stalls[0].RwndLimitedMs)
+	}
+
+	// The rows: one counted at the baseline is a difference, one with no
+	// count there counts from 0, and one never counted is absent.
+	rows := build(t, Config{TopN: 10}, probes(collector.SubsystemNetwork),
+		ev(0, &pb.NetworkSnapshot{Conns: []*pb.NetConn{row("10.0.9.9:1", proto.Float64(300), nil), row("10.0.9.9:2", nil, nil)}}),
+		ev(1, &pb.NetworkSnapshot{Conns: []*pb.NetConn{row("10.0.9.9:1", proto.Float64(1300), nil), row("10.0.9.9:2", proto.Float64(400), nil), row("10.0.9.9:3", nil, nil)}}),
+	).GetNetwork().GetConns()
+	want := map[string]*float64{"10.0.9.9:1": proto.Float64(1000), "10.0.9.9:2": proto.Float64(400), "10.0.9.9:3": nil}
+	if len(rows) != 3 {
+		t.Fatalf("%d rows, want 3", len(rows))
+	}
+	for _, c := range rows {
+		w := want[c.GetLocal()]
+		if (w == nil) != (c.RwndLimitedMs == nil) || (w != nil && *w != c.GetRwndLimitedMs()) {
+			t.Errorf("%s: rwnd %v, want %v", c.GetLocal(), c.RwndLimitedMs, w)
+		}
+	}
+}
+
 // A skipped run is a difference too (#236): the first reading is the
 // baseline, an event that appears later skipped nothing before it, and one
 // that did not move over the window has no key.

@@ -250,8 +250,9 @@ var ebpfCollectors = []struct {
 	{"waits", attachIter | attachTracepoint, false},
 	{"memory", attachTracepoint, true},
 	{"io", attachTracepoint, true},
-	// The kprobes are the byte lane before 6.4; the error events are tp_btf.
-	{"network", attachTracepoint | attachKprobe | attachRawTP, false},
+	// The kprobes are the byte lane before 6.4; the error events are tp_btf;
+	// a task_file iterator reads the target's socket windows (#229).
+	{"network", attachTracepoint | attachKprobe | attachRawTP | attachIter, false},
 	{"syscalls", attachTracepoint, false},
 	{"futex", attachTracepoint, false},
 	{"security", attachTracepoint, false},

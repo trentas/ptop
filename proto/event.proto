@@ -432,6 +432,39 @@ message NetConn {
   // 100ms (#229). ABSENT when none was read: no send or receive since the
   // attach, or a lane with no such reading.
   optional double srtt_ms = 12;
+
+  // Which side stopped reading (#229). The socket's windows and queues at the
+  // reading, read from the target's own fd by an iterator linked to it (pid
+  // mode, Linux 6.1+). ABSENT where they were not read: cgroup mode, an older
+  // kernel, a lane with no such reading.
+  //
+  // unread_bytes: what the peer sent that the target has not read.
+  // unsent_bytes: what the target wrote that is not sent yet.
+  optional uint64 unread_bytes = 13;
+  optional uint64 unsent_bytes = 14;
+  // recv_window: what the target's receive window still lets the peer send.
+  // 0 is full: the peer cannot send until the target reads. send_window: the
+  // window the peer last offered the target; 0 is the peer's full.
+  optional uint32 recv_window = 15;
+  optional uint32 send_window = 16;
+  // recv_full_ms: how long the target's window has been full at the reading,
+  // since the last data received (which filled it). ABSENT while it is open.
+  optional double recv_full_ms = 17;
+  // send_wait_ms: how long the target's data has been waiting on the peer's
+  // window at the reading, from the kernel's own chronograph (the interval
+  // tcp_info's rwnd_limited is counting). ABSENT while nothing waits. A
+  // window that is not 0 can hold data back too; the peer stopped reading
+  // where send_window is 0.
+  optional double send_wait_ms = 18;
+  // rwnd_limited_ms: the time the target's data waited on the peer's window
+  // since the capture, up to the reading, the current wait included:
+  // tcp_info's rwnd_limited, less what it held before. A connection older
+  // than the capture counts from its first sampled send or receive, and is
+  // ABSENT before one.
+  //
+  // The times need the kernel's tick, which ptop measures; each is ABSENT
+  // until it is known.
+  optional double rwnd_limited_ms = 19;
 }
 
 // ConnOrigin is who opened a connection: the target, with connect(), or the
@@ -527,6 +560,10 @@ message NetThroughputSample {
   // are short by that many.
   uint64 peer_health_lost = 11;
   uint64 accept_ports_lost = 12;
+  // The kernel's tick (a jiffy) in ns, as ptop measured it against the clock:
+  // CONFIG_HZ is in no file every kernel has. ABSENT until measured.
+  // PeerHealth.rwnd_limited_ticks is in these ticks (#229).
+  optional double tick_ns = 13;
 }
 
 // PeerHealth is one peer's connections, cumulative since the attach (#229),
@@ -566,6 +603,15 @@ message PeerHealth {
   uint64 rtt_samples = 10;
   uint64 rtt_sum_us = 11;
   repeated uint64 rtt = 12;
+  // The time the target's data waited on the peer's window, in the kernel's
+  // ticks (NetThroughputSample.tick_ns): tcp_info's rwnd_limited, summed over
+  // the connections, from the same samples as the round trip. A wait still
+  // open counts when its connection next sends, receives or closes; the
+  // connection's row has it before (NetConn.send_wait_ms). A connection older
+  // than the capture counts from its first sample. rwnd_limited_conns: the
+  // connections the target opened that waited at all, at their close.
+  uint64 rwnd_limited_ticks = 13;
+  uint64 rwnd_limited_conns = 14;
 }
 
 // AcceptPort is how many connections the target accepted on one local port,

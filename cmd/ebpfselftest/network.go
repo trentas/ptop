@@ -38,6 +38,7 @@ func runPeer(spec string) {
 	runNetErrorPeer(spec)   // the neterrors case's peers (#210)
 	runConnFailPeer(spec)   // the connfail case's (#236)
 	runPeerHealthPeer(spec) // the peerhealth case's (#229)
+	runZeroWindowPeer(spec) // the zerowindow case's (#229)
 	switch {
 	case spec == "echo" || spec == "pump":
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")

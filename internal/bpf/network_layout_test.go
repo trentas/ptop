@@ -42,3 +42,39 @@ func TestNetworkMapsMatchTheGoLayouts(t *testing.T) {
 		}
 	}
 }
+
+// The socket iterator's record is copied into NetSock by size, so every member
+// the program writes must sit where the Go side reads it (#229). A local
+// variable's type is not in the object's BTF, so the program pins each offset
+// with a _Static_assert, and this pins the same ones.
+func TestNetSockMatchesTheProgramsLayout(t *testing.T) {
+	var s NetSock
+	if got := unsafe.Sizeof(s); got != 112 {
+		t.Fatalf("NetSock is %d bytes, the program's struct is 112", got)
+	}
+	for _, f := range []struct {
+		name      string
+		got, want uintptr
+	}{
+		{"key", unsafe.Offsetof(s.Key), 0},
+		{"ino", unsafe.Offsetof(s.Ino), 40},
+		{"jiffies", unsafe.Offsetof(s.Jiffies), 48},
+		{"ktime", unsafe.Offsetof(s.KtimeNs), 56},
+		{"rcv_nxt", unsafe.Offsetof(s.RcvNxt), 64},
+		{"copied_seq", unsafe.Offsetof(s.CopiedSeq), 68},
+		{"rcv_wup", unsafe.Offsetof(s.RcvWup), 72},
+		{"rcv_wnd", unsafe.Offsetof(s.RcvWnd), 76},
+		{"snd_wnd", unsafe.Offsetof(s.SndWnd), 80},
+		{"snd_nxt", unsafe.Offsetof(s.SndNxt), 84},
+		{"write_seq", unsafe.Offsetof(s.WriteSeq), 88},
+		{"lrcvtime", unsafe.Offsetof(s.LrcvTime), 92},
+		{"chrono_start", unsafe.Offsetof(s.ChronoStart), 96},
+		{"chrono_rwnd", unsafe.Offsetof(s.ChronoRwnd), 100},
+		{"state", unsafe.Offsetof(s.State), 104},
+		{"chrono_type", unsafe.Offsetof(s.ChronoType), 105},
+	} {
+		if f.got != f.want {
+			t.Errorf("NetSock's %s at %d, the program's at %d", f.name, f.got, f.want)
+		}
+	}
+}

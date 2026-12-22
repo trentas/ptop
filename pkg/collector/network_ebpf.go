@@ -71,6 +71,9 @@ type NetworkEBPFCollector struct {
 	// the same reason as preexisting, and written and pruned alike, except
 	// that the rescans add to it too.
 	onListener map[bpf.NetConnKey]struct{}
+	// tick measures the kernel's tick from the (jiffies, clock) pairs the
+	// samples and the socket iterator carry (#229). publishLoop-only.
+	tick jiffyClock
 }
 
 // Caveat reports what an ACTIVE network probe could not see — pre-existing
@@ -130,6 +133,12 @@ func (c *NetworkEBPFCollector) start(t bpf.Target, pid int) error {
 		c.caveat = c.bootstrapFromProc(true).caveat(pid)
 	} else {
 		c.caveat = cgroupSeedCaveat
+	}
+	if tracer.SocketsErr != "" {
+		if c.caveat != "" {
+			c.caveat += "; "
+		}
+		c.caveat += tracer.SocketsErr
 	}
 	go c.publishLoop()
 	// Drain net-error events. tracer is passed explicitly (not read from the
@@ -331,6 +340,28 @@ func (c *NetworkEBPFCollector) snapshot() ([]NetConn, NetThroughputSample) {
 	if err != nil {
 		return nil, NetThroughputSample{}
 	}
+	// Read after the rows: a sample the program takes in between is in the
+	// iterator's chronograph and not yet in the row, which netWindowsOf adds.
+	var socks map[bpf.NetConnKey]*bpf.NetSock
+	if list, err := c.tracer.Sockets(); err == nil && len(list) > 0 {
+		socks = make(map[bpf.NetConnKey]*bpf.NetSock, len(list))
+		for i := range list {
+			socks[list[i].Key] = &list[i]
+		}
+		last := list[len(list)-1]
+		c.tick.observe(last.Jiffies, time.Unix(0, int64(last.KtimeNs)))
+	}
+	// The latest sample's pair, for a capture with no iterator.
+	var latest *bpf.NetSnapshot
+	for i := range snaps {
+		if snaps[i].Sampled && (latest == nil || snaps[i].SampleNs > latest.SampleNs) {
+			latest = &snaps[i]
+		}
+	}
+	if latest != nil {
+		c.tick.observe(latest.SampleJ, time.Unix(0, int64(latest.SampleNs)))
+	}
+	tickNs := c.tick.ns
 
 	readings := make([]netByteReading, 0, len(snaps))
 	var spent []bpf.NetConnKey
@@ -389,6 +420,7 @@ func (c *NetworkEBPFCollector) snapshot() ([]NetConn, NetThroughputSample) {
 	if h, a, err := c.tracer.PeerHealthLost(); err == nil {
 		tput.PeerHealthLost, tput.AcceptPortsLost = h, a
 	}
+	tput.TickNs = tickNs
 
 	// Most recent activity first, so rows do not jump around in the terminal.
 	// Sorted before conversion: NetConn has no timestamp to sort on, and
@@ -399,7 +431,7 @@ func (c *NetworkEBPFCollector) snapshot() ([]NetConn, NetThroughputSample) {
 	for _, s := range snaps {
 		_, pre := c.preexisting[s.Key]
 		_, onListener := c.onListener[s.Key]
-		if nc, ok := netConnFromRow(s, pre, onListener); ok {
+		if nc, ok := netConnFromRow(s, pre, onListener, socks[s.Key], tickNs); ok {
 			out = append(out, nc)
 		}
 	}

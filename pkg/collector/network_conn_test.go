@@ -20,12 +20,12 @@ func v4row(saddr string, sport uint16, daddr string, dport uint16, state uint32)
 // more.
 func TestNetConnFromRowDropsListenersAndClosed(t *testing.T) {
 	for _, st := range []uint32{tcpStateLISTEN, tcpStateCLOSE} {
-		if nc, ok := netConnFromRow(v4row("0.0.0.0", 8080, "0.0.0.0", 0, st), false, false); ok {
+		if nc, ok := netConnFromRow(v4row("0.0.0.0", 8080, "0.0.0.0", 0, st), false, false, nil, 0); ok {
 			t.Errorf("state %s published as %+v, want no row", mapTCPState(st), nc)
 		}
 	}
 	for _, st := range []uint32{tcpStateESTABLISHED, tcpStateSYN_SENT, tcpStateCLOSE_WAIT, tcpStateTIME_WAIT} {
-		if _, ok := netConnFromRow(v4row("10.0.0.9", 40000, "10.0.0.1", 443, st), false, false); !ok {
+		if _, ok := netConnFromRow(v4row("10.0.0.9", 40000, "10.0.0.1", 443, st), false, false, nil, 0); !ok {
 			t.Errorf("state %s dropped, want a row", mapTCPState(st))
 		}
 	}
@@ -54,7 +54,7 @@ func TestNetConnFromRowOrigin(t *testing.T) {
 	} {
 		s := v4row("10.0.0.9", 8080, "10.0.0.1", 51000, tcpStateESTABLISHED)
 		s.Origin, s.TxBytes, s.RxBytes = tc.origin, tc.tx, tc.rx
-		nc, ok := netConnFromRow(s, false, tc.seenOnListener)
+		nc, ok := netConnFromRow(s, false, tc.seenOnListener, nil, 0)
 		if !ok {
 			t.Fatalf("%s: no row", tc.name)
 		}
@@ -67,8 +67,8 @@ func TestNetConnFromRowOrigin(t *testing.T) {
 // Two connections to one peer differ in their own endpoint, and the eBPF lane
 // knows no fd (#195).
 func TestNetConnFromRowIdentity(t *testing.T) {
-	a, _ := netConnFromRow(v4row("10.0.0.9", 40000, "10.0.0.1", 5432, tcpStateESTABLISHED), false, false)
-	b, _ := netConnFromRow(v4row("10.0.0.9", 40001, "10.0.0.1", 5432, tcpStateESTABLISHED), false, false)
+	a, _ := netConnFromRow(v4row("10.0.0.9", 40000, "10.0.0.1", 5432, tcpStateESTABLISHED), false, false, nil, 0)
+	b, _ := netConnFromRow(v4row("10.0.0.9", 40001, "10.0.0.1", 5432, tcpStateESTABLISHED), false, false, nil, 0)
 	if a.Remote != b.Remote || a.Local == b.Local {
 		t.Errorf("local %s / %s to %s / %s: want one remote and two locals", a.Local, b.Local, a.Remote, b.Remote)
 	}
@@ -80,7 +80,7 @@ func TestNetConnFromRowIdentity(t *testing.T) {
 	}
 	v6 := bpf.NetSnapshot{Family: 10, State: tcpStateESTABLISHED,
 		SAddr: net.ParseIP("fd00::9"), SPort: 40000, DAddr: net.ParseIP("fd00::1"), DPort: 443}
-	if c, _ := netConnFromRow(v6, false, false); c.Local != "[fd00::9]:40000" || c.Remote != "[fd00::1]:443" {
+	if c, _ := netConnFromRow(v6, false, false, nil, 0); c.Local != "[fd00::9]:40000" || c.Remote != "[fd00::1]:443" {
 		t.Errorf("IPv6 endpoints %s → %s", c.Local, c.Remote)
 	}
 }
@@ -126,5 +126,65 @@ func TestListensOn(t *testing.T) {
 	}
 	if listensOn(nil, endpoint(2, "10.0.0.9", 8080)) {
 		t.Error("no listeners: want false")
+	}
+}
+
+// Which side stopped reading (#229): the windows and queues come from the
+// socket iterator's record, the times from its stamps and the measured tick,
+// and the time waited on the peer's window from the row plus what the
+// chronograph gained since the row's last sample.
+func TestNetWindowsOf(t *testing.T) {
+	const tick = 4e6 // 250Hz
+	// Sequence numbers and jiffies near their wrap, so a subtraction that
+	// is not done in 32 bits fails.
+	sock := &bpf.NetSock{
+		RcvNxt: 100, CopiedSeq: 0xffffff00, // 356 unread across the wrap
+		RcvWup: 0xfffffff0, RcvWnd: 0x74, // the edge offered is rcv_nxt across the wrap: full
+		SndWnd: 0, SndNxt: 0xfffffff0, WriteSeq: 0x20, // 48 unsent
+		Jiffies: 1<<32 + 10, LrcvTime: 0xfffffffa, // 16 ticks since the last data
+		ChronoType: bpf.NetChronoRwndLimited, ChronoStart: 0xfffffff6, ChronoRwnd: 100, // waiting 20 ticks
+	}
+	row := bpf.NetSnapshot{Sampled: true, RwndJ: 50, RwndSeen: 110}
+	w := netWindowsOf(row, sock, tick)
+	if !w.WindowsRead || w.UnreadBytes != 356 || w.UnsentBytes != 48 || w.RecvWindow != 0 || w.SendWindow != 0 {
+		t.Errorf("windows and queues: %+v, want 356 unread, 48 unsent, both windows 0", w)
+	}
+	if !w.RecvFull || w.RecvFullMs != 64 || !w.SendWaiting || w.SendWaitMs != 80 {
+		t.Errorf("full %v %.0fms, waiting %v %.0fms; want 16 and 20 ticks at 4ms", w.RecvFull, w.RecvFullMs, w.SendWaiting, w.SendWaitMs)
+	}
+	// The chronograph reads 100 + 20 = 120; the row counted 50 up to 110.
+	if !w.RwndMeasured || w.RwndLimitedMs != 240 {
+		t.Errorf("rwnd %v %.0fms, want (50 + 10) ticks: 240ms", w.RwndMeasured, w.RwndLimitedMs)
+	}
+
+	// An open window is not full, and an idle chronograph is no wait.
+	open := *sock
+	open.RcvWnd, open.ChronoType = 0x74+0xf0, 1
+	if w := netWindowsOf(row, &open, tick); w.RecvWindow != 0xf0 || w.RecvFull || w.SendWaiting || w.RwndLimitedMs != 200 {
+		t.Errorf("open: %+v, want a window of 240 bytes, nothing full or waiting, and the row's 50 ticks", w)
+	}
+
+	// Not sampled: from 0 when the open was seen, no baseline when not.
+	if w := netWindowsOf(bpf.NetSnapshot{Origin: bpf.NetOriginConnected}, sock, tick); !w.RwndMeasured || w.RwndLimitedMs != 480 {
+		t.Errorf("opened in the capture, not sampled: %v %.0fms, want the chronograph's 120 ticks", w.RwndMeasured, w.RwndLimitedMs)
+	}
+	if w := netWindowsOf(bpf.NetSnapshot{}, sock, tick); w.RwndMeasured {
+		t.Errorf("no open seen, not sampled: %.0fms, want absent", w.RwndLimitedMs)
+	}
+
+	// A chronograph read torn behind the row's last sample adds nothing.
+	torn := *sock
+	torn.ChronoType = 0
+	if w := netWindowsOf(row, &torn, tick); w.RwndLimitedMs != 200 {
+		t.Errorf("torn: %.0fms, want the row's 50 ticks", w.RwndLimitedMs)
+	}
+
+	// No tick yet: the windows, and no time.
+	if w := netWindowsOf(row, sock, 0); !w.WindowsRead || w.RecvFull || w.SendWaiting || w.RwndMeasured {
+		t.Errorf("no tick: %+v, want the windows alone", w)
+	}
+	// No iterator: the row's own count, and no window.
+	if w := netWindowsOf(row, nil, tick); w.WindowsRead || !w.RwndMeasured || w.RwndLimitedMs != 200 {
+		t.Errorf("no iterator: %+v, want the row's 50 ticks and no window", w)
 	}
 }

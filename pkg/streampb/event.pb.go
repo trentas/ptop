@@ -2596,7 +2596,39 @@ type NetConn struct {
 	// read at the target's last sampled send or receive on it, at most every
 	// 100ms (#229). ABSENT when none was read: no send or receive since the
 	// attach, or a lane with no such reading.
-	SrttMs        *float64 `protobuf:"fixed64,12,opt,name=srtt_ms,json=srttMs,proto3,oneof" json:"srtt_ms,omitempty"`
+	SrttMs *float64 `protobuf:"fixed64,12,opt,name=srtt_ms,json=srttMs,proto3,oneof" json:"srtt_ms,omitempty"`
+	// Which side stopped reading (#229). The socket's windows and queues at the
+	// reading, read from the target's own fd by an iterator linked to it (pid
+	// mode, Linux 6.1+). ABSENT where they were not read: cgroup mode, an older
+	// kernel, a lane with no such reading.
+	//
+	// unread_bytes: what the peer sent that the target has not read.
+	// unsent_bytes: what the target wrote that is not sent yet.
+	UnreadBytes *uint64 `protobuf:"varint,13,opt,name=unread_bytes,json=unreadBytes,proto3,oneof" json:"unread_bytes,omitempty"`
+	UnsentBytes *uint64 `protobuf:"varint,14,opt,name=unsent_bytes,json=unsentBytes,proto3,oneof" json:"unsent_bytes,omitempty"`
+	// recv_window: what the target's receive window still lets the peer send.
+	// 0 is full: the peer cannot send until the target reads. send_window: the
+	// window the peer last offered the target; 0 is the peer's full.
+	RecvWindow *uint32 `protobuf:"varint,15,opt,name=recv_window,json=recvWindow,proto3,oneof" json:"recv_window,omitempty"`
+	SendWindow *uint32 `protobuf:"varint,16,opt,name=send_window,json=sendWindow,proto3,oneof" json:"send_window,omitempty"`
+	// recv_full_ms: how long the target's window has been full at the reading,
+	// since the last data received (which filled it). ABSENT while it is open.
+	RecvFullMs *float64 `protobuf:"fixed64,17,opt,name=recv_full_ms,json=recvFullMs,proto3,oneof" json:"recv_full_ms,omitempty"`
+	// send_wait_ms: how long the target's data has been waiting on the peer's
+	// window at the reading, from the kernel's own chronograph (the interval
+	// tcp_info's rwnd_limited is counting). ABSENT while nothing waits. A
+	// window that is not 0 can hold data back too; the peer stopped reading
+	// where send_window is 0.
+	SendWaitMs *float64 `protobuf:"fixed64,18,opt,name=send_wait_ms,json=sendWaitMs,proto3,oneof" json:"send_wait_ms,omitempty"`
+	// rwnd_limited_ms: the time the target's data waited on the peer's window
+	// since the capture, up to the reading, the current wait included:
+	// tcp_info's rwnd_limited, less what it held before. A connection older
+	// than the capture counts from its first sampled send or receive, and is
+	// ABSENT before one.
+	//
+	// The times need the kernel's tick, which ptop measures; each is ABSENT
+	// until it is known.
+	RwndLimitedMs *float64 `protobuf:"fixed64,19,opt,name=rwnd_limited_ms,json=rwndLimitedMs,proto3,oneof" json:"rwnd_limited_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2715,6 +2747,55 @@ func (x *NetConn) GetSrttMs() float64 {
 	return 0
 }
 
+func (x *NetConn) GetUnreadBytes() uint64 {
+	if x != nil && x.UnreadBytes != nil {
+		return *x.UnreadBytes
+	}
+	return 0
+}
+
+func (x *NetConn) GetUnsentBytes() uint64 {
+	if x != nil && x.UnsentBytes != nil {
+		return *x.UnsentBytes
+	}
+	return 0
+}
+
+func (x *NetConn) GetRecvWindow() uint32 {
+	if x != nil && x.RecvWindow != nil {
+		return *x.RecvWindow
+	}
+	return 0
+}
+
+func (x *NetConn) GetSendWindow() uint32 {
+	if x != nil && x.SendWindow != nil {
+		return *x.SendWindow
+	}
+	return 0
+}
+
+func (x *NetConn) GetRecvFullMs() float64 {
+	if x != nil && x.RecvFullMs != nil {
+		return *x.RecvFullMs
+	}
+	return 0
+}
+
+func (x *NetConn) GetSendWaitMs() float64 {
+	if x != nil && x.SendWaitMs != nil {
+		return *x.SendWaitMs
+	}
+	return 0
+}
+
+func (x *NetConn) GetRwndLimitedMs() float64 {
+	if x != nil && x.RwndLimitedMs != nil {
+		return *x.RwndLimitedMs
+	}
+	return 0
+}
+
 type NetworkSnapshot struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Conns         []*NetConn             `protobuf:"bytes,1,rep,name=conns,proto3" json:"conns,omitempty"`
@@ -2822,8 +2903,12 @@ type NetThroughputSample struct {
 	// are short by that many.
 	PeerHealthLost  uint64 `protobuf:"varint,11,opt,name=peer_health_lost,json=peerHealthLost,proto3" json:"peer_health_lost,omitempty"`
 	AcceptPortsLost uint64 `protobuf:"varint,12,opt,name=accept_ports_lost,json=acceptPortsLost,proto3" json:"accept_ports_lost,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The kernel's tick (a jiffy) in ns, as ptop measured it against the clock:
+	// CONFIG_HZ is in no file every kernel has. ABSENT until measured.
+	// PeerHealth.rwnd_limited_ticks is in these ticks (#229).
+	TickNs        *float64 `protobuf:"fixed64,13,opt,name=tick_ns,json=tickNs,proto3,oneof" json:"tick_ns,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NetThroughputSample) Reset() {
@@ -2940,6 +3025,13 @@ func (x *NetThroughputSample) GetAcceptPortsLost() uint64 {
 	return 0
 }
 
+func (x *NetThroughputSample) GetTickNs() float64 {
+	if x != nil && x.TickNs != nil {
+		return *x.TickNs
+	}
+	return 0
+}
+
 // PeerHealth is one peer's connections, cumulative since the attach (#229),
 // counted in the kernel where each connection opens and closes, so a
 // connection that lived between two readings is in it like any other.
@@ -2975,11 +3067,20 @@ type PeerHealth struct {
 	// target's sends and receives, at most every 100ms per connection, and at
 	// each close. No probe on the packet path. An idle connection is not
 	// sampled; its estimate does not move without traffic either.
-	RttSamples    uint64   `protobuf:"varint,10,opt,name=rtt_samples,json=rttSamples,proto3" json:"rtt_samples,omitempty"`
-	RttSumUs      uint64   `protobuf:"varint,11,opt,name=rtt_sum_us,json=rttSumUs,proto3" json:"rtt_sum_us,omitempty"`
-	Rtt           []uint64 `protobuf:"varint,12,rep,packed,name=rtt,proto3" json:"rtt,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RttSamples uint64   `protobuf:"varint,10,opt,name=rtt_samples,json=rttSamples,proto3" json:"rtt_samples,omitempty"`
+	RttSumUs   uint64   `protobuf:"varint,11,opt,name=rtt_sum_us,json=rttSumUs,proto3" json:"rtt_sum_us,omitempty"`
+	Rtt        []uint64 `protobuf:"varint,12,rep,packed,name=rtt,proto3" json:"rtt,omitempty"`
+	// The time the target's data waited on the peer's window, in the kernel's
+	// ticks (NetThroughputSample.tick_ns): tcp_info's rwnd_limited, summed over
+	// the connections, from the same samples as the round trip. A wait still
+	// open counts when its connection next sends, receives or closes; the
+	// connection's row has it before (NetConn.send_wait_ms). A connection older
+	// than the capture counts from its first sample. rwnd_limited_conns: the
+	// connections the target opened that waited at all, at their close.
+	RwndLimitedTicks uint64 `protobuf:"varint,13,opt,name=rwnd_limited_ticks,json=rwndLimitedTicks,proto3" json:"rwnd_limited_ticks,omitempty"`
+	RwndLimitedConns uint64 `protobuf:"varint,14,opt,name=rwnd_limited_conns,json=rwndLimitedConns,proto3" json:"rwnd_limited_conns,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *PeerHealth) Reset() {
@@ -3094,6 +3195,20 @@ func (x *PeerHealth) GetRtt() []uint64 {
 		return x.Rtt
 	}
 	return nil
+}
+
+func (x *PeerHealth) GetRwndLimitedTicks() uint64 {
+	if x != nil {
+		return x.RwndLimitedTicks
+	}
+	return 0
+}
+
+func (x *PeerHealth) GetRwndLimitedConns() uint64 {
+	if x != nil {
+		return x.RwndLimitedConns
+	}
+	return 0
 }
 
 // AcceptPort is how many connections the target accepted on one local port,
@@ -9117,7 +9232,7 @@ const file_event_proto_rawDesc = "" +
 	"\x0ffirst_unix_nano\x18\t \x01(\x03R\rfirstUnixNano\x12$\n" +
 	"\x0elast_unix_nano\x18\n" +
 	" \x01(\x03R\flastUnixNano\x12!\n" +
-	"\fnetwork_kind\x18\v \x01(\tR\vnetworkKind\"\xf1\x02\n" +
+	"\fnetwork_kind\x18\v \x01(\tR\vnetworkKind\"\x80\x06\n" +
 	"\aNetConn\x12\x13\n" +
 	"\x02fd\x18\x01 \x01(\x05H\x00R\x02fd\x88\x01\x01\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x16\n" +
@@ -9132,13 +9247,31 @@ const file_event_proto_rawDesc = "" +
 	"\x05local\x18\n" +
 	" \x01(\tR\x05local\x12+\n" +
 	"\x06origin\x18\v \x01(\x0e2\x13.ptop.v1.ConnOriginR\x06origin\x12\x1c\n" +
-	"\asrtt_ms\x18\f \x01(\x01H\x02R\x06srttMs\x88\x01\x01B\x05\n" +
+	"\asrtt_ms\x18\f \x01(\x01H\x02R\x06srttMs\x88\x01\x01\x12&\n" +
+	"\funread_bytes\x18\r \x01(\x04H\x03R\vunreadBytes\x88\x01\x01\x12&\n" +
+	"\funsent_bytes\x18\x0e \x01(\x04H\x04R\vunsentBytes\x88\x01\x01\x12$\n" +
+	"\vrecv_window\x18\x0f \x01(\rH\x05R\n" +
+	"recvWindow\x88\x01\x01\x12$\n" +
+	"\vsend_window\x18\x10 \x01(\rH\x06R\n" +
+	"sendWindow\x88\x01\x01\x12%\n" +
+	"\frecv_full_ms\x18\x11 \x01(\x01H\aR\n" +
+	"recvFullMs\x88\x01\x01\x12%\n" +
+	"\fsend_wait_ms\x18\x12 \x01(\x01H\bR\n" +
+	"sendWaitMs\x88\x01\x01\x12+\n" +
+	"\x0frwnd_limited_ms\x18\x13 \x01(\x01H\tR\rrwndLimitedMs\x88\x01\x01B\x05\n" +
 	"\x03_fdB\r\n" +
 	"\v_latency_msB\n" +
 	"\n" +
-	"\b_srtt_ms\"9\n" +
+	"\b_srtt_msB\x0f\n" +
+	"\r_unread_bytesB\x0f\n" +
+	"\r_unsent_bytesB\x0e\n" +
+	"\f_recv_windowB\x0e\n" +
+	"\f_send_windowB\x0f\n" +
+	"\r_recv_full_msB\x0f\n" +
+	"\r_send_wait_msB\x12\n" +
+	"\x10_rwnd_limited_ms\"9\n" +
 	"\x0fNetworkSnapshot\x12&\n" +
-	"\x05conns\x18\x01 \x03(\v2\x10.ptop.v1.NetConnR\x05conns\"\xfb\x04\n" +
+	"\x05conns\x18\x01 \x03(\v2\x10.ptop.v1.NetConnR\x05conns\"\xa5\x05\n" +
 	"\x13NetThroughputSample\x12\x19\n" +
 	"\btx_bytes\x18\x01 \x01(\x04R\atxBytes\x12\x19\n" +
 	"\brx_bytes\x18\x02 \x01(\x04R\arxBytes\x12#\n" +
@@ -9153,10 +9286,13 @@ const file_event_proto_rawDesc = "" +
 	"\faccept_ports\x18\n" +
 	" \x03(\v2\x13.ptop.v1.AcceptPortR\vacceptPorts\x12(\n" +
 	"\x10peer_health_lost\x18\v \x01(\x04R\x0epeerHealthLost\x12*\n" +
-	"\x11accept_ports_lost\x18\f \x01(\x04R\x0facceptPortsLost\x1a>\n" +
+	"\x11accept_ports_lost\x18\f \x01(\x04R\x0facceptPortsLost\x12\x1c\n" +
+	"\atick_ns\x18\r \x01(\x01H\x00R\x06tickNs\x88\x01\x01\x1a>\n" +
 	"\x10SkippedRunsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\"\xdc\x02\n" +
+	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01B\n" +
+	"\n" +
+	"\b_tick_ns\"\xb8\x03\n" +
 	"\n" +
 	"PeerHealth\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\tR\x04peer\x12+\n" +
@@ -9173,7 +9309,9 @@ const file_event_proto_rawDesc = "" +
 	"rttSamples\x12\x1c\n" +
 	"\n" +
 	"rtt_sum_us\x18\v \x01(\x04R\brttSumUs\x12\x10\n" +
-	"\x03rtt\x18\f \x03(\x04R\x03rtt\"<\n" +
+	"\x03rtt\x18\f \x03(\x04R\x03rtt\x12,\n" +
+	"\x12rwnd_limited_ticks\x18\r \x01(\x04R\x10rwndLimitedTicks\x12,\n" +
+	"\x12rwnd_limited_conns\x18\x0e \x01(\x04R\x10rwndLimitedConns\"<\n" +
 	"\n" +
 	"AcceptPort\x12\x12\n" +
 	"\x04port\x18\x01 \x01(\rR\x04port\x12\x1a\n" +
@@ -10068,6 +10206,7 @@ func file_event_proto_init() {
 	}
 	file_event_proto_msgTypes[6].OneofWrappers = []any{}
 	file_event_proto_msgTypes[10].OneofWrappers = []any{}
+	file_event_proto_msgTypes[12].OneofWrappers = []any{}
 	file_event_proto_msgTypes[16].OneofWrappers = []any{}
 	file_event_proto_msgTypes[18].OneofWrappers = []any{}
 	file_event_proto_msgTypes[32].OneofWrappers = []any{}
