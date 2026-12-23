@@ -2867,8 +2867,12 @@ which exists when a `--pid` or `--cgroup` could name it.
     evidence is `/proc`, and no namespace sits between the kernel and the
     pids it wrote. The limits and the CPUs in the handshake are ptop's own
     cgroup's, where the tree runs.
-  - The helper guard (#211) counts a hit in `ptop_tree` as consulting the
-    filter. Its writes are the lifecycle program's, in `proc.bpf.o`.
+  - The helper guard (#211) counts the lookup in `ptop_tree` as the
+    filter's call, as it counts the other modes' helpers, not its non-null
+    branch: clang 18 on arm64 folds the three modes' answers into one value
+    before it branches, and a walk that follows no values saw the miss
+    reach the read. Its writes are the lifecycle program's, in
+    `proc.bpf.o`.
 - **Lifecycle runs in a tree,** where cgroup scope has none.
   - `proc.bpf.c` matches a fork by its parent's cgroup, and an exec or an
     exit by the task's (`in_tree`, a load-time constant in pid mode, so the
