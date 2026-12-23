@@ -91,6 +91,7 @@ ptop/
 │   ├── service.proto              EventStream gRPC service
 │   └── report.proto               CaptureReport: one window, digested (#156)
 ├── cmd/ptop/main.go               entrypoint: parse flags, start model
+├── cmd/ptop/exitlike_linux.go     `-- <command>`: ptop exits as the command did, by its code or its signal (#226)
 ├── cmd/ebpfselftest/              root-only planted-behaviour suite: each axis graded against a known workload, in CI (#155)
 ├── internal/
 │   ├── bpf/                       eBPF programs + loader (build tag `ebpf`)
@@ -121,7 +122,7 @@ ptop/
 │   │   │   ├── futex.bpf.c        futex wait/wake on raw_syscalls (#261) → lock graph + acquire site; signal_deliver settles a re-run (#164)
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read uprobes → plaintext (#55)
-│   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210)
+│   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup, what it could not record counted (#226)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
 │   │   ├── available.go           runtime feature flag (build-tag based)
 │   │   ├── target.go              target resolver: pid-namespace + cgroup (shared)
@@ -173,7 +174,9 @@ ptop/
 │   │   └── stdout_unix.go         TakeStdout: the protocol owns fd 1, strays go to stderr
 │   ├── serve/                     headless gRPC server (ptop --serve)
 │   │   ├── serve.go               addr parse + privilege boundary + Run
-│   │   ├── capture.go             --for: one window through the hub into a report; WatchPID (#156)
+│   │   ├── capture.go             --for: one window through the hub into a report; WatchPID (#156); the readings a window waits for (#226)
+│   │   ├── command.go             `-- <command>`: options, the run, the errors that become exit codes (#226)
+│   │   ├── command_linux.go       RunCommand: a cgroup of its own, the probes, the baselines, the command born in it, its exit
 │   │   ├── tls.go                 transport security: TLS/mTLS policy + hot reload (#95)
 │   │   ├── hub.go                 fan-in collectors → fan-out to sinks; probe set in the handshake (#112)
 │   │   ├── targetbuild.go         the target's Go build in the handshake, vcs.* settings only (#157)
@@ -2797,6 +2800,99 @@ fake feed, and once with a real `--no-ebpf` set on its own process.
 that is not JSON-RPC, from the first byte to exit. The selftest's `report` case
 already grades the numbers, so the MCP path only has to return the same report.
 
+### A command's tree, from its first instruction (#226)
+
+`ptop [flags] --report <file> -- <command> [args…]` observes a command and
+every process it starts, then exits as the command did. A build is the case
+it was made for: thousands of processes that live milliseconds each, none of
+which exists when a `--pid` or `--cgroup` could name it.
+
+- **The order is the point** (`serve.RunCommand`):
+  1. A cgroup of its own, `ptop-tree-<pid>`, below ptop's own. A cgroup v2
+     leaf holds processes whatever its parent does, and ptop's own cgroup is
+     one a user's slice delegates to them. Not writable is exit 125.
+  2. Every probe attaches in cgroup scope (#94's filter), and the window
+     opens.
+  3. The command waits for each axis's first reading, since the report
+     subtracts it: 1.5s (`settleFloor`), past every collector's period. A
+     command that ran inside that reading would read as nothing. A first
+     reading later than that (futex's symbolizes its sites) is taken with
+     the command running, and holds what the command did until then.
+  4. The command is started born in the cgroup (`CLONE_INTO_CGROUP`), so its
+     first instruction is under the filter, and so is every fork after it,
+     atomically.
+  5. At its exit, the window waits until every kind of reading has arrived
+     twice since (`readingWatch.settle`, at most 5s). Once is not enough: a
+     reading published after the exit can have begun before it.
+  6. The cgroup is removed when empty. A process that outlived the command
+     holds it: the report counts them (`CommandRun.outlived`) and stderr names
+     the cgroup left behind.
+- **The scope is `tree` on the wire** (`TARGET_MODE_TREE`, `TreeScope`), a
+  population of its own, never diffed against a pid or a cgroup. The handshake
+  names the membership (`TREE_MEMBERSHIP_CGROUP`) and the command's path.
+  In-kernel tracking, for a host with no writable cgroup, is the second PR.
+- **Lifecycle runs in a tree,** where cgroup scope has none.
+  - `proc.bpf.c` matches a fork by its parent's cgroup, and an exec or an
+    exit by the task's (`in_tree`, a load-time constant in pid mode, so the
+    verifier drops it there). The root joins the tracked set at its exec.
+  - Execs are named by path, never argv, as before.
+  - The ring is 4 MB there and the tracked set 16,384 tasks. A record the ring
+    had no room for and a task the set could not hold are counted
+    (`proc_lost`), published every second (`LifecycleLost`) and carried by the
+    report since the attach (`ring_lost`, `untracked`). Absent where no
+    reading came, never 0.
+  - It is not behind #199's filter check, which reads the cpu witness.
+- **The exit is the command's** (`exitLike`). A code is `os.Exit`'s. A signal
+  is ptop dying of the same one: `SIG_DFL` by a raw `rt_sigaction`, the
+  signal unblocked, then `tgkill` of its own thread. `RLIMIT_CORE` goes to 1
+  first: a piped `core_pattern` (systemd-coredump) ignores 0, and 1 aborts
+  the dump, so a SIGSEGV'd command does not leave a core of ptop's.
+  `TestExitLikePassesTheStatusThrough` compares a shell's wait status direct
+  and through it, codes and signals, core or not.
+- **A command that never ran** has `env`'s codes: 127 not found, 126 not
+  executable, 125 ptop's own failure, flags included. A signal during the
+  attach is 130, and nothing ran.
+- **Signals.** SIGTERM and SIGHUP to ptop go to the command. SIGINT and
+  SIGQUIT do not: a terminal sends them to the whole process group, the
+  command included, so passing them on would deliver each twice. `time(1)`
+  and a shell wait the same way.
+- **stdio and environment are the command's.** It inherits ptop's
+  descriptors and environment as they are. ptop's own lines go to stderr,
+  between the command's. The report goes to `--report`'s file; `--export`
+  writes the raw events beside it. The command runs as ptop's uid: under
+  `sudo`, root.
+- **Left for later:** egress by name (#217), credential reads (#225), file
+  writes by directory class, the daemons a tree delegated to, the miss rate of
+  per-binary probes, and the overhead on a reference build. The fork, exec and
+  exit of every task on the host that is not tracked pay one
+  `bpf_current_task_under_cgroup` in tree scope; not measured.
+
+The selftest's `tree` case runs `serve.RunCommand` on a shell script that
+calls itself four levels deep. Each level runs a copy of true(1) five times
+and a leaf (the selftest re-executed) that makes 500 `sysinfo` calls, which
+nothing else in the tree makes. Then it prints a line to each stream and exits
+with its own code. The top level leaves a sleep behind. Meanwhile, outside the tree,
+the selftest runs the same plant and leaf and makes `sysinfo` calls of its
+own. It grades:
+- the scope, the membership and the command on the wire;
+- the command's exit in ptop's wait() and in the report;
+- stdout and stderr, byte for byte;
+- 20 execs of the plant, 4 of the script and 4 of the leaf, by path;
+- each level's exit code once, and the plants';
+- 2,000 `sysinfo` calls;
+- nothing lost by the lifecycle probe;
+- the sleep, counted as outliving the command, with its cgroup left;
+- a SIGTERM passed on and a SIGINT not, by a script's traps;
+- a command SIGKILL ended, as killed in both.
+
+On the arm64 dev host (7.3), 12 of 12, three runs in a row. Each rule undone
+fails its own check:
+- no cgroup rule in `proc.bpf.c`: no exec, no exit (4 checks);
+- the command started before the baselines: `sysinfo` reads 0 of 2,000;
+- no wait for the readings after the exit: the root's exit is missing, and
+  `sysinfo` reads 0;
+- SIGINT passed on: the script exits by its INT trap, 43 for 42.
+
 ---
 
 ## TUI conventions
@@ -3075,6 +3171,7 @@ ptop --pid <PID> --overhead-budget 5   detach heap when its estimate stays > 5% 
 ptop --pid <PID> --pprof localhost:6060   dev: serve net/http/pprof to profile ptop itself
 ptop --pid <PID> --for 10s  one fixed window, then a JSON CaptureReport on stdout and exit (#156)
 ptop --pid <PID> --for 30s --probes cpu,syscalls,io --top 20   only those probes; up to 20 rows per list
+ptop --report out.json -- make test   run a command under observation, everything it starts included; exit as it did (#226)
 ptop --mcp --mcp-allow-uid 1000      the --for capture as an MCP tool over stdio, for processes of uid 1000 (#187)
 ptop --mcp --mcp-allow-cgroup <path>  … for a cgroup subtree; --mcp-allow-any for every process (opt-in)
 ptop --caps                 which capabilities this binary holds, which collectors they run, which only in part here (#210)

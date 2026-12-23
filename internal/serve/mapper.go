@@ -373,6 +373,13 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			Tgid: x.TGID, ProcessExit: x.ProcessExit, Exit: ExitStatusPB(x.Exit),
 		}}
 
+	case collector.LifecycleLost:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_PROCESS
+		ev.Payload = &pb.Event_LifecycleLost{LifecycleLost: &pb.LifecycleLost{
+			RingLost: x.RingLost, Untracked: x.Untracked,
+		}}
+
 	case collector.OOMKill:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_PROCESS

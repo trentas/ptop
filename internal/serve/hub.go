@@ -75,6 +75,21 @@ func (h *Hub) targetInfo() *pb.TargetInfo {
 	h.probesMu.Lock()
 	probes := h.probes
 	h.probesMu.Unlock()
+	if h.target.IsTree() {
+		return &pb.TargetInfo{
+			Mode:       pb.TargetMode_TARGET_MODE_TREE,
+			CgroupPath: h.target.CgroupPath,
+			CgroupId:   h.target.CgroupID,
+			Tree: &pb.TreeScope{
+				Membership: pb.TreeMembership_TREE_MEMBERSHIP_CGROUP,
+				Command:    h.target.Command,
+			},
+			Probes: probes,
+			Ptop:   h.build,
+			Host:   h.host,
+			Limits: targetLimits(h.target),
+		}
+	}
 	if h.target.IsCgroup() {
 		return &pb.TargetInfo{
 			Mode:       pb.TargetMode_TARGET_MODE_CGROUP,

@@ -24,6 +24,12 @@ type SetConfig struct {
 	// PID and starts a deliberately smaller set of collectors; see NewSet.
 	Cgroup string
 
+	// Tree, with Cgroup, targets a command's tree (#226): Cgroup is the
+	// cgroup ptop created for a command it has not started yet. The cgroup
+	// scope's collectors run, plus the lifecycle probe, which follows a tree
+	// from its root's exec (bpf.OpenProcTracerTree).
+	Tree bool
+
 	// TLS opts into pre-encryption payload capture via libssl uprobes (#55) —
 	// OFF by default (privacy). TLSMaxBytes caps the plaintext copied per call
 	// (0 = metadata only: direction/fd/byte count, no payload bytes).
@@ -781,7 +787,11 @@ func (s *Set) startCgroup(cfg SetConfig) {
 	// The omissions are reported, not merely skipped: "this scope cannot observe
 	// heap" and "heap was switched off" reach a consumer as the same silence
 	// otherwise, and only the second is something an operator can undo.
-	for name, why := range cgroupUnsupported {
+	unsupported := cgroupUnsupported
+	if cfg.Tree {
+		unsupported = treeUnsupported()
+	}
+	for name, why := range unsupported {
 		s.probes.unsupported(name, why)
 	}
 	// The target cgroup's limits and host steal need no eBPF, only the path the
@@ -826,6 +836,20 @@ func (s *Set) startCgroup(cfg SetConfig) {
 	if c := NewSecurityEBPFCollector(nil); s.startCgroupCollector(SubsystemSecurity, c, cfg) {
 		s.SecurityEBPF = c
 		s.Sources.Security = "eBPF"
+	}
+	// A command's tree has a root, which a subtree named by its cgroup does
+	// not: its exec is the first thing the probe sees, and every fork, exec
+	// and exit after it is inside the cgroup (#226).
+	if cfg.Tree && s.enabled(cfg, SubsystemLifecycle) {
+		c := NewProcLifecycleEBPFCollector()
+		if err := c.StartTree(cfg.Cgroup); err != nil {
+			warnEBPFFailure(SubsystemLifecycle, err)
+			s.probes.failed(SubsystemLifecycle, err, bpf.Available)
+		} else {
+			s.ProcLifecycleEBPF = c
+			s.Sources.Lifecycle = "eBPF"
+			s.markActive(SubsystemLifecycle, c)
+		}
 	}
 	// No heap probe over a subtree, but ptop's own CPU is still worth saying.
 	s.startCost(cfg)

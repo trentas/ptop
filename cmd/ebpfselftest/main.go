@@ -120,6 +120,7 @@ func suite() []selfCase {
 		{"peerhealth", "each peer's connections: a delayed peer's handshakes and round trips read the delay; a connection per request and a keep-alive one are told apart by their opens, requests, bytes and lives; a connection older than the capture has round trips alone; callers are no peer, and are counted on their port (#229)", checkPeerHealth},
 		{"blind", "a probe switched off says disabled, one that cannot attach says failed (#112)", checkBlind},
 		{"unmatched", "a target filter that matches nothing fails every probe behind it, with both numbers; an idle target and a real filter fail nothing (#199)", checkUnmatched},
+		{"tree", "ptop -- <command>: a script four levels deep, its plants and leaves each living milliseconds, counted exactly by path, by exit and by syscall, nothing from outside the tree; its exit code, stdout and stderr passed through; a SIGTERM passed on and a SIGINT left to the terminal; a SIGKILL death reported as one; what outlived it said (#226)", checkTree},
 		{"report", "a --for window counts the calls made in it and not before, credits writes to their file, ends when its target exits (#156), and judges the fds open against the limit (#203)", checkReport},
 	}
 }

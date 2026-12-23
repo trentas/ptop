@@ -30,6 +30,17 @@
 // Seeding the target's pid alone missed every fork from any other thread, and
 // a Go program forks from whichever thread runs the call.
 //
+// A command's tree (#226). `ptop -- <command>` starts the command in a cgroup
+// of its own, after every probe has attached, so the tree has no pid to seed
+// until it exists, and its root is forked by ptop, which is no part of it. So
+// in that scope (in_cgroup) a fork, an exec or an exit also counts when the
+// task it runs in is inside the target cgroup: the parent at a fork, the task
+// itself at an exec and an exit. The kernel puts a task in its cgroup at birth
+// (CLONE_INTO_CGROUP), so a process that starts and ends within a millisecond
+// is in it for its whole life. The task joins proc_tracked there too, for the
+// two events that run in another task's context: a signal names its receiver,
+// and an OOM mark its victim.
+//
 // Why a process died (#241). At sched_process_exit the current task is the
 // exiting one, and do_exit() has set its exit_code before the tracepoint
 // fires. The exit of a thread group's LAST thread carries the status its
@@ -53,10 +64,13 @@
 //   proc_tracked  HASH      __u32 global pid → __u8 (seeded with the target)
 //   proc_term     LRU_HASH  __u32 global tgid → its first SIGTERM
 //   proc_events   RINGBUF   per-event channel → user-space
+//   proc_lost     PERCPU    what was not recorded: a full ring, a full set
 
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_core_read.h>
+
+#include "target.bpf.h" // ptop_target_cgroup, for a command's tree (#226)
 
 char LICENSE[] SEC("license") = "GPL";
 
@@ -80,6 +94,14 @@ char LICENSE[] SEC("license") = "GPL";
 // Set by the selftest to grade the pre-6.16 path on a kernel that has the
 // field (bpf.DeriveGroupDeadForSelftest).
 const volatile __u32 derive_group_dead = 0;
+
+// Set by the loader for a command's tree (#226): ptop_target_cgroup holds the
+// cgroup the command was started in.
+const volatile __u32 in_cgroup = 0;
+
+// proc_lost's slots, mirrored in internal/bpf/proc.go.
+#define LOST_RING      0 // a record the ring had no room for
+#define LOST_UNTRACKED 1 // a task proc_tracked had no room for
 
 #define COMM_LEN 16
 #define FILENAME_LEN 128
@@ -213,9 +235,49 @@ struct {
     __uint(max_entries, 1 << 18); // 256KB — lifecycle events are low-rate
 } proc_events SEC(".maps");
 
+// Nothing is dropped silently (#226). A build forks in storms, and a ring
+// whose reader is behind refuses a record. A full proc_tracked refuses a
+// task: in pid mode its whole subtree goes unseen, and in a command's tree
+// its signals and its OOM mark do. Per CPU, so a count is a plain add.
+struct {
+    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+    __type(key, __u32);
+    __type(value, __u64);
+    __uint(max_entries, 2);
+} proc_lost SEC(".maps");
+
+static __always_inline void count_lost(__u32 slot)
+{
+    __u64 *n = bpf_map_lookup_elem(&proc_lost, &slot);
+    if (n)
+        *n += 1;
+}
+
 static __always_inline int is_tracked(__u32 pid)
 {
     return bpf_map_lookup_elem(&proc_tracked, &pid) != 0;
+}
+
+// in_tree: the current task is in the command's cgroup (#226). Only in that
+// scope; a pid target is its tracked set alone.
+static __always_inline int in_tree(void)
+{
+    return in_cgroup && cgroup_is_target();
+}
+
+static __always_inline void track(__u32 pid)
+{
+    __u8 one = 1;
+    if (bpf_map_update_elem(&proc_tracked, &pid, &one, BPF_ANY) != 0)
+        count_lost(LOST_UNTRACKED);
+}
+
+static __always_inline struct proc_event *reserve(void)
+{
+    struct proc_event *e = bpf_ringbuf_reserve(&proc_events, sizeof(*e), 0);
+    if (!e)
+        count_lost(LOST_RING);
+    return e;
 }
 
 SEC("tracepoint/sched/sched_process_fork")
@@ -224,16 +286,15 @@ int handle_fork(struct trace_event_raw_sched_process_fork___ptop *ctx)
     // current == parent at sched_process_fork, so the parent's global pid comes
     // from the helper (offset-free — avoids depending on the __data_loc layout).
     __u32 ppid = (__u32)bpf_get_current_pid_tgid();
-    if (!is_tracked(ppid))
+    if (!is_tracked(ppid) && !in_tree())
         return 0;
 
     // The child (process or thread) is a descendant — track it so its own
     // forks are attributed too.
     __u32 child = (__u32)ctx->child_pid;
-    __u8 one = 1;
-    bpf_map_update_elem(&proc_tracked, &child, &one, BPF_ANY);
+    track(child);
 
-    struct proc_event *e = bpf_ringbuf_reserve(&proc_events, sizeof(*e), 0);
+    struct proc_event *e = reserve();
     if (!e)
         return 0;
     __builtin_memset(e, 0, sizeof(*e));
@@ -252,10 +313,15 @@ SEC("tracepoint/sched/sched_process_exec")
 int handle_exec(struct sched_process_exec_args *ctx)
 {
     __u32 pid = (__u32)ctx->pid;
-    if (!is_tracked(pid))
-        return 0;
+    if (!is_tracked(pid)) {
+        // The root of a command's tree: ptop forked it, so no fork of a
+        // tracked task or of the tree's added it (#226).
+        if (!in_tree())
+            return 0;
+        track(pid);
+    }
 
-    struct proc_event *e = bpf_ringbuf_reserve(&proc_events, sizeof(*e), 0);
+    struct proc_event *e = reserve();
     if (!e)
         return 0;
     __builtin_memset(e, 0, sizeof(*e));
@@ -277,7 +343,7 @@ SEC("tracepoint/sched/sched_process_exit")
 int handle_exit(struct sched_process_exit_args *ctx)
 {
     __u32 pid = (__u32)ctx->pid;
-    if (!is_tracked(pid))
+    if (!is_tracked(pid) && !in_tree())
         return 0;
 
     __u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
@@ -302,7 +368,7 @@ int handle_exit(struct sched_process_exit_args *ctx)
     if (group_dead)
         bpf_map_delete_elem(&proc_tracked, &tgid);
 
-    struct proc_event *e = bpf_ringbuf_reserve(&proc_events, sizeof(*e), 0);
+    struct proc_event *e = reserve();
     if (!e)
         return 0;
     __builtin_memset(e, 0, sizeof(*e));
@@ -352,7 +418,7 @@ int handle_signal(struct signal_generate_args *ctx)
         struct term_note n = { .ts_ns = bpf_ktime_get_ns() };
         if (bpf_map_update_elem(&proc_term, &pid, &n, BPF_NOEXIST) != 0)
             return 0;
-        struct proc_event *e = bpf_ringbuf_reserve(&proc_events, sizeof(*e), 0);
+        struct proc_event *e = reserve();
         if (!e)
             return 0;
         __builtin_memset(e, 0, sizeof(*e));
@@ -376,7 +442,7 @@ int handle_oom(struct mark_victim_args *ctx)
     __u32 pid = (__u32)ctx->pid;
     if (!is_tracked(pid))
         return 0;
-    struct proc_event *e = bpf_ringbuf_reserve(&proc_events, sizeof(*e), 0);
+    struct proc_event *e = reserve();
     if (!e)
         return 0;
     __builtin_memset(e, 0, sizeof(*e));

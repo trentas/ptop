@@ -321,14 +321,78 @@ func TestCheckMCPFlags(t *testing.T) {
 	}
 }
 
+// A command follows `--`, and nothing else is taken for one (#226).
+func TestCommandArgs(t *testing.T) {
+	cases := []struct {
+		raw, rest []string
+		want      []string
+		err       string
+	}{
+		{[]string{"--pid", "5"}, nil, nil, ""},
+		{[]string{"--report", "r.json", "--", "make", "-j8"}, []string{"make", "-j8"}, []string{"make", "-j8"}, ""},
+		{[]string{"--", "--", "x"}, []string{"--", "x"}, []string{"--", "x"}, ""},
+		{[]string{"--pid", "5", "make"}, []string{"make"}, nil, `unexpected argument "make"`},
+	}
+	for _, c := range cases {
+		got, err := commandArgs(c.raw, c.rest)
+		if (c.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.err)) {
+			t.Errorf("%v: %v, want %q", c.raw, err, c.err)
+			continue
+		}
+		if strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%v: %v, want %v", c.raw, got, c.want)
+		}
+	}
+}
+
+func TestCheckCommandFlags(t *testing.T) {
+	cases := []struct {
+		command bool
+		report  string
+		export  bool
+		given   []string
+		want    string // "" accepted
+	}{
+		{false, "", false, nil, ""},
+		{false, "r.json", false, nil, "--report goes with -- <command>"},
+		{true, "r.json", false, []string{"report", "probes", "top"}, ""},
+		{true, "", true, []string{"export"}, ""},
+		{true, "", false, nil, "needs somewhere to put"},
+		{true, "r.json", false, []string{"pid"}, "--pid does not go with -- <command>"},
+		{true, "r.json", false, []string{"for"}, "--for does not go"},
+		{true, "r.json", false, []string{"no-ebpf"}, "--no-ebpf does not go"},
+		{true, "r.json", false, []string{"serve"}, "--serve does not go"},
+		{true, "r.json", false, []string{"probes", "disable"}, "pass one"},
+	}
+	for _, c := range cases {
+		given := map[string]bool{}
+		for _, f := range c.given {
+			given[f] = true
+		}
+		err := checkCommandFlags(c.command, c.report, c.export, given)
+		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%+v: %v, want %q", c, err, c.want)
+		}
+	}
+}
+
 // runMainEnv makes the test binary run ptop's main instead of the tests, so a
 // test can drive the real binary's stdio.
 const runMainEnv = "PTOP_TEST_RUN_MAIN"
+
+// exitLikeEnv makes the test binary run a shell script and exit as it did,
+// through exitLike (#226).
+const exitLikeEnv = "PTOP_TEST_EXIT_LIKE"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnv) == "1" {
 		main()
 		os.Exit(0)
+	}
+	if script := os.Getenv(exitLikeEnv); script != "" {
+		cmd := exec.Command("/bin/sh", "-c", script)
+		_ = cmd.Run()
+		exitLike(cmd.ProcessState)
 	}
 	os.Exit(m.Run())
 }

@@ -239,3 +239,56 @@ func TestCaptureDisableLeavesHeapOffUnlessNamed(t *testing.T) {
 		t.Error("CaptureDisable(cpu,nonsense) accepted an unknown subsystem")
 	}
 }
+
+// A window waits for the readings that follow a moment, twice each: a reading
+// published after the moment may have been read before it (#226).
+func TestReadingWatchSettlesOnTwoReadingsOfEachKind(t *testing.T) {
+	r := readingWatch{floor: time.Nanosecond}
+	cpu := &pb.Event{Payload: &pb.Event_Cpu{Cpu: &pb.CpuSample{}}}
+	sys := &pb.Event{Payload: &pb.Event_Syscalls{Syscalls: &pb.SyscallSnapshot{}}}
+	life := &pb.Event{Payload: &pb.Event_ProcLifecycle{ProcLifecycle: &pb.ProcLifecycleEvent{}}}
+	change := &pb.Event{Payload: &pb.Event_ProbeChange{ProbeChange: &pb.ProbeInfo{}}}
+
+	r.Emit(cpu)
+	r.Emit(sys)
+	r.Emit(cpu)
+	r.mark()
+	if r.settled() {
+		t.Fatal("settled with no reading since the mark")
+	}
+	r.Emit(cpu)
+	r.Emit(cpu)
+	r.Emit(sys)
+	r.Emit(life)   // per occurrence: not a reading
+	r.Emit(change) // a change: not a reading
+	if r.settled() {
+		t.Fatal("settled with one syscalls reading since the mark")
+	}
+	r.Emit(sys)
+	if !r.settled() {
+		t.Fatal("not settled after two readings of each kind")
+	}
+	if r.settle(context.Background(), time.Millisecond) != true {
+		t.Fatal("settle: false once settled")
+	}
+}
+
+// A command shorter than a reading's period ends before any reading comes:
+// the window still waits for the floor, and for the readings it brings.
+func TestReadingWatchWaitsOutTheFloor(t *testing.T) {
+	r := readingWatch{floor: 50 * time.Millisecond}
+	r.mark()
+	if r.settled() {
+		t.Fatal("settled before the floor, with no reading")
+	}
+	cpu := &pb.Event{Payload: &pb.Event_Cpu{Cpu: &pb.CpuSample{}}}
+	r.Emit(cpu)
+	time.Sleep(60 * time.Millisecond)
+	if r.settled() {
+		t.Fatal("settled on one reading of a kind first seen after the mark")
+	}
+	r.Emit(cpu)
+	if !r.settled() {
+		t.Fatal("not settled past the floor with two readings")
+	}
+}

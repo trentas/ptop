@@ -1423,6 +1423,16 @@ type ConfigFile struct {
 	Removed bool
 }
 
+// LifecycleLost is what the lifecycle probe could not record since it
+// attached (#226), cumulative, published every second: records its ring had
+// no room for, and tasks its tracked set had no room for. A process tree forks
+// in storms, and a count that is short says so here.
+type LifecycleLost struct {
+	Timestamp time.Time
+	RingLost  uint64
+	Untracked uint64
+}
+
 // OOMKill is a task of the target's subtree the OOM killer chose (#241).
 // The current task when the kernel chooses is whichever task's allocation
 // ran out, so nothing here comes from it.

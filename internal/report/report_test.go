@@ -68,6 +68,8 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_ProcLifecycle{ProcLifecycle: p}
 	case *pb.OomKillEvent:
 		e.Payload = &pb.Event_OomKill{OomKill: p}
+	case *pb.LifecycleLost:
+		e.Payload = &pb.Event_LifecycleLost{LifecycleLost: p}
 	default:
 		panic("ev: unhandled payload type")
 	}
@@ -1064,6 +1066,25 @@ func TestLifecycleListsProcessExitsAndOOMKills(t *testing.T) {
 	}
 	if k := r.GetOomKills(); len(k) != 1 || k[0].GetLimitCgroup() != "/x" || r.GetOmittedOomKills() != 0 {
 		t.Errorf("oom kills %v", k)
+	}
+}
+
+// What the lifecycle probe could not record rides its section (#226): the
+// highest reading, since the attach, and absent where no reading came.
+func TestLifecycleCarriesWhatItLost(t *testing.T) {
+	r := build(t, Config{}, probes(collector.SubsystemLifecycle),
+		ev(1, &pb.LifecycleLost{RingLost: 3, Untracked: 1}),
+		ev(2, &pb.LifecycleLost{RingLost: 7, Untracked: 1}),
+		ev(3, &pb.ProcLifecycleEvent{Kind: "fork", Pid: 11}),
+	).GetLifecycle()
+	if r.RingLost == nil || r.GetRingLost() != 7 || r.Untracked == nil || r.GetUntracked() != 1 {
+		t.Errorf("ring lost %v, untracked %v; want 7 and 1", r.RingLost, r.Untracked)
+	}
+	r = build(t, Config{}, probes(collector.SubsystemLifecycle),
+		ev(1, &pb.ProcLifecycleEvent{Kind: "fork", Pid: 11}),
+	).GetLifecycle()
+	if r.RingLost != nil || r.Untracked != nil {
+		t.Errorf("no reading, and ring lost %v, untracked %v: want both absent", r.RingLost, r.Untracked)
 	}
 }
 

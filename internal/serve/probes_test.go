@@ -171,3 +171,36 @@ func TestProbeSummaryNamesEveryPartialCollector(t *testing.T) {
 		t.Errorf("warning does not name the partial probe: %q", lines[1])
 	}
 }
+
+// A command's tree (#226) is its own mode on the wire, with how membership was
+// decided and the command, and the cgroup scope's omissions, but for the
+// lifecycle probe, which a tree runs.
+func TestTreeHandshake(t *testing.T) {
+	const cg = "/sys/fs/cgroup/nonexistent.scope"
+	set := collector.NewSet(collector.SetConfig{Cgroup: cg, Tree: true})
+	defer set.Stop()
+
+	ti := NewHub(TargetTree(cg, 7, "/usr/bin/make"), "", set).targetInfo()
+	if ti.GetMode() != pb.TargetMode_TARGET_MODE_TREE {
+		t.Fatalf("mode = %v, want TREE", ti.GetMode())
+	}
+	if tr := ti.GetTree(); tr.GetMembership() != pb.TreeMembership_TREE_MEMBERSHIP_CGROUP || tr.GetCommand() != "/usr/bin/make" {
+		t.Errorf("tree = %v, want the cgroup membership and /usr/bin/make", tr)
+	}
+	if ti.GetCgroupPath() != cg || ti.GetCgroupId() != 7 || ti.GetPid() != 0 {
+		t.Errorf("cgroup %q id %d pid %d", ti.GetCgroupPath(), ti.GetCgroupId(), ti.GetPid())
+	}
+	states := map[string]*pb.ProbeInfo{}
+	for _, p := range ti.GetProbes() {
+		states[p.GetName()] = p
+	}
+	if h := states[collector.SubsystemHeap]; h.GetState() != pb.ProbeState_PROBE_STATE_UNSUPPORTED ||
+		!strings.HasPrefix(h.GetDetail(), "tree scope:") {
+		t.Errorf("heap = %v, want UNSUPPORTED in the tree scope", h)
+	}
+	// Without eBPF in the build it is unsupported for that reason, never for
+	// the scope's.
+	if l := states[collector.SubsystemLifecycle]; l == nil || strings.HasPrefix(l.GetDetail(), "tree scope") || strings.HasPrefix(l.GetDetail(), "cgroup scope") {
+		t.Errorf("lifecycle = %v: a tree runs it", l)
+	}
+}

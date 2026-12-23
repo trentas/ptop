@@ -160,6 +160,9 @@ sudo ./bin/ptop --pid <PID> --disable cpuprof               # off
 sudo ./bin/ptop --pid <PID> --for 10s > report.json        # every probe but heap
 sudo ./bin/ptop --pid <PID> --for 30s --probes cpu,cpuprof,syscalls --top 20
 
+# Observe a command and everything it starts, from its first instruction; exit as it did
+sudo ./bin/ptop --report report.json -- make test
+
 # The same capture as an MCP tool, over stdio, for an agent host (a scope is required)
 ./bin/ptop --mcp --mcp-allow-uid 1000                         # processes running only as uid 1000
 ./bin/ptop --mcp --mcp-allow-cgroup /system.slice/app.service # that unit's processes, or the unit itself
@@ -189,6 +192,20 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > `target.probes` says which), `3` the target exited first (the report covers
 > what was seen), `4` nothing attached, `130` interrupted, `1`/`2` an error
 > before the window opened or a usage error.
+
+> **A command's tree** (`-- <command>`, #226): ptop puts the command in a
+> cgroup of its own, attaches every probe there and waits for each axis's
+> first reading, then starts the command inside it, so nothing it starts runs
+> unobserved, however briefly it lives. The report (`--report <file>`, or the
+> raw events with `--export`) covers it until it exits, and a little after,
+> for the last readings: execs by path (never argv), exits by code or signal,
+> syscalls, file I/O, network and locks, scope `tree`. ptop then exits as the
+> command did, with its code or of its signal. Its stdio and environment are
+> its own; ptop's lines go to stderr. A terminal's SIGINT reaches the command
+> from the terminal, and ptop passes on SIGTERM and SIGHUP. Exit codes for a
+> command that did not run: `127` not found, `126` not executable, `125`
+> ptop's own failure, `130` interrupted while the probes attached. Under
+> `sudo`, the command runs as root.
 
 > **MCP tool** (`--mcp`, #187): `ptop --mcp` serves that capture to an agent
 > over the Model Context Protocol, on stdin and stdout, as two tools:

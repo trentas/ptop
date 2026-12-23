@@ -274,6 +274,20 @@ var cgroupUnsupported = map[string]string{
 	SubsystemJVMPause: "cgroup scope: the pause uprobes attach into one process's libjvm.so",
 }
 
+// treeUnsupported is cgroupUnsupported for a command's tree (#226): the same
+// per-process probes are out, for the same reasons, but the lifecycle probe
+// runs, since a tree has a root whose exec it sees.
+func treeUnsupported() map[string]string {
+	out := make(map[string]string, len(cgroupUnsupported))
+	for name, why := range cgroupUnsupported {
+		if name == SubsystemLifecycle {
+			continue
+		}
+		out[name] = "tree scope" + strings.TrimPrefix(why, "cgroup scope")
+	}
+	return out
+}
+
 // filterSubsystems are the probes behind the shared target filter, pid_is_target()
 // in target.bpf.h: every eBPF probe but signals and lifecycle, which filter on a
 // global pid of their own. The filter check fails them together (#199).
