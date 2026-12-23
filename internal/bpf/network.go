@@ -16,6 +16,7 @@ import (
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
+	"golang.org/x/sys/unix"
 )
 
 // NetConnKey mirrors `struct net_key` in programs/network.bpf.c 1:1.
@@ -30,7 +31,7 @@ type NetConnKey struct {
 	_      uint16 // pad
 }
 
-// NetConnVal mirrors `struct net_val`. 104 bytes.
+// NetConnVal mirrors `struct net_val`. 136 bytes.
 type NetConnVal struct {
 	FirstSeenNs   uint64
 	LastSeenNs    uint64
@@ -48,11 +49,17 @@ type NetConnVal struct {
 	UnansweredNs uint64
 	SendGapNs    uint64
 	LastTxNs     uint64
-	// #229: when the round trip was last read (0: never), what it read in
-	// µs, and the bursts of sends the connection made.
-	RTTAtNs uint64
-	SRTTUs  uint32
-	Bursts  uint32
+	// #229: when the socket was last sampled (0: never), on the clock and
+	// in jiffies, the round trip it read in µs (netFlagSRTT), and the bursts
+	// of sends the connection made.
+	SampleNs uint64
+	SampleJ  uint64
+	SRTTUs   uint32
+	Bursts   uint32
+	// #229: the rwnd chronograph at the last sample, and its growth since
+	// the capture, in jiffies.
+	RwndSeen uint32
+	RwndJ    uint32
 }
 
 // Flags on a net_val — must match NET_F_* in programs/network.bpf.c.
@@ -67,6 +74,10 @@ const (
 	// saw the open.
 	netFlagConnected uint32 = 2
 	netFlagAccepted  uint32 = 4
+	// netFlagSampled: a sample was taken, so RwndSeen is a baseline (#229).
+	// netFlagSRTT: SRTTUs holds a reading.
+	netFlagSampled uint32 = 8
+	netFlagSRTT    uint32 = 16
 )
 
 // netOrigin decodes a net_val's origin flags.
@@ -107,6 +118,15 @@ type NetSnapshot struct {
 	// reading only where SRTTMeasured: none was read since the attach.
 	SRTTUs       uint32
 	SRTTMeasured bool
+	// The time the target's data waited on the peer's window since the
+	// capture, in jiffies, at the last sample (#229), with the chronograph's
+	// raw value then. Sampled says a sample was taken; before one, a
+	// connection whose open was seen has waited 0 and an older one has no
+	// baseline. SampleNs and SampleJ date the sample, on the clock and in
+	// jiffies.
+	RwndJ, RwndSeen   uint32
+	Sampled           bool
+	SampleNs, SampleJ uint64
 }
 
 // NetTracer loads network.bpf.o, attaches the sock:inet_sock_set_state
@@ -122,6 +142,10 @@ type NetTracer struct {
 	listenMap *ebpf.Map       // listen_eps (#236)
 	healthMap *ebpf.Map       // peer_health (#229)
 	acceptMap *ebpf.Map       // accept_ports (#229)
+	// sockLink is the socket iterator's link to the target (#229), -1 when
+	// there is none; SocketsErr then says why.
+	sockLink   int
+	SocketsErr string
 	// seeded are the listening endpoints SyncListeners wrote, so a later call
 	// removes the ones gone without touching the ones the program added.
 	seeded map[netListenKey]struct{}
@@ -209,7 +233,7 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the network probe reads a socket's addresses through the kernel's BTF: %w", err)
 	}
-	t := &NetTracer{}
+	t := &NetTracer{sockLink: -1}
 	// An error event the kernel does not have, or whose prototype is not what
 	// its program reads, is left out of the load: a tp_btf program whose event
 	// is missing would fail the whole collection, and the probe still counts
@@ -268,6 +292,22 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 	if t.cmap == nil || t.peerMap == nil || t.listenMap == nil || t.healthMap == nil || t.acceptMap == nil {
 		t.Close()
 		return nil, errors.New("net_conn_map, peer_idle, listen_eps, peer_health or accept_ports missing")
+	}
+
+	// The socket iterator (#229) is linked to the target's process: 6.1+,
+	// and pid mode. Unscoped it would walk every fd on the host. Without it
+	// the windows are absent and the probe says why.
+	switch {
+	case target.Cgroup != "":
+		t.SocketsErr = "no socket windows in cgroup mode: the iterator is linked to one process"
+	default:
+		if fd, err := linkTaskIter(coll.Programs["net_sock"], target.PID); err == nil {
+			t.sockLink = fd
+		} else if errors.Is(err, unix.E2BIG) || errors.Is(err, unix.EINVAL) {
+			t.SocketsErr = "no socket windows: they need a kernel that links an iterator to one process (" + waitsSocketsMinKernel + "+)"
+		} else {
+			t.SocketsErr = fmt.Sprintf("no socket windows: attach the socket iterator to pid %d: %v", target.PID, err)
+		}
 	}
 
 	tpProg := coll.Programs["handle_inet_set_state"]
@@ -522,7 +562,12 @@ func (t *NetTracer) Stats() ([]NetSnapshot, error) {
 			Origin:      netOrigin(v.Flags),
 
 			SRTTUs:       v.SRTTUs,
-			SRTTMeasured: v.RTTAtNs != 0,
+			SRTTMeasured: v.Flags&netFlagSRTT != 0,
+			RwndJ:        v.RwndJ,
+			RwndSeen:     v.RwndSeen,
+			Sampled:      v.Flags&netFlagSampled != 0,
+			SampleNs:     v.SampleNs,
+			SampleJ:      v.SampleJ,
 		})
 	}
 	if err := iter.Err(); err != nil {
@@ -590,6 +635,7 @@ func (t *NetTracer) PeerHealth() ([]NetPeerHealth, error) {
 			Family: k.Family, Addr: k.Addr, Origin: origin,
 			Opened: v.Opened, ConnectSumNs: v.ConnectSumNs, Closed: v.Closed,
 			RTTSamples: v.RTTSamples, RTTSumUs: v.RTTSumUs,
+			RwndTicks: v.RwndJ, RwndConns: v.RwndConns,
 			Connect: v.Connect, RTT: v.RTT, Lifetime: v.Lifetime, Bytes: v.Bytes, Requests: v.Requests,
 		})
 	}
@@ -631,6 +677,8 @@ type netPeerHealthRaw struct {
 	Closed       uint64
 	RTTSamples   uint64
 	RTTSumUs     uint64
+	RwndJ        uint64
+	RwndConns    uint64
 	Connect      [NetHistBuckets]uint64
 	RTT          [NetHistBuckets]uint64
 	Lifetime     [NetHistBuckets]uint64
@@ -775,10 +823,50 @@ func (t *NetTracer) Close() error {
 		_ = l.Close()
 	}
 	t.links = nil
+	if t.sockLink >= 0 {
+		_ = unix.Close(t.sockLink)
+		t.sockLink = -1
+	}
 	if t.coll != nil {
 		t.coll.Close()
 		t.coll = nil
 		t.cmap = nil
 	}
 	return nil
+}
+
+// Sockets runs the socket iterator once (#229): every TCP connection the
+// target holds an fd to, one record a socket. An error, SocketsErr, when the
+// tracer has no iterator.
+func (t *NetTracer) Sockets() ([]NetSock, error) {
+	if t == nil || t.sockLink < 0 {
+		if t == nil {
+			return nil, errors.New("tracer not initialized")
+		}
+		return nil, errors.New(t.SocketsErr)
+	}
+	rc, err := openIterLink(t.sockLink)
+	if err != nil {
+		return nil, fmt.Errorf("open socket iterator: %w", err)
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, fmt.Errorf("read socket iterator: %w", err)
+	}
+	socks, err := decodeRecords[NetSock](data, "socket")
+	if err != nil {
+		return nil, err
+	}
+	// A socket two fds hold is one connection.
+	seen := make(map[uint64]struct{}, len(socks))
+	out := socks[:0]
+	for _, s := range socks {
+		if _, dup := seen[s.Ino]; dup {
+			continue
+		}
+		seen[s.Ino] = struct{}{}
+		out = append(out, s)
+	}
+	return out, nil
 }

@@ -1,0 +1,98 @@
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work:
+              a load average of 2.9 to 4.2 throughout)
+kernel        7.3.6, CONFIG_HZ=1000
+ptop          eBPF build (-tags=ebpf), two arms:
+                main     the network probe as on main (74340d4): each peer's
+                         record, the round trip read at a send or a receive at
+                         most every 100ms per connection and at the close
+                branch   the same, plus the zero window (#229): each sample
+                         also reads bpf_jiffies64 and the socket's rwnd
+                         chronograph, and adds what it gained to the row and
+                         the peer's record; a task_file iterator linked to
+                         the target reads each TCP socket's windows and
+                         queues at every reading (500ms)
+target        the C loop of 2026-12-21-aarch64-peer-health-cost.txt, against a
+              server in a child process on loopback:
+                rr       a 1-byte request and response on one connection
+                churn    connect, one exchange, close
+command       paired.sh and rate.sh from there, unchanged: both arms attached
+              to one target at once, the second 1.5s after the first,
+              probecost -window 6s from 3s later, the order alternating by
+              round; then the target alone and under each arm alone.
+
+What the hooks cost the target
+------------------------------
+
+ns/run, paired
+
+round first    mode   send_length main branch  inet_sock_set_state main branch  recv_length main branch
+1     main     rr             491    375                                          664    522
+2     branch   rr             444    603                                          566    736
+3     main     rr             631    369                                          778    557
+4     branch   rr             453    621                                          491    676
+5     main     rr             605    406                                          901    540
+6     branch   rr             376    590                                          568    807
+1     main     churn          732    600               1111    885                 753    530
+2     branch   churn          633    834                962   1185                 605    799
+3     main     churn         1197   1167               1944   1683                1035    720
+4     branch   churn          650    827               1047   1332                 606    841
+5     main     churn          787    760               1200    978                 801    696
+6     branch   churn          609    869               1033   1189                 565    755
+
+The arm attached first pays more, whichever it is, as on 2026-12-21. Each
+difference is the mean of the three rounds of each order, averaged over the
+two orders.
+
+branch - main          main first   branch first   both orders
+rr     send_length         -192          +180            -6
+rr     recv_length         -241          +198           -21
+churn  send_length          -63          +213           +75
+churn  set_state           -236          +221            -8
+churn  recv_length         -214          +206            -4
+
+- rr: no difference. A busy connection samples at most every 100ms, so the
+  reads the sample gained are paid ten times a second, not per call.
+- churn: every connection is new, so its first send samples: +75ns, the
+  jiffies and the chronograph's three reads. The close samples too, inside
+  inet_sock_set_state, and does not separate from the noise.
+
+The target's rate, ops/s
+
+mode    round   none     main     branch
+rr      1        8790     9548     9515
+rr      2        9279     8170    10294
+rr      3        9995    19756    22102
+churn   1        2169     2278     2113
+churn   2        2528     2146     2430
+churn   3         730     1481     1537
+
+The host's noise is larger than either arm: the target alone read 730 to
+2,528 in churn. main and branch do not separate, round by round.
+
+What a reading costs ptop
+-------------------------
+A throwaway test in internal/bpf (not committed) opened the network tracer
+and the waits tracer on one target, a Python process holding N TCP
+connections to a listener in the test, each with 10 bytes sent, and timed 50
+reads of each tracer's Sockets(), interleaved. Two runs, p50 / p90:
+
+N         network                       waits
+100       192µs / 538µs                 110µs / 365µs
+          199µs / 873µs                 179µs / 553µs
+1,000     3.4ms / 9.9ms                 2.7ms / 9.2ms
+          1.2ms / 2.6ms                 0.9ms / 1.7ms
+10,000    39ms / 75ms                   32ms / 85ms
+          35ms / 86ms                   36ms / 81ms
+
+The two iterators walk the same fds and stop at the same sockets, and read
+the same on one target. This host's load inflates both: the waits iterator
+read 33µs, 178µs and 3.4ms for the same N on 2026-12-21, under a load of
+1.3 to 1.6 (2026-12-21-aarch64-waits-sockets-cost.txt). Against those
+figures, the network probe's two readings a second cost ptop ~7ms a second
+at 10,000 sockets, 0.7% of a core, and ~0.4ms at 1,000.
+
+The target pays nothing for it: the iterator is attached to nothing that
+fires, takes a reference on each file under RCU and reads the socket with
+no lock, as the waits measurement showed for the same iterator.

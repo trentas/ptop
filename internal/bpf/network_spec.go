@@ -101,6 +101,50 @@ type NetPeerHealth struct {
 	RTTSamples uint64
 	RTTSumUs   uint64
 	RTT        [NetHistBuckets]uint64
+	// The time the target's data waited on the peer's window, in jiffies:
+	// at the samples, so a wait still open counts when the connection next
+	// sends, receives or closes. RwndConns: connections the target opened
+	// that waited at all, counted at their close.
+	RwndTicks uint64
+	RwndConns uint64
+}
+
+// NetSock is one of the target's TCP connections as the socket iterator reads
+// it (#229). Mirrors struct net_sock, 112 bytes. Sequence numbers and jiffies
+// are the kernel's 32-bit counters: subtract them as uint32.
+type NetSock struct {
+	Key         NetConnKey
+	Ino         uint64
+	Jiffies     uint64 // when read, with KtimeNs: a pair a tick is measured by
+	KtimeNs     uint64
+	RcvNxt      uint32
+	CopiedSeq   uint32
+	RcvWup      uint32
+	RcvWnd      uint32
+	SndWnd      uint32
+	SndNxt      uint32
+	WriteSeq    uint32
+	LrcvTime    uint32
+	ChronoStart uint32
+	ChronoRwnd  uint32
+	State       uint8
+	ChronoType  uint8
+	_           uint16
+	_           uint32
+}
+
+// NetChronoRwndLimited is tcp_sock.chrono_type while the peer's receive window
+// holds the target's sends back (TCP_CHRONO_RWND_LIMITED).
+const NetChronoRwndLimited = 2
+
+// RwndRaw is the socket's rwnd chronograph when read, in jiffies: its closed
+// intervals, and the open one.
+func (s NetSock) RwndRaw() uint32 {
+	r := s.ChronoRwnd
+	if s.ChronoType == NetChronoRwndLimited {
+		r += uint32(s.Jiffies) - s.ChronoStart
+	}
+	return r
 }
 
 // NetAcceptPort is how many connections the target accepted on one local

@@ -247,6 +247,42 @@ type NetConn struct {
 	// start at the attach like every other connection's, so a zero is a
 	// connection that moved nothing while watched.
 	Preexisting bool
+	// NetWindows is the socket's windows and queues at the reading (#229),
+	// and the time its data waited on the peer's window.
+	NetWindows
+}
+
+// NetWindows is which side of a connection stopped reading (#229). The socket
+// state is read from the target's own fd when the collector reads, by an
+// iterator linked to the target (pid mode, 6.1+): WindowsRead says it was.
+// The times need the kernel's tick, measured, so each has its own presence.
+// eBPF lane only.
+type NetWindows struct {
+	WindowsRead bool
+	// UnreadBytes: what the peer sent that the target has not read.
+	// UnsentBytes: what the target wrote that is not sent yet.
+	UnreadBytes uint64
+	UnsentBytes uint64
+	// RecvWindow: what the target's receive window still lets the peer send;
+	// 0 is full, the peer cannot send until the target reads. SendWindow: the
+	// window the peer last offered; 0 is the peer's full.
+	RecvWindow uint32
+	SendWindow uint32
+	// RecvFullMs: how long the target's window has been full, since the last
+	// data received, which filled it. SendWaitMs: how long the target's data
+	// has been waiting on the peer's window (the kernel's rwnd chronograph).
+	// Each only while it holds.
+	RecvFullMs  float64
+	RecvFull    bool
+	SendWaitMs  float64
+	SendWaiting bool
+	// RwndLimitedMs: the time the target's data waited on the peer's window
+	// since the capture, up to the reading: tcp_info's rwnd_limited, less
+	// what it held before. A connection whose open the probe did not see
+	// (older than the capture) counts from its first sampled send or
+	// receive, and has none before it.
+	RwndLimitedMs float64
+	RwndMeasured  bool
 }
 
 // The values of NetConn.Origin (#195).
@@ -315,6 +351,9 @@ type NetThroughputSample struct {
 	AcceptPorts     []AcceptPort `json:"accept_ports,omitempty"`
 	PeerHealthLost  uint64       `json:"peer_health_lost,omitempty"`
 	AcceptPortsLost uint64       `json:"accept_ports_lost,omitempty"`
+	// TickNs is the kernel's tick (a jiffy) as measured, 0 until it is
+	// (#229). PeerHealth's RwndTicks are in ticks. eBPF lane only.
+	TickNs float64 `json:"tick_ns,omitempty"`
 
 	Timestamp time.Time `json:"timestamp"`
 }
@@ -364,6 +403,13 @@ type PeerHealth struct {
 	RTTSamples uint64                    `json:"rtt_samples"`
 	RTTSumUs   uint64                    `json:"rtt_sum_us"`
 	RTT        [PeerHealthBuckets]uint64 `json:"rtt"`
+	// RwndTicks is the time the target's data waited on the peer's window,
+	// in kernel ticks (NetThroughputSample.TickNs), counted at the samples:
+	// a wait still open counts when the connection next sends, receives or
+	// closes. RwndConns is the connections the target opened that waited at
+	// all, counted at their close.
+	RwndTicks uint64 `json:"rwnd_ticks"`
+	RwndConns uint64 `json:"rwnd_conns"`
 }
 
 // AcceptPort is how many connections the target accepted on one local port,

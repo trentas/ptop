@@ -565,6 +565,16 @@ message NetworkReport {
   // Samples and accepts the kernel had no room for over the window.
   uint64 peer_health_lost = 22;
   uint64 accept_ports_lost = 23;
+  // The connections a zero window held at the window's last connection
+  // reading (#229): the target's own (recv_window 0, recv_full_ms: the target
+  // stopped reading), or the peer's with the target's data waiting
+  // (send_window 0 and send_wait_ms: the peer stopped reading). Ranked by how
+  // long, the longer of the two; each is the connection's last reading, its
+  // bytes over the window as in conns. A stall that ended before that reading
+  // is not here: the peer's side is in rwnd_limited_ms, the target's in no
+  // count. total_window_stalls counts them uncut.
+  repeated NetConn window_stalls = 24;
+  uint32 total_window_stalls = 25;
 }
 
 // PeerHealthReport is one peer's connections over the window (#229),
@@ -587,6 +597,11 @@ message PeerHealthReport {
   uint64 rtt_samples = 11;
   optional double rtt_mean_ms = 12;
   repeated uint64 rtt = 13;
+  // The time the target's data waited on this peer's window over the window
+  // (#229), absent when the kernel's tick was never measured; and the
+  // connections the target opened that waited at all, closed in it.
+  optional double rwnd_limited_ms = 14;
+  uint64 rwnd_limited_conns = 15;
 }
 
 // AcceptPortReport is the connections the target accepted on one local port

@@ -102,6 +102,7 @@ memory.bpf.o    bpf_map_lookup_elem
 network.bpf.o   bpf_current_task_under_cgroup
 network.bpf.o   bpf_get_current_pid_tgid
 network.bpf.o   bpf_get_ns_current_pid_tgid
+network.bpf.o   bpf_jiffies64
 network.bpf.o   bpf_ktime_get_ns
 network.bpf.o   bpf_map_delete_elem
 network.bpf.o   bpf_map_lookup_elem
@@ -109,6 +110,7 @@ network.bpf.o   bpf_map_update_elem
 network.bpf.o   bpf_probe_read_kernel
 network.bpf.o   bpf_ringbuf_reserve
 network.bpf.o   bpf_ringbuf_submit
+network.bpf.o   bpf_seq_write
 
 proc.bpf.o      bpf_get_current_comm
 proc.bpf.o      bpf_get_current_pid_tgid

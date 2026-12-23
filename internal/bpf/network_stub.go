@@ -27,6 +27,10 @@ type NetSnapshot struct {
 
 	SRTTUs       uint32
 	SRTTMeasured bool
+
+	RwndJ, RwndSeen   uint32
+	Sampled           bool
+	SampleNs, SampleJ uint64
 }
 
 type NetConnKey struct {

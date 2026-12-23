@@ -1606,7 +1606,9 @@ func (b *Builder) fsReport(target *pb.TargetInfo, n int) *pb.FsEventsReport {
 type connRow struct {
 	key    string
 	conn   *pb.NetConn // its last reading
+	at     int64       // and when it was taken
 	tx, rx mono
+	rwnd   mono // µs its data waited on the peer's window (#229)
 }
 
 type netAgg struct {
@@ -1621,6 +1623,7 @@ type netAgg struct {
 	accepts         map[uint32]*mono      // #229, by local port
 	healthLost      mono
 	acceptsLost     mono
+	tickNs          float64 // the kernel's tick, the last reading that knew it (#229)
 }
 
 // healthRow is one peer's record (#229), each counter and each bucket its own
@@ -1631,6 +1634,7 @@ type healthRow struct {
 	peer                                    string
 	origin                                  pb.ConnOrigin
 	opened, connectSum, closed, rtt, rttSum mono
+	rwnd, rwndConns                         mono // ticks; connections
 	connectB, lifetimeB, bytesB, requestsB  [collector.PeerHealthBuckets]mono
 	rttB                                    [collector.PeerHealthBuckets]mono
 }
@@ -1687,6 +1691,9 @@ func (a *netAgg) addThroughput(ts int64, s *pb.NetThroughputSample) {
 	}
 	a.healthLost.see(s.GetPeerHealthLost(), base)
 	a.acceptsLost.see(s.GetAcceptPortsLost(), base)
+	if s.TickNs != nil {
+		a.tickNs = s.GetTickNs()
+	}
 	for _, h := range s.GetPeerHealth() {
 		if a.health == nil {
 			a.health = make(map[string]*healthRow)
@@ -1702,6 +1709,8 @@ func (a *netAgg) addThroughput(ts int64, s *pb.NetThroughputSample) {
 		r.closed.see(h.GetClosed(), base)
 		r.rtt.see(h.GetRttSamples(), base)
 		r.rttSum.see(h.GetRttSumUs(), base)
+		r.rwnd.see(h.GetRwndLimitedTicks(), base)
+		r.rwndConns.see(h.GetRwndLimitedConns(), base)
 		seeBuckets(&r.connectB, h.GetConnect(), base)
 		seeBuckets(&r.lifetimeB, h.GetLifetime(), base)
 		seeBuckets(&r.bytesB, h.GetBytes(), base)
@@ -1782,7 +1791,7 @@ func (a *netAgg) peerIdle(n int) (top []*pb.PeerIdleHistogram, omitted uint64) {
 func (a *netAgg) peerHealth(n int) (top []*pb.PeerHealthReport, total uint32, omittedOpened uint64) {
 	rows := make([]*healthRow, 0, len(a.health))
 	for _, r := range a.health {
-		if r.opened.delta()+r.closed.delta()+r.rtt.delta() > 0 {
+		if r.opened.delta()+r.closed.delta()+r.rtt.delta()+r.rwnd.delta() > 0 {
 			rows = append(rows, r)
 		}
 	}
@@ -1805,6 +1814,10 @@ func (a *netAgg) peerHealth(n int) (top []*pb.PeerHealthReport, total uint32, om
 		if h.RttSamples > 0 {
 			h.RttMeanMs = proto.Float64(float64(r.rttSum.delta()) / float64(h.RttSamples) / 1e3)
 		}
+		if a.tickNs > 0 {
+			h.RwndLimitedMs = proto.Float64(float64(r.rwnd.delta()) * a.tickNs / 1e6)
+		}
+		h.RwndLimitedConns = r.rwndConns.delta()
 		top = append(top, h)
 	}
 	for _, r := range rest {
@@ -1855,10 +1868,55 @@ func (a *netAgg) addConns(ts int64, s *pb.NetworkSnapshot) {
 			r = &connRow{key: k}
 			a.rows[k] = r
 		}
-		r.conn = c
+		r.conn, r.at = c, ts
 		r.tx.see(c.GetTxBytes(), base)
 		r.rx.see(c.GetRxBytes(), base)
+		if c.RwndLimitedMs != nil {
+			// A connection whose wait was not counted yet at the baseline
+			// counts from 0: from its open, or its first sample.
+			r.rwnd.see(uint64(math.Round(c.GetRwndLimitedMs()*1e3)), base)
+		}
 	}
+}
+
+// windowStalls is the connections a zero window held at the last connection
+// reading (#229), ranked by how long.
+func (a *netAgg) windowStalls(n int) (top []*pb.NetConn, total uint32) {
+	stallMs := func(c *pb.NetConn) float64 {
+		ms := c.GetRecvFullMs()
+		if c.SendWindow != nil && c.GetSendWindow() == 0 && c.SendWaitMs != nil {
+			ms = max(ms, c.GetSendWaitMs())
+		}
+		return ms
+	}
+	var rows []*connRow
+	for _, r := range a.rows {
+		c := r.conn
+		if r.at != a.conns.last {
+			continue
+		}
+		if c.RecvFullMs != nil || (c.SendWindow != nil && c.GetSendWindow() == 0 && c.SendWaitMs != nil) {
+			rows = append(rows, r)
+		}
+	}
+	first, _ := ranked(rows, n,
+		func(r *connRow) float64 { return stallMs(r.conn) },
+		func(r *connRow) string { return r.key })
+	for _, r := range first {
+		top = append(top, r.report())
+	}
+	return top, uint32(len(rows))
+}
+
+// report is the row as the report lists it: its last reading, with what it
+// moved and waited over the window.
+func (r *connRow) report() *pb.NetConn {
+	conn := proto.Clone(r.conn).(*pb.NetConn)
+	conn.TxBytes, conn.RxBytes = r.tx.delta(), r.rx.delta()
+	if conn.RwndLimitedMs != nil {
+		conn.RwndLimitedMs = proto.Float64(float64(r.rwnd.delta()) / 1e3)
+	}
+	return conn
 }
 
 // connKey names one connection across readings: its type, both endpoints, and
@@ -1892,10 +1950,9 @@ func (b *Builder) netReport(target *pb.TargetInfo, n int) *pb.NetworkReport {
 		func(c *connRow) float64 { return float64(c.tx.delta() + c.rx.delta()) },
 		func(c *connRow) string { return c.key })
 	for _, c := range top {
-		conn := proto.Clone(c.conn).(*pb.NetConn)
-		conn.TxBytes, conn.RxBytes = c.tx.delta(), c.rx.delta()
-		r.Conns = append(r.Conns, conn)
+		r.Conns = append(r.Conns, c.report())
 	}
+	r.WindowStalls, r.TotalWindowStalls = a.windowStalls(n)
 	for _, c := range rest {
 		r.OmittedTxBytes += c.tx.delta()
 		r.OmittedRxBytes += c.rx.delta()

@@ -140,7 +140,8 @@ func peerHealth(raw []bpf.NetPeerHealth) []PeerHealth {
 		h := PeerHealth{Peer: formatAddr(r.Addr, r.Family),
 			Opened: r.Opened, ConnectSumNs: r.ConnectSumNs, Connect: r.Connect,
 			Closed: r.Closed, Lifetime: r.Lifetime, Bytes: r.Bytes, Requests: r.Requests,
-			RTTSamples: r.RTTSamples, RTTSumUs: r.RTTSumUs, RTT: r.RTT}
+			RTTSamples: r.RTTSamples, RTTSumUs: r.RTTSumUs, RTT: r.RTT,
+			RwndTicks: r.RwndTicks, RwndConns: r.RwndConns}
 		if r.Origin == bpf.NetOriginConnected {
 			h.Origin = ConnOriginConnected
 		}

@@ -36,7 +36,10 @@ const (
 // Origin is the kernel's when the program saw the open. Otherwise it is
 // "accepted" when the bootstrap found the connection on one of the target's
 // listening endpoints (seenOnListener, see listensOn), and unknown when not.
-func netConnFromRow(s bpf.NetSnapshot, preexisting, seenOnListener bool) (NetConn, bool) {
+//
+// sock is the socket iterator's record for the connection, nil where there is
+// none, and tickNs the kernel's tick, 0 until measured (netWindowsOf).
+func netConnFromRow(s bpf.NetSnapshot, preexisting, seenOnListener bool, sock *bpf.NetSock, tickNs float64) (NetConn, bool) {
 	if s.State == tcpStateCLOSE || s.State == tcpStateLISTEN {
 		return NetConn{}, false
 	}
@@ -62,7 +65,64 @@ func netConnFromRow(s bpf.NetSnapshot, preexisting, seenOnListener bool) (NetCon
 	if s.SRTTMeasured {
 		nc.SRTTMs, nc.SRTTMeasured = float64(s.SRTTUs)/1e3, true
 	}
+	nc.NetWindows = netWindowsOf(s, sock, tickNs)
 	return nc, true
+}
+
+// netWindowsOf is a connection's windows and queues (#229), from the socket
+// iterator's record, and its wait on the peer's window from the row.
+//
+//   - The windows and queues are the socket's at the reading. The target's
+//     receive window is what it still lets the peer send: rcv_wup + rcv_wnd
+//     is the edge it last offered, rcv_nxt how far the peer has sent.
+//   - Full since the last data received: with the window full no more data
+//     comes, so the last that came is what filled it.
+//   - Waiting since the rwnd chronograph's open interval began.
+//   - The time waited since the capture is the row's, up to its last sample,
+//     plus what the chronograph gained since. A row the program has not
+//     sampled has waited from 0 if the program saw it open, and has no
+//     baseline otherwise: the program's own rule, so a row reads the same
+//     before its first sample and after.
+//
+// Sequence numbers and jiffies wrap: they are subtracted as uint32.
+func netWindowsOf(s bpf.NetSnapshot, k *bpf.NetSock, tickNs float64) NetWindows {
+	var w NetWindows
+	if k != nil {
+		w.WindowsRead = true
+		w.UnreadBytes = uint64(k.RcvNxt - k.CopiedSeq)
+		w.UnsentBytes = uint64(k.WriteSeq - k.SndNxt)
+		if left := int32(k.RcvWup + k.RcvWnd - k.RcvNxt); left > 0 {
+			w.RecvWindow = uint32(left)
+		}
+		w.SendWindow = k.SndWnd
+	}
+	if tickNs <= 0 {
+		return w
+	}
+	ms := func(ticks uint32) float64 { return float64(ticks) * tickNs / 1e6 }
+	rwnd, known := s.RwndJ, s.Sampled
+	if k != nil {
+		now := uint32(k.Jiffies)
+		if w.RecvWindow == 0 {
+			w.RecvFullMs, w.RecvFull = ms(now-k.LrcvTime), true
+		}
+		if k.ChronoType == bpf.NetChronoRwndLimited {
+			w.SendWaitMs, w.SendWaiting = ms(now-k.ChronoStart), true
+		}
+		raw := k.RwndRaw()
+		switch {
+		case s.Sampled:
+			if d := int32(raw - s.RwndSeen); d > 0 {
+				rwnd += uint32(d)
+			}
+		case s.Origin != bpf.NetOriginUnknown:
+			rwnd, known = raw, true
+		}
+	}
+	if known {
+		w.RwndLimitedMs, w.RwndMeasured = ms(rwnd), true
+	}
+	return w
 }
 
 // netEndpoint is one end of a socket as the kernel's tables give it: the
