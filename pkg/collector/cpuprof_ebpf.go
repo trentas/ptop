@@ -3,6 +3,7 @@
 package collector
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -24,22 +25,39 @@ import (
 //
 // No /proc fallback exists and none is possible: nothing outside the kernel can
 // tell you which function a process was in.
+//
+// Each sample arrives with the target's registers and a copy of its stack,
+// and readLoop unwinds it with each module's .eh_frame (#221): the kernel's
+// frame-pointer walk ended at the first function built without frame
+// pointers.
 type CPUProfEBPFCollector struct {
 	prof *bpf.CPUProfiler
 	sym  *symbol.Symbolizer // nil when /proc maps could not be parsed
+	unw  *symbol.Unwinder   // readLoop-only; nil with sym
 	syms *symbol.Debuginfod // optional off-ELF symbol source (#119)
 	hz   int
 	ch   chan interface{}
 	stop chan struct{}
+	read chan struct{} // closed when readLoop returns
 	pid  int
 
 	mu         sync.Mutex
+	stacks     *cpuStacks
 	siteCache  map[int32]rawCPUSite     // stack_id → resolved leaf (cache)
 	stackCache map[int32][]symbol.Frame // stack_id → full leaf-first frames
 	lastAt     time.Time                // publishLoop-only: window baseline
 	lastFired  uint64                   // publishLoop-only: delivered samples
+	lastLost   uint64                   // publishLoop-only: samples the ring had no room for
 	listCap    int                      // sites per reading; set before Start
 }
+
+// framePointersOnlyForSelftest makes the unwind follow frame pointers alone,
+// as the kernel's walk did before #221.
+var framePointersOnlyForSelftest bool
+
+// UnwindFramePointersOnlyForSelftest is that, for the selftest's control. Set
+// it before Start.
+func UnwindFramePointersOnlyForSelftest(on bool) { framePointersOnlyForSelftest = on }
 
 const (
 	// cpuProfTopSites matches heapTopCallSites: the list is a top-N and the
@@ -63,6 +81,8 @@ func NewCPUProfEBPFCollector(hz int, syms *symbol.Debuginfod) *CPUProfEBPFCollec
 		syms:       syms,
 		ch:         make(chan interface{}, 16),
 		stop:       make(chan struct{}),
+		read:       make(chan struct{}),
+		stacks:     newCPUStacks(),
 		siteCache:  make(map[int32]rawCPUSite),
 		stackCache: make(map[int32][]symbol.Frame),
 		listCap:    cpuProfTopSites,
@@ -97,20 +117,21 @@ func (c *CPUProfEBPFCollector) Start(pid int) error {
 	// less than the point and more than nothing.
 	if sym, err := symbol.NewSymbolizer(pid, symbol.WithDebuginfod(c.syms)); err == nil {
 		c.sym = sym
+		c.unw = sym.NewUnwinder()
+		if framePointersOnlyForSelftest {
+			c.unw.FramePointersOnly()
+		}
 	} else {
 		fmt.Fprintf(os.Stderr, "cpuprof: symbolization unavailable for pid %d: %v\n", pid, err)
 	}
 
-	// Baseline now rather than on the first tick, so the first published
-	// window covers the time since attach instead of since process start.
-	if _, err := c.prof.Samples(); err != nil {
-		fmt.Fprintf(os.Stderr, "cpuprof: clearing the initial window: %v\n", err)
-	}
+	// The window starts at the attach: the ring holds nothing older.
 	if r, err := c.prof.Rate(); err == nil {
-		c.lastFired = r.Fired
+		c.lastFired, c.lastLost = r.Fired, r.Lost
 	}
 	c.lastAt = time.Now()
 
+	go c.readLoop(prof)
 	go c.publishLoop()
 	return nil
 }
@@ -118,9 +139,55 @@ func (c *CPUProfEBPFCollector) Start(pid int) error {
 func (c *CPUProfEBPFCollector) Stop() {
 	close(c.stop)
 	if c.prof != nil {
-		_ = c.prof.Close()
+		_ = c.prof.Close() // ends readLoop's Read
+		<-c.read
 		c.prof = nil
 	}
+}
+
+// readLoop unwinds each sample as it arrives and counts it by stack. It owns
+// the unwinder, whose rule cache is not shared.
+func (c *CPUProfEBPFCollector) readLoop(prof *bpf.CPUProfiler) {
+	defer close(c.read)
+	var s bpf.CPUProfSample
+	addrs := make([]uint64, 0, symbol.MaxUnwindFrames)
+	for {
+		if err := prof.Read(&s); err != nil {
+			if errors.Is(err, bpf.ErrClosed) {
+				return
+			}
+			select {
+			case <-c.stop:
+				return
+			default:
+			}
+			fmt.Fprintf(os.Stderr, "cpuprof: reading a sample: %v\n", err)
+			continue
+		}
+		var end symbol.StackEnd
+		addrs, end = c.unwind(&s, addrs[:0])
+		c.mu.Lock()
+		c.stacks.record(addrs, end, s.Kernel)
+		c.mu.Unlock()
+	}
+}
+
+// unwind is one sample's stack, leaf first, and how it ended.
+func (c *CPUProfEBPFCollector) unwind(s *bpf.CPUProfSample, out []uint64) ([]uint64, symbol.StackEnd) {
+	switch {
+	case s.Regs && c.unw != nil:
+		return c.unw.Unwind(symbol.Regs{PC: s.PC, SP: s.SP, FP: s.FP, LR: s.LR},
+			symbol.StackMemory{Base: s.Base, Bytes: s.Stack}, out)
+	case s.Regs:
+		// No mappings to unwind against: the leaf alone, said so.
+		if s.PC == 0 {
+			return out, symbol.StackLost
+		}
+		return append(out, s.PC), symbol.StackLost
+	case len(s.FPStack) > 0:
+		return append(out, s.FPStack...), symbol.StackFramePointers
+	}
+	return out, 0 // not captured
 }
 
 func (c *CPUProfEBPFCollector) Subscribe() <-chan interface{} { return c.ch }
@@ -152,31 +219,49 @@ func (c *CPUProfEBPFCollector) snapshot() (CPUProfile, error) {
 	if c.prof == nil {
 		return CPUProfile{}, fmt.Errorf("profiler not open")
 	}
-	samples, err := c.prof.Samples()
-	if err != nil {
-		return CPUProfile{}, err
-	}
 	rate, err := c.prof.Rate()
 	if err != nil {
 		return CPUProfile{}, err
 	}
+	c.mu.Lock()
+	w := c.stacks.drain()
+	c.mu.Unlock()
 
 	now := time.Now()
 	window := now.Sub(c.lastAt)
 	firedDelta := rate.Fired - c.lastFired
-	c.lastAt, c.lastFired = now, rate.Fired
+	// The samples the ring had no room for are counted with no stack: they
+	// are in the total, the unresolved count and not_captured.
+	lost := rate.Lost - c.lastLost
+	c.lastAt, c.lastFired, c.lastLost = now, rate.Fired, rate.Lost
+	w.ends.NotCaptured += lost
 
-	raw := make([]rawCPUSite, 0, len(samples))
-	var total, kernel uint64
-	for sid, n := range samples {
-		total += n.Samples
-		kernel += n.Kernel
-		r := c.resolveSite(sid, n.Samples)
-		r.Kernel = n.Kernel
+	raw := make([]rawCPUSite, 0, len(w.byStack)+len(w.byLeaf)+1)
+	for sid, n := range w.byStack {
+		r := c.resolveSite(sid)
+		r.Samples, r.Kernel = n.samples, n.kernel
 		raw = append(raw, r)
+	}
+	for leaf, n := range w.byLeaf {
+		r := rawCPUSite{Addr: leaf, StackID: -1, Samples: n.samples, Kernel: n.kernel, End: symbol.StackDepth}
+		if c.sym != nil {
+			r.Frame = c.sym.Symbolize(leaf)
+		}
+		raw = append(raw, r)
+	}
+	if n := w.none.samples + lost; n > 0 {
+		raw = append(raw, rawCPUSite{StackID: -1, Samples: n, Kernel: w.none.kernel})
+	}
+	var total, kernel uint64
+	for _, r := range raw {
+		total += r.Samples
+		kernel += r.Kernel
 	}
 	sites, unresolved := foldCPUSites(raw)
 	top, omitted := topCPUSites(sites, c.listCap)
+	for i := range top {
+		top[i].Stack = c.siteStack(top[i].StackID)
+	}
 
 	return CPUProfile{
 		Timestamp:         now,
@@ -190,7 +275,22 @@ func (c *CPUProfEBPFCollector) snapshot() (CPUProfile, error) {
 		OmittedSamples:    omitted.Samples,
 		StackScope:        StackScopeUser,
 		KernelSamples:     kernel,
+		LeafStates:        countLeafStates(raw),
+		StackEnds:         w.ends,
 	}, nil
+}
+
+// siteStack is a listed site's stack for the stream: its first
+// CPUSiteStackFrames frames.
+func (c *CPUProfEBPFCollector) siteStack(id int32) []symbol.Frame {
+	fr, ok := c.ResolveStack(uint64(uint32(id)))
+	if !ok || id < 0 {
+		return nil
+	}
+	if len(fr) > CPUSiteStackFrames {
+		fr = fr[:CPUSiteStackFrames]
+	}
+	return fr
 }
 
 // resolveSite resolves one stack id to its LEAF frame — the function that was
@@ -203,25 +303,18 @@ func (c *CPUProfEBPFCollector) snapshot() (CPUProfile, error) {
 // wrapper are the mechanism rather than the destination. On this axis the leaf
 // IS the answer: if the target is in runtime.memmove, that is where its CPU
 // went, and a consumer that wants to attribute it to a caller has StackID.
-func (c *CPUProfEBPFCollector) resolveSite(stackID int32, samples uint64) rawCPUSite {
+func (c *CPUProfEBPFCollector) resolveSite(stackID int32) rawCPUSite {
 	c.mu.Lock()
 	cached, ok := c.siteCache[stackID]
+	st, found := c.stacks.stack(stackID)
 	c.mu.Unlock()
 	if ok {
-		cached.Samples = samples
 		return cached
 	}
 
-	site := rawCPUSite{StackID: stackID, Samples: samples}
-	frames, err := c.prof.ResolveStack(stackID)
-	if err == nil {
-		for _, f := range frames {
-			if f == 0 {
-				continue
-			}
-			site.Addr = f
-			break
-		}
+	site := rawCPUSite{StackID: stackID}
+	if found && len(st.addrs) > 0 {
+		site.Addr, site.Stack, site.End = st.addrs[0], st.addrs, st.end
 	}
 	if c.sym != nil && site.Addr != 0 {
 		site.Frame = c.sym.Symbolize(site.Addr)
@@ -238,7 +331,7 @@ func (c *CPUProfEBPFCollector) resolveSite(stackID int32, samples uint64) rawCPU
 // EventStreamService.ResolveStack RPC for this source (#54/#89); safe for
 // concurrent use.
 func (c *CPUProfEBPFCollector) ResolveStack(stackID uint64) ([]symbol.Frame, bool) {
-	if c.prof == nil || int32(stackID) < 0 {
+	if stackID > 1<<31-1 {
 		return nil, false
 	}
 	sid := int32(stackID)
@@ -247,12 +340,12 @@ func (c *CPUProfEBPFCollector) ResolveStack(stackID uint64) ([]symbol.Frame, boo
 		c.mu.Unlock()
 		return fr, true
 	}
+	st, ok := c.stacks.stack(sid)
 	c.mu.Unlock()
-
-	addrs, err := c.prof.ResolveStack(sid)
-	if err != nil || len(addrs) == 0 {
+	if !ok || len(st.addrs) == 0 {
 		return nil, false
 	}
+	addrs := st.addrs
 	frames := make([]symbol.Frame, len(addrs))
 	for i, a := range addrs {
 		if c.sym != nil {

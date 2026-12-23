@@ -3,11 +3,17 @@
 package bpf
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
+	"time"
 	"unsafe"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
+	"github.com/cilium/ebpf/features"
+	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
 	"golang.org/x/sys/unix"
 )
@@ -23,23 +29,70 @@ import (
 // the pre-#108 one (perf_event_open per online CPU, PERF_EVENT_IOC_SET_BPF,
 // PERF_EVENT_IOC_ENABLE), with the counter replaced by a stack aggregate and
 // the requested rate now published beside the achieved one.
+//
+// Each sample is a ring record carrying the user registers and a copy of the
+// top of the stack (#221), which the collector unwinds: see Read.
 type CPUProfiler struct {
-	coll    *ebpf.Collection
-	counts  *ebpf.Map // cpuprof_counts: stack_id → CPUProfCount
-	stacks  *ebpf.Map // cpuprof_stacks: STACK_TRACE
-	rate    *ebpf.Map // cpuprof_rate: per-CPU {fired, hit}
-	perfFDs []int     // one per online CPU
-	ncpu    int
-	hz      int
+	coll     *ebpf.Collection
+	samples  *ringbuf.Reader // cpuprof_samples
+	rate     *ebpf.Map       // cpuprof_rate: per-CPU {fired, hit, lost}
+	perfFDs  []int           // one per online CPU
+	ncpu     int
+	hz       int
+	taskRegs bool
+	rec      ringbuf.Record
 }
 
-// cpuprofStackDepth mirrors CPUPROF_STACK_DEPTH in the C.
-const cpuprofStackDepth = 32
+// The record's layout, mirrored from struct cpuprof_sample in the C.
+const (
+	cpuprofPage       = 4096
+	cpuprofStackPages = 5
+	cpuprofFPDepth    = 32
+
+	cpuprofFKernel = 1
+	cpuprofFRegs   = 2
+	cpuprofFFP     = 4
+
+	cpuprofOffFlags   = 0
+	cpuprofOffCopied  = 4
+	cpuprofOffPC      = 8
+	cpuprofOffSP      = 16
+	cpuprofOffFP      = 24
+	cpuprofOffLR      = 32
+	cpuprofOffBase    = 40
+	cpuprofOffFPBytes = 48
+	cpuprofOffFPStack = 56
+	cpuprofOffStack   = cpuprofOffFPStack + cpuprofFPDepth*8
+
+	// CPUProfSampleSize is the record's size: what the ring carries per
+	// sample.
+	CPUProfSampleSize = cpuprofOffStack + cpuprofStackPages*cpuprofPage
+
+	// CPUProfStackCopyBytes is the most stack a sample copies.
+	CPUProfStackCopyBytes = cpuprofStackPages * cpuprofPage
+)
 
 // cpuProfRateStat mirrors struct cpuprof_rate_stat. Keep byte-for-byte.
 type cpuProfRateStat struct {
 	Fired uint64
 	Hit   uint64
+	Lost  uint64
+}
+
+// CPUProfSample is one sample: the user registers and the stack copied from
+// Base, or, where the registers could not be read, the kernel's
+// frame-pointer walk.
+type CPUProfSample struct {
+	// Kernel: the sample interrupted the CPU in kernel mode (#152).
+	Kernel bool
+	// Regs: PC, SP, FP and LR are the user registers, and Stack holds the
+	// copy. Otherwise FPStack holds the kernel's walk, leaf first.
+	Regs           bool
+	PC, SP, FP, LR uint64
+	Base           uint64
+	// Stack aliases the reader's buffer: it is valid until the next Read.
+	Stack   []byte
+	FPStack []uint64
 }
 
 // CPUProfRate is the sampler's own bookkeeping over the whole capture: every
@@ -56,6 +109,9 @@ type cpuProfRateStat struct {
 type CPUProfRate struct {
 	Fired uint64
 	Hit   uint64
+	// Lost is the samples of Hit the ring had no room for: counted, with no
+	// stack.
+	Lost uint64
 }
 
 // OpenCPUProfiler attaches the sampler to target at hz samples per second per
@@ -76,11 +132,37 @@ func OpenCPUProfiler(target Target, hz int) (*CPUProfiler, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A kernel-mode sample reads the registers its task saved when the
+	// kernel has the helper (5.15+); before, it falls back to the kernel's
+	// frame-pointer walk. The probe needs no capability the sampler lacks.
+	taskRegs := !noTaskRegsForSelftest &&
+		features.HaveProgramHelper(ebpf.PerfEvent, asm.FnGetCurrentTaskBtf) == nil &&
+		features.HaveProgramHelper(ebpf.PerfEvent, asm.FnTaskPtRegs) == nil
+	if taskRegs {
+		if err := spec.Variables["have_task_regs"].Set(uint32(1)); err != nil {
+			return nil, fmt.Errorf("cpuprof: set have_task_regs: %w", err)
+		}
+	}
+	// One event per ONLINE cpu, by id — not runtime.NumCPU(), which reports
+	// the size of ptop's own affinity mask and would leave the target's time
+	// on the rest of the machine unsampled whenever ptop is confined to a
+	// cpuset (#108). Ids and not just a count: hot-unplug leaves gaps.
+	cpus, err := onlineCPUs()
+	if err != nil {
+		return nil, err
+	}
+	ringSize := cpuprofRingBytes(len(cpus), hz)
+	if rs, ok := spec.Maps["cpuprof_samples"]; ok {
+		rs.MaxEntries = ringSize
+	}
+	if err := spec.Variables["wake_bytes"].Set(uint64(ringSize / 2)); err != nil {
+		return nil, fmt.Errorf("cpuprof: set wake_bytes: %w", err)
+	}
 	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load cpuprof BPF collection: %w", err)
 	}
-	p := &CPUProfiler{coll: coll, hz: hz}
+	p := &CPUProfiler{coll: coll, hz: hz, taskRegs: taskRegs}
 
 	targetMap := coll.Maps["cpuprof_target_pid"]
 	if targetMap == nil {
@@ -97,13 +179,17 @@ func OpenCPUProfiler(target Target, hz int) (*CPUProfiler, error) {
 		return nil, fmt.Errorf("set cpuprof_target_pid: %w", err)
 	}
 
-	p.counts = coll.Maps["cpuprof_counts"]
-	p.stacks = coll.Maps["cpuprof_stacks"]
 	p.rate = coll.Maps["cpuprof_rate"]
-	if p.counts == nil || p.stacks == nil || p.rate == nil {
+	ring := coll.Maps["cpuprof_samples"]
+	if p.rate == nil || ring == nil {
 		p.Close()
-		return nil, errors.New("cpuprof_counts / cpuprof_stacks / cpuprof_rate map not found")
+		return nil, errors.New("cpuprof_samples / cpuprof_rate map not found")
 	}
+	if p.samples, err = ringbuf.NewReader(ring); err != nil {
+		p.Close()
+		return nil, fmt.Errorf("cpuprof: ring reader: %w", err)
+	}
+	p.samples.SetDeadline(time.Now().Add(cpuprofPoll))
 
 	prog := coll.Programs["handle_cpu_sample"]
 	if prog == nil {
@@ -111,15 +197,6 @@ func OpenCPUProfiler(target Target, hz int) (*CPUProfiler, error) {
 		return nil, errors.New("handle_cpu_sample program not found")
 	}
 
-	// One event per ONLINE cpu, by id — not runtime.NumCPU(), which reports
-	// the size of ptop's own affinity mask and would leave the target's time
-	// on the rest of the machine unsampled whenever ptop is confined to a
-	// cpuset (#108). Ids and not just a count: hot-unplug leaves gaps.
-	cpus, err := onlineCPUs()
-	if err != nil {
-		p.Close()
-		return nil, err
-	}
 	p.ncpu = len(cpus)
 	for _, cpu := range cpus {
 		attr := unix.PerfEventAttr{
@@ -159,45 +236,92 @@ func OpenCPUProfiler(target Target, hz int) (*CPUProfiler, error) {
 	return p, nil
 }
 
-// Samples drains the per-stack sample counts and CLEARS them, so each call
-// returns exactly the window since the previous one. A negative key is a stack
-// walk that failed; the caller reports those as an unresolved count rather
-// than as a call site.
-//
-// Read-and-delete rather than cumulative-and-diff, for two reasons. The kernel
-// hash is bounded (8192 entries): left to accumulate, a long capture fills it
-// with stacks that stopped being sampled hours ago and then silently refuses
-// new ones. And a window is what this axis means — a share computed over the
-// whole capture hides a regression that started a minute ago.
-//
-// The read and the delete are two passes rather than one interleaved walk:
-// deleting the key the iterator just returned makes the kernel's get_next_key
-// restart from the first bucket, which can yield duplicates or loop. The cost
-// is that samples landing between the two passes are deleted uncounted —
-// bounded by how long the walk takes (milliseconds) against a window of about
-// a second, and paid only by stacks that are being sampled right now.
-func (p *CPUProfiler) Samples() (map[int32]CPUProfCount, error) {
-	if p == nil || p.counts == nil {
-		return nil, errors.New("profiler not initialized")
+// Read blocks for the next sample and decodes it into out. out.Stack aliases
+// the reader's buffer, valid until the next Read. It returns ErrClosed once
+// Close has run, which is how the reader's loop ends.
+func (p *CPUProfiler) Read(out *CPUProfSample) error {
+	if p == nil || p.samples == nil {
+		return ErrClosed
 	}
-	out := make(map[int32]CPUProfCount, 64)
-	var k int32
-	var v CPUProfCount
-	iter := p.counts.Iterate()
-	for iter.Next(&k, &v) {
-		out[k] = v
+	for {
+		err := p.samples.ReadInto(&p.rec)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			// The poll: the records the program did not wake the reader for.
+			p.samples.SetDeadline(time.Now().Add(cpuprofPoll))
+			continue
+		}
+		if errors.Is(err, ringbuf.ErrClosed) {
+			return ErrClosed
+		}
+		if err != nil {
+			return err
+		}
+		return decodeCPUProfSample(p.rec.RawSample, out)
 	}
-	if err := iter.Err(); err != nil {
-		return nil, err
-	}
-	for k := range out {
-		key := k
-		// A key deleted under us (it cannot be, today — nothing else deletes)
-		// is not an error worth failing a window over.
-		_ = p.counts.Delete(&key)
-	}
-	return out, nil
 }
+
+// cpuprofPoll is how often the reader reads the ring when no record woke it:
+// a sample is read at most this long after it was taken.
+const cpuprofPoll = 50 * time.Millisecond
+
+// cpuprofRingBytes sizes the ring for a quarter second of samples on every
+// CPU, so a reader the half-full wakeup reaches late loses nothing: 4 MiB at
+// least, 64 MiB at most, a power of two as the kernel requires.
+func cpuprofRingBytes(ncpu, hz int) uint32 {
+	want := uint64(ncpu) * uint64(hz) * CPUProfSampleSize / 4
+	size := uint64(4 << 20)
+	for size < want && size < 64<<20 {
+		size <<= 1
+	}
+	return uint32(size)
+}
+
+// ErrClosed: the profiler was closed.
+var ErrClosed = errors.New("cpuprof: closed")
+
+// decodeCPUProfSample reads a record laid out as struct cpuprof_sample.
+func decodeCPUProfSample(b []byte, out *CPUProfSample) error {
+	if len(b) < CPUProfSampleSize {
+		return fmt.Errorf("cpuprof: a record of %d bytes, want %d", len(b), CPUProfSampleSize)
+	}
+	le := binary.LittleEndian
+	flags := le.Uint32(b[cpuprofOffFlags:])
+	*out = CPUProfSample{
+		Kernel:  flags&cpuprofFKernel != 0,
+		Regs:    flags&cpuprofFRegs != 0,
+		FPStack: out.FPStack[:0],
+	}
+	if out.Regs {
+		copied := le.Uint32(b[cpuprofOffCopied:])
+		if copied > CPUProfStackCopyBytes {
+			copied = CPUProfStackCopyBytes
+		}
+		out.PC = le.Uint64(b[cpuprofOffPC:])
+		out.SP = le.Uint64(b[cpuprofOffSP:])
+		out.FP = le.Uint64(b[cpuprofOffFP:])
+		out.LR = le.Uint64(b[cpuprofOffLR:])
+		out.Base = le.Uint64(b[cpuprofOffBase:])
+		out.Stack = b[cpuprofOffStack : cpuprofOffStack+int(copied)]
+	}
+	if flags&cpuprofFFP != 0 {
+		n := int(le.Uint32(b[cpuprofOffFPBytes:])) / 8
+		if n > cpuprofFPDepth {
+			n = cpuprofFPDepth
+		}
+		for i := 0; i < n; i++ {
+			a := le.Uint64(b[cpuprofOffFPStack+8*i:])
+			if a == 0 {
+				break
+			}
+			out.FPStack = append(out.FPStack, a)
+		}
+	}
+	return nil
+}
+
+// TaskRegs says whether a kernel-mode sample reads the registers its task
+// saved (5.15+), rather than the kernel's frame-pointer walk.
+func (p *CPUProfiler) TaskRegs() bool { return p != nil && p.taskRegs }
 
 // Rate returns the sampler's cumulative delivery counts, summed over CPUs. The
 // collector turns the delta into the achieved per-CPU frequency.
@@ -214,28 +338,9 @@ func (p *CPUProfiler) Rate() (CPUProfRate, error) {
 	for _, s := range perCPU {
 		r.Fired += s.Fired
 		r.Hit += s.Hit
+		r.Lost += s.Lost
 	}
 	return r, nil
-}
-
-// ResolveStack returns the user-stack frames captured for stackID (leaf first),
-// trailing zero slots trimmed. A negative id (the walk failed) yields nil.
-func (p *CPUProfiler) ResolveStack(stackID int32) ([]uint64, error) {
-	if stackID < 0 {
-		return nil, nil
-	}
-	if p == nil || p.stacks == nil {
-		return nil, errors.New("profiler not initialized")
-	}
-	var frames [cpuprofStackDepth]uint64
-	if err := p.stacks.Lookup(uint32(stackID), &frames); err != nil {
-		return nil, err
-	}
-	n := len(frames)
-	for n > 0 && frames[n-1] == 0 {
-		n--
-	}
-	return frames[:n], nil
 }
 
 // RequestedHz is the per-CPU rate the sampler asked the kernel for. It is
@@ -265,10 +370,20 @@ func (p *CPUProfiler) Close() error {
 		_ = unix.Close(fd)
 	}
 	p.perfFDs = nil
+	if p.samples != nil {
+		_ = p.samples.Close()
+	}
 	if p.coll != nil {
 		p.coll.Close()
 		p.coll = nil
-		p.counts, p.stacks, p.rate = nil, nil, nil
+		p.rate = nil
 	}
 	return nil
 }
+
+// noTaskRegsForSelftest makes a kernel-mode sample take the kernel's
+// frame-pointer walk, as on a kernel without bpf_task_pt_regs.
+var noTaskRegsForSelftest bool
+
+// NoTaskRegsForSelftest is that, for the selftest's control.
+func NoTaskRegsForSelftest(on bool) { noTaskRegsForSelftest = on }

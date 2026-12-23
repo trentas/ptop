@@ -12,12 +12,29 @@ type CPUProfiler struct{}
 type CPUProfRate struct {
 	Fired uint64
 	Hit   uint64
+	Lost  uint64
 }
 
-func OpenCPUProfiler(Target, int) (*CPUProfiler, error)       { return nil, errCPUProfStub }
-func (*CPUProfiler) Samples() (map[int32]CPUProfCount, error) { return nil, errCPUProfStub }
-func (*CPUProfiler) Rate() (CPUProfRate, error)               { return CPUProfRate{}, errCPUProfStub }
-func (*CPUProfiler) ResolveStack(int32) ([]uint64, error)     { return nil, errCPUProfStub }
-func (*CPUProfiler) RequestedHz() int                         { return 0 }
-func (*CPUProfiler) NumCPU() int                              { return 0 }
-func (*CPUProfiler) Close() error                             { return nil }
+// CPUProfSample mirrors the real type.
+type CPUProfSample struct {
+	Kernel         bool
+	Regs           bool
+	PC, SP, FP, LR uint64
+	Base           uint64
+	Stack          []byte
+	FPStack        []uint64
+}
+
+// ErrClosed mirrors the real sentinel.
+var ErrClosed = errors.New("cpuprof: closed")
+
+func OpenCPUProfiler(Target, int) (*CPUProfiler, error) { return nil, errCPUProfStub }
+func (*CPUProfiler) Read(*CPUProfSample) error          { return ErrClosed }
+func (*CPUProfiler) Rate() (CPUProfRate, error)         { return CPUProfRate{}, errCPUProfStub }
+func (*CPUProfiler) TaskRegs() bool                     { return false }
+func (*CPUProfiler) RequestedHz() int                   { return 0 }
+func (*CPUProfiler) NumCPU() int                        { return 0 }
+func (*CPUProfiler) Close() error                       { return nil }
+
+// NoTaskRegsForSelftest mirrors the real hook.
+func NoTaskRegsForSelftest(bool) {}

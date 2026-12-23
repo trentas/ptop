@@ -1,6 +1,10 @@
 package collector
 
-import "time"
+import (
+	"time"
+
+	"github.com/trentas/ptop/pkg/symbol"
+)
 
 // ─── CPU ─────────────────────────────────────────────────────────────────────
 
@@ -34,7 +38,7 @@ type CPUSite struct {
 	Line    int    `json:"line"`     // hottest line within Func (0 if unknown)
 	Module  string `json:"module"`   // backing module basename ("" if unresolved)
 	Offset  uint64 `json:"offset"`   // module-relative offset — comparable across runs/ASLR
-	StackID int32  `json:"stack_id"` // kernel stack-map id (<0 unknown); resolves to full frames
+	StackID int32  `json:"stack_id"` // the dominant sample's stack (<0 none); resolves to full frames
 
 	// Samples is how many samples landed in this function during the window,
 	// and SharePct its share of CPUProfile.TotalSamples.
@@ -52,6 +56,44 @@ type CPUSite struct {
 	// to this user frame because kernel frames are not named (#152). "This
 	// function's 40% is 35 points of syscall" reads here.
 	KernelSamples uint64 `json:"kernel_samples"`
+
+	// State is how much of the leaf was named (#221).
+	State symbol.State `json:"state"`
+
+	// Stack is the dominant sample's stack, leaf first, unwound from a copy of
+	// the target's stack (#221): who called Func. At most CPUSiteStackFrames
+	// frames; StackDepth is how many it had, and StackEnd how it ended.
+	Stack      []symbol.Frame  `json:"stack,omitempty"`
+	StackDepth int             `json:"stack_depth"`
+	StackEnd   symbol.StackEnd `json:"stack_end"`
+}
+
+// CPUSiteStackFrames is the most frames a site's stack carries on the stream.
+// The rest are one ResolveStack away.
+const CPUSiteStackFrames = 32
+
+// SymbolStateCounts counts samples by their leaf's state (#221). They sum to
+// the profile's TotalSamples.
+type SymbolStateCounts struct {
+	Symbolized   uint64 `json:"symbolized"`
+	FunctionOnly uint64 `json:"function_only"`
+	ModuleOffset uint64 `json:"module_offset"`
+	// Includes the samples with no stack at all (StackEndCounts.NotCaptured).
+	Unresolved uint64 `json:"unresolved"`
+}
+
+// StackEndCounts counts samples by how their stack ended (#221). They sum to
+// the profile's TotalSamples.
+type StackEndCounts struct {
+	Complete uint64 `json:"complete"`
+	Depth    uint64 `json:"depth"`
+	Copy     uint64 `json:"copy"`
+	Lost     uint64 `json:"lost"`
+	// NotCaptured: counted, with no stack: the ring had no room for it.
+	NotCaptured uint64 `json:"not_captured"`
+	// FramePointers: the kernel's frame-pointer walk, where the kernel has no
+	// bpf_task_pt_regs, for a sample in kernel mode. Its end is not known.
+	FramePointers uint64 `json:"frame_pointers"`
 }
 
 // CPUProfile is the periodic per-function CPU attribution snapshot (#125) —
@@ -76,16 +118,15 @@ type CPUProfile struct {
 	TotalSamples uint64 `json:"total_samples"`
 
 	// UnresolvedSamples is the samples whose leaf could not be established at
-	// all — bpf_get_stackid failed, or nothing symbolized the address. They are
+	// all — no stack was captured, or nothing symbolized the address. They are
 	// counted here instead of taking a slot in Sites, so a blind axis says it
 	// is blind rather than ranking the few stacks that happened to resolve.
 	//
 	// NOT a frame-pointer problem, contrary to the obvious guess: a perf
 	// sample's leaf comes from the interrupted register state rather than from
-	// unwinding, so it resolves either way. Measured on one C target built both
-	// ways, the arms differed only in the DEPTH of the stack above the leaf and
-	// both reported zero here. Missing frame pointers cost ResolveStack's
-	// answer, not this ranking.
+	// unwinding, so it resolves either way. A stack without frame pointers
+	// costs the callers, which the unwinder now recovers (#221), not this
+	// ranking.
 	//
 	// Because they are in TotalSamples but not in Sites, the SharePct values
 	// sum to LESS than 100 and the shortfall is exactly the blind fraction.
@@ -119,6 +160,11 @@ type CPUProfile struct {
 	// missing function can account for. Same contract as HeapStats (#109).
 	TotalSites     uint32 `json:"total_sites"`
 	OmittedSamples uint64 `json:"omitted_samples"`
+
+	// LeafStates and StackEnds are the samples by how much of their leaf was
+	// named and by how their stack ended (#221). Each sums to TotalSamples.
+	LeafStates SymbolStateCounts `json:"leaf_states"`
+	StackEnds  StackEndCounts    `json:"stack_ends"`
 }
 
 // ─── Syscalls ─────────────────────────────────────────────────────────────────

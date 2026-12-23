@@ -261,8 +261,19 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > requested — those differ by 10-20% on a quiet host — and how many samples it
 > could not name at all. (That last one is *not* about frame pointers: a
 > sample's leaf comes from the interrupted registers, not from unwinding, so a
-> target built without them still gets named. What it loses is the depth of the
-> stack `ResolveStack` returns.)
+> target built without them still gets named.)
+>
+> Each site also carries its **stack**, and a target built without frame
+> pointers gets that whole too (#221): the sampler copies the top of the stack
+> and ptop unwinds it with each module's `.eh_frame`, as `perf --call-graph
+> dwarf` does. A stack says how it ended: `complete`, cut at `depth` or at the
+> end of the `copy`, or `lost` where no rule could step past a frame. A frame
+> says how much of its name was found: `symbolized`, `function_only`,
+> `module_offset` (a stripped module: module, offset and build-id, which
+> `--symbol-cache` or debuginfod can name later) or `unresolved`. The profile
+> counts both over all its samples (`stack_ends`, `leaf_states`), so a consumer
+> knows how much of it is readable before reading any of it.
+> [`docs/unwinding.md`](docs/unwinding.md) records why it unwinds this way.
 >
 > Its sites are user frames only, and the profile says so with `stack_scope:
 > USER` (#152). Time the target spends in the kernel, such as a syscall, a page
@@ -479,6 +490,7 @@ eBPF programs in `internal/bpf/programs/`:
 
 - `syscalls.bpf.c` — raw_syscalls/sys_{enter,exit}
 - `cpu.bpf.c` — sched_switch → the target's on-CPU nanoseconds
+- `cpuprof.bpf.c` — a perf_event at 99Hz on every CPU: each sample that finds the target running is a ring record of its registers and a copy of the top of its user stack, which ptop unwinds with `.eh_frame` (#125, #221). Needs only `CAP_PERFMON`. Pid mode only
 - `io.bpf.c` — read/write + filesystem semantics (denials/deletes/renames), on `raw_syscalls` (#159)
 - `network.bpf.c` — sock tracepoints, plus kprobes for the bytes on kernels before 6.4; why each connection failed, read where it reached CLOSE from the errno the kernel left on the socket: refused, timed out, unreachable, abandoned, reset, with the silence a reset answered (#236); retransmits, resets the target sent with the kernel's reason, and SYN-ACKs its listeners repeated at the kernel's BTF tracepoints `tcp_retransmit_skb`, `tcp_send_reset` and `tcp_retransmit_synack` (#210, #236); reads the socket's address through the kernel's BTF; says who opened each connection, connected or accepted (#195); each peer's handshakes, round trips, lives, bytes and requests, and the accepts by local port (#229); which side stopped reading: the time the target's data waited on a peer's window, from the kernel's own chronograph at each sample, and each socket's windows and queues from a `task_file` iterator linked to the target (#229)
 - `threads.bpf.c` — sched_switch → per-thread time on-CPU, asleep and runnable (by `prev_state`), with the interval still open counted at read time (#150); sched_wakeup ends a sleep where it ends, and every wait for a CPU goes into a log2 histogram (#151)

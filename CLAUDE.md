@@ -107,7 +107,7 @@ ptop/
 │   │   │   ├── calib.bpf.c        empty uprobe: the trap cost, calibrated at startup (#154); never a uretprobe on Go
 │   │   │   ├── syscalls.bpf.c     raw_syscalls/sys_{enter,exit}; failed calls by errno and class (#242)
 │   │   │   ├── cpu.bpf.c          sched_switch → target on-CPU nanoseconds
-│   │   │   ├── cpuprof.bpf.c      perf_event sampler → on-CPU stacks, per function (#125)
+│   │   │   ├── cpuprof.bpf.c      perf_event sampler → per target sample, the registers and a copy of the user stack, on a ring (#125, #221)
 │   │   │   ├── io.bpf.c           read/write + fs semantics, on raw_syscalls (#159); file inode + opens (#162); counts kept in the kernel (#181); a full ring's drops counted (#270)
 │   │   │   ├── network.bpf.c      sock tracepoints; errors at tp_btf tracepoints, kprobes only for bytes before 6.4 (#210); socket ownership by evidence (#135); who opened it (#195); why it failed, read at CLOSE, and the silence a reset answered (#236); each peer's connections, accepts by port (#229); which side stopped reading: the rwnd chronograph at each sample, a task_file iterator on the windows (#229)
 │   │   │   ├── threads.bpf.h      tid_state and the offcpu classifier's hand-off, shared with offcpu.bpf.c (#228)
@@ -149,7 +149,7 @@ ptop/
 │   │   ├── caps_stub.go           non-Linux stub
 │   │   ├── caps_test.go, capgates_test.go
 │   │   ├── cpu.go                 on-CPU time tracer (sched_switch)
-│   │   ├── cpuprof.go             perf_event stack sampler loader (#125)
+│   │   ├── cpuprof.go             perf_event sampler loader; the ring sized by CPUs and rate, read every 50ms (#125, #221)
 │   │   ├── cpuprof_spec.go        sampling-rate policy (build-tag-free, #125)
 │   │   ├── syscalls.go            raw_syscalls tracepoint loader
 │   │   ├── network.go             loader: byte lane (tracepoint vs kprobe) + connection seeding + the socket iterator, linked to the target (6.1+, #229)
@@ -291,7 +291,9 @@ ptop/
 │       ├── debuginfod.go          off-image symbols by build-id: local bundle + debuginfod (#119)
 │       ├── lookup.go              name → address (uprobe attach), gosym fallback
 │       ├── usdt.go                .note.stapsdt → USDT probe sites + semaphores, as file offsets (#189)
-│       ├── cfi.go                 .eh_frame → the frame rule at an address: a frameless function's return address (#244)
+│       ├── cfi.go                 .eh_frame → the frame rule at an address: a frameless function's return address (#244), the frame pointer's column (#221)
+│       ├── unwind.go              a copied stack unwound: CFI where a module has it, the frame pointer where it has none; how it ended (#221)
+│       ├── unwind_linux.go        the Unwinder over a live process's mappings, its rules cached by address
 │       ├── gopath.go              build-machine source path → import path (#107)
 │       ├── perfmap.go             JIT /tmp/perf-<pid>.map frames
 │       ├── proc_linux.go          live-pid Symbolizer via /proc/<pid>/maps
@@ -582,9 +584,7 @@ Four things are load-bearing:
   shares sum to less than 100 and the shortfall is the blind fraction. That last
   bucket is **not** the frame-pointer case, which is the natural guess and is
   wrong: the leaf comes from the interrupted registers, so a target built
-  without frame pointers is still named and only loses the depth `ResolveStack`
-  returns (measured — one C target built both ways differed by one frame and
-  reported zero unresolved in both arms).
+  without frame pointers is still named. Its callers are #221's, below.
 
 **Kernel time has a count, not a name (#152).** The stacks are user stacks, so
 a sample inside a syscall is credited to the user frame that entered the
@@ -605,6 +605,104 @@ but because folding by function resolves against one process's memory map, so
 across a subtree the same address names a different function in every process.
 That would be a confident wrong answer rather than a gap, which is why it is in
 `cgroupUnsupported` rather than simply left unresolved.
+
+### Stacks beyond frame pointers (#221)
+
+The sampler took `bpf_get_stackid(BPF_F_USER_STACK)`, the kernel's
+frame-pointer walk. Most optimised C, C++ and Rust keep no frame pointer, so
+their stacks were the leaf: "who called this" had no answer. On arm64 a leaf
+that keeps no frame skipped its caller outright. `docs/unwinding.md` records
+the choice among the kernel's walk, unwind tables in the kernel (the
+OpenTelemetry eBPF profiler's design) and this one, and why.
+
+- **The stack is copied, and unwound in ptop.** Each target sample is a ring
+  record: the user registers and 20 KiB of the stack from the page holding
+  sp, read a page at a time (`cpuprof_samples`). perf's `--call-graph dwarf`
+  has worked this way since 3.7.
+  - In kernel mode the registers are the ones the task saved entering the
+    kernel (`bpf_task_pt_regs`, 5.15+, a load-time constant). Before that,
+    the record carries the kernel's frame-pointer walk and says so.
+  - A record the ring has no room for is counted lost, its stack unknown.
+  - The copy never leaves ptop. The wire carries the addresses.
+- **The unwinder** (`pkg/symbol/unwind.go`) takes each frame's rule from its
+  module's `.eh_frame` (`FrameRuleAt`, #244's parser, which now follows the
+  frame pointer's column too).
+  - A module with no `.eh_frame` (Go, JIT code, the vDSO) takes a
+    frame-pointer step.
+  - An address an FDE covers by a rule it does not compute (an expression:
+    x86-64's PLT, a signal trampoline) ends the stack. A frame-pointer guess
+    there could name a wrong caller.
+  - On arm64 the leaf's caller can be in LR, and only the first frame's is.
+    PAC bits are masked.
+  - Every step must raise sp and land in code, or the stack ends `lost`.
+  - Rules are cached by address, up to 65,536.
+- **How a stack ended is on the wire** (`StackEnd`): `complete` (the thread's
+  first frame), `depth` (128), `copy` (the copy ran out), `lost`,
+  `frame_pointers`, `not_captured`.
+  - Each site carries its stack (32 frames on the stream), its depth and its
+    end. The profile counts the ends over every sample (`stack_ends`).
+- **Each frame has a symbol state** (`StackFrame.state`): `symbolized`,
+  `function_only`, `module_offset` (a stripped module, with its build-id),
+  `unresolved`.
+  - Every stack on the wire carries it: cpu, futex, security, offcpu, waits.
+  - The profile counts its leaves' states (`leaf_states`). Each count sums to
+    the samples, and `unresolved` is `unresolved_samples`. The report sums
+    both over its window.
+- **Stacks are interned in ptop** (`cpuStacks`, 16,384), and their ids served
+  by `ResolveStack` as source 2 (`StackSourceCPUProf`). Past the cap, a new
+  stack counts by its leaf, with no stack.
+- **The reader is not woken per record.** The CPUs' sampling timers fire in
+  phase, so a wakeup per record put ptop's reader on another CPU just as that
+  CPU's sample fired, and the sample found the reader. A target at 395.7% of
+  4 CPUs drew 83–84% of the samples its CPU time should have. A record wakes
+  the reader at half a ring (`wake_bytes`), and the reader reads every 50ms
+  otherwise. The ring holds a quarter second of every CPU's samples, 4 to
+  64 MiB (`cpuprofRingBytes`).
+- **The CFI parser misread every C++ cleanup's FDE.** A CIE with a
+  personality routine ("zPLR") had its indirect personality pointer refused.
+  The FDE encoding after it was lost, and every FDE under it was read as
+  absolute. That was glibc's qsort_r, and every C++ function with a
+  destructor to run. `waits` used the same parser. The pointer is now skipped
+  by its format.
+- **The cost** (`bench/results/2026-12-23-aarch64-cpuprof-stack-copy-cost.txt`):
+  1.4–1.7µs a target sample in the program against 0.3–0.5µs, 0.01% of each
+  CPU the target runs on at 99Hz. ptop pays +0.1 to +0.2 points of a core.
+  Other tasks' samples return at the filter as before.
+- **What it cannot do:**
+  - The vDSO's `.eh_frame` is not read. On arm64 its frame-pointer step loses
+    the exact sp, and the next CFI rule ends the stack: 5–17 lost in ~4,300
+    samples on the fixture.
+  - An arm64 PLT stub has no FDE. Its frame-pointer step skips the stub's
+    caller, the one known case of a stack that reads `complete` and misses a
+    frame.
+  - A 32-bit process gets the leaf alone.
+  - Interpreted and JIT frames are the runtime's until their issues land.
+
+The selftest's `unwind` case builds C and C++ fixtures with `-O2
+-fomit-frame-pointer` and plants each stack:
+- a chain of four levels: whole, `complete`, the leaf symbolized with its line;
+- a comparator qsort calls: through libc's frames;
+- a recursion 200 deep: `depth` or `copy`, never `complete`;
+- reads of `/dev/zero`: ≥80% kernel-mode, unwound from the saved registers;
+- in C++, a chain whose every caller holds a `std::string`, under a thread
+  `std::thread` started: through libstdc++'s frames;
+- the census: each count sums to the samples, and the samples are the
+  fixture's CPU time from `/proc` times the achieved rate, within 8%.
+
+Its controls:
+- the frame-pointer walk alone (`UnwindFramePointersOnlyForSelftest`) must lose
+  the chain;
+- with no task registers (`bpf.NoTaskRegsForSelftest`), the reads must read
+  `frame_pointers`;
+- stripped, the fixture's frames must be `module_offset` with its build-id,
+  the stack still `complete`.
+
+On the arm64 dev host (7.3), 30 of 30. Each rule undone fails its own check:
+- the reader woken per record: 1059 samples for 1170;
+- the personality pointer refused: the qsort chain ends `lost`, and the C++
+  chain reads `cxx_level_b` straight into libc's thread start, a wrong stack;
+- `cpukernel`'s arithmetic burn read 6.4% kernel-mode with the reader woken
+  per record, and 0.4% without.
 
 ### Who owns a socket is decided by evidence, never by `current` (#135, #142)
 
@@ -3580,7 +3678,8 @@ hide a call from a grep:
   predecessor (`mapArgs`), and the call counts for each map it can be.
 - **The programs that read are pinned** (`userReadPrograms`): io's
   `handle_sys_exit`, syscalls' `handle_sys_exit` (a failed path call's path,
-  #242), tls's `uprobe_ssl_write` and `uretprobe_ssl_read`.
+  #242), tls's `uprobe_ssl_write` and `uretprobe_ssl_read`, and cpuprof's
+  `handle_cpu_sample` (the stack copy, #221).
 
 Removing `is_tls_target()` from `uprobe_ssl_write`, or `is_io_target()` from
 `fs_enter` (the writer of the stash the exit reads through), each fails
@@ -3634,7 +3733,9 @@ and only the first looks like a capability question:
   `func` and `file:line`, needs three more capabilities before it attaches at
   all. `TestOutlookPerfEventSamplerSurvivesTheOldSetcap` pins that, including
   the reason: adding a tracepoint or kprobe to `cpuprof.bpf.c` would move it
-  under `CAP_DAC_READ_SEARCH` and take the property away.
+  under `CAP_DAC_READ_SEARCH` and take the property away. Its stack copy
+  (#221) reads user memory with `bpf_probe_read_user`, which `CAP_PERFMON`
+  covers, so it keeps the property.
 - **A task iterator** (`waits`, #244; network's socket windows, #229) loads as `BPF_PROG_TYPE_TRACING`, which
   needs the kernel's BTF and neither read above. The collector also runs the
   threads tracer's tracepoints, which need tracefs. It reads the target's

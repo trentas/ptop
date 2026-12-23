@@ -32,6 +32,53 @@ type Frame struct {
 	BuildID string
 }
 
+// State is how much of a frame was named (#221). Each is a different answer
+// to "where is this", and a consumer comparing two captures needs to know
+// which one it has: a function that lost its name is not a function that
+// stopped running.
+type State uint8
+
+const (
+	// StateUnresolved: in no module ptop could name. Offset is the raw
+	// address.
+	StateUnresolved State = iota + 1
+	// StateModuleOffset: a module and an offset in it, no function: a
+	// stripped binary with no symbols found for its build-id.
+	StateModuleOffset
+	// StateFunctionOnly: a function, no source line.
+	StateFunctionOnly
+	// StateSymbolized: a function and its source file and line.
+	StateSymbolized
+)
+
+// String names the state as the wire does, lower-case.
+func (s State) String() string {
+	switch s {
+	case StateUnresolved:
+		return "unresolved"
+	case StateModuleOffset:
+		return "module_offset"
+	case StateFunctionOnly:
+		return "function_only"
+	case StateSymbolized:
+		return "symbolized"
+	}
+	return "unknown"
+}
+
+// State is how much of f was named.
+func (f Frame) State() State {
+	switch {
+	case f.Func != "" && f.File != "":
+		return StateSymbolized
+	case f.Func != "":
+		return StateFunctionOnly
+	case f.Module != "":
+		return StateModuleOffset
+	}
+	return StateUnresolved
+}
+
 // funcSym is one STT_FUNC symbol, used for nearest-address lookup.
 type funcSym struct {
 	value uint64
@@ -97,6 +144,7 @@ type image struct {
 	// and its CIEs and FDEs, indexed on first use.
 	ehFrame     []byte
 	ehFrameAddr uint64
+	machine     elf.Machine // whose DWARF register numbers .eh_frame uses
 	byteOrder   binary.ByteOrder
 	cfiOnce     sync.Once
 	cies        map[int]cfiCIE
@@ -145,6 +193,7 @@ func parseImage(r io.ReaderAt, name string, data func(*elf.Section) ([]byte, err
 	m.buildID = readBuildID(f)
 	m.funcs = collectFuncs(f)
 	m.byteOrder = f.ByteOrder
+	m.machine = f.Machine
 	if sec := f.Section(".eh_frame"); sec != nil && sec.Type != elf.SHT_NOBITS {
 		if d, err := data(sec); err == nil {
 			m.ehFrame, m.ehFrameAddr = d, sec.Addr

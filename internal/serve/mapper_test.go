@@ -7,6 +7,7 @@ import (
 
 	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
+	"github.com/trentas/ptop/pkg/symbol"
 )
 
 func TestToEventCategoriesAndPayloads(t *testing.T) {
@@ -133,6 +134,25 @@ func TestToEventCategoriesAndPayloads(t *testing.T) {
 				p := e.GetCpuProfile()
 				return p.GetStackScope() == pb.StackScope_STACK_SCOPE_USER && p.GetKernelModeSamples() == 40 &&
 					len(p.GetSites()) == 1 && p.GetSites()[0].GetKernelModeSamples() == 40
+			}},
+		{"cpu_profile stacks, states and ends (#221)", collector.CPUProfile{Timestamp: time.Unix(8, 0), TotalSamples: 10,
+			LeafStates: collector.SymbolStateCounts{Symbolized: 6, ModuleOffset: 3, Unresolved: 1},
+			StackEnds:  collector.StackEndCounts{Complete: 7, Depth: 2, NotCaptured: 1},
+			Sites: []collector.CPUSite{{Func: "f", File: "f.c", Samples: 6, State: symbol.StateSymbolized,
+				StackDepth: 40, StackEnd: symbol.StackDepth,
+				Stack: []symbol.Frame{{Func: "f", File: "f.c"}, {Module: "lib.so", Offset: 9, BuildID: "ab"}, {Offset: 0x77}}}}},
+			pb.Category_CATEGORY_CPU, func(e *pb.Event) bool {
+				p := e.GetCpuProfile()
+				s := p.GetSites()[0]
+				fs := s.GetStack()
+				return p.GetLeafStates().GetSymbolized() == 6 && p.GetLeafStates().GetModuleOffset() == 3 &&
+					p.GetLeafStates().GetUnresolved() == 1 && p.GetStackEnds().GetComplete() == 7 &&
+					p.GetStackEnds().GetDepth() == 2 && p.GetStackEnds().GetNotCaptured() == 1 &&
+					s.GetState() == pb.SymbolState_SYMBOL_STATE_SYMBOLIZED && s.GetStackDepth() == 40 &&
+					s.GetStackEnd() == pb.StackEnd_STACK_END_DEPTH && len(fs) == 3 &&
+					fs[0].GetState() == pb.SymbolState_SYMBOL_STATE_SYMBOLIZED &&
+					fs[1].GetState() == pb.SymbolState_SYMBOL_STATE_MODULE_OFFSET && fs[1].GetBuildId() == "ab" &&
+					fs[2].GetState() == pb.SymbolState_SYMBOL_STATE_UNRESOLVED
 			}},
 		{"cpu_profile with no scope says unknown, not USER", collector.CPUProfile{Timestamp: time.Unix(8, 0)},
 			pb.Category_CATEGORY_CPU, func(e *pb.Event) bool {

@@ -39,6 +39,7 @@ var compiledObjects = map[string][]byte{
 // userReadPrograms pins the programs that read a process's memory. A new one
 // fails here until it is listed: the read is a reviewed decision.
 var userReadPrograms = map[string][]string{
+	"cpuprof.bpf.o":  {"handle_cpu_sample"}, // the top of the stack, unwound in ptop (#221)
 	"io.bpf.o":       {"handle_sys_exit"},
 	"syscalls.bpf.o": {"handle_sys_exit"}, // a failed path call's path (#242)
 	"tls.bpf.o":      {"uprobe_ssl_write", "uretprobe_ssl_read"},

@@ -11,8 +11,10 @@
 #
 # bpf_probe_read_user and bpf_probe_read_user_str read a process's memory.
 # They are listed for io (the paths a call passed), syscalls (a failed path
-# call's path, #242) and tls (the plaintext) only. TestUserReadsAreFiltered proves every such call is reached through the
-# target filter, and pins the programs that make one.
+# call's path, #242), tls (the plaintext) and cpuprof (the top of the stack,
+# which ptop unwinds and never sends on, #221) only. TestUserReadsAreFiltered
+# proves every such call is reached through the target filter, and pins the
+# programs that make one.
 #
 # One "<object> <helper>" per line; an object alone calls no helper. Every
 # program under internal/bpf/programs has its entry. The release publishes
@@ -29,10 +31,16 @@ cpu.bpf.o       bpf_map_update_elem
 
 cpuprof.bpf.o   bpf_current_task_under_cgroup
 cpuprof.bpf.o   bpf_get_current_pid_tgid
+cpuprof.bpf.o   bpf_get_current_task_btf
 cpuprof.bpf.o   bpf_get_ns_current_pid_tgid
-cpuprof.bpf.o   bpf_get_stackid
+cpuprof.bpf.o   bpf_get_stack
 cpuprof.bpf.o   bpf_map_lookup_elem
-cpuprof.bpf.o   bpf_map_update_elem
+cpuprof.bpf.o   bpf_probe_read_kernel
+cpuprof.bpf.o   bpf_probe_read_user
+cpuprof.bpf.o   bpf_ringbuf_query
+cpuprof.bpf.o   bpf_ringbuf_reserve
+cpuprof.bpf.o   bpf_ringbuf_submit
+cpuprof.bpf.o   bpf_task_pt_regs
 
 futex.bpf.o     bpf_current_task_under_cgroup
 futex.bpf.o     bpf_get_current_pid_tgid
