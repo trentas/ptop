@@ -200,6 +200,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.life.add(ts, p.ProcLifecycle)
 	case *pb.Event_OomKill:
 		b.life.addOOM(p.OomKill)
+	case *pb.Event_LifecycleLost:
+		b.life.addLost(p.LifecycleLost)
 	case *pb.Event_Security:
 		b.addSecurity(p.Security)
 	case *pb.Event_Fds:
@@ -2052,6 +2054,18 @@ type lifeAgg struct {
 	procExitsN uint64
 	ooms       []*pb.OomKillEvent
 	oomsN      uint64
+	// What the probe could not record, the latest reading (#226).
+	lost *pb.LifecycleLost
+}
+
+// addLost keeps the highest of each count: they are cumulative since the
+// attach, and never fall.
+func (a *lifeAgg) addLost(l *pb.LifecycleLost) {
+	if a.lost == nil {
+		a.lost = &pb.LifecycleLost{}
+	}
+	a.lost.RingLost = max(a.lost.RingLost, l.GetRingLost())
+	a.lost.Untracked = max(a.lost.Untracked, l.GetUntracked())
 }
 
 // lifeKept bounds what the builder holds of either list before the report
@@ -2104,6 +2118,13 @@ func (a *lifeAgg) report(n int) *pb.LifecycleReport {
 	}
 	r.OomKills = ooms
 	r.OmittedOomKills = a.oomsN - uint64(len(ooms))
+	// Since the attach, not since the window opened: the first reading comes
+	// a second into the window, and a loss before it would otherwise be
+	// subtracted away. The attach is a few seconds earlier, so the counts
+	// above are short by no more than these.
+	if a.lost != nil {
+		r.RingLost, r.Untracked = &a.lost.RingLost, &a.lost.Untracked
+	}
 	return r
 }
 

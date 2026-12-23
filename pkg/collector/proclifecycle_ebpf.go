@@ -55,18 +55,69 @@ func (c *ProcLifecycleEBPFCollector) Start(pid int) error {
 	if err != nil {
 		return fmt.Errorf("proc lifecycle eBPF: %w", err)
 	}
-	c.tracer = tracer
-	c.gaps = tracer.Missing
 	c.oom = newOOMJudge(cgroupRoot)
 	if cg, err := CgroupOf(pid); err == nil {
 		c.oom.baseline(cg)
 		c.oom.tasks[int32(pid)] = cg
 	}
-	// tracer is passed explicitly (not read from the field) so Stop()'s
-	// `c.tracer = nil` can't race this goroutine; Close() shuts the ring-buffer
-	// reader, unblocking Next with io.EOF.
-	go c.readLoop(tracer)
+	c.run(tracer)
 	return nil
+}
+
+// StartTree follows a command's tree (#226): every task in cgroup, the
+// cgroup the command is about to be started in. It is empty now, so there is
+// no chain to read yet: each task's is read at its fork or exec, as for any
+// task of a subtree in a cgroup of its own.
+func (c *ProcLifecycleEBPFCollector) StartTree(cgroup string) error {
+	tracer, err := bpf.OpenProcTracerTree(cgroup)
+	if err != nil {
+		return fmt.Errorf("proc lifecycle eBPF: %w", err)
+	}
+	c.oom = newOOMJudge(cgroupRoot)
+	// A tree is fork and exec bursts by design: the selftest's script makes
+	// ~150 records in ~100ms, and a build makes thousands. The 64 slots a
+	// pid target gets keep 48 of them for events, and a bus that falls behind
+	// for a moment then sheds them (counted, #272). Subscribe has not been
+	// called yet: the Set subscribes after Start.
+	c.ch = make(chan interface{}, lifecycleTreeQueue)
+	c.run(tracer)
+	return nil
+}
+
+// lifecycleTreeQueue is the lifecycle collector's queue in a tree (#226).
+const lifecycleTreeQueue = 4096
+
+func (c *ProcLifecycleEBPFCollector) run(tracer *bpf.ProcTracer) {
+	c.tracer = tracer
+	c.gaps = tracer.Missing
+	// tracer is passed explicitly (not read from the field) so Stop()'s
+	// `c.tracer = nil` can't race these goroutines; Close() shuts the
+	// ring-buffer reader, unblocking Next with io.EOF.
+	go c.readLoop(tracer)
+	go c.lostLoop(tracer)
+}
+
+// lostEvery is how often the probe's losses are read (#226).
+const lostEvery = time.Second
+
+// lostLoop publishes what the probe could not record, every second, from
+// the attach: a reading of zeros is a measurement, and a consumer
+// differences two.
+func (c *ProcLifecycleEBPFCollector) lostLoop(tracer *bpf.ProcTracer) {
+	t := time.NewTicker(lostEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-c.stop:
+			return
+		case <-t.C:
+		}
+		l, err := tracer.Lost()
+		if err != nil {
+			continue // closed under us, or a transient read
+		}
+		publish(c.ch, LifecycleLost{Timestamp: time.Now(), RingLost: l.Ring, Untracked: l.Untracked})
+	}
 }
 
 func (c *ProcLifecycleEBPFCollector) Stop() {

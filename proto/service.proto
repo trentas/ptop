@@ -29,6 +29,30 @@ enum TargetMode {
   // Every process in a cgroup subtree, matched by cgroup id. No pid is
   // involved, so the subtree's forks are included automatically.
   TARGET_MODE_CGROUP = 2;
+  // A command ptop started and everything it spawned (#226), from before
+  // the command's first instruction to its exit: `ptop -- <command>`.
+  // TargetInfo.tree says how membership was decided. It aggregates a
+  // different population from the other two, and a consumer never diffs a
+  // tree against a pid or a cgroup.
+  TARGET_MODE_TREE = 3;
+}
+
+// TreeMembership is how a command's tree was told from the rest of the host.
+enum TreeMembership {
+  TREE_MEMBERSHIP_UNSPECIFIED = 0;
+  // The command was started in a cgroup of its own, created for it under
+  // ptop's own cgroup (CLONE_INTO_CGROUP), and every probe filters on that
+  // cgroup. The kernel puts each descendant in it at birth, so nothing it
+  // spawns escapes it but what moves itself out. TargetInfo.cgroup_path and
+  // cgroup_id name the cgroup.
+  TREE_MEMBERSHIP_CGROUP = 1;
+}
+
+// TreeScope describes a command's tree (#226).
+message TreeScope {
+  TreeMembership membership = 1;
+  // The command's executable, as PATH resolved it. Never its arguments.
+  string command = 2;
 }
 
 // TargetInfo describes the SCOPE of everything on this stream. The server sends
@@ -89,6 +113,9 @@ message TargetInfo {
   // change at runtime, so HostSample carries them again every window. In pid
   // mode the process's current cgroup, in cgroup mode the target cgroup.
   CgroupLimits limits = 9;
+  // TREE mode (#226): how the tree was followed, and what command it is.
+  // Absent in the other modes.
+  TreeScope tree = 10;
 }
 
 // HostInfo is the hardware class of the host. A field ptop could not read is

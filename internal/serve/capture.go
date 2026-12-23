@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -93,44 +95,13 @@ type CaptureOptions struct {
 // when opts.Exited closes (TARGET_EXITED). Either way the report covers what
 // was observed.
 func Capture(ctx context.Context, target Target, feed *collector.Feed, resolver StackResolver, opts CaptureOptions) (*pb.CaptureReport, error) {
-	if feed == nil {
-		return nil, errors.New("serve: Capture needs a running feed")
-	}
 	if opts.For <= 0 {
 		return nil, fmt.Errorf("serve: capture window of %v", opts.For)
 	}
-
-	buildID := ""
-	if resolver != nil {
-		buildID = resolver.ProcessBuildID()
+	w, err := openWindow(ctx, target, feed, resolver, opts)
+	if err != nil {
+		return nil, err
 	}
-	hub := NewHub(target, buildID, feed.Set)
-	hub.build = opts.Build.wire()
-	hub.targetBuild = readTargetBuild(target)
-
-	b := report.New(report.Config{TopN: opts.TopN, ListCap: opts.ListCap})
-	hub.AddSink(b)
-	if opts.JSONLPath != "" {
-		js, err := newJSONLSink(opts.JSONLPath, hub.targetInfo())
-		if err != nil {
-			return nil, fmt.Errorf("serve: jsonl export: %w", err)
-		}
-		js.watchShed(hub.shed)
-		hub.AddSink(js)
-		defer func() { hub.RemoveSink(js); _ = js.Close() }()
-		fmt.Fprintf(os.Stderr, "[ptop] also exporting events to %s\n", opts.JSONLPath)
-	}
-
-	// The probe set as the window opens. A probe that changes state during it
-	// is in the report's probe_changes, in order with what it explains.
-	info := hub.targetInfo()
-
-	hubCtx, detach := context.WithCancel(ctx)
-	defer detach()
-	hub.Start(hubCtx, feed.Bus)
-	start := time.Now()
-	shedFrom := feed.Set.Shed()
-	hub.reportProbes()
 	fmt.Fprintf(os.Stderr, "[ptop] capturing %s for %v\n", target, opts.For)
 	if opts.Started != nil {
 		close(opts.Started)
@@ -146,14 +117,187 @@ func Capture(ctx context.Context, target Target, feed *collector.Feed, resolver 
 	case <-opts.Exited:
 		how = pb.WindowEnd_WINDOW_END_TARGET_EXITED
 	}
-	end := time.Now()
-	hub.RemoveSink(b)
+	return w.close(how), nil
+}
 
-	rep := b.Report(info, report.Window{Start: start, End: end, Requested: opts.For, How: how})
+// window is one capture window over a running feed, from the moment events
+// start reaching its report to the report itself. Capture runs one for a
+// fixed time, and RunCommand for a command's life (#226).
+type window struct {
+	hub       *Hub
+	b         *report.Builder
+	readings  *readingWatch
+	info      *pb.TargetInfo
+	set       *collector.Set
+	start     time.Time
+	shedFrom  []collector.ShedCount
+	requested time.Duration
+	done      []func()
+}
+
+// openWindow attaches a report builder to a hub over feed and opens the
+// window. The feed is started first, so attaching is not part of it.
+func openWindow(ctx context.Context, target Target, feed *collector.Feed, resolver StackResolver, opts CaptureOptions) (*window, error) {
+	if feed == nil {
+		return nil, errors.New("serve: Capture needs a running feed")
+	}
+	buildID := ""
+	if resolver != nil {
+		buildID = resolver.ProcessBuildID()
+	}
+	hub := NewHub(target, buildID, feed.Set)
+	hub.build = opts.Build.wire()
+	hub.targetBuild = readTargetBuild(target)
+
+	w := &window{
+		hub:       hub,
+		b:         report.New(report.Config{TopN: opts.TopN, ListCap: opts.ListCap}),
+		readings:  &readingWatch{},
+		set:       feed.Set,
+		requested: opts.For,
+	}
+	hub.AddSink(w.b)
+	hub.AddSink(w.readings)
+	if opts.JSONLPath != "" {
+		js, err := newJSONLSink(opts.JSONLPath, hub.targetInfo())
+		if err != nil {
+			return nil, fmt.Errorf("serve: jsonl export: %w", err)
+		}
+		js.watchShed(hub.shed)
+		hub.AddSink(js)
+		w.done = append(w.done, func() { hub.RemoveSink(js); _ = js.Close() })
+		fmt.Fprintf(os.Stderr, "[ptop] also exporting events to %s\n", opts.JSONLPath)
+	}
+
+	// The probe set as the window opens. A probe that changes state during it
+	// is in the report's probe_changes, in order with what it explains.
+	w.info = hub.targetInfo()
+
+	hubCtx, detach := context.WithCancel(ctx)
+	w.done = append(w.done, detach)
+	hub.Start(hubCtx, feed.Bus)
+	w.start = time.Now()
+	w.shedFrom = feed.Set.Shed()
+	hub.reportProbes()
+	return w, nil
+}
+
+// close ends the window and renders its report.
+func (w *window) close(how pb.WindowEnd) *pb.CaptureReport {
+	end := time.Now()
+	w.hub.RemoveSink(w.b)
+	w.hub.RemoveSink(w.readings)
+	rep := w.b.Report(w.info, report.Window{Start: w.start, End: end, Requested: w.requested, How: how})
 	// What the collectors shed during the window (#272): the report is built
 	// from the events that reached the hub, and these never did.
-	rep.Shed = shedDelta(shedFrom, feed.Set.Shed())
-	return rep, nil
+	rep.Shed = shedDelta(w.shedFrom, w.set.Shed())
+	for i := len(w.done) - 1; i >= 0; i-- {
+		w.done[i]()
+	}
+	return rep
+}
+
+// readingWatch notes when each kind of periodic reading reached the hub, so
+// a window can wait for the readings that follow a moment (#226).
+type readingWatch struct {
+	mu    sync.Mutex
+	since time.Time
+	floor time.Duration
+	seen  map[reflect.Type]int // arrivals since `since`; a kind before it is 0
+}
+
+func (r *readingWatch) Emit(ev *pb.Event) {
+	if ev == nil || isPerOccurrence(ev) {
+		return
+	}
+	if _, ok := ev.GetPayload().(*pb.Event_ProbeChange); ok {
+		return // a change, not a reading
+	}
+	t := reflect.TypeOf(ev.GetPayload())
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.seen == nil {
+		r.seen = map[reflect.Type]int{}
+	}
+	if r.since.IsZero() {
+		r.seen[t] = 0 // a kind that publishes, counted from the mark
+		return
+	}
+	r.seen[t]++
+}
+
+func (r *readingWatch) Close() error { return nil }
+
+// mark starts counting arrivals from now.
+func (r *readingWatch) mark() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.since = time.Now()
+	if r.floor == 0 {
+		r.floor = settleFloor
+	}
+	for t := range r.seen {
+		r.seen[t] = 0
+	}
+}
+
+// settleFloor is how long after the mark the kinds of reading are taken as
+// known. A command that ran for less than a reading's period ended before
+// any reading came, and its window would otherwise close at once, with no
+// reading at all. The slowest collector publishes every second.
+const settleFloor = 1500 * time.Millisecond
+
+// settled reports whether every kind of reading has arrived twice since the
+// mark, once the floor has passed. Once is not enough: a reading can be
+// stamped, and published, after a moment it began reading before. The second
+// began after the first was published, so after the mark.
+func (r *readingWatch) settled() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.since.IsZero() || time.Since(r.since) < r.floor {
+		return false
+	}
+	for _, n := range r.seen {
+		if n < 2 {
+			return false
+		}
+	}
+	return true
+}
+
+// awaitBaselines waits out the floor, by which each axis has taken its first
+// reading in the window: they publish every second or faster. One whose first
+// reading is later than that (the futex collector's symbolizes its sites)
+// takes it with the command running. A signal from sigs ends the wait, and is
+// returned with false.
+func (r *readingWatch) awaitBaselines(sigs <-chan os.Signal) (os.Signal, bool) {
+	floor := time.NewTimer(settleFloor)
+	defer floor.Stop()
+	select {
+	case sig := <-sigs:
+		return sig, false
+	case <-floor.C:
+	}
+	return nil, true
+}
+
+// settle waits until every periodic reading has been taken twice since the
+// mark, for at most max.
+func (r *readingWatch) settle(ctx context.Context, max time.Duration) bool {
+	deadline := time.NewTimer(max)
+	defer deadline.Stop()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for !r.settled() {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-deadline.C:
+			return false
+		case <-tick.C:
+		}
+	}
+	return true
 }
 
 // watchInterval is how often WatchPID looks. An exit is reported up to this

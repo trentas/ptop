@@ -31,6 +31,12 @@ const (
 	// Every process in a cgroup subtree, matched by cgroup id. No pid is
 	// involved, so the subtree's forks are included automatically.
 	TargetMode_TARGET_MODE_CGROUP TargetMode = 2
+	// A command ptop started and everything it spawned (#226), from before
+	// the command's first instruction to its exit: `ptop -- <command>`.
+	// TargetInfo.tree says how membership was decided. It aggregates a
+	// different population from the other two, and a consumer never diffs a
+	// tree against a pid or a cgroup.
+	TargetMode_TARGET_MODE_TREE TargetMode = 3
 )
 
 // Enum value maps for TargetMode.
@@ -39,11 +45,13 @@ var (
 		0: "TARGET_MODE_UNSPECIFIED",
 		1: "TARGET_MODE_PID",
 		2: "TARGET_MODE_CGROUP",
+		3: "TARGET_MODE_TREE",
 	}
 	TargetMode_value = map[string]int32{
 		"TARGET_MODE_UNSPECIFIED": 0,
 		"TARGET_MODE_PID":         1,
 		"TARGET_MODE_CGROUP":      2,
+		"TARGET_MODE_TREE":        3,
 	}
 )
 
@@ -72,6 +80,58 @@ func (x TargetMode) Number() protoreflect.EnumNumber {
 // Deprecated: Use TargetMode.Descriptor instead.
 func (TargetMode) EnumDescriptor() ([]byte, []int) {
 	return file_service_proto_rawDescGZIP(), []int{0}
+}
+
+// TreeMembership is how a command's tree was told from the rest of the host.
+type TreeMembership int32
+
+const (
+	TreeMembership_TREE_MEMBERSHIP_UNSPECIFIED TreeMembership = 0
+	// The command was started in a cgroup of its own, created for it under
+	// ptop's own cgroup (CLONE_INTO_CGROUP), and every probe filters on that
+	// cgroup. The kernel puts each descendant in it at birth, so nothing it
+	// spawns escapes it but what moves itself out. TargetInfo.cgroup_path and
+	// cgroup_id name the cgroup.
+	TreeMembership_TREE_MEMBERSHIP_CGROUP TreeMembership = 1
+)
+
+// Enum value maps for TreeMembership.
+var (
+	TreeMembership_name = map[int32]string{
+		0: "TREE_MEMBERSHIP_UNSPECIFIED",
+		1: "TREE_MEMBERSHIP_CGROUP",
+	}
+	TreeMembership_value = map[string]int32{
+		"TREE_MEMBERSHIP_UNSPECIFIED": 0,
+		"TREE_MEMBERSHIP_CGROUP":      1,
+	}
+)
+
+func (x TreeMembership) Enum() *TreeMembership {
+	p := new(TreeMembership)
+	*p = x
+	return p
+}
+
+func (x TreeMembership) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TreeMembership) Descriptor() protoreflect.EnumDescriptor {
+	return file_service_proto_enumTypes[1].Descriptor()
+}
+
+func (TreeMembership) Type() protoreflect.EnumType {
+	return &file_service_proto_enumTypes[1]
+}
+
+func (x TreeMembership) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TreeMembership.Descriptor instead.
+func (TreeMembership) EnumDescriptor() ([]byte, []int) {
+	return file_service_proto_rawDescGZIP(), []int{1}
 }
 
 type Virtualization_State int32
@@ -110,11 +170,11 @@ func (x Virtualization_State) String() string {
 }
 
 func (Virtualization_State) Descriptor() protoreflect.EnumDescriptor {
-	return file_service_proto_enumTypes[1].Descriptor()
+	return file_service_proto_enumTypes[2].Descriptor()
 }
 
 func (Virtualization_State) Type() protoreflect.EnumType {
-	return &file_service_proto_enumTypes[1]
+	return &file_service_proto_enumTypes[2]
 }
 
 func (x Virtualization_State) Number() protoreflect.EnumNumber {
@@ -123,7 +183,7 @@ func (x Virtualization_State) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Virtualization_State.Descriptor instead.
 func (Virtualization_State) EnumDescriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{6, 0}
+	return file_service_proto_rawDescGZIP(), []int{7, 0}
 }
 
 // SubscribeRequest opens a stream. categories filters which Event categories
@@ -188,6 +248,60 @@ func (x *SubscribeRequest) GetPid() int32 {
 	return 0
 }
 
+// TreeScope describes a command's tree (#226).
+type TreeScope struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Membership TreeMembership         `protobuf:"varint,1,opt,name=membership,proto3,enum=ptop.v1.TreeMembership" json:"membership,omitempty"`
+	// The command's executable, as PATH resolved it. Never its arguments.
+	Command       string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TreeScope) Reset() {
+	*x = TreeScope{}
+	mi := &file_service_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TreeScope) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TreeScope) ProtoMessage() {}
+
+func (x *TreeScope) ProtoReflect() protoreflect.Message {
+	mi := &file_service_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TreeScope.ProtoReflect.Descriptor instead.
+func (*TreeScope) Descriptor() ([]byte, []int) {
+	return file_service_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *TreeScope) GetMembership() TreeMembership {
+	if x != nil {
+		return x.Membership
+	}
+	return TreeMembership_TREE_MEMBERSHIP_UNSPECIFIED
+}
+
+func (x *TreeScope) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
 // TargetInfo describes the SCOPE of everything on this stream. The server sends
 // it once, in the first StreamMeta of a subscription, before any event.
 //
@@ -246,14 +360,17 @@ type TargetInfo struct {
 	// The target cgroup's limits when this subscriber subscribed (#153). They
 	// change at runtime, so HostSample carries them again every window. In pid
 	// mode the process's current cgroup, in cgroup mode the target cgroup.
-	Limits        *CgroupLimits `protobuf:"bytes,9,opt,name=limits,proto3" json:"limits,omitempty"`
+	Limits *CgroupLimits `protobuf:"bytes,9,opt,name=limits,proto3" json:"limits,omitempty"`
+	// TREE mode (#226): how the tree was followed, and what command it is.
+	// Absent in the other modes.
+	Tree          *TreeScope `protobuf:"bytes,10,opt,name=tree,proto3" json:"tree,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TargetInfo) Reset() {
 	*x = TargetInfo{}
-	mi := &file_service_proto_msgTypes[1]
+	mi := &file_service_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -265,7 +382,7 @@ func (x *TargetInfo) String() string {
 func (*TargetInfo) ProtoMessage() {}
 
 func (x *TargetInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[1]
+	mi := &file_service_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -278,7 +395,7 @@ func (x *TargetInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TargetInfo.ProtoReflect.Descriptor instead.
 func (*TargetInfo) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{1}
+	return file_service_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *TargetInfo) GetMode() TargetMode {
@@ -344,6 +461,13 @@ func (x *TargetInfo) GetLimits() *CgroupLimits {
 	return nil
 }
 
+func (x *TargetInfo) GetTree() *TreeScope {
+	if x != nil {
+		return x.Tree
+	}
+	return nil
+}
+
 // HostInfo is the hardware class of the host. A field ptop could not read is
 // empty, and a consumer reads it as unknown.
 type HostInfo struct {
@@ -366,7 +490,7 @@ type HostInfo struct {
 
 func (x *HostInfo) Reset() {
 	*x = HostInfo{}
-	mi := &file_service_proto_msgTypes[2]
+	mi := &file_service_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -378,7 +502,7 @@ func (x *HostInfo) String() string {
 func (*HostInfo) ProtoMessage() {}
 
 func (x *HostInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[2]
+	mi := &file_service_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -391,7 +515,7 @@ func (x *HostInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostInfo.ProtoReflect.Descriptor instead.
 func (*HostInfo) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{2}
+	return file_service_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *HostInfo) GetKernelRelease() string {
@@ -460,7 +584,7 @@ type HostPaceMethod struct {
 
 func (x *HostPaceMethod) Reset() {
 	*x = HostPaceMethod{}
-	mi := &file_service_proto_msgTypes[3]
+	mi := &file_service_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -472,7 +596,7 @@ func (x *HostPaceMethod) String() string {
 func (*HostPaceMethod) ProtoMessage() {}
 
 func (x *HostPaceMethod) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[3]
+	mi := &file_service_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -485,7 +609,7 @@ func (x *HostPaceMethod) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostPaceMethod.ProtoReflect.Descriptor instead.
 func (*HostPaceMethod) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{3}
+	return file_service_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *HostPaceMethod) GetSequence() string {
@@ -555,7 +679,7 @@ type HostCpu struct {
 
 func (x *HostCpu) Reset() {
 	*x = HostCpu{}
-	mi := &file_service_proto_msgTypes[4]
+	mi := &file_service_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -567,7 +691,7 @@ func (x *HostCpu) String() string {
 func (*HostCpu) ProtoMessage() {}
 
 func (x *HostCpu) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[4]
+	mi := &file_service_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -580,7 +704,7 @@ func (x *HostCpu) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostCpu.ProtoReflect.Descriptor instead.
 func (*HostCpu) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{4}
+	return file_service_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *HostCpu) GetVendor() string {
@@ -664,7 +788,7 @@ type CoreType struct {
 
 func (x *CoreType) Reset() {
 	*x = CoreType{}
-	mi := &file_service_proto_msgTypes[5]
+	mi := &file_service_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -676,7 +800,7 @@ func (x *CoreType) String() string {
 func (*CoreType) ProtoMessage() {}
 
 func (x *CoreType) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[5]
+	mi := &file_service_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -689,7 +813,7 @@ func (x *CoreType) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoreType.ProtoReflect.Descriptor instead.
 func (*CoreType) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{5}
+	return file_service_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CoreType) GetName() string {
@@ -719,7 +843,7 @@ type Virtualization struct {
 
 func (x *Virtualization) Reset() {
 	*x = Virtualization{}
-	mi := &file_service_proto_msgTypes[6]
+	mi := &file_service_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -731,7 +855,7 @@ func (x *Virtualization) String() string {
 func (*Virtualization) ProtoMessage() {}
 
 func (x *Virtualization) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[6]
+	mi := &file_service_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -744,7 +868,7 @@ func (x *Virtualization) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Virtualization.ProtoReflect.Descriptor instead.
 func (*Virtualization) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{6}
+	return file_service_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Virtualization) GetState() Virtualization_State {
@@ -784,7 +908,7 @@ type TargetBuild struct {
 
 func (x *TargetBuild) Reset() {
 	*x = TargetBuild{}
-	mi := &file_service_proto_msgTypes[7]
+	mi := &file_service_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -796,7 +920,7 @@ func (x *TargetBuild) String() string {
 func (*TargetBuild) ProtoMessage() {}
 
 func (x *TargetBuild) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[7]
+	mi := &file_service_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -809,7 +933,7 @@ func (x *TargetBuild) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TargetBuild.ProtoReflect.Descriptor instead.
 func (*TargetBuild) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{7}
+	return file_service_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *TargetBuild) GetGoVersion() string {
@@ -863,7 +987,7 @@ type GoModule struct {
 
 func (x *GoModule) Reset() {
 	*x = GoModule{}
-	mi := &file_service_proto_msgTypes[8]
+	mi := &file_service_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -875,7 +999,7 @@ func (x *GoModule) String() string {
 func (*GoModule) ProtoMessage() {}
 
 func (x *GoModule) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[8]
+	mi := &file_service_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -888,7 +1012,7 @@ func (x *GoModule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GoModule.ProtoReflect.Descriptor instead.
 func (*GoModule) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{8}
+	return file_service_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GoModule) GetPath() string {
@@ -930,7 +1054,7 @@ type BuildSetting struct {
 
 func (x *BuildSetting) Reset() {
 	*x = BuildSetting{}
-	mi := &file_service_proto_msgTypes[9]
+	mi := &file_service_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -942,7 +1066,7 @@ func (x *BuildSetting) String() string {
 func (*BuildSetting) ProtoMessage() {}
 
 func (x *BuildSetting) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[9]
+	mi := &file_service_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -955,7 +1079,7 @@ func (x *BuildSetting) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildSetting.ProtoReflect.Descriptor instead.
 func (*BuildSetting) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{9}
+	return file_service_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *BuildSetting) GetKey() string {
@@ -993,7 +1117,7 @@ type PtopBuild struct {
 
 func (x *PtopBuild) Reset() {
 	*x = PtopBuild{}
-	mi := &file_service_proto_msgTypes[10]
+	mi := &file_service_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1005,7 +1129,7 @@ func (x *PtopBuild) String() string {
 func (*PtopBuild) ProtoMessage() {}
 
 func (x *PtopBuild) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[10]
+	mi := &file_service_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1018,7 +1142,7 @@ func (x *PtopBuild) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PtopBuild.ProtoReflect.Descriptor instead.
 func (*PtopBuild) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{10}
+	return file_service_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *PtopBuild) GetVersion() string {
@@ -1063,7 +1187,7 @@ type StreamMeta struct {
 
 func (x *StreamMeta) Reset() {
 	*x = StreamMeta{}
-	mi := &file_service_proto_msgTypes[11]
+	mi := &file_service_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1075,7 +1199,7 @@ func (x *StreamMeta) String() string {
 func (*StreamMeta) ProtoMessage() {}
 
 func (x *StreamMeta) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[11]
+	mi := &file_service_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1088,7 +1212,7 @@ func (x *StreamMeta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamMeta.ProtoReflect.Descriptor instead.
 func (*StreamMeta) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{11}
+	return file_service_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *StreamMeta) GetDropped() uint64 {
@@ -1127,7 +1251,7 @@ type SubscribeResponse struct {
 
 func (x *SubscribeResponse) Reset() {
 	*x = SubscribeResponse{}
-	mi := &file_service_proto_msgTypes[12]
+	mi := &file_service_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1139,7 +1263,7 @@ func (x *SubscribeResponse) String() string {
 func (*SubscribeResponse) ProtoMessage() {}
 
 func (x *SubscribeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[12]
+	mi := &file_service_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1152,7 +1276,7 @@ func (x *SubscribeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeResponse.ProtoReflect.Descriptor instead.
 func (*SubscribeResponse) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{12}
+	return file_service_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SubscribeResponse) GetKind() isSubscribeResponse_Kind {
@@ -1215,7 +1339,7 @@ type ResolveStackRequest struct {
 
 func (x *ResolveStackRequest) Reset() {
 	*x = ResolveStackRequest{}
-	mi := &file_service_proto_msgTypes[13]
+	mi := &file_service_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1227,7 +1351,7 @@ func (x *ResolveStackRequest) String() string {
 func (*ResolveStackRequest) ProtoMessage() {}
 
 func (x *ResolveStackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[13]
+	mi := &file_service_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1240,7 +1364,7 @@ func (x *ResolveStackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveStackRequest.ProtoReflect.Descriptor instead.
 func (*ResolveStackRequest) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{13}
+	return file_service_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ResolveStackRequest) GetStackId() uint64 {
@@ -1270,7 +1394,7 @@ type ResolveStackResponse struct {
 
 func (x *ResolveStackResponse) Reset() {
 	*x = ResolveStackResponse{}
-	mi := &file_service_proto_msgTypes[14]
+	mi := &file_service_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1282,7 +1406,7 @@ func (x *ResolveStackResponse) String() string {
 func (*ResolveStackResponse) ProtoMessage() {}
 
 func (x *ResolveStackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_service_proto_msgTypes[14]
+	mi := &file_service_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1295,7 +1419,7 @@ func (x *ResolveStackResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveStackResponse.ProtoReflect.Descriptor instead.
 func (*ResolveStackResponse) Descriptor() ([]byte, []int) {
-	return file_service_proto_rawDescGZIP(), []int{14}
+	return file_service_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ResolveStackResponse) GetFrames() []*StackFrame {
@@ -1321,7 +1445,12 @@ const file_service_proto_rawDesc = "" +
 	"\n" +
 	"categories\x18\x01 \x03(\x0e2\x11.ptop.v1.CategoryR\n" +
 	"categories\x12\x10\n" +
-	"\x03pid\x18\x02 \x01(\x05R\x03pid\"\xe8\x02\n" +
+	"\x03pid\x18\x02 \x01(\x05R\x03pid\"^\n" +
+	"\tTreeScope\x127\n" +
+	"\n" +
+	"membership\x18\x01 \x01(\x0e2\x17.ptop.v1.TreeMembershipR\n" +
+	"membership\x12\x18\n" +
+	"\acommand\x18\x02 \x01(\tR\acommand\"\x90\x03\n" +
 	"\n" +
 	"TargetInfo\x12'\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\x13.ptop.v1.TargetModeR\x04mode\x12\x10\n" +
@@ -1333,7 +1462,9 @@ const file_service_proto_rawDesc = "" +
 	"\x04ptop\x18\x06 \x01(\v2\x12.ptop.v1.PtopBuildR\x04ptop\x127\n" +
 	"\ftarget_build\x18\a \x01(\v2\x14.ptop.v1.TargetBuildR\vtargetBuild\x12%\n" +
 	"\x04host\x18\b \x01(\v2\x11.ptop.v1.HostInfoR\x04host\x12-\n" +
-	"\x06limits\x18\t \x01(\v2\x15.ptop.v1.CgroupLimitsR\x06limits\"\xaa\x02\n" +
+	"\x06limits\x18\t \x01(\v2\x15.ptop.v1.CgroupLimitsR\x06limits\x12&\n" +
+	"\x04tree\x18\n" +
+	" \x01(\v2\x12.ptop.v1.TreeScopeR\x04tree\"\xaa\x02\n" +
 	"\bHostInfo\x12%\n" +
 	"\x0ekernel_release\x18\x01 \x01(\tR\rkernelRelease\x12\x18\n" +
 	"\amachine\x18\x02 \x01(\tR\amachine\x12\"\n" +
@@ -1412,12 +1543,16 @@ const file_service_proto_rawDesc = "" +
 	"\x03pid\x18\x02 \x01(\x05R\x03pid\"Y\n" +
 	"\x14ResolveStackResponse\x12+\n" +
 	"\x06frames\x18\x01 \x03(\v2\x13.ptop.v1.StackFrameR\x06frames\x12\x14\n" +
-	"\x05found\x18\x02 \x01(\bR\x05found*V\n" +
+	"\x05found\x18\x02 \x01(\bR\x05found*l\n" +
 	"\n" +
 	"TargetMode\x12\x1b\n" +
 	"\x17TARGET_MODE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fTARGET_MODE_PID\x10\x01\x12\x16\n" +
-	"\x12TARGET_MODE_CGROUP\x10\x022\xa7\x01\n" +
+	"\x12TARGET_MODE_CGROUP\x10\x02\x12\x14\n" +
+	"\x10TARGET_MODE_TREE\x10\x03*M\n" +
+	"\x0eTreeMembership\x12\x1f\n" +
+	"\x1bTREE_MEMBERSHIP_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16TREE_MEMBERSHIP_CGROUP\x10\x012\xa7\x01\n" +
 	"\x12EventStreamService\x12D\n" +
 	"\tSubscribe\x12\x19.ptop.v1.SubscribeRequest\x1a\x1a.ptop.v1.SubscribeResponse0\x01\x12K\n" +
 	"\fResolveStack\x12\x1c.ptop.v1.ResolveStackRequest\x1a\x1d.ptop.v1.ResolveStackResponseB\x87\x01\n" +
@@ -1435,64 +1570,68 @@ func file_service_proto_rawDescGZIP() []byte {
 	return file_service_proto_rawDescData
 }
 
-var file_service_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_service_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_service_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_service_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_service_proto_goTypes = []any{
 	(TargetMode)(0),              // 0: ptop.v1.TargetMode
-	(Virtualization_State)(0),    // 1: ptop.v1.Virtualization.State
-	(*SubscribeRequest)(nil),     // 2: ptop.v1.SubscribeRequest
-	(*TargetInfo)(nil),           // 3: ptop.v1.TargetInfo
-	(*HostInfo)(nil),             // 4: ptop.v1.HostInfo
-	(*HostPaceMethod)(nil),       // 5: ptop.v1.HostPaceMethod
-	(*HostCpu)(nil),              // 6: ptop.v1.HostCpu
-	(*CoreType)(nil),             // 7: ptop.v1.CoreType
-	(*Virtualization)(nil),       // 8: ptop.v1.Virtualization
-	(*TargetBuild)(nil),          // 9: ptop.v1.TargetBuild
-	(*GoModule)(nil),             // 10: ptop.v1.GoModule
-	(*BuildSetting)(nil),         // 11: ptop.v1.BuildSetting
-	(*PtopBuild)(nil),            // 12: ptop.v1.PtopBuild
-	(*StreamMeta)(nil),           // 13: ptop.v1.StreamMeta
-	(*SubscribeResponse)(nil),    // 14: ptop.v1.SubscribeResponse
-	(*ResolveStackRequest)(nil),  // 15: ptop.v1.ResolveStackRequest
-	(*ResolveStackResponse)(nil), // 16: ptop.v1.ResolveStackResponse
-	(Category)(0),                // 17: ptop.v1.Category
-	(*ProbeInfo)(nil),            // 18: ptop.v1.ProbeInfo
-	(*CgroupLimits)(nil),         // 19: ptop.v1.CgroupLimits
-	(*CollectorShed)(nil),        // 20: ptop.v1.CollectorShed
-	(*Event)(nil),                // 21: ptop.v1.Event
-	(*StackFrame)(nil),           // 22: ptop.v1.StackFrame
+	(TreeMembership)(0),          // 1: ptop.v1.TreeMembership
+	(Virtualization_State)(0),    // 2: ptop.v1.Virtualization.State
+	(*SubscribeRequest)(nil),     // 3: ptop.v1.SubscribeRequest
+	(*TreeScope)(nil),            // 4: ptop.v1.TreeScope
+	(*TargetInfo)(nil),           // 5: ptop.v1.TargetInfo
+	(*HostInfo)(nil),             // 6: ptop.v1.HostInfo
+	(*HostPaceMethod)(nil),       // 7: ptop.v1.HostPaceMethod
+	(*HostCpu)(nil),              // 8: ptop.v1.HostCpu
+	(*CoreType)(nil),             // 9: ptop.v1.CoreType
+	(*Virtualization)(nil),       // 10: ptop.v1.Virtualization
+	(*TargetBuild)(nil),          // 11: ptop.v1.TargetBuild
+	(*GoModule)(nil),             // 12: ptop.v1.GoModule
+	(*BuildSetting)(nil),         // 13: ptop.v1.BuildSetting
+	(*PtopBuild)(nil),            // 14: ptop.v1.PtopBuild
+	(*StreamMeta)(nil),           // 15: ptop.v1.StreamMeta
+	(*SubscribeResponse)(nil),    // 16: ptop.v1.SubscribeResponse
+	(*ResolveStackRequest)(nil),  // 17: ptop.v1.ResolveStackRequest
+	(*ResolveStackResponse)(nil), // 18: ptop.v1.ResolveStackResponse
+	(Category)(0),                // 19: ptop.v1.Category
+	(*ProbeInfo)(nil),            // 20: ptop.v1.ProbeInfo
+	(*CgroupLimits)(nil),         // 21: ptop.v1.CgroupLimits
+	(*CollectorShed)(nil),        // 22: ptop.v1.CollectorShed
+	(*Event)(nil),                // 23: ptop.v1.Event
+	(*StackFrame)(nil),           // 24: ptop.v1.StackFrame
 }
 var file_service_proto_depIdxs = []int32{
-	17, // 0: ptop.v1.SubscribeRequest.categories:type_name -> ptop.v1.Category
-	0,  // 1: ptop.v1.TargetInfo.mode:type_name -> ptop.v1.TargetMode
-	18, // 2: ptop.v1.TargetInfo.probes:type_name -> ptop.v1.ProbeInfo
-	12, // 3: ptop.v1.TargetInfo.ptop:type_name -> ptop.v1.PtopBuild
-	9,  // 4: ptop.v1.TargetInfo.target_build:type_name -> ptop.v1.TargetBuild
-	4,  // 5: ptop.v1.TargetInfo.host:type_name -> ptop.v1.HostInfo
-	19, // 6: ptop.v1.TargetInfo.limits:type_name -> ptop.v1.CgroupLimits
-	6,  // 7: ptop.v1.HostInfo.cpu:type_name -> ptop.v1.HostCpu
-	8,  // 8: ptop.v1.HostInfo.virtualization:type_name -> ptop.v1.Virtualization
-	5,  // 9: ptop.v1.HostInfo.pace_method:type_name -> ptop.v1.HostPaceMethod
-	7,  // 10: ptop.v1.HostCpu.core_types:type_name -> ptop.v1.CoreType
-	1,  // 11: ptop.v1.Virtualization.state:type_name -> ptop.v1.Virtualization.State
-	10, // 12: ptop.v1.TargetBuild.main:type_name -> ptop.v1.GoModule
-	10, // 13: ptop.v1.TargetBuild.deps:type_name -> ptop.v1.GoModule
-	11, // 14: ptop.v1.TargetBuild.vcs:type_name -> ptop.v1.BuildSetting
-	10, // 15: ptop.v1.GoModule.replace:type_name -> ptop.v1.GoModule
-	3,  // 16: ptop.v1.StreamMeta.target:type_name -> ptop.v1.TargetInfo
-	20, // 17: ptop.v1.StreamMeta.shed:type_name -> ptop.v1.CollectorShed
-	21, // 18: ptop.v1.SubscribeResponse.event:type_name -> ptop.v1.Event
-	13, // 19: ptop.v1.SubscribeResponse.meta:type_name -> ptop.v1.StreamMeta
-	22, // 20: ptop.v1.ResolveStackResponse.frames:type_name -> ptop.v1.StackFrame
-	2,  // 21: ptop.v1.EventStreamService.Subscribe:input_type -> ptop.v1.SubscribeRequest
-	15, // 22: ptop.v1.EventStreamService.ResolveStack:input_type -> ptop.v1.ResolveStackRequest
-	14, // 23: ptop.v1.EventStreamService.Subscribe:output_type -> ptop.v1.SubscribeResponse
-	16, // 24: ptop.v1.EventStreamService.ResolveStack:output_type -> ptop.v1.ResolveStackResponse
-	23, // [23:25] is the sub-list for method output_type
-	21, // [21:23] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	19, // 0: ptop.v1.SubscribeRequest.categories:type_name -> ptop.v1.Category
+	1,  // 1: ptop.v1.TreeScope.membership:type_name -> ptop.v1.TreeMembership
+	0,  // 2: ptop.v1.TargetInfo.mode:type_name -> ptop.v1.TargetMode
+	20, // 3: ptop.v1.TargetInfo.probes:type_name -> ptop.v1.ProbeInfo
+	14, // 4: ptop.v1.TargetInfo.ptop:type_name -> ptop.v1.PtopBuild
+	11, // 5: ptop.v1.TargetInfo.target_build:type_name -> ptop.v1.TargetBuild
+	6,  // 6: ptop.v1.TargetInfo.host:type_name -> ptop.v1.HostInfo
+	21, // 7: ptop.v1.TargetInfo.limits:type_name -> ptop.v1.CgroupLimits
+	4,  // 8: ptop.v1.TargetInfo.tree:type_name -> ptop.v1.TreeScope
+	8,  // 9: ptop.v1.HostInfo.cpu:type_name -> ptop.v1.HostCpu
+	10, // 10: ptop.v1.HostInfo.virtualization:type_name -> ptop.v1.Virtualization
+	7,  // 11: ptop.v1.HostInfo.pace_method:type_name -> ptop.v1.HostPaceMethod
+	9,  // 12: ptop.v1.HostCpu.core_types:type_name -> ptop.v1.CoreType
+	2,  // 13: ptop.v1.Virtualization.state:type_name -> ptop.v1.Virtualization.State
+	12, // 14: ptop.v1.TargetBuild.main:type_name -> ptop.v1.GoModule
+	12, // 15: ptop.v1.TargetBuild.deps:type_name -> ptop.v1.GoModule
+	13, // 16: ptop.v1.TargetBuild.vcs:type_name -> ptop.v1.BuildSetting
+	12, // 17: ptop.v1.GoModule.replace:type_name -> ptop.v1.GoModule
+	5,  // 18: ptop.v1.StreamMeta.target:type_name -> ptop.v1.TargetInfo
+	22, // 19: ptop.v1.StreamMeta.shed:type_name -> ptop.v1.CollectorShed
+	23, // 20: ptop.v1.SubscribeResponse.event:type_name -> ptop.v1.Event
+	15, // 21: ptop.v1.SubscribeResponse.meta:type_name -> ptop.v1.StreamMeta
+	24, // 22: ptop.v1.ResolveStackResponse.frames:type_name -> ptop.v1.StackFrame
+	3,  // 23: ptop.v1.EventStreamService.Subscribe:input_type -> ptop.v1.SubscribeRequest
+	17, // 24: ptop.v1.EventStreamService.ResolveStack:input_type -> ptop.v1.ResolveStackRequest
+	16, // 25: ptop.v1.EventStreamService.Subscribe:output_type -> ptop.v1.SubscribeResponse
+	18, // 26: ptop.v1.EventStreamService.ResolveStack:output_type -> ptop.v1.ResolveStackResponse
+	25, // [25:27] is the sub-list for method output_type
+	23, // [23:25] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_service_proto_init() }
@@ -1501,7 +1640,7 @@ func file_service_proto_init() {
 		return
 	}
 	file_event_proto_init()
-	file_service_proto_msgTypes[12].OneofWrappers = []any{
+	file_service_proto_msgTypes[13].OneofWrappers = []any{
 		(*SubscribeResponse_Event)(nil),
 		(*SubscribeResponse_Meta)(nil),
 	}
@@ -1510,8 +1649,8 @@ func file_service_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_service_proto_rawDesc), len(file_service_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   15,
+			NumEnums:      3,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

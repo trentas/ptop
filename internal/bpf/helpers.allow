@@ -112,6 +112,7 @@ network.bpf.o   bpf_ringbuf_reserve
 network.bpf.o   bpf_ringbuf_submit
 network.bpf.o   bpf_seq_write
 
+proc.bpf.o      bpf_current_task_under_cgroup
 proc.bpf.o      bpf_get_current_comm
 proc.bpf.o      bpf_get_current_pid_tgid
 proc.bpf.o      bpf_get_current_task

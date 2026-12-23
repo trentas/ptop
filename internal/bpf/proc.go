@@ -75,14 +75,41 @@ type ProcTracer struct {
 	// does not see and why. Each one is a gap (#210).
 	Missing []string
 	// TargetTGID is the target's pid as the kernel numbers it globally, the
-	// numbering the records carry.
+	// numbering the records carry. 0 for a command's tree.
 	TargetTGID int32
+	// lost is proc_lost, kept apart from coll: Close clears coll while a
+	// reader of the counts may still run, and a closed map's lookup fails.
+	lost *ebpf.Map
 }
 
 func OpenProcTracer(pid int) (*ProcTracer, error) {
 	if pid <= 0 {
 		return nil, errors.New("invalid pid")
 	}
+	return openProcTracer(pid, nil)
+}
+
+// OpenProcTracerTree follows a command's tree (#226): every task in cgroup,
+// the cgroup ptop started the command in. It is empty when the tracer opens,
+// so nothing is seeded: a task joins the tracked set at its first fork, exec
+// or exit inside the cgroup.
+func OpenProcTracerTree(cgroup string) (*ProcTracer, error) {
+	rt, err := resolveTarget(TargetCgroup(cgroup))
+	if err != nil {
+		return nil, err
+	}
+	return openProcTracer(0, &rt)
+}
+
+// A command's tree forks in storms: a build's configure step runs hundreds of
+// processes a second, three records each. The pid scope's ring and set stay
+// as they were.
+const (
+	procTreeRingBytes  = 4 << 20 // ~17,000 records
+	procTreeTrackedMax = 16384
+)
+
+func openProcTracer(pid int, tree *resolvedTarget) (*ProcTracer, error) {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
@@ -103,6 +130,22 @@ func OpenProcTracer(pid int) (*ProcTracer, error) {
 			return nil, fmt.Errorf("set derive_group_dead: %w", err)
 		}
 	}
+	if tree != nil {
+		v := spec.Variables["in_cgroup"]
+		if v == nil {
+			return nil, errors.New("in_cgroup missing from the proc object")
+		}
+		if err := v.Set(uint32(1)); err != nil {
+			return nil, fmt.Errorf("set in_cgroup: %w", err)
+		}
+		for name, n := range map[string]uint32{"proc_events": procTreeRingBytes, "proc_tracked": procTreeTrackedMax} {
+			m := spec.Maps[name]
+			if m == nil {
+				return nil, fmt.Errorf("%s missing from the proc object", name)
+			}
+			m.MaxEntries = n
+		}
+	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {
 		// The exit status is read through CO-RE (#241), which needs the
@@ -112,7 +155,18 @@ func OpenProcTracer(pid int) (*ProcTracer, error) {
 		}
 		return nil, fmt.Errorf("load proc collection: %w", err)
 	}
-	t := &ProcTracer{coll: coll, TargetTGID: int32(globalPID(pid))}
+	t := &ProcTracer{coll: coll, lost: coll.Maps["proc_lost"]}
+	if pid > 0 {
+		t.TargetTGID = int32(globalPID(pid))
+	}
+	// The cgroup goes in before anything attaches, so no program runs with
+	// in_cgroup set and an empty slot. An empty slot matches nothing anyway.
+	if tree != nil {
+		if err := writeTargetCgroup(coll.Maps[targetCgroupMap], *tree); err != nil {
+			t.Close()
+			return nil, err
+		}
+	}
 
 	trackedMap := coll.Maps["proc_tracked"]
 	if trackedMap == nil {
@@ -157,10 +211,13 @@ func OpenProcTracer(pid int) (*ProcTracer, error) {
 
 	// Seed the tracked set AFTER the attach: a thread or child created in
 	// between is then either forked from a seeded task, and tracked by the
-	// program, or already in /proc when the seed reads it.
-	if err := seedTracked(trackedMap, pid); err != nil {
-		t.Close()
-		return nil, err
+	// program, or already in /proc when the seed reads it. A command's tree
+	// has nothing to seed yet.
+	if pid > 0 {
+		if err := seedTracked(trackedMap, pid); err != nil {
+			t.Close()
+			return nil, err
+		}
 	}
 
 	evMap := coll.Maps["proc_events"]
@@ -200,6 +257,33 @@ func (t *ProcTracer) Next() (ProcRecord, error) {
 		return rec, fmt.Errorf("decode proc event: %w", err)
 	}
 	return rec, nil
+}
+
+// ProcLost is what the proc program could not record since the attach
+// (#226): records the ring had no room for, and tasks the tracked set had no
+// room for. Cumulative.
+type ProcLost struct {
+	Ring      uint64
+	Untracked uint64
+}
+
+// Lost reads proc_lost, summed over the CPUs.
+func (t *ProcTracer) Lost() (ProcLost, error) {
+	var out ProcLost
+	if t == nil || t.lost == nil {
+		return out, errors.New("proc_lost map missing")
+	}
+	m := t.lost
+	for slot, dst := range []*uint64{&out.Ring, &out.Untracked} {
+		var per []uint64
+		if err := m.Lookup(uint32(slot), &per); err != nil {
+			return out, fmt.Errorf("read proc_lost: %w", err)
+		}
+		for _, n := range per {
+			*dst += n
+		}
+	}
+	return out, nil
 }
 
 func (t *ProcTracer) Close() error {

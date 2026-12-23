@@ -19,6 +19,10 @@ func (*ProcLifecycleEBPFCollector) Start(pid int) error {
 	return errors.New("eBPF proc lifecycle collector not available in this build")
 }
 
+func (*ProcLifecycleEBPFCollector) StartTree(string) error {
+	return errors.New("eBPF proc lifecycle collector not available in this build")
+}
+
 func (*ProcLifecycleEBPFCollector) Stop() {}
 
 func (*ProcLifecycleEBPFCollector) Subscribe() <-chan interface{} { return nil }

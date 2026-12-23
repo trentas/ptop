@@ -61,12 +61,25 @@ func main() {
 	mcpAllowUID := flag.String("mcp-allow-uid", "", "With --mcp: capture only processes running as these uids or users, comma-separated (every uid of the process: real, effective, saved, fs)")
 	mcpAllowCgroup := flag.String("mcp-allow-cgroup", "", "With --mcp: capture processes and cgroups under these cgroup paths or container ids, comma-separated")
 	mcpAllowAny := flag.Bool("mcp-allow-any", false, "With --mcp: let the agent capture any process on the host — deliberate opt-in")
+	reportPath := flag.String("report", "", "With -- <command>: write the JSON capture report of the command's tree here when the command exits (#226)")
 	flag.Parse()
 
 	// Which flags were given at all: a default and an explicit value can mean
 	// different things (--overhead-budget under --for).
 	given := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
+
+	// `ptop [flags] -- <command>` (#226): the command and everything it
+	// spawns, observed from before it starts to its exit.
+	cmdArgs, err := commandArgs(os.Args[1:], flag.Args())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(2)
+	}
+	if err := checkCommandFlags(len(cmdArgs) > 0, *reportPath, *export, given); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(exitPtopFailed)
+	}
 
 	// --mcp (#187) owns stdout: the protocol is the stdout stream, and one stray
 	// write breaks the session. So it is taken first, before anything prints,
@@ -139,11 +152,22 @@ func main() {
 	// --for (#156) is its own mode, with its own defaults. A wrong combination
 	// is a usage error, exit 2, so an agent tells it from a capture that ran.
 	capture := *forDur != 0
+	command := len(cmdArgs) > 0
 	budget := *overheadBudget
-	if err := checkCaptureFlags(*forDur, *topN, *probesSpec, *disableSpec, *serveAddr, *withTUI,
-		*tls || *tlsBytes > 0, given); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(2)
+	if !command {
+		if err := checkCaptureFlags(*forDur, *topN, *probesSpec, *disableSpec, *serveAddr, *withTUI,
+			*tls || *tlsBytes > 0, given); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(2)
+		}
+	}
+	if command {
+		// A command's tree takes --probes and --disable as --for does. Heap
+		// attaches into one process and is out of the tree's scope anyway.
+		if disable, err = serve.CaptureDisable(*probesSpec, disable); err != nil {
+			fmt.Fprintf(os.Stderr, "error: --probes: %v\n", err)
+			os.Exit(exitPtopFailed)
+		}
 	}
 	if capture {
 		if disable, err = serve.CaptureDisable(*probesSpec, disable); err != nil {
@@ -166,11 +190,13 @@ func main() {
 	}
 
 	// One target, named one of two ways (#94). Everything that cannot hold for a
-	// cgroup subtree is rejected here rather than half-working later.
-	if err := checkTargetFlags(*pid, *cgroupSpec, *serveAddr, *noEBPF, *withTUI, capture, *mcpMode); err != nil {
+	// cgroup subtree is rejected here rather than half-working later. A
+	// command's tree is the third way, and checkCommandFlags took it.
+	if err := checkTargetFlags(*pid, *cgroupSpec, *serveAddr, *noEBPF, *withTUI, capture, *mcpMode); err != nil && !command {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		fmt.Fprintln(os.Stderr, "usage: ptop --pid <PID> [--fps 5] [--no-ebpf] [--export]")
 		fmt.Fprintln(os.Stderr, "       ptop --pid <PID> --for 10s [--probes cpu,syscalls,io] [--top 10]")
+		fmt.Fprintln(os.Stderr, "       ptop --report <file> -- <command> [args...]  (the command and everything it starts)")
 		fmt.Fprintln(os.Stderr, "       ptop --pid <PID> --serve unix:///run/ptop.sock")
 		fmt.Fprintln(os.Stderr, "       ptop --pid <PID> --serve tcp://<ip>:50051 --serve-tls-cert <crt> --serve-tls-key <key>")
 		fmt.Fprintln(os.Stderr, "       ptop --cgroup <path|container-id> --serve tcp://127.0.0.1:50051")
@@ -306,6 +332,16 @@ func main() {
 	// The capture, offered to an agent (#187).
 	if *mcpMode {
 		runMCP(mcpOut, base, mcpScope, given["overhead-budget"])
+		return
+	}
+
+	// A command's tree, then a report (#226).
+	if command {
+		opts := serve.CaptureOptions{TopN: *topN, ListCap: report.CollectorListCap, Build: buildIdentity()}
+		if *export {
+			opts.JSONLPath = tui.AbsPath(fmt.Sprintf("ptop-events-%s.jsonl", time.Now().Format("20060102-150405")))
+		}
+		runCommand(cmdArgs, base, opts, *reportPath)
 		return
 	}
 
@@ -788,4 +824,115 @@ func runCapture(target serve.Target, base collector.SetConfig, opts serve.Captur
 		os.Exit(1)
 	}
 	os.Exit(captureExitCode(r))
+}
+
+// Exit codes of `ptop -- <command>` (#226). Once the command ran, ptop exits
+// as it did (exitLike). These are for a command that never ran, and follow the
+// shell and env(1): 127 not found, 126 not executable, 125 ptop's own failure.
+const (
+	exitPtopFailed           = 125
+	exitCommandNotExecutable = 126
+	exitCommandNotFound      = 127
+)
+
+// commandArgs returns the command after `--`, or nil when there is none. The
+// flag package stops at the first argument that is not a flag, so a stray word
+// would otherwise be taken for a command; it has to follow `--`.
+func commandArgs(raw, rest []string) ([]string, error) {
+	if len(rest) == 0 {
+		return nil, nil
+	}
+	if i := len(raw) - len(rest) - 1; i >= 0 && raw[i] == "--" {
+		return rest, nil
+	}
+	return nil, fmt.Errorf("unexpected argument %q: a command to observe follows --, as in ptop --report report.json -- make -j8", rest[0])
+}
+
+// checkCommandFlags validates `ptop [flags] -- <command>` (#226). The command
+// is the target, so nothing else may name one, and its stdout is its own, so
+// the report needs a file.
+func checkCommandFlags(command bool, reportPath string, export bool, given map[string]bool) error {
+	if !command {
+		if reportPath != "" {
+			return errors.New("--report goes with -- <command>; --for prints its report on stdout")
+		}
+		return nil
+	}
+	for _, f := range []string{"pid", "cgroup", "for", "serve", "tui", "mcp", "no-ebpf", "tls", "tls-bytes", "fps",
+		"serve-tls-cert", "serve-tls-key", "serve-tls-client-ca", "serve-insecure", "serve-max-targets"} {
+		if given[f] {
+			return fmt.Errorf("--%s does not go with -- <command>: the command and what it starts are the target, and the report goes to --report", f)
+		}
+	}
+	if reportPath == "" && !export {
+		return errors.New("-- <command> needs somewhere to put what it sees: --report <file> (the command's stdout is its own), or --export for the raw events")
+	}
+	if given["probes"] && given["disable"] {
+		return errors.New("--probes and --disable both choose what runs; pass one")
+	}
+	return nil
+}
+
+// runCommand runs `ptop -- <command>` and exits as the command did.
+func runCommand(args []string, base collector.SetConfig, opts serve.CaptureOptions, reportPath string) {
+	if opts.TopN < 1 || opts.TopN > report.MaxTopN {
+		fmt.Fprintf(os.Stderr, "ptop: --top %d: from 1 to %d\n", opts.TopN, report.MaxTopN)
+		os.Exit(exitPtopFailed)
+	}
+	// The report file is opened first: a path ptop cannot write is found
+	// before the command runs, not after a forty-minute build.
+	var out *os.File
+	if reportPath != "" {
+		var err error
+		if out, err = os.OpenFile(reportPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "ptop: --report: %v\n", err)
+			os.Exit(exitPtopFailed)
+		}
+	}
+
+	// Every signal ptop would act on goes to RunCommand instead, which
+	// passes on what the command would not otherwise get.
+	sigs := make(chan os.Signal, 8)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+
+	run, err := serve.RunCommand(context.Background(), serve.CommandOptions{
+		Args: args, Set: base, Capture: opts, Signals: sigs,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ptop: %v\n", err)
+		if out != nil {
+			_ = out.Close()
+			_ = os.Remove(reportPath)
+		}
+		switch {
+		case errors.Is(err, serve.ErrCommandNotFound):
+			os.Exit(exitCommandNotFound)
+		case errors.Is(err, serve.ErrCommandNotExecutable):
+			os.Exit(exitCommandNotExecutable)
+		case errors.Is(err, serve.ErrInterrupted):
+			os.Exit(exitInterrupted)
+		}
+		os.Exit(exitPtopFailed)
+	}
+	if run.CgroupLeft {
+		fmt.Fprintf(os.Stderr, "[ptop] %d processes outlived the command and still run in %s, which is left in place\n",
+			run.Report.GetCommand().GetOutlived(), run.Cgroup)
+	}
+	// A report that cannot be written is said, and the command's status
+	// still stands: an observer's failure is not the build's.
+	if out != nil {
+		b, err := reportJSON.Marshal(run.Report)
+		if err == nil {
+			_, err = out.Write(append(b, '\n'))
+		}
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ptop: writing the report: %v\n", err)
+		} else {
+			fmt.Fprintf(os.Stderr, "[ptop] report written to %s\n", reportPath)
+		}
+	}
+	exitLike(run.State)
 }

@@ -82,6 +82,9 @@ message CaptureReport {
   // (#245): the last reading. Absent when the io probe did not run on eBPF
   // in pid mode.
   ConfigReadsReport config_reads = 23;
+  // TREE mode (#226): the command ptop ran, and how it ended. Absent in the
+  // other modes.
+  CommandRun command = 24;
 }
 
 // WindowEnd is how a capture window ended.
@@ -686,6 +689,25 @@ message LifecycleReport {
   // The OOM kills, in order (#241).
   repeated OomKillEvent oom_kills = 9;
   uint64 omitted_oom_kills = 10;
+  // What the probe could not record (#226): records its ring had no room
+  // for, and tasks its tracked set had no room for. Counted since the probe
+  // attached, a few seconds before the window opened, so the counts above are
+  // short by no more than these. Absent from a ptop that does not count.
+  optional uint64 ring_lost = 11;
+  optional uint64 untracked = 12;
+}
+
+// CommandRun is the command a TREE capture ran (#226). Its executable is
+// TargetInfo.tree.command; its arguments are never recorded.
+message CommandRun {
+  // Its pid, as ptop numbers it.
+  int32 pid = 1;
+  // How it ended, as ptop's own wait() read it. ptop exits the same way.
+  ExitStatus exit = 2;
+  // Processes of the tree still running when the command exited: a daemon
+  // it started (a build server, a compiler cache). The window ended with the
+  // command, so what they do after it is not in the report.
+  uint32 outlived = 3;
 }
 
 // ProcessExit is one process of the target's subtree ending.

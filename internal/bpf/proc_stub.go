@@ -23,6 +23,14 @@ type ProcRecord struct {
 
 type ProcTracer struct{}
 
-func OpenProcTracer(int) (*ProcTracer, error) { return nil, errProcStub }
-func (*ProcTracer) Next() (ProcRecord, error) { return ProcRecord{}, io.EOF }
-func (*ProcTracer) Close() error              { return nil }
+// ProcLost mirrors the real type (#226).
+type ProcLost struct {
+	Ring      uint64
+	Untracked uint64
+}
+
+func OpenProcTracer(int) (*ProcTracer, error)        { return nil, errProcStub }
+func OpenProcTracerTree(string) (*ProcTracer, error) { return nil, errProcStub }
+func (*ProcTracer) Next() (ProcRecord, error)        { return ProcRecord{}, io.EOF }
+func (*ProcTracer) Lost() (ProcLost, error)          { return ProcLost{}, errProcStub }
+func (*ProcTracer) Close() error                     { return nil }

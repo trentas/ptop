@@ -32,6 +32,11 @@ type Target struct {
 	// inode). Empty/0 in pid mode.
 	CgroupPath string
 	CgroupID   uint64
+
+	// Tree mode (#226): the executable of the command ptop runs, as PATH
+	// resolved it. The cgroup fields name the cgroup ptop created for it, and
+	// every probe filters on that, as in cgroup mode.
+	Command string
 }
 
 // TargetPID names a single process.
@@ -45,7 +50,19 @@ func TargetCgroup(path string, id uint64) Target {
 // IsCgroup reports whether t names a cgroup subtree rather than a pid.
 func (t Target) IsCgroup() bool { return t.CgroupPath != "" }
 
+// TargetTree names a command's tree (#226), followed through the cgroup ptop
+// created for it.
+func TargetTree(cgroupPath string, cgroupID uint64, command string) Target {
+	return Target{CgroupPath: cgroupPath, CgroupID: cgroupID, Command: command}
+}
+
+// IsTree reports whether t is a command's tree.
+func (t Target) IsTree() bool { return t.Command != "" }
+
 func (t Target) String() string {
+	if t.IsTree() {
+		return fmt.Sprintf("the tree of %s (cgroup %s)", t.Command, t.CgroupPath)
+	}
 	if t.IsCgroup() {
 		return fmt.Sprintf("cgroup %s (id %d)", t.CgroupPath, t.CgroupID)
 	}

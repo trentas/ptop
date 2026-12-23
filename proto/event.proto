@@ -118,6 +118,7 @@ message Event {
     OffCpu off_cpu = 40; // #228 — where the threads' asleep time went, by reason and call site
     Waits waits = 41; // #244 — the threads blocked right now, what each waits for, who holds it
     ConfigReads config_reads = 42; // #245 — what the target opened in its kubelet volumes, against their replacements
+    LifecycleLost lifecycle_lost = 43; // #226 — what the lifecycle probe could not record, cumulative, every second
   }
 }
 
@@ -1680,6 +1681,19 @@ message ProcLifecycleEvent {
   int32 tgid = 6;
   bool process_exit = 7;
   ExitStatus exit = 8;
+}
+
+// LifecycleLost is what the lifecycle probe could not record since it
+// attached (#226), cumulative: a consumer differences two readings. A process
+// tree forks in storms, and neither loss is silent.
+message LifecycleLost {
+  // Records the probe's ring had no room for: a fork, exec, exit, SIGTERM or
+  // OOM mark that happened and is in no event.
+  uint64 ring_lost = 1;
+  // Tasks the probe's tracked set had no room for. In pid mode their
+  // subtree's forks, execs and exits go unseen; in a command's tree only
+  // their signals and OOM marks do.
+  uint64 untracked = 2;
 }
 
 // ExitStatus is how a process ended, as its parent's wait() reads it (#241).

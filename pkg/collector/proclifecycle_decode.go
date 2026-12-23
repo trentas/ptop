@@ -49,6 +49,13 @@ func decodeExitStatus(code int32, flags uint32, termNs uint64) *ExitStatus {
 	return e
 }
 
+// ExitStatusOfWait decodes a status ptop's own wait() read (#226): the
+// command a tree capture ran. It is the encoding the kernel keeps in
+// exit_code, so the probe's decoder reads it.
+func ExitStatusOfWait(status uint32) *ExitStatus {
+	return decodeExitStatus(int32(status), exitGroupDeadTP, 0)
+}
+
 // exitDedup keeps one process exit per process. Before 6.16 the last thread is
 // derived from the thread count, and two threads exiting together can both
 // read zero. A pid is not reused before its process is reaped, which is after
