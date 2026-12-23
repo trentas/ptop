@@ -3838,8 +3838,9 @@ type CommandRun struct {
 	Exit *ExitStatus `protobuf:"bytes,2,opt,name=exit,proto3" json:"exit,omitempty"`
 	// Processes of the tree still running when the command exited: a daemon
 	// it started (a build server, a compiler cache). The window ended with the
-	// command, so what they do after it is not in the report.
-	Outlived      uint32 `protobuf:"varint,3,opt,name=outlived,proto3" json:"outlived,omitempty"`
+	// command, so what they do after it is not in the report. Absent when they
+	// could not be counted.
+	Outlived      *uint32 `protobuf:"varint,3,opt,name=outlived,proto3,oneof" json:"outlived,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3889,8 +3890,8 @@ func (x *CommandRun) GetExit() *ExitStatus {
 }
 
 func (x *CommandRun) GetOutlived() uint32 {
-	if x != nil {
-		return x.Outlived
+	if x != nil && x.Outlived != nil {
+		return *x.Outlived
 	}
 	return 0
 }
@@ -4724,12 +4725,13 @@ const file_report_proto_rawDesc = "" +
 	"\n" +
 	"_ring_lostB\f\n" +
 	"\n" +
-	"_untracked\"c\n" +
+	"_untracked\"u\n" +
 	"\n" +
 	"CommandRun\x12\x10\n" +
 	"\x03pid\x18\x01 \x01(\x05R\x03pid\x12'\n" +
-	"\x04exit\x18\x02 \x01(\v2\x13.ptop.v1.ExitStatusR\x04exit\x12\x1a\n" +
-	"\boutlived\x18\x03 \x01(\rR\boutlived\"~\n" +
+	"\x04exit\x18\x02 \x01(\v2\x13.ptop.v1.ExitStatusR\x04exit\x12\x1f\n" +
+	"\boutlived\x18\x03 \x01(\rH\x00R\boutlived\x88\x01\x01B\v\n" +
+	"\t_outlived\"~\n" +
 	"\vProcessExit\x12 \n" +
 	"\fts_unix_nano\x18\x01 \x01(\x03R\n" +
 	"tsUnixNano\x12\x10\n" +
@@ -4976,6 +4978,7 @@ func file_report_proto_init() {
 	file_report_proto_msgTypes[26].OneofWrappers = []any{}
 	file_report_proto_msgTypes[27].OneofWrappers = []any{}
 	file_report_proto_msgTypes[34].OneofWrappers = []any{}
+	file_report_proto_msgTypes[35].OneofWrappers = []any{}
 	file_report_proto_msgTypes[40].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

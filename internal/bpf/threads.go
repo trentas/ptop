@@ -59,7 +59,7 @@ func OpenThreadsTracerWith(target Target, opts ThreadsOptions) (*ThreadsTracer, 
 	if err != nil {
 		return nil, err
 	}
-	coll, err := ebpf.NewCollection(spec)
+	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load threads collection: %w", err)
 	}
@@ -101,7 +101,7 @@ func OpenThreadsTracerWith(target Target, opts ThreadsOptions) (*ThreadsTracer, 
 	// numbers, so a 32-bit target is refused, as io and futex refuse one. The
 	// threads probe itself reads no syscall and runs either way.
 	if opts.OffCPU {
-		if !target.IsCgroup() {
+		if target.IsPID() {
 			t.offcpuErr = refuseCompatTarget(target.PID, "offcpu")
 		}
 		if t.offcpuErr == nil {

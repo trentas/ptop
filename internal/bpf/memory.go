@@ -32,7 +32,7 @@ func OpenMemoryTracer(target Target) (*MemoryTracer, error) {
 	if err := target.validate(); err != nil {
 		return nil, err
 	}
-	if !target.IsCgroup() {
+	if target.IsPID() {
 		if err := refuseCompatTarget(target.PID, "memory"); err != nil {
 			return nil, err
 		}
@@ -45,7 +45,7 @@ func OpenMemoryTracer(target Target) (*MemoryTracer, error) {
 	if err != nil {
 		return nil, err
 	}
-	coll, err := ebpf.NewCollection(spec)
+	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load memory collection: %w", err)
 	}

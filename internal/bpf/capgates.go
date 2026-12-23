@@ -256,7 +256,9 @@ var ebpfCollectors = []struct {
 	{"syscalls", attachTracepoint, false},
 	{"futex", attachTracepoint, false},
 	{"security", attachTracepoint, false},
-	{"lifecycle", attachTracepoint, false},
+	// The iterator counts what outlived a command whose tree the kernel
+	// follows (#226); it loads for that tree alone.
+	{"lifecycle", attachTracepoint | attachIter, false},
 	{"signals", attachTracepoint, false},
 	{"heap", attachUprobe, false},
 	{"gopause", attachUprobe, false},

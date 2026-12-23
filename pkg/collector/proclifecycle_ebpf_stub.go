@@ -2,7 +2,11 @@
 
 package collector
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/trentas/ptop/internal/bpf"
+)
 
 // Stub: builds without -tags=ebpf or on non-Linux hosts get this
 // ProcLifecycleEBPFCollector that always fails Start. Exec lineage is eBPF-only
@@ -21,6 +25,14 @@ func (*ProcLifecycleEBPFCollector) Start(pid int) error {
 
 func (*ProcLifecycleEBPFCollector) StartTree(string) error {
 	return errors.New("eBPF proc lifecycle collector not available in this build")
+}
+
+func (*ProcLifecycleEBPFCollector) StartTreeTracked(*bpf.TreeMembers) error {
+	return errors.New("eBPF proc lifecycle collector not available in this build")
+}
+
+func (*ProcLifecycleEBPFCollector) TreeCensus() (int, error) {
+	return 0, errors.New("eBPF proc lifecycle collector not available in this build")
 }
 
 func (*ProcLifecycleEBPFCollector) Stop() {}

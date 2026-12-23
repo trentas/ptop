@@ -40,6 +40,9 @@ type resolvedTarget struct {
 // resolveTarget builds what the BPF programs read, for either way of naming a
 // target (see Target).
 func resolveTarget(t Target) (resolvedTarget, error) {
+	if t.IsTree() {
+		return resolvedTarget{targetFilter: targetFilter{Mode: targetModeTree}}, nil
+	}
 	m := misdirect.Load()
 	if t.IsCgroup() {
 		spec := t.Cgroup
@@ -164,6 +167,22 @@ func ResolveCgroupSpec(spec string) (path string, id uint64, err error) {
 	}
 
 	return p, st.Ino, nil
+}
+
+// treeMap is TREE mode's members map, which every program that includes
+// target.bpf.h declares with one entry (#226).
+const treeMap = treeMapName
+
+// newTargetCollection loads spec for t. A command's tree followed in the
+// kernel puts the tree's members in place of the object's own ptop_tree
+// before anything loads, so no program filters on a set nobody writes.
+func newTargetCollection(spec *ebpf.CollectionSpec, t Target, opts ebpf.CollectionOptions) (*ebpf.Collection, error) {
+	if t.IsTree() {
+		if err := t.Tree.replaceIn(spec, treeMap, &opts); err != nil {
+			return nil, err
+		}
+	}
+	return ebpf.NewCollectionWithOptions(spec, opts)
 }
 
 // writeTargetFilter configures coll's programs for rt: in cgroup mode the

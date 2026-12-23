@@ -35,7 +35,8 @@ type Target struct {
 
 	// Tree mode (#226): the executable of the command ptop runs, as PATH
 	// resolved it. The cgroup fields name the cgroup ptop created for it, and
-	// every probe filters on that, as in cgroup mode.
+	// every probe filters on that, as in cgroup mode. Without them the kernel
+	// follows the tree (TargetTreeTracked).
 	Command string
 }
 
@@ -56,10 +57,28 @@ func TargetTree(cgroupPath string, cgroupID uint64, command string) Target {
 	return Target{CgroupPath: cgroupPath, CgroupID: cgroupID, Command: command}
 }
 
+// TargetTreeTracked names a command's tree (#226) followed in the kernel,
+// where ptop could not make the command a cgroup of its own.
+func TargetTreeTracked(command string) Target { return Target{Command: command} }
+
 // IsTree reports whether t is a command's tree.
 func (t Target) IsTree() bool { return t.Command != "" }
 
+// Membership says how a command's tree is told from the rest of the host.
+func (t Target) Membership() pb.TreeMembership {
+	switch {
+	case !t.IsTree():
+		return pb.TreeMembership_TREE_MEMBERSHIP_UNSPECIFIED
+	case t.CgroupPath != "":
+		return pb.TreeMembership_TREE_MEMBERSHIP_CGROUP
+	}
+	return pb.TreeMembership_TREE_MEMBERSHIP_TRACKING
+}
+
 func (t Target) String() string {
+	if t.IsTree() && t.CgroupPath == "" {
+		return fmt.Sprintf("the tree of %s (followed in the kernel)", t.Command)
+	}
 	if t.IsTree() {
 		return fmt.Sprintf("the tree of %s (cgroup %s)", t.Command, t.CgroupPath)
 	}

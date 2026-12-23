@@ -86,7 +86,7 @@ func OpenProcTracer(pid int) (*ProcTracer, error) {
 	if pid <= 0 {
 		return nil, errors.New("invalid pid")
 	}
-	return openProcTracer(pid, nil)
+	return openProcTracer(pid, nil, nil)
 }
 
 // OpenProcTracerTree follows a command's tree (#226): every task in cgroup,
@@ -98,7 +98,17 @@ func OpenProcTracerTree(cgroup string) (*ProcTracer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openProcTracer(0, &rt)
+	return openProcTracer(0, &rt, nil)
+}
+
+// OpenProcTracerTracking follows a command's tree in the kernel (#226): the
+// tree is m, which this probe keeps and every other probe filters on. It is
+// empty until the command's exec, which m's launch picks out.
+func OpenProcTracerTracking(m *TreeMembers) (*ProcTracer, error) {
+	if m == nil {
+		return nil, errors.New("no tree to follow")
+	}
+	return openProcTracer(0, nil, m)
 }
 
 // A command's tree forks in storms: a build's configure step runs hundreds of
@@ -109,7 +119,7 @@ const (
 	procTreeTrackedMax = 16384
 )
 
-func openProcTracer(pid int, tree *resolvedTarget) (*ProcTracer, error) {
+func openProcTracer(pid int, tree *resolvedTarget, members *TreeMembers) (*ProcTracer, error) {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
@@ -146,7 +156,32 @@ func openProcTracer(pid int, tree *resolvedTarget) (*ProcTracer, error) {
 			m.MaxEntries = n
 		}
 	}
-	coll, err := ebpf.NewCollection(spec)
+	var opts ebpf.CollectionOptions
+	if members != nil {
+		v := spec.Variables["tree_tracking"]
+		if v == nil {
+			return nil, errors.New("tree_tracking missing from the proc object")
+		}
+		if err := v.Set(uint32(1)); err != nil {
+			return nil, fmt.Errorf("set tree_tracking: %w", err)
+		}
+		m := spec.Maps["proc_events"]
+		if m == nil {
+			return nil, errors.New("proc_events missing from the proc object")
+		}
+		m.MaxEntries = procTreeRingBytes
+		if err := replaceMap(spec, "proc_tracked", members.members, &opts); err != nil {
+			return nil, err
+		}
+		if err := replaceMap(spec, "proc_tree_arm", members.arm, &opts); err != nil {
+			return nil, err
+		}
+	} else {
+		// The census is the tree's alone, and an iterator loads against the
+		// kernel's BTF: nothing else needs it loaded.
+		delete(spec.Programs, "tree_census")
+	}
+	coll, err := ebpf.NewCollectionWithOptions(spec, opts)
 	if err != nil {
 		// The exit status is read through CO-RE (#241), which needs the
 		// kernel's BTF.
@@ -284,6 +319,34 @@ func (t *ProcTracer) Lost() (ProcLost, error) {
 		}
 	}
 	return out, nil
+}
+
+// TreeCensus counts the processes of a command's tree followed in the kernel
+// that run now (#226): each live process whose leader is a member. Read when
+// the command has exited, they are what outlived it.
+func (t *ProcTracer) TreeCensus() (int, error) {
+	if t == nil || t.coll == nil {
+		return 0, errors.New("proc tracer not initialized")
+	}
+	prog := t.coll.Programs["tree_census"]
+	if prog == nil {
+		return 0, errors.New("no census: the tree is not followed in the kernel")
+	}
+	it, err := link.AttachIter(link.IterOptions{Program: prog})
+	if err != nil {
+		return 0, fmt.Errorf("attach the tree's census: %w", err)
+	}
+	defer it.Close()
+	r, err := it.Open()
+	if err != nil {
+		return 0, fmt.Errorf("run the tree's census: %w", err)
+	}
+	defer r.Close()
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return 0, fmt.Errorf("read the tree's census: %w", err)
+	}
+	return len(b) / 4, nil
 }
 
 func (t *ProcTracer) Close() error {

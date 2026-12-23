@@ -116,7 +116,7 @@ func OpenSyscallTracer(target Target) (*SyscallTracer, error) {
 		spec.Maps["syscall_errors"].MaxEntries = n
 	}
 
-	coll, err := ebpf.NewCollection(spec)
+	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load BPF collection: %w", err)
 	}

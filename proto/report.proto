@@ -706,8 +706,9 @@ message CommandRun {
   ExitStatus exit = 2;
   // Processes of the tree still running when the command exited: a daemon
   // it started (a build server, a compiler cache). The window ended with the
-  // command, so what they do after it is not in the report.
-  uint32 outlived = 3;
+  // command, so what they do after it is not in the report. Absent when they
+  // could not be counted.
+  optional uint32 outlived = 3;
 }
 
 // ProcessExit is one process of the target's subtree ending.

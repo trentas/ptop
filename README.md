@@ -196,7 +196,10 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > **A command's tree** (`-- <command>`, #226): ptop puts the command in a
 > cgroup of its own, attaches every probe there and waits for each axis's
 > first reading, then starts the command inside it, so nothing it starts runs
-> unobserved, however briefly it lives. The report (`--report <file>`, or the
+> unobserved, however briefly it lives. Where ptop may not make a cgroup (a
+> container whose cgroup tree is read-only), the kernel follows the tree
+> instead, from the command's exec, and the report says which of the two it
+> was. The report (`--report <file>`, or the
 > raw events with `--export`) covers it until it exits, and a little after,
 > for the last readings: execs by path (never argv), exits by code or signal,
 > syscalls, file I/O, network and locks, scope `tree`. ptop then exits as the

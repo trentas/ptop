@@ -87,6 +87,31 @@ func (c *ProcLifecycleEBPFCollector) StartTree(cgroup string) error {
 // lifecycleTreeQueue is the lifecycle collector's queue in a tree (#226).
 const lifecycleTreeQueue = 4096
 
+// StartTreeTracked follows a command's tree in the kernel (#226): m is the
+// tree, which this probe keeps and every other probe filters on. It is empty
+// until the command's exec. As in a cgroup of its own, each task's cgroup
+// chain is read at its fork or exec.
+func (c *ProcLifecycleEBPFCollector) StartTreeTracked(m *bpf.TreeMembers) error {
+	tracer, err := bpf.OpenProcTracerTracking(m)
+	if err != nil {
+		return fmt.Errorf("proc lifecycle eBPF: %w", err)
+	}
+	c.oom = newOOMJudge(cgroupRoot)
+	c.ch = make(chan interface{}, lifecycleTreeQueue)
+	c.run(tracer)
+	return nil
+}
+
+// TreeCensus counts the processes of a tree followed in the kernel that run
+// now (#226). Read when the command has exited: what outlived it.
+func (c *ProcLifecycleEBPFCollector) TreeCensus() (int, error) {
+	t := c.tracer
+	if t == nil {
+		return 0, errors.New("proc lifecycle eBPF: not running")
+	}
+	return t.TreeCensus()
+}
+
 func (c *ProcLifecycleEBPFCollector) run(tracer *bpf.ProcTracer) {
 	c.tracer = tracer
 	c.gaps = tracer.Missing

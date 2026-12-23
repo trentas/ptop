@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"os"
+
 	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
@@ -69,12 +71,15 @@ func limitsWire(l collector.CgroupLimits) *pb.CgroupLimits {
 }
 
 // targetLimits reads the target cgroup's limits now: the process's current
-// cgroup in pid mode, the target cgroup in cgroup mode.
+// cgroup in pid mode, the target cgroup in cgroup mode, and ptop's own for a
+// tree the kernel follows, which runs where ptop does (#226).
 func targetLimits(t Target) *pb.CgroupLimits {
 	cg := ""
 	switch {
 	case t.IsCgroup():
 		cg = collector.CgroupBelowRoot(t.CgroupPath)
+	case t.IsTree():
+		cg, _ = collector.CgroupOf(os.Getpid())
 	case t.PID > 0:
 		cg, _ = collector.CgroupOf(t.PID)
 	}

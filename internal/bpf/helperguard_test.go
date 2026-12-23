@@ -128,6 +128,7 @@ var (
 	readUser  = asm.FnProbeReadUser.Call()
 	ifMissed  = asm.JNE.Imm(asm.R0, 0, "out") // the filter said no
 	loadStash = asm.LoadMapPtr(asm.R1, 0).WithReference("stash")
+	loadTree  = asm.LoadMapPtr(asm.R1, 0).WithReference(treeMapName)
 	update    = asm.FnMapUpdateElem.Call()
 	lookup    = asm.FnMapLookupElem.Call()
 )
@@ -178,6 +179,17 @@ func TestUserReadProof(t *testing.T) {
 		{"a copy overwritten before the check", map[string]asm.Instructions{
 			"w": filteredWrite, "r": seq(loadStash, lookup, asm.Mov.Reg(asm.R6, asm.R0), asm.Mov.Imm(asm.R6, 1), asm.JEq.Imm(asm.R6, 0, "out"), readUser, exit),
 		}, hash, false},
+		// TREE mode's filter is a lookup in the tree's members (#226).
+		// clang 18 on arm64 folds the modes' answers into one value before
+		// it branches, so the lookup's own branch does not guard the read.
+		{"the tree's lookup first, its answer folded", map[string]asm.Instructions{"r": seq(
+			loadTree, lookup, asm.Mov.Imm(asm.R1, 1), asm.JNE.Imm(asm.R0, 0, "merge"), asm.Mov.Imm(asm.R1, 0),
+			asm.JEq.Imm(asm.R1, 0, "out").WithSymbol("merge"), readUser, exit)}, nil, true},
+		{"a branch around the tree's lookup", map[string]asm.Instructions{"r": seq(
+			asm.JEq.Imm(asm.R2, 0, "read"), loadTree, lookup, asm.JEq.Imm(asm.R0, 0, "out"), readUser.WithSymbol("read"), exit)}, nil, false},
+		{"another map's lookup, its answer folded", map[string]asm.Instructions{"r": seq(
+			loadStash, lookup, asm.Mov.Imm(asm.R1, 1), asm.JNE.Imm(asm.R0, 0, "merge"), asm.Mov.Imm(asm.R1, 0),
+			asm.JEq.Imm(asm.R1, 0, "out").WithSymbol("merge"), readUser, exit)}, hash, false},
 		{"a stash of a stash", map[string]asm.Instructions{
 			"w":  filteredWrite,
 			"w2": seq(loadStash, lookup, asm.JEq.Imm(asm.R0, 0, "out"), asm.LoadMapPtr(asm.R1, 0).WithReference("second"), update, exit),
@@ -190,6 +202,7 @@ func TestUserReadProof(t *testing.T) {
 				spec.Maps["stash"] = c.stash
 				spec.Maps["second"] = hash
 			}
+			spec.Maps[treeMapName] = hash
 			for n, insns := range c.progs {
 				spec.Programs[n] = prog(insns...)
 			}

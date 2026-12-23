@@ -33,6 +33,16 @@
  * matched: every axis read zero, silently (#193). Nothing visible from inside
  * the namespace gives its root's depth. The kernel compares the cgroups
  * themselves here, so no depth has to cross the namespace boundary.
+ *
+ * TREE mode (PTOP_TARGET_TREE). A command's tree followed in the kernel, for a
+ * host where ptop cannot make the command a cgroup of its own (#226). The
+ * lifecycle program (proc.bpf.c) keeps the tree's members in a hash of global
+ * pids, grown at each fork of a member and shrunk at each exit, and ptop hands
+ * that one map to every program as ptop_tree. A task is the target when its
+ * process is a member: a process's leader stays in the set until its last
+ * thread exits, so every thread of a live member matches by its tgid. The pids
+ * are the kernel's global ones, as in CGROUP mode, so a process of the tree
+ * that enters a pid namespace of its own stays in it.
  */
 #ifndef PTOP_TARGET_BPF_H
 #define PTOP_TARGET_BPF_H
@@ -42,12 +52,13 @@
 
 #define PTOP_TARGET_PID    0
 #define PTOP_TARGET_CGROUP 1
+#define PTOP_TARGET_TREE   2
 
 /* Written by the Go loader (see internal/bpf/target.go). In PID mode dev+ino
  * identify the target's PID namespace and pid is its tgid within that
  * namespace (NSpid's last entry, not the number ptop's /proc shows — #197);
- * in CGROUP mode only mode is read, and the cgroup is in
- * ptop_target_cgroup. 24 bytes — keep targetFilter in target.go byte-for-byte
+ * in CGROUP and TREE modes only mode is read: the cgroup is in
+ * ptop_target_cgroup, the tree in ptop_tree. 24 bytes — keep targetFilter in target.go byte-for-byte
  * identical. */
 struct target_filter {
     __u32 pid;
@@ -67,6 +78,16 @@ struct {
     __uint(value_size, sizeof(__u32));
 } ptop_target_cgroup SEC(".maps");
 
+/* TREE mode's members: global pid → present, written by proc.bpf.c alone. One
+ * entry here: in TREE mode the loader replaces it with the lifecycle program's
+ * set, sized for a build (bpf.TreeMembers). Every other program only reads it. */
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, __u32);
+    __type(value, __u8);
+    __uint(max_entries, 1);
+} ptop_tree SEC(".maps");
+
 /* cgroup_is_target returns 1 when the current task sits anywhere inside the
  * target cgroup's subtree. An empty slot is a negative error, never a match.
  * The Go side refuses the root of the hierarchy it sees, which on a host would
@@ -80,7 +101,7 @@ static __always_inline int cgroup_is_target(void)
  * writes its pid/tgid into *out. target_map is an ARRAY[1] of
  * struct target_filter.
  *
- * The pids written in CGROUP mode are the ROOT-namespace ones: a cgroup
+ * The pids written in CGROUP and TREE modes are the ROOT-namespace ones: a cgroup
  * subtree can span pid namespaces, so there is no single namespace to project
  * into. Consumers reading tid/pid off cgroup-targeted events therefore see
  * host pids, not the container's view of them. */
@@ -98,6 +119,16 @@ static __always_inline int pid_target_ns(void *target_map,
         __u64 id = bpf_get_current_pid_tgid();
         out->pid = (__u32)id;
         out->tgid = (__u32)(id >> 32);
+        return 1;
+    }
+
+    if (tf->mode == PTOP_TARGET_TREE) {
+        __u64 id = bpf_get_current_pid_tgid();
+        __u32 tgid = (__u32)(id >> 32);
+        if (!bpf_map_lookup_elem(&ptop_tree, &tgid))
+            return 0;
+        out->pid = (__u32)id;
+        out->tgid = tgid;
         return 1;
     }
 

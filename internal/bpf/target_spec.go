@@ -13,6 +13,7 @@ import (
 const (
 	targetModePID    uint32 = 0
 	targetModeCgroup uint32 = 1
+	targetModeTree   uint32 = 2
 )
 
 // Target names what the eBPF programs should filter on: a single process, or
@@ -29,6 +30,10 @@ type Target struct {
 
 	// Cgroup is a cgroup path or a container id; non-empty selects cgroup mode.
 	Cgroup string
+
+	// Tree, when set, selects a command's tree followed in the kernel (#226):
+	// the members the lifecycle probe keeps, which every program filters on.
+	Tree *TreeMembers
 }
 
 // TargetPID targets one process by (namespace-local) pid.
@@ -39,10 +44,24 @@ func TargetPID(pid int) Target { return Target{PID: pid} }
 // /proc/<pid>/cgroup — or a container id to look up in the tree.
 func TargetCgroup(spec string) Target { return Target{Cgroup: spec} }
 
+// TargetTree targets a command's tree, followed in the kernel through m (#226).
+// The tree is empty until ptop starts the command (TreeMembers.Arm).
+func TargetTree(m *TreeMembers) Target { return Target{Tree: m} }
+
 // IsCgroup reports whether t selects a cgroup subtree rather than a pid.
 func (t Target) IsCgroup() bool { return t.Cgroup != "" }
 
+// IsTree reports whether t selects a command's tree followed in the kernel.
+func (t Target) IsTree() bool { return t.Tree != nil }
+
+// IsPID reports whether t selects one process. The others are populations,
+// whose pids are the kernel's global ones and which no /proc/<pid> describes.
+func (t Target) IsPID() bool { return !t.IsCgroup() && !t.IsTree() }
+
 func (t Target) String() string {
+	if t.IsTree() {
+		return "a command's tree"
+	}
 	if t.IsCgroup() {
 		return "cgroup " + t.Cgroup
 	}
@@ -51,7 +70,7 @@ func (t Target) String() string {
 
 // validate rejects a Target that names nothing to trace.
 func (t Target) validate() error {
-	if t.IsCgroup() {
+	if t.IsCgroup() || t.IsTree() {
 		return nil
 	}
 	if t.PID <= 0 {

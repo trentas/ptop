@@ -93,6 +93,12 @@ const (
 	// spawns escapes it but what moves itself out. TargetInfo.cgroup_path and
 	// cgroup_id name the cgroup.
 	TreeMembership_TREE_MEMBERSHIP_CGROUP TreeMembership = 1
+	// ptop could not make the command a cgroup of its own (a container whose
+	// cgroup tree is read-only), so the kernel follows the tree: the lifecycle
+	// probe keeps its members, global pids it adds at each fork of a member and
+	// drops at each exit, and every probe filters on them. The root joins at
+	// its exec, before its first instruction. TargetInfo.cgroup_path is empty.
+	TreeMembership_TREE_MEMBERSHIP_TRACKING TreeMembership = 2
 )
 
 // Enum value maps for TreeMembership.
@@ -100,10 +106,12 @@ var (
 	TreeMembership_name = map[int32]string{
 		0: "TREE_MEMBERSHIP_UNSPECIFIED",
 		1: "TREE_MEMBERSHIP_CGROUP",
+		2: "TREE_MEMBERSHIP_TRACKING",
 	}
 	TreeMembership_value = map[string]int32{
 		"TREE_MEMBERSHIP_UNSPECIFIED": 0,
 		"TREE_MEMBERSHIP_CGROUP":      1,
+		"TREE_MEMBERSHIP_TRACKING":    2,
 	}
 )
 
@@ -1549,10 +1557,11 @@ const file_service_proto_rawDesc = "" +
 	"\x17TARGET_MODE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fTARGET_MODE_PID\x10\x01\x12\x16\n" +
 	"\x12TARGET_MODE_CGROUP\x10\x02\x12\x14\n" +
-	"\x10TARGET_MODE_TREE\x10\x03*M\n" +
+	"\x10TARGET_MODE_TREE\x10\x03*k\n" +
 	"\x0eTreeMembership\x12\x1f\n" +
 	"\x1bTREE_MEMBERSHIP_UNSPECIFIED\x10\x00\x12\x1a\n" +
-	"\x16TREE_MEMBERSHIP_CGROUP\x10\x012\xa7\x01\n" +
+	"\x16TREE_MEMBERSHIP_CGROUP\x10\x01\x12\x1c\n" +
+	"\x18TREE_MEMBERSHIP_TRACKING\x10\x022\xa7\x01\n" +
 	"\x12EventStreamService\x12D\n" +
 	"\tSubscribe\x12\x19.ptop.v1.SubscribeRequest\x1a\x1a.ptop.v1.SubscribeResponse0\x01\x12K\n" +
 	"\fResolveStack\x12\x1c.ptop.v1.ResolveStackRequest\x1a\x1d.ptop.v1.ResolveStackResponseB\x87\x01\n" +

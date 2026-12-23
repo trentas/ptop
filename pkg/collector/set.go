@@ -30,6 +30,13 @@ type SetConfig struct {
 	// from its root's exec (bpf.OpenProcTracerTree).
 	Tree bool
 
+	// TreeMembers, with Tree and no Cgroup, follows the command's tree in
+	// the kernel instead (#226), where ptop could not make it a cgroup: the
+	// lifecycle probe keeps the members and every other probe filters on
+	// them. internal/serve's RunCommand makes it (bpf.NewTreeMembers) and
+	// starts the command; anything else leaves it nil.
+	TreeMembers *bpf.TreeMembers
+
 	// TLS opts into pre-encryption payload capture via libssl uprobes (#55) —
 	// OFF by default (privacy). TLSMaxBytes caps the plaintext copied per call
 	// (0 = metadata only: direction/fd/byte count, no payload bytes).
@@ -213,7 +220,7 @@ func (s *Set) Probes() []ProbeStatus {
 // collector that fails to start is left nil.
 func NewSet(cfg SetConfig) *Set {
 	s := &Set{}
-	if cfg.Cgroup != "" {
+	if cfg.Cgroup != "" || cfg.TreeMembers != nil {
 		s.startCgroup(cfg)
 		return s
 	}
@@ -551,7 +558,7 @@ func (s *Set) startCost(cfg SetConfig) {
 	}
 	c := NewCostCollector(sources).WithBudget(cfg.OverheadBudgetPct, s.detach)
 	pid := cfg.PID
-	if cfg.Cgroup != "" {
+	if cfg.Cgroup != "" || cfg.TreeMembers != nil {
 		pid = 0
 	}
 	if c.Start(pid) == nil {
@@ -585,6 +592,13 @@ func (s *Set) startFilterCheck(cfg SetConfig) {
 	case s.ThreadsEBPF != nil:
 		w, name = s.ThreadsEBPF, SubsystemThreads
 	default:
+		return
+	}
+	// A tree followed in the kernel has no evidence outside its filter: its
+	// members are the kernel's global pids, which ptop's /proc may not
+	// number. Nor is it a filter that crosses a namespace (#193, #197): the
+	// kernel matches the pids it wrote.
+	if cfg.TreeMembers != nil {
 		return
 	}
 	pid := cfg.PID
@@ -795,9 +809,17 @@ func (s *Set) startCgroup(cfg SetConfig) {
 		s.probes.unsupported(name, why)
 	}
 	// The target cgroup's limits and host steal need no eBPF, only the path the
-	// spec resolves to (#153).
-	if c := NewHostCollector(); c.StartCgroup(cfg.Cgroup) == nil {
-		s.Host = c
+	// spec resolves to (#153). A tree followed in the kernel runs where ptop
+	// does, so its limits and its CPUs are ptop's.
+	host := NewHostCollector()
+	hostErr := error(nil)
+	if cfg.TreeMembers != nil {
+		hostErr = host.Start(os.Getpid())
+	} else {
+		hostErr = host.StartCgroup(cfg.Cgroup)
+	}
+	if hostErr == nil {
+		s.Host = host
 	}
 
 	if cfg.NoEBPF {
@@ -842,7 +864,11 @@ func (s *Set) startCgroup(cfg SetConfig) {
 	// and exit after it is inside the cgroup (#226).
 	if cfg.Tree && s.enabled(cfg, SubsystemLifecycle) {
 		c := NewProcLifecycleEBPFCollector()
-		if err := c.StartTree(cfg.Cgroup); err != nil {
+		start := func() error { return c.StartTree(cfg.Cgroup) }
+		if cfg.TreeMembers != nil {
+			start = func() error { return c.StartTreeTracked(cfg.TreeMembers) }
+		}
+		if err := start(); err != nil {
 			warnEBPFFailure(SubsystemLifecycle, err)
 			s.probes.failed(SubsystemLifecycle, err, bpf.Available)
 		} else {
@@ -856,13 +882,29 @@ func (s *Set) startCgroup(cfg SetConfig) {
 	s.startFilterCheck(cfg)
 }
 
+// treeStarter is a population collector that starts on a command's tree
+// followed in the kernel (#226), as on a cgroup: every one startCgroup runs.
+type treeStarter interface {
+	startTree(bpf.Target) error
+}
+
 // startCgroupCollector starts c against a cgroup subtree, honouring --disable and
 // reporting a failure — and a probe status — the same way PID mode does.
 func (s *Set) startCgroupCollector(name string, c CgroupTargeter, cfg SetConfig) bool {
 	if !s.enabled(cfg, name) {
 		return false
 	}
-	if err := c.StartCgroup(cfg.Cgroup); err != nil {
+	start := func() error { return c.StartCgroup(cfg.Cgroup) }
+	if cfg.TreeMembers != nil {
+		start = func() error {
+			ts, ok := c.(treeStarter)
+			if !ok {
+				return fmt.Errorf("%s cannot follow a tree in the kernel", name)
+			}
+			return ts.startTree(bpf.TargetTree(cfg.TreeMembers))
+		}
+	}
+	if err := start(); err != nil {
 		warnEBPFFailure(name, err)
 		s.probes.failed(name, err, bpf.Available)
 		return false

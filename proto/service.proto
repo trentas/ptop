@@ -46,6 +46,12 @@ enum TreeMembership {
   // spawns escapes it but what moves itself out. TargetInfo.cgroup_path and
   // cgroup_id name the cgroup.
   TREE_MEMBERSHIP_CGROUP = 1;
+  // ptop could not make the command a cgroup of its own (a container whose
+  // cgroup tree is read-only), so the kernel follows the tree: the lifecycle
+  // probe keeps its members, global pids it adds at each fork of a member and
+  // drops at each exit, and every probe filters on them. The root joins at
+  // its exec, before its first instruction. TargetInfo.cgroup_path is empty.
+  TREE_MEMBERSHIP_TRACKING = 2;
 }
 
 // TreeScope describes a command's tree (#226).

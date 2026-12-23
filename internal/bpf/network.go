@@ -262,7 +262,7 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 	for name, ps := range spec.Programs {
 		t.hooks[name] = hookOf(ps.SectionName)
 	}
-	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{Cache: view.cache})
+	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{Cache: view.cache})
 	if err != nil {
 		return nil, kprobeLoadError("load net collection", err)
 	}
@@ -298,8 +298,10 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 	// and pid mode. Unscoped it would walk every fd on the host. Without it
 	// the windows are absent and the probe says why.
 	switch {
-	case target.Cgroup != "":
+	case target.IsCgroup():
 		t.SocketsErr = "no socket windows in cgroup mode: the iterator is linked to one process"
+	case target.IsTree():
+		t.SocketsErr = "no socket windows in a command's tree: the iterator is linked to one process"
 	default:
 		if fd, err := linkTaskIter(coll.Programs["net_sock"], target.PID); err == nil {
 			t.sockLink = fd

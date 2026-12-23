@@ -53,7 +53,7 @@ func OpenFutexTracer(target Target) (*FutexTracer, error) {
 	}
 	// The probe matches futex by the 64-bit table's number on raw_syscalls
 	// (#261), as io does (#159).
-	if !target.IsCgroup() {
+	if target.IsPID() {
 		if err := refuseCompatTarget(target.PID, "futex"); err != nil {
 			return nil, err
 		}
@@ -66,7 +66,7 @@ func OpenFutexTracer(target Target) (*FutexTracer, error) {
 	if err != nil {
 		return nil, err
 	}
-	coll, err := ebpf.NewCollection(spec)
+	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load futex collection: %w", err)
 	}
