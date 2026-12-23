@@ -2836,6 +2836,10 @@ which exists when a `--pid` or `--cgroup` could name it.
     exit by the task's (`in_tree`, a load-time constant in pid mode, so the
     verifier drops it there). The root joins the tracked set at its exec.
   - Execs are named by path, never argv, as before.
+  - The collector's queue holds 4,096 values there, against a pid target's
+    64. The selftest's script alone makes ~150 records in ~100ms, and CI's
+    amd64 runner lost 3 graded events of them with nothing lost in the
+    kernel: a queue that sheds is counted (#272), not avoided.
   - The ring is 4 MB there and the tracked set 16,384 tasks. A record the ring
     had no room for and a task the set could not hold are counted
     (`proc_lost`), published every second (`LifecycleLost`) and carried by the

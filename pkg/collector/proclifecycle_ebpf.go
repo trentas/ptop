@@ -74,9 +74,18 @@ func (c *ProcLifecycleEBPFCollector) StartTree(cgroup string) error {
 		return fmt.Errorf("proc lifecycle eBPF: %w", err)
 	}
 	c.oom = newOOMJudge(cgroupRoot)
+	// A tree is fork and exec bursts by design: the selftest's script makes
+	// ~150 records in ~100ms, and a build makes thousands. The 64 slots a
+	// pid target gets keep 48 of them for events, and a bus that falls behind
+	// for a moment then sheds them (counted, #272). Subscribe has not been
+	// called yet: the Set subscribes after Start.
+	c.ch = make(chan interface{}, lifecycleTreeQueue)
 	c.run(tracer)
 	return nil
 }
+
+// lifecycleTreeQueue is the lifecycle collector's queue in a tree (#226).
+const lifecycleTreeQueue = 4096
 
 func (c *ProcLifecycleEBPFCollector) run(tracer *bpf.ProcTracer) {
 	c.tracer = tracer

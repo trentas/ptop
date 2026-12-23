@@ -228,6 +228,11 @@ func checkTreeChain(g *grader, script, plant, self string) {
 		return
 	}
 	r := run.Report
+	g.note("tree", "lifecycle: %d forks, %d execs, %d exits over %dms", r.GetLifecycle().GetForks(),
+		r.GetLifecycle().GetExecs(), r.GetLifecycle().GetExits(), r.GetWindow().GetDurationMs())
+	for _, sh := range r.GetShed() {
+		g.note("tree", "shed by a collector's queue: %s %s %d", sh.GetProbe(), sh.GetPayload(), sh.GetCount())
+	}
 
 	tr := r.GetTarget().GetTree()
 	g.check("tree", "scope: a tree, followed through a cgroup of its own, named by its command",
