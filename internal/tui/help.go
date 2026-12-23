@@ -165,16 +165,19 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// not requested; "real via eBPF (libssl)" when attached; "unavailable"
 		// when requested but no libssl is mapped (Go/static target).
 		func() string {
+			if m.tlsSource != "" && m.cfg.TLSClassify {
+				return statusRow("tls", false, m.tlsSource+" (libssl, counts only)")
+			}
 			if m.tlsSource != "" {
 				return statusRow("tls", false, m.tlsSource+" (libssl)")
 			}
-			if m.cfg.TLS {
+			if m.cfg.TLS || m.cfg.TLSClassify {
 				return statusRowProbe("tls", collector.SubsystemTLS, "",
 					"no libssl mapped (Go/static target)")
 			}
 			return keyStyle.Render(padRight("tls", 14)) + descStyle.Render(" ") +
 				lipgloss.NewStyle().Foreground(ColorMuted).Background(ColorPanel).Render("○ off") +
-				sourceStyle.Render(" — enable with --tls")
+				sourceStyle.Render(" — enable with --tls or --tls-classify")
 		}(),
 		statusRowSrc("threads", srcThreads, m.threadsSource),
 		// Where the asleep time went (#228) is eBPF-only, never simulated,

@@ -43,6 +43,7 @@ func main() {
 	cgroupSpec := flag.String("cgroup", "", "Target a cgroup subtree instead of one PID — a cgroup path or a container id (requires --serve and eBPF)")
 	tls := flag.Bool("tls", false, "Capture TLS payload metadata (direction/fd/byte count) via libssl uprobes — OFF by default (#55)")
 	tlsBytes := flag.Int("tls-bytes", 0, "Also capture up to N bytes of PLAINTEXT per TLS call (implies --tls; 0=metadata only, max 4096). Sensitive: may include credentials/PII")
+	tlsClassify := flag.Bool("tls-classify", false, "Count personal data and secrets in the target's TLS plaintext, by class and destination, never the text (#216). Not with --tls")
 	disableSpec := flag.String("disable", "", "Comma-separated subsystems NOT to collect, e.g. --disable heap. Known: "+collector.KnownSubsystems())
 	debuginfod := flag.Bool("debuginfod", false, "Resolve symbols for STRIPPED modules from the debuginfod servers in $DEBUGINFOD_URLS, keyed by build-id. Network lookup is off unless asked for")
 	debuginfodURLs := flag.String("debuginfod-urls", "", "debuginfod servers to query, comma/space separated (implies --debuginfod; overrides $DEBUGINFOD_URLS)")
@@ -154,6 +155,10 @@ func main() {
 	capture := *forDur != 0
 	command := len(cmdArgs) > 0
 	budget := *overheadBudget
+	if err := checkTLSClassifyFlags(*tlsClassify, *tls || *tlsBytes > 0, capture, *probesSpec, disable); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(2)
+	}
 	if !command {
 		if err := checkCaptureFlags(*forDur, *topN, *probesSpec, *disableSpec, *serveAddr, *withTUI,
 			*tls || *tlsBytes > 0, given); err != nil {
@@ -299,7 +304,7 @@ func main() {
 	for name := range disable {
 		notAsked[name] = true
 	}
-	if !tlsEnabled {
+	if !tlsEnabled && !*tlsClassify {
 		notAsked[collector.SubsystemTLS] = true
 	}
 	if adv := caps.StartupAdvisory(notAsked); adv != "" {
@@ -309,7 +314,7 @@ func main() {
 	// Everything about WHAT to collect, in one value: the target is filled in
 	// per call site below (a fixed pid, a cgroup, or a subscriber's pid).
 	base := collector.SetConfig{
-		NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap,
+		NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap, TLSClassify: *tlsClassify,
 		Disable: disable, HeapSampleBytes: heapSampleBytes, Symbols: symbolOpts,
 		CPUProfHz: *cpuProfHz, OverheadBudgetPct: budget,
 	}
@@ -379,7 +384,7 @@ func main() {
 
 		var tuiCfg *tui.Config
 		if *withTUI {
-			tuiCfg = &tui.Config{PID: *pid, FPS: *fps, NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap, Disable: disable, HeapSampleBytes: heapSampleBytes, CPUProfHz: *cpuProfHz, Symbols: symbolOpts, OverheadBudgetPct: budget}
+			tuiCfg = &tui.Config{PID: *pid, FPS: *fps, NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap, TLSClassify: *tlsClassify, Disable: disable, HeapSampleBytes: heapSampleBytes, CPUProfHz: *cpuProfHz, Symbols: symbolOpts, OverheadBudgetPct: budget}
 		}
 		runServe(*serveAddr, target, base, opts, tuiCfg)
 		return
@@ -392,6 +397,7 @@ func main() {
 		Export:            *export,
 		TLS:               tlsEnabled,
 		TLSMaxBytes:       tlsCap,
+		TLSClassify:       *tlsClassify,
 		Disable:           disable,
 		HeapSampleBytes:   heapSampleBytes,
 		CPUProfHz:         *cpuProfHz,
@@ -718,6 +724,29 @@ func checkCaptureFlags(forDur time.Duration, top int, probes, disableSpec, serve
 	return nil
 }
 
+// checkTLSClassifyFlags validates --tls-classify (#216). It is the TLS
+// probe in another mode, so it does not go with --tls, which would emit the
+// payloads it exists not to. In a --for window the probe must be one that
+// runs: named by --probes when that names any, and not --disable'd.
+func checkTLSClassifyFlags(classify, tlsCapture, capture bool, probes string, disable map[string]bool) error {
+	if !classify {
+		return nil
+	}
+	switch {
+	case tlsCapture:
+		return errors.New("--tls-classify counts what --tls and --tls-bytes would emit: pass one")
+	case disable[collector.SubsystemTLS]:
+		return errors.New("--tls-classify runs the tls probe, which --disable switches off")
+	}
+	if capture && probes != "" {
+		only, err := collector.ParseOnly(probes)
+		if err == nil && only[collector.SubsystemTLS] {
+			return errors.New("--tls-classify runs the tls probe: name it in --probes")
+		}
+	}
+	return nil
+}
+
 // Exit codes of --for (#156). Every one of them but a usage error (2) and a
 // failure before the window opened (1) comes with a report on stdout.
 const (
@@ -743,9 +772,10 @@ func captureExitCode(r *pb.CaptureReport) int {
 
 // mcpRefuses are the flags that mean nothing under --mcp: the agent names the
 // target and the window in each call, ptop is no server and no TUI there, and a
-// report never carries TLS traffic.
+// report never carries TLS traffic. Not even --tls-classify's counts (#216): an
+// agent's capture is a narrower grant than an operator's.
 var mcpRefuses = []string{
-	"pid", "cgroup", "for", "probes", "top", "export", "tls", "tls-bytes", "fps",
+	"pid", "cgroup", "for", "probes", "top", "export", "tls", "tls-bytes", "tls-classify", "fps",
 	"serve", "tui", "serve-max-targets", "serve-tls-cert", "serve-tls-key", "serve-tls-client-ca", "serve-insecure",
 }
 
@@ -858,7 +888,7 @@ func checkCommandFlags(command bool, reportPath string, export bool, given map[s
 		}
 		return nil
 	}
-	for _, f := range []string{"pid", "cgroup", "for", "serve", "tui", "mcp", "no-ebpf", "tls", "tls-bytes", "fps",
+	for _, f := range []string{"pid", "cgroup", "for", "serve", "tui", "mcp", "no-ebpf", "tls", "tls-bytes", "tls-classify", "fps",
 		"serve-tls-cert", "serve-tls-key", "serve-tls-client-ca", "serve-insecure", "serve-max-targets"} {
 		if given[f] {
 			return fmt.Errorf("--%s does not go with -- <command>: the command and what it starts are the target, and the report goes to --report", f)

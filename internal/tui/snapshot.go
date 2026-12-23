@@ -75,6 +75,7 @@ type SnapshotData struct {
 	Timeline       []collector.TimelineEvent      `json:"timeline"`
 	Signals        []collector.SignalEvent        `json:"signals"`
 	TLSPayloads    []collector.TLSPayload         `json:"tls_payloads,omitempty"`
+	TLSClassified  *collector.TLSClassification   `json:"tls_classification,omitempty"`
 	ProcContext    collector.ProcContext          `json:"proc_context"`
 	ProcEvents     []collector.ProcLifecycleEvent `json:"proc_lifecycle"`
 	SecurityEvents []collector.SecurityEvent      `json:"security_events"`
@@ -135,6 +136,7 @@ func buildSnapshot(m Model) Snapshot {
 			Timeline:       append([]collector.TimelineEvent(nil), m.Timeline...),
 			Signals:        append([]collector.SignalEvent(nil), m.Signals...),
 			TLSPayloads:    append([]collector.TLSPayload(nil), m.TLSPayloads...),
+			TLSClassified:  m.TLSClassified,
 			ProcContext:    m.ProcCtx,
 			ProcEvents:     append([]collector.ProcLifecycleEvent(nil), m.ProcEvents...),
 			SecurityEvents: append([]collector.SecurityEvent(nil), m.SecurityEvents...),

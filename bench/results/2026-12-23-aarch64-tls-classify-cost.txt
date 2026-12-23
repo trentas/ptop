@@ -1,0 +1,157 @@
+What --tls-classify costs the target, and how much it can read (#216)
+=====================================================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.6
+openssl       4.1.1
+ptop          feat/216-tls-classify against main (8aae527), eBPF build (-tags=ebpf):
+                main --tls              the payload probe as it was: metadata only
+                main --tls-bytes 4096   ... and up to 4,096 plaintext bytes a call
+                branch --tls-classify   4,095 bytes a call, the socket's endpoints
+                                        read in the program, the text classified
+                                        in ptop and zeroed
+target        bench/tlsload/tlsload.c, cc -O2: one thread, one connection made
+              with SSL_set_fd, a fixed number of SSL_write calls of one size to a
+              Go TLS server on loopback that discards what it reads. A value of
+              two classes every 256 bytes of plaintext.
+command       ptop --pid <target> --serve unix://… --disable <every other probe> <arm>
+              probecost -window 3s, from 0.5s into the calls
+procedure     bench/tlsload/run.sh (sudo env PATH="$PATH" bench/tlsload/run.sh
+              <ptop-main> <ptop-branch> <probecost>). Sections 1 and 2 were read
+              by its first form, which drove the same commands; section 4 is
+              the script's own run, later, on a busier host.
+
+The target reports its thread's CPU time per call (CLOCK_THREAD_CPUTIME_ID:
+the uprobe's trap and program run on that thread). probecost reads the kernel's
+own run time of uprobe_ssl_write. "ptop % core" is ptop's on-CPU time over the
+calls, from its threads' schedstat. The arms run in rotated order, three
+rounds. The host's speed moves with its load (#273): compare arms within a
+round.
+
+1. The final design: a record wakes the reader only past a quarter of an 8 MiB
+   ring, at most once a millisecond; otherwise the reader reads every 50ms.
+
+size  round  arm                      cpu ns/call  calls/s  prog ns/run  ptop % core
+4096  r1     none                     1871         532519
+4096  r1     main --tls               3377         272553   102          123.1%
+4096  r1     main --tls-bytes 4096    5534         149676   236          100.0%
+4096  r1     branch --tls-classify    4717         205027   387           99.1%
+4096  r2     main --tls               4313         214672   146          108.5%
+4096  r2     main --tls-bytes 4096    4098         217515   151          104.8%
+4096  r2     branch --tls-classify    5326         165376   743           90.9%
+4096  r2     none                     2953         334080
+4096  r3     main --tls-bytes 4096    4442         214309   161          111.5%
+4096  r3     branch --tls-classify    4227         233797   373           98.9%
+4096  r3     none                     1866         533615
+4096  r3     main --tls               3514         277441   106          119.8%
+  64  r1     none                      517        1933514
+  64  r1     main --tls               3290         289807   108          121.5%
+  64  r1     main --tls-bytes 4096    3329         270630   115          120.1%
+  64  r1     branch --tls-classify    3155         316249   257           11.8%
+  64  r2     main --tls               3248         295354   103          121.4%
+  64  r2     main --tls-bytes 4096    3142         308299   103          120.8%
+  64  r2     branch --tls-classify    3211         310898   273           11.9%
+  64  r2     none                      508        1968398
+  64  r3     main --tls-bytes 4096    3237         299141   104          121.1%
+  64  r3     branch --tls-classify    3185         313189   254           11.7%
+  64  r3     none                      529        1887441
+  64  r3     main --tls               4035         240306   121          119.7%
+
+Reading
+-------
+
+The target pays the uprobe's trap, ~2.7us a call on this host, whatever the
+arm: 64-byte calls cost 3.2us under --tls-classify and 3.2-4.0us under main's
+--tls, against 0.5us bare. The program itself costs 250-390ns a call against
+main's 100-240: the endpoints read through the fd table and the socket (CO-RE),
+and the 4,095-byte copy. At 4 KiB the arms do not separate beyond the host's
+noise (4.2-5.3us against 3.4-5.5).
+
+ptop's own CPU: 12% of a core at ~310k 64-byte calls a second, against main's
+120%. Main's reader decodes each 4 KiB record with binary.Read (reflection),
+and saturates. At 4 KiB both are a core: there the classifier is the work.
+
+2. The ring's capacity, graded by counting: every planted call must be
+   classified or counted lost (ptop --for 12s --probes tls --tls-classify,
+   the target alive until the window ends; run.sh now plants fewer calls in
+   30s, so that a slow host's calls end inside the window).
+
+size  calls/s  planted    classified  lost      lost %
+4096  264784     600000     342329    257671    42.9%
+1024  387073    1500000    1500000         0     0.0%
+  64  317648    3000000    3000000         0     0.0%
+
+One reader classifies ~600 MB/s of plaintext here (BenchmarkClassifyPlaintext:
+457 MB/s for one 4,095-byte record, 0 allocations). Past that, calls are lost,
+and every one is counted (lost_write_calls / lost_write_bytes): 1.08 GB/s of
+4 KiB calls lost 43%. Classified + lost = planted, exactly, at every size.
+
+3. The designs that came before it, each found by this bench.
+
+a) bpf_ringbuf_submit(e, 0), the payload probe's: the kernel wakes the reader
+   whenever it has caught up, which a reader that keeps up always has. So
+   every call woke it, on the target's thread.
+
+size  arm                      cpu ns/call   prog ns/run  ptop % core
+  64  main --tls               4346-6067     210-255      98-112%
+  64  branch --tls-classify    7011-7850     1643-2595    30-32%
+
+   (Main's reader is saturated, so it is never caught up, and pays nothing.)
+
+b) A wakeup forced by every record past half the 2 MiB ring, cpuprof's rule
+   (#221). Where the reader cannot keep up the ring stays past half, and every
+   call forced a wakeup of a reader already awake:
+
+size  arm                      cpu ns/call   prog ns/run
+4096  main --tls               8207-9756     254-421
+4096  branch --tls-classify    16702-18256   5928-8135
+
+   Limited to one forced wakeup a millisecond (tls_woken), the 4 KiB calls
+   cost 3.4-3.6us and the program 285-312ns, as main.
+
+c) The 2 MiB ring woken at half. A record is 4,176 bytes whatever the call's
+   length, so the ring held ~500 calls: half a millisecond of 64-byte calls at
+   300k a second. A late reader lost 0.6% of them and 1.8% of 1 KiB calls.
+   8 MiB woken at a quarter: 0.0% of both, in the runs above and two before.
+
+4. bench/tlsload/run.sh, later the same day, with the host busier: bare
+   64-byte calls cost 1.5-2.2us against 0.5us above, and every arm's program
+   2-3x its time above.
+
+size  round  arm                      cpu ns/call  calls/s  prog ns/run  ptop % core
+4096  r1     none                     8311          93495
+4096  r1     main --tls               14292         37951   674           80.6%
+4096  r1     main --tls-bytes 4096    12579         47532   695           87.3%
+4096  r1     branch --tls-classify    12932         58348   1822          85.8%
+4096  r2     main --tls               9188          89159   325          110.9%
+4096  r2     main --tls-bytes 4096    12901         51268   525           95.2%
+4096  r2     branch --tls-classify    10885         78750   1341          88.2%
+4096  r2     none                     5647         173408
+4096  r3     main --tls-bytes 4096    9657          85152   519          108.9%
+4096  r3     branch --tls-classify    9039         102380   915           94.4%
+4096  r3     none                     8180         103107
+4096  r3     main --tls               10369         74832   325           95.1%
+  64  r1     none                     2176         422720
+  64  r1     main --tls               6854         101515   299          101.0%
+  64  r1     main --tls-bytes 4096    6070         116876   257           97.3%
+  64  r1     branch --tls-classify    6607         142277   852           16.7%
+  64  r2     main --tls               6477         115796   272          104.4%
+  64  r2     main --tls-bytes 4096    5797          98576   577           90.7%
+  64  r2     branch --tls-classify    6816         137366   739           18.8%
+  64  r2     none                     1891         501633
+  64  r3     main --tls-bytes 4096    4533         197556   188          111.4%
+  64  r3     branch --tls-classify    6272         156643   650           14.9%
+  64  r3     none                     1546         640236
+  64  r3     main --tls               5332         148815   245          109.1%
+
+size  calls/s  planted    classified  lost      lost %
+4096  106843     400000     224154    175846    44%
+1024  136454    1000000     971538     28462     2.8%
+  64  173953    1500000    1499881       119     0%
+
+The same shape: the target pays what main's --tls costs it (64-byte calls
+6.3-6.8us against 4.5-6.9), ptop 15-19% of a core against 91-111%, and
+classified + lost = planted at every size. A late reader loses more of the
+smaller calls on a busy host; the count says how many.

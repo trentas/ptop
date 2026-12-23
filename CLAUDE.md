@@ -121,7 +121,7 @@ ptop/
 │   │   │   ├── jvmpause.bpf.c     HotSpot safepoint uprobes + gc__begin/gc__end USDT → JVM pauses, two lanes (#189)
 │   │   │   ├── futex.bpf.c        futex wait/wake on raw_syscalls (#261) → lock graph + acquire site; signal_deliver settles a re-run (#164)
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
-│   │   │   ├── tls.bpf.c          libssl SSL_write/read uprobes → plaintext (#55)
+│   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
 │   │   ├── available.go           runtime feature flag (build-tag based)
@@ -156,7 +156,8 @@ ptop/
 │   │   ├── io.go                  VFS syscall tracker loader
 │   │   ├── memory.go              memory counter loader
 │   │   ├── heap.go                libc allocator uprobe loader (#53)
-│   │   ├── tls.go                 libssl uprobe loader → TLS plaintext (#55)
+│   │   ├── tls.go                 libssl uprobe loader → TLS plaintext (#55); records read in place (#216)
+│   │   ├── tls_spec.go            the record's header and its parser, TLSClassifyBytes (build-tag-free, #216)
 │   │   ├── threads.go             sched_switch loader; Totals() adds the open interval
 │   │   ├── offcpu.go              the classifier, loaded into the threads tracer's tail-call slot (#228)
 │   │   ├── offcpu_spec.go         the class layout and the readings (build-tag-free)
@@ -246,6 +247,9 @@ ptop/
 │       ├── heap_agg.go            call-site ranking + app-frame picking (build-tag-free)
 │       ├── futex_agg.go           lock folding + contention-site picking (#89/#107)
 │       ├── tls_ebpf.go            libssl uprobe → TLS payload (#55, opt-in --tls)
+│       ├── tlsclassify.go         the data classes and their scanner, versioned (build-tag-free, #216)
+│       ├── tlsclassify_agg.go     records → counts by destination, zeroed after; the target's listeners (build-tag-free)
+│       ├── tlsclassify_ebpf.go    --tls-classify: the reader, a reading every second
 │       ├── gopause_ebpf.go        GoPauses every second (#175)
 │       ├── jvmpause_ebpf.go       JVMPauses every second; a lane that did not attach is nil (#189)
 │       ├── iowait_proc.go         field 42 of every thread's stat; fails when the kernel accounts nothing (#204)
@@ -1181,6 +1185,126 @@ the branch attached to one target at once):
 - the iterator costs ptop what #244's does on the same target: ~7ms a second
   at 10,000 sockets on a quiet host, ~0.4ms at 1,000. The target pays
   nothing.
+
+### What a target's TLS plaintext holds, never the text (#216)
+
+`--tls-classify` counts the personal data and secrets in a target's TLS
+plaintext, by class and by destination. It never keeps or ships the text.
+It runs #55's libssl probe in another mode (`TLSClassifyCollector`), and
+`--tls` and `--tls-bytes` are refused beside it.
+
+- **The text stops in ptop.**
+  - Each call copies up to 4,095 bytes (`bpf.TLSClassifyBytes`) onto the
+    ring. The collector reads a record in place (`ReadRaw`,
+    `ParseTLSHeader`, no copy), classifies it, and zeroes it.
+  - Only counts leave. `TLSClassification` has no byte field and two
+    strings: the destination and the direction. Three tests hold it: the Go
+    type by reflection, the wire schema by protoreflect, and an AST walk
+    that fails if the classify path names the payload path's types
+    (`TLSPayload`, `decodeTLS`, …).
+  - Not erased: the ring's own pages, 8 MiB in the kernel and mapped into
+    ptop, keep a record until a later one overwrites it.
+- **The classifiers are a hand scanner, versioned** (`classifyPlaintext`,
+  `TLSClassifiersVersion`). No regexp and no allocation: 457 MB/s on a
+  4,095-byte record (arm64). Each class needs its own evidence:
+  - CPF and CNPJ: the check digits (the alphanumeric CNPJ only in its
+    formatted shape);
+  - card: Luhn, and a network's prefix and length;
+  - IBAN: mod 97, and the country's length;
+  - phone_br: a valid DDD, and a marker (`+55`, a DDD in parentheses);
+  - JWT: a header that decodes with `"alg"`;
+  - by their prefixes: AWS AKIA/ASIA, GitHub, Slack, Stripe live, Google
+    API, OpenAI and Anthropic keys;
+  - also email, PEM private keys and a credential in a URL.
+- **How often a class is a guess.** Over 16 MB of realistic background
+  (`TestClassifyPrecision`): CPF 2.7 a MB, CNPJ 2.4, card 30, IBAN 0.12,
+  every other class 0. Over random values in each shape
+  (`TestClassifyShapedNoise`): CPF, CNPJ and IBAN 1%, a Visa-prefixed run of
+  16 digits 10%. That is the chance a check digit passes, and a count is
+  not proof.
+- **The destination is the socket's, read in the program.**
+  - `SSL_set_fd` maps the SSL to its fd (`tls_ssl_fd`), and `SSL_free`
+    forgets it. A freed SSL's address is reused by the next one, which
+    would otherwise inherit its socket.
+  - Each call reads the fd's socket through the task's fd table, and its
+    4-tuple, through CO-RE. So the tls probe now needs the kernel's BTF.
+  - The kinds:
+    - `remote`: ip:port;
+    - `accepted`: a connection on one of the target's listeners, keyed by
+      the listener's port. A caller's address is never kept. The listeners
+      are read from `/proc/<pid>/net/tcp{,6}` (`listensOn`, #195's rule).
+    - `no_fd`: an SSL whose fd ptop did not see set;
+    - `not_inet`: a unix socket or another family;
+    - `overflow`: past 512 rows, one row per direction.
+  - `server_name` waits for #215.
+- **The calls:** `SSL_write`, `SSL_read`, `SSL_write_ex` and `SSL_read_ex`.
+  The `_ex` pair is what CPython 3.10+ calls. BoringSSL's `SSL_write_ex`
+  calls `SSL_write`, which is skipped inside it, so a call counts once.
+- **The reader is not woken per call.**
+  - A record wakes it only past a quarter of the 8 MiB ring
+    (`wake_bytes`), at most once a millisecond (`tls_woken`). Otherwise the
+    reader reads every 50ms.
+  - The payload probe's flag 0 woke a reader that kept up at every call, on
+    the target's thread. That cost a 64-byte `SSL_write` +1.6 to +2.6µs.
+  - cpuprof's rule (#221), every record past half forcing one, cost a
+    4 KiB call +6 to +8µs where the reader could not keep up: it was awake
+    already.
+  - A record is 4,176 bytes whatever the call's length, so the ring holds
+    ~2,000 calls.
+- **Nothing is lost silently.** A call the ring has no room for counts in
+  `tls_lost`, per CPU and by direction. It rides the reading
+  (`lost_write_calls`, …) and the report, which differences it when the
+  baseline carried it.
+- **The report** differences each destination from its baseline to its
+  highest reading. It ranks destinations by values found, then by bytes
+  inspected, with the totals by class and `omitted_destinations`.
+- **Where it runs:** pid mode, on the stream, the JSONL export, `--for`, the
+  TUI's `?` overlay and its `--export` snapshot. `--mcp` and `-- <command>`
+  refuse it.
+- **What it cannot say:**
+  - An SSL whose fd was set before the capture is `no_fd` for its whole
+    life, so a connection pool opened before ptop attached has no
+    destination. Learning the fd from the socket call inside the SSL call
+    would need a probe on every host syscall.
+  - An application that hands OpenSSL a BIO of its own has no fd either.
+    Memory BIOs are Node's, and curl's in some builds.
+  - A value split across two calls is in neither. A compressed body, or
+    headers HPACK-encoded, hide theirs.
+  - Past 4,095 bytes a call is not read; its bytes are counted as skipped.
+  - Go and static targets have no libssl.
+- **The cost** (`bench/results/2026-12-23-aarch64-tls-classify-cost.txt`):
+  - The target pays the uprobe's trap, as under `--tls`: a 64-byte call
+    costs 3.2µs against main's 3.2–4.0µs, and 0.5µs bare.
+  - The program costs 250–390ns a call against 100–240: the endpoint read
+    and the copy.
+  - ptop costs 12% of a core at ~310k 64-byte calls a second, where main's
+    `--tls` reader costs 120%.
+  - One reader classifies ~600 MB/s here. Past that, calls are lost, and
+    counted: classified plus lost was the planted count at every size.
+
+The selftest's `tlsclassify` case runs an OpenSSL program
+(`testdata/tlsclassify.c`, linked with `-lssl -lcrypto`; no libssl headers
+fails the case). It sends plaintext the case wrote to TLS servers in the
+selftest, by each path:
+- `SSL_set_fd` and `SSL_write`: CPFs and emails, beside decoys shaped like
+  them (a CPF a check digit off, a millisecond timestamp, a card failing
+  Luhn, a UUID);
+- `SSL_write_ex` out and `SSL_read_ex` back: JWTs out, AWS keys in;
+- a socket BIO the program made itself: cards, `no_fd`;
+- one call of 10,000 bytes: emails in the first 4,095, CPFs past them;
+- a caller from 127.0.0.25 on the program's listener: `accepted`, by port;
+- an SSL freed with its socket open, then a new one at the same address
+  writing through a BIO.
+
+It grades every row's calls, bytes and counts exactly, no other row, nothing
+lost, and no planted value (nor the caller's address) in the report or in
+any reading on the bus. On the arm64 dev host (7.3, OpenSSL 4.1.1), 14 of 14.
+Each rule undone fails its own check:
+- no `SSL_free` hook: the successor's 5 phones land on the freed SSL's row;
+- no `_ex` hooks: both of B's rows are missing;
+- no listener rule: the caller is a `remote` row, and its address is in
+  the report;
+- skipped bytes not counted: the 5,905 past the cap read 0.
 
 ### A probe that attached can still miss calls (#210)
 
@@ -2816,7 +2940,7 @@ with `EmitDefaultValues`: **stdout carries the JSON and nothing else**, so a
 collector that writes to stdout corrupts it (`internal/bpf/memory.go` did).
 The defaults differ from the TUI's on purpose: heap is off unless `--probes`
 names it, and named, it runs under a 5% `--overhead-budget` unless one was
-given. `--tls` is refused. The collectors run with `ListCap` 64
+given. `--tls` is refused, and `--tls-classify` is not (#216). The collectors run with `ListCap` 64
 (`report.CollectorListCap`). The exit code says how the window went, so an agent
 can branch without parsing: 0 ran, 3 the target exited first (`WatchPID`; a
 zombie counts as gone on Linux), 4 nothing attached, 130 interrupted.
@@ -3326,6 +3450,7 @@ ptop --pid <PID> --serve tcp://<ip>:50051 --serve-tls-cert <crt> --serve-tls-key
 ptop --pid <PID> ... --serve-tls-client-ca <ca>   also require a client certificate (mTLS)
 ptop --pid <PID> --tls       TLS payload metadata (libssl uprobes) — OFF by default (#55)
 ptop --pid <PID> --tls-bytes 256   also capture ≤256 plaintext bytes/call (implies --tls)
+ptop --pid <PID> --tls-classify  count personal data and secrets in the TLS plaintext, by class and destination, never the text (#216)
 ptop --pid <PID> --symbol-cache /srv/symbols   symbols for a STRIPPED module from a local bundle (#119)
 ptop --pid <PID> --debuginfod            also query $DEBUGINFOD_URLS — network lookup is opt-in
 ptop --pid <PID> --debuginfod-urls https://debuginfod.example   name the servers outright
@@ -3649,6 +3774,11 @@ captures needs to know which ptop made each. Unknown is empty, never
   rides the same `--serve`/`--export` surface, so the socket/file restrictions
   above are what keep it private. Resolve by symbol (version-drift safe); a Go or
   static target has no libssl, so capture is simply unavailable there.
+- `--tls-classify` (#216) reads the same plaintext and ships only counts. The
+  text is zeroed once classified, and three tests hold the wire and the Go
+  type to carrying none of it. The ring's pages are not erased: a record
+  stays there, in the kernel and mapped into ptop, until a later one
+  overwrites it.
 
 ### What the programs may call is checked in the bytecode (#211)
 
@@ -3678,7 +3808,8 @@ hide a call from a grep:
   predecessor (`mapArgs`), and the call counts for each map it can be.
 - **The programs that read are pinned** (`userReadPrograms`): io's
   `handle_sys_exit`, syscalls' `handle_sys_exit` (a failed path call's path,
-  #242), tls's `uprobe_ssl_write` and `uretprobe_ssl_read`, and cpuprof's
+  #242), tls's `uprobe_ssl_write`, `uretprobe_ssl_read` and the `_ex`
+  pair's return probes (#216), and cpuprof's
   `handle_cpu_sample` (the stack copy, #221).
 
 Removing `is_tls_target()` from `uprobe_ssl_write`, or `is_io_target()` from

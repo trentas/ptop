@@ -43,6 +43,11 @@ type SetConfig struct {
 	TLS         bool
 	TLSMaxBytes int
 
+	// TLSClassify counts personal data and secrets in the target's TLS
+	// plaintext, per destination, and emits none of it (#216): the same
+	// uprobes as TLS, another collector. The caller refuses it beside TLS.
+	TLSClassify bool
+
 	// Disable names subsystems to skip entirely, keyed by the constants in
 	// disable.go. Nil starts everything the platform supports. See disable.go
 	// for why this exists — chiefly that probe costs differ by orders of
@@ -171,6 +176,7 @@ type Set struct {
 	FutexEBPF         *FutexEBPFCollector
 	SignalEBPF        *SignalEBPFCollector
 	TLSEBPF           *TLSEBPFCollector
+	TLSClassifyEBPF   *TLSClassifyCollector // --tls-classify (#216)
 	ProcContext       *ProcContextCollector
 	Host              *HostCollector // host steal + the target cgroup's limits (#153)
 	Cost              *CostCollector // what the capture costs, every second (#154)
@@ -518,14 +524,23 @@ func NewSet(cfg SetConfig) *Set {
 
 		// TLS payload capture (#55) — OFF unless explicitly opted in (--tls),
 		// because it observes plaintext.
-		if cfg.TLS {
+		switch {
+		case cfg.TLSClassify:
+			// Counts only (#216): the collector holds no TLSPayload path.
+			c7 := NewTLSClassifyCollector()
+			startEBPF(SubsystemTLS, c7, func() {
+				s.TLSClassifyEBPF = c7
+				s.Sources.TLS = "eBPF"
+				s.probes.caveat(SubsystemTLS, "--tls-classify: counts by class and destination, never the text")
+			})
+		case cfg.TLS:
 			c7 := NewTLSEBPFCollector(cfg.TLSMaxBytes)
 			startEBPF(SubsystemTLS, c7, func() {
 				s.TLSEBPF = c7
 				s.Sources.TLS = "eBPF"
 			})
-		} else {
-			s.probes.disabled(SubsystemTLS, "not opted in (--tls); payload capture observes plaintext")
+		default:
+			s.probes.disabled(SubsystemTLS, "not opted in (--tls, --tls-classify); payload capture observes plaintext")
 		}
 	}
 
@@ -984,6 +999,9 @@ func (s *Set) Stop() {
 	if s.TLSEBPF != nil {
 		s.TLSEBPF.Stop()
 	}
+	if s.TLSClassifyEBPF != nil {
+		s.TLSClassifyEBPF.Stop()
+	}
 	if s.ProcContext != nil {
 		s.ProcContext.Stop()
 	}
@@ -1044,6 +1062,7 @@ func (s *Set) Collectors() []Collector {
 	held(s.FutexEBPF, s.FutexEBPF != nil)
 	add(s.SignalEBPF, s.SignalEBPF != nil)
 	held(s.TLSEBPF, s.TLSEBPF != nil)
+	held(s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)
 	add(s.ProcContext, s.ProcContext != nil)
 	add(s.Host, s.Host != nil)
 	add(s.Cost, s.Cost != nil)
@@ -1090,6 +1109,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemFutex, s.FutexEBPF, s.FutexEBPF != nil)
 	add(SubsystemSignals, s.SignalEBPF, s.SignalEBPF != nil)
 	add(SubsystemTLS, s.TLSEBPF, s.TLSEBPF != nil)
+	add(SubsystemTLS, s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)
 	add(SubsystemLifecycle, s.ProcLifecycleEBPF, s.ProcLifecycleEBPF != nil)
 	add(SubsystemSecurity, s.SecurityEBPF, s.SecurityEBPF != nil)
 	add("context", s.ProcContext, s.ProcContext != nil)
