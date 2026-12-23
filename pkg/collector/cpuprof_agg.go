@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"encoding/binary"
 	"fmt"
 	"sort"
 
@@ -21,6 +22,11 @@ type rawCPUSite struct {
 	StackID int32
 	Samples uint64
 	Kernel  uint64 // of Samples, the ones that caught the CPU in kernel mode (#152)
+
+	// Stack is the unwound stack's addresses, leaf first, and End how the
+	// unwind ended (#221). Empty for a sample whose stack was not kept.
+	Stack []uint64
+	End   symbol.StackEnd
 }
 
 // cpuFoldKey is the identity two samples have to share to be the same site.
@@ -143,7 +149,155 @@ func cpuSiteOf(r rawCPUSite) CPUSite {
 		Samples: r.Samples,
 
 		KernelSamples: r.Kernel,
+		State:         cpuLeafState(r),
+		StackDepth:    len(r.Stack),
+		StackEnd:      r.End,
 	}
+}
+
+// cpuLeafState is how much of a sample's leaf was named. A sample with no
+// leaf at all is unresolved, as foldCPUSites counts it.
+func cpuLeafState(r rawCPUSite) symbol.State {
+	if r.Addr == 0 {
+		return symbol.StateUnresolved
+	}
+	return r.Frame.State()
+}
+
+// countLeafStates counts raw's samples by their leaf's state. They sum to
+// the samples in raw, and the unresolved ones equal foldCPUSites' count.
+func countLeafStates(raw []rawCPUSite) SymbolStateCounts {
+	var n SymbolStateCounts
+	for _, r := range raw {
+		switch cpuLeafState(r) {
+		case symbol.StateSymbolized:
+			n.Symbolized += r.Samples
+		case symbol.StateFunctionOnly:
+			n.FunctionOnly += r.Samples
+		case symbol.StateModuleOffset:
+			n.ModuleOffset += r.Samples
+		default:
+			n.Unresolved += r.Samples
+		}
+	}
+	return n
+}
+
+// add counts n samples whose stack ended so.
+func (e *StackEndCounts) add(end symbol.StackEnd, n uint64) {
+	switch end {
+	case symbol.StackComplete:
+		e.Complete += n
+	case symbol.StackDepth:
+		e.Depth += n
+	case symbol.StackCopy:
+		e.Copy += n
+	case symbol.StackLost:
+		e.Lost += n
+	case symbol.StackFramePointers:
+		e.FramePointers += n
+	default:
+		e.NotCaptured += n
+	}
+}
+
+// ─── Stacks (#221) ───────────────────────────────────────────────────────────
+
+// cpuStackCap bounds the stacks a capture keeps. A sample whose stack finds
+// the table full still counts, by its leaf, with no stack id.
+const cpuStackCap = 16384
+
+// cpuStack is one distinct stack: its addresses, leaf first, and how its
+// unwind ended. Two unwinds that ended differently are two stacks.
+type cpuStack struct {
+	addrs []uint64
+	end   symbol.StackEnd
+}
+
+type cpuCount struct{ samples, kernel uint64 }
+
+// cpuStacks interns the unwound stacks and counts each window's samples by
+// stack. The kernel's stack map did both before #221; the stacks are
+// unwound in user space now, so their ids are handed out here, never reused
+// within a capture.
+type cpuStacks struct {
+	ids    map[string]int32
+	stacks []cpuStack
+	key    []byte
+
+	window map[int32]cpuCount  // this window's samples by stack id
+	leaves map[uint64]cpuCount // stacks the table had no room for, by leaf
+	none   cpuCount            // samples with no leaf at all
+	ends   StackEndCounts
+}
+
+func newCPUStacks() *cpuStacks {
+	return &cpuStacks{
+		ids:    make(map[string]int32),
+		window: make(map[int32]cpuCount),
+		leaves: make(map[uint64]cpuCount),
+	}
+}
+
+// record counts one sample with its unwound stack.
+func (t *cpuStacks) record(addrs []uint64, end symbol.StackEnd, kernel bool) {
+	t.ends.add(end, 1)
+	k := uint64(0)
+	if kernel {
+		k = 1
+	}
+	if len(addrs) == 0 {
+		t.none.samples++
+		t.none.kernel += k
+		return
+	}
+	t.key = t.key[:0]
+	t.key = append(t.key, byte(end))
+	for _, a := range addrs {
+		t.key = binary.LittleEndian.AppendUint64(t.key, a)
+	}
+	id, ok := t.ids[string(t.key)]
+	if !ok {
+		if len(t.stacks) >= cpuStackCap {
+			c := t.leaves[addrs[0]]
+			c.samples++
+			c.kernel += k
+			t.leaves[addrs[0]] = c
+			return
+		}
+		id = int32(len(t.stacks))
+		t.stacks = append(t.stacks, cpuStack{addrs: append([]uint64(nil), addrs...), end: end})
+		t.ids[string(t.key)] = id
+	}
+	c := t.window[id]
+	c.samples++
+	c.kernel += k
+	t.window[id] = c
+}
+
+// stack is the stack with that id.
+func (t *cpuStacks) stack(id int32) (cpuStack, bool) {
+	if id < 0 || int(id) >= len(t.stacks) {
+		return cpuStack{}, false
+	}
+	return t.stacks[id], true
+}
+
+// cpuWindow is one window's samples, taken from cpuStacks.
+type cpuWindow struct {
+	byStack map[int32]cpuCount
+	byLeaf  map[uint64]cpuCount
+	none    cpuCount
+	ends    StackEndCounts
+}
+
+// drain hands over the window's counts and starts the next.
+func (t *cpuStacks) drain() cpuWindow {
+	w := cpuWindow{byStack: t.window, byLeaf: t.leaves, none: t.none, ends: t.ends}
+	t.window = make(map[int32]cpuCount, len(w.byStack))
+	t.leaves = make(map[uint64]cpuCount)
+	t.none, t.ends = cpuCount{}, StackEndCounts{}
+	return w
 }
 
 // cpuOmitted is what the top-N cut left outside a profile: how many functions

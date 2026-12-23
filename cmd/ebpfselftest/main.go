@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/trentas/ptop/internal/bpf"
@@ -83,6 +84,7 @@ func suite() []selfCase {
 		{"cpusite", "CPU samples name the function that burned them (#125)", checkCPUAttribution},
 		{"cpuprof", "the published profile splits a planted 60/30/10 burn within its binomial interval (#125)", checkCPUProfile},
 		{"cpukernel", "the profile declares user frames only, and counts the samples that caught the CPU in the kernel (#152)", checkCPUKernel},
+		{"unwind", "stacks without frame pointers, unwound from a copy of the stack: whole chains, through libc, cut ones said to be cut, stripped ones by build-id (#221)", checkUnwind},
 		{"syscalls", "a known count is named and counted exactly, a known sleep is timed (#139)", checkSyscalls},
 		{"fdclass", "read and write split by the class of fd they hit, and the split adds up (#176)", checkFdClasses},
 		{"futex", "waits on a known word: counted, timed, named by the waiter (#89)", checkFutex},
@@ -416,32 +418,25 @@ func checkCPUAttribution(g *grader, pid int) {
 		g.broken("cpusite", "attribution", fmt.Errorf("no symbolizer for self: %w", err))
 		return
 	}
+	leaves := readLeaves(prof, sym)
+	defer leaves.stop()
 
 	// Clear whatever the attach window collected, then measure one burn.
-	if _, err := prof.Samples(); err != nil {
-		g.broken("cpusite", "attribution", fmt.Errorf("Samples: %w", err))
-		return
-	}
+	leaves.take()
 	rate0, _ := prof.Rate()
 	start := time.Now()
 	cpuBurnSink += cpuBurnHotLoop(3 * time.Second)
 	elapsed := time.Since(start)
-
-	samples, err := prof.Samples()
-	if err != nil {
-		g.broken("cpusite", "attribution", fmt.Errorf("Samples: %w", err))
-		return
-	}
 	rate1, _ := prof.Rate()
 
-	byFunc, total, unresolved := foldSamplesByFunc(prof, sym, samples)
+	byFunc, total, unresolved := leaves.take()
 	if !g.check("cpusite", "samples during a 3s burn", total > 0, "> 0", fmt.Sprint(total)) {
 		return
 	}
 	// Not a frame-pointer problem: the leaf comes from the interrupted
 	// registers, so it resolves with or without them (measured — a C target
-	// built both ways differed only in stack depth). A miss here means
-	// bpf_get_stackid itself failed, or nothing symbolized the leaf at all.
+	// built both ways differed only in stack depth). A miss here means no
+	// sample reached the ring, or nothing symbolized the leaf at all.
 	if !g.check("cpusite", "samples with a resolvable leaf", unresolved*2 <= total,
 		"at least half", fmt.Sprintf("%d of %d", total-unresolved, total)) {
 		return
@@ -469,39 +464,70 @@ func checkCPUAttribution(g *grader, pid int) {
 	// attributed. An axis that keeps naming a function after the work stopped
 	// is reporting its own history.
 	time.Sleep(1500 * time.Millisecond)
-	idle, err := prof.Samples()
-	if err != nil {
-		g.broken("cpusite", "samples while idle", fmt.Errorf("Samples: %w", err))
-		return
-	}
-	_, idleTotal, _ := foldSamplesByFunc(prof, sym, idle)
+	_, idleTotal, _ := leaves.take()
 	g.check("cpusite", "samples in the 1.5s idle after the burn", idleTotal <= total/10,
 		fmt.Sprintf("<= %d (a tenth of the burn's)", total/10), fmt.Sprint(idleTotal))
 }
 
-// foldSamplesByFunc resolves each stack's LEAF frame — the function actually
-// executing when the sample was taken — and sums the samples per function name.
-// This is a self-time profile: there is no walking past machinery here, the way
-// the heap axis walks past the allocator, because on this axis the machinery IS
-// where the time went.
-func foldSamplesByFunc(prof *bpf.CPUProfiler, sym *symbol.Symbolizer, samples map[int32]bpf.CPUProfCount) (byFunc map[string]uint64, total, unresolved uint64) {
-	byFunc = make(map[string]uint64, len(samples))
-	for sid, c := range samples {
-		n := c.Samples
-		total += n
-		frames, err := prof.ResolveStack(sid)
-		if err != nil || len(frames) == 0 {
-			unresolved += n
-			continue
+// leafCounts reads every sample the profiler delivers and sums them per
+// function of their LEAF frame — the function actually executing when the
+// sample was taken. This is a self-time profile: there is no walking past
+// machinery here, the way the heap axis walks past the allocator, because on
+// this axis the machinery IS where the time went.
+type leafCounts struct {
+	mu                sync.Mutex
+	byFunc            map[string]uint64
+	total, unresolved uint64
+	done              chan struct{}
+	prof              *bpf.CPUProfiler
+}
+
+func readLeaves(prof *bpf.CPUProfiler, sym *symbol.Symbolizer) *leafCounts {
+	l := &leafCounts{byFunc: map[string]uint64{}, done: make(chan struct{}), prof: prof}
+	go func() {
+		defer close(l.done)
+		var s bpf.CPUProfSample
+		for {
+			if err := prof.Read(&s); err != nil {
+				if errors.Is(err, bpf.ErrClosed) {
+					return
+				}
+				continue
+			}
+			leaf := s.PC
+			if !s.Regs && len(s.FPStack) > 0 {
+				leaf = s.FPStack[0]
+			}
+			name := ""
+			if leaf != 0 {
+				name = sym.Symbolize(leaf).Func
+			}
+			l.mu.Lock()
+			l.total++
+			if name == "" {
+				l.unresolved++
+			} else {
+				l.byFunc[name]++
+			}
+			l.mu.Unlock()
 		}
-		name := sym.Symbolize(frames[0]).Func
-		if name == "" {
-			unresolved += n
-			continue
-		}
-		byFunc[name] += n
-	}
+	}()
+	return l
+}
+
+// take hands over the counts so far and starts again.
+func (l *leafCounts) take() (byFunc map[string]uint64, total, unresolved uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	byFunc, total, unresolved = l.byFunc, l.total, l.unresolved
+	l.byFunc, l.total, l.unresolved = map[string]uint64{}, 0, 0
 	return byFunc, total, unresolved
+}
+
+// stop closes the profiler, which ends the reader, and waits for it.
+func (l *leafCounts) stop() {
+	_ = l.prof.Close()
+	<-l.done
 }
 
 // topFunc returns the most-sampled function, ties broken by name so a failure

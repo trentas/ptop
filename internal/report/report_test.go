@@ -209,6 +209,30 @@ func TestCpuProfileSumsWindowsAfterTheFirstByFunction(t *testing.T) {
 	}
 }
 
+// The leaf states and stack ends sum over the windows after the baseline,
+// and stay absent when no window carried them (#221).
+func TestCpuProfileSumsStatesAndEnds(t *testing.T) {
+	prof := func(states *pb.SymbolStateCounts, ends *pb.StackEndCounts) *pb.CpuProfile {
+		return &pb.CpuProfile{TotalSamples: 10, WindowMs: 1000, LeafStates: states, StackEnds: ends}
+	}
+	r := build(t, Config{TopN: 1}, probes(),
+		ev(1, prof(&pb.SymbolStateCounts{Symbolized: 100}, &pb.StackEndCounts{Complete: 100})),
+		ev(2, prof(&pb.SymbolStateCounts{Symbolized: 7, Unresolved: 3}, &pb.StackEndCounts{Complete: 6, Copy: 1, NotCaptured: 3})),
+		ev(3, prof(&pb.SymbolStateCounts{FunctionOnly: 4, ModuleOffset: 6}, &pb.StackEndCounts{Depth: 4, Lost: 2, Complete: 4})),
+	).GetCpuProfile()
+	st, e := r.GetLeafStates(), r.GetStackEnds()
+	if st.GetSymbolized() != 7 || st.GetFunctionOnly() != 4 || st.GetModuleOffset() != 6 || st.GetUnresolved() != 3 {
+		t.Errorf("states = %v", st)
+	}
+	if e.GetComplete() != 10 || e.GetCopy() != 1 || e.GetDepth() != 4 || e.GetLost() != 2 || e.GetNotCaptured() != 3 {
+		t.Errorf("ends = %v", e)
+	}
+	old := build(t, Config{TopN: 1}, probes(), ev(1, prof(nil, nil)), ev(2, prof(nil, nil))).GetCpuProfile()
+	if old.GetLeafStates() != nil || old.GetStackEnds() != nil {
+		t.Errorf("a server without the fields reads %v, %v; want absent", old.GetLeafStates(), old.GetStackEnds())
+	}
+}
+
 func TestHeapGoLane(t *testing.T) {
 	site := func(cs, count, bytes uint64) *pb.HeapCallSite {
 		return &pb.HeapCallSite{CallSite: cs, AddrHex: "0x" + string(rune('0'+cs)), AllocCount: count, AllocBytes: bytes}

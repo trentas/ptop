@@ -4,9 +4,8 @@
 //
 // Maps:
 //   cpuprof_target_pid  ARRAY[1]      struct target_filter (written by Go)
-//   cpuprof_counts      HASH          stack_id → {samples, kernel} taken at that stack
-//   cpuprof_stacks      STACK_TRACE   user stacks captured at sample time
-//   cpuprof_rate        PERCPU_ARRAY  {fired, hit} — the ACHIEVED sampling rate
+//   cpuprof_samples     RINGBUF       one record per target sample: registers + a copy of the stack
+//   cpuprof_rate        PERCPU_ARRAY  {fired, hit, lost} — the ACHIEVED sampling rate
 //
 // ─── Why this exists next to cpu.bpf.c, and not instead of it (#125) ────────
 //
@@ -57,7 +56,7 @@
 //
 // ─── Scope ──────────────────────────────────────────────────────────────────
 //
-// USER stacks only (BPF_F_USER_STACK). Time spent inside a syscall is
+// USER stacks only. Time spent inside a syscall is
 // attributed to the userspace frame that made the call, which is true and
 // cross-references the syscall axis; naming the kernel function would need
 // /proc/kallsyms and a kptr_restrict conversation.
@@ -71,24 +70,46 @@
 // on x86_64 and arm64, user code in the lower, so bit 63 says which. No kernel
 // unwinding, no kallsyms.
 //
-// A failed stack walk returns a negative id, which keys its own bucket here and
-// is published by userspace as an unresolved-sample COUNT rather than as a list
-// entry — so a capture this program cannot see into says so, instead of quietly
-// ranking the few stacks that did resolve.
+// ─── The stack is copied, and unwound in user space (#221) ───────────────────
 //
-// Worth being precise about what that does and does not cover, because the
-// obvious guess is wrong. Missing frame pointers do NOT land here: the leaf
-// comes from the interrupted register state, not from unwinding, so it resolves
-// either way. Measured on a C target built both ways, the only difference was
-// the DEPTH of the stack above the leaf (4 frames against 3) — the attribution
-// was identical, and unresolved was zero in both. Since this axis attributes by
-// the leaf, it is largely immune to a target without frame pointers; what
-// suffers is ResolveStack's answer, not the ranking.
+// This program used to take bpf_get_stackid(BPF_F_USER_STACK): the kernel's
+// frame-pointer walk. The leaf comes from the interrupted registers either
+// way, so the ranking by function never depended on it. Its callers did, and
+// a function built without frame pointers (most optimised C, C++ and Rust, and
+// many distribution libraries) ended the walk there: "who called this" had no
+// answer.
 //
-// Userspace reads cpuprof_counts with a read-and-DELETE, so each publish
-// covers exactly one window and stack ids that stopped being sampled evaporate
-// on their own. That works here and not for heap because this is a pure
-// counter, where heap tracks a live set it has to keep.
+// So each sample is a ring record carrying the user registers and a copy of
+// the top of the user stack, and ptop unwinds the copy with each module's
+// .eh_frame (pkg/symbol/unwind.go). That is the method perf's --call-graph
+// dwarf has used since Linux 3.7; docs/unwinding.md records why it is this
+// and not unwind tables in the kernel or another profiler's unwinder. The
+// copy never leaves ptop: what reaches the wire is the addresses it unwound.
+//
+//   - The user registers. In user mode they are the ones the sample
+//     interrupted. In kernel mode they are the ones the task saved entering
+//     the kernel (bpf_task_pt_regs, 5.15+). Before that, a kernel-mode sample
+//     falls back to the kernel's frame-pointer walk (bpf_get_stack), and its
+//     record says so.
+//   - The copy is CPUPROF_STACK_PAGES pages from the page holding sp, read a
+//     page at a time: one read across the top of the stack mapping would fail
+//     whole. A page at a time stops at the first one that cannot be read, and
+//     keeps the pages before it.
+//   - A record the ring has no room for is a sample counted (hit) and lost
+//     (lost): its stack is unknown, never a stack of one frame.
+//   - The reader is not woken per record. Woken by each sample, it was put on
+//     another CPU just as that CPU's sample fired: the CPUs' sampling timers
+//     run in phase, so ptop's reader was what the next samples found running.
+//     A target at 395.7% of 4 CPUs, measured exactly by the cpu probe, drew
+//     83 to 84% of the samples its CPU time should have, against 100% for the
+//     sampler before. So a record wakes the reader only when the ring is half
+//     full, and the reader otherwise reads every 50ms (cpuprofPoll in
+//     cpuprof.go).
+//
+// It costs the target a copy per sample, 20 KiB at 99Hz per busy CPU, in the
+// timer interrupt that took the sample: +0.9 to +1.2µs a sample inside the
+// program, 0.01% of each CPU the target runs on
+// (bench/results/2026-12-23-aarch64-cpuprof-stack-copy-cost.txt).
 
 #include <linux/bpf.h>
 #include <linux/bpf_perf_event.h>
@@ -98,11 +119,40 @@
 
 char LICENSE[] SEC("license") = "GPL";
 
-// User-stack depth captured per sample. Matches HEAP_STACK_DEPTH /
-// GOALLOC_STACK_DEPTH: deep enough to carry a stack worth resolving through
-// EventStreamService.ResolveStack, while the leaf — the function actually
-// executing — is what this axis ranks by.
-#define CPUPROF_STACK_DEPTH 32
+// The copy: whole pages from the one holding sp. 4 KiB pages are read one
+// at a time whatever the kernel's page size, since a 4 KiB-aligned read never
+// crosses a larger page either.
+#define CPUPROF_PAGE        4096
+#define CPUPROF_STACK_PAGES 5
+
+// The kernel's frame-pointer walk, for a kernel-mode sample with no saved
+// registers to copy from.
+#define CPUPROF_FP_DEPTH 32
+
+#define CPUPROF_F_KERNEL 1 // the sample interrupted the CPU in kernel mode (#152)
+#define CPUPROF_F_REGS   2 // pc, sp, fp, lr are the user registers; stack holds the copy
+#define CPUPROF_F_FP     4 // fpstack holds the kernel's frame-pointer walk instead
+
+// Load-time constant: the kernel has bpf_task_pt_regs (5.15+), so a
+// kernel-mode sample reads the registers the task saved. The verifier never
+// sees the call where it is 0.
+const volatile __u32 have_task_regs = 0;
+
+// Load-time constant: half the ring, set by the loader with the ring's size.
+// Past it a record wakes the reader.
+const volatile __u64 wake_bytes = 2 << 20;
+
+// One sample. Mirrored by cpuProfSampleHeader in internal/bpf/cpuprof.go.
+struct cpuprof_sample {
+    __u32 flags;
+    __u32 copied;   // bytes of stack copied: whole pages
+    __u64 pc, sp, fp, lr;
+    __u64 base;     // the user address of stack[0]: sp's page
+    __u32 fp_bytes; // bytes of fpstack filled
+    __u32 _pad;
+    __u64 fpstack[CPUPROF_FP_DEPTH];
+    __u8 stack[CPUPROF_STACK_PAGES * CPUPROF_PAGE];
+};
 
 // Per-CPU sampling bookkeeping. Per-CPU because a BPF program runs with
 // preemption disabled, so the adds are contention-free; a global counter here
@@ -110,6 +160,7 @@ char LICENSE[] SEC("license") = "GPL";
 struct cpuprof_rate_stat {
     __u64 fired; // every sample delivered on this CPU, whoever was running
     __u64 hit;   // those where the running task belonged to the target
+    __u64 lost;  // of hit, those the ring had no room for
 };
 
 struct {
@@ -119,29 +170,12 @@ struct {
     __uint(max_entries, 1);
 } cpuprof_target_pid SEC(".maps");
 
-// Keyed by stack id, like every other aggregate here: one entry per distinct
-// stack, folded into one entry per FUNCTION by userspace. Negative ids (the
-// walk failed) key their own entry and become the unresolved count.
-// One stack's samples, and how many of them interrupted the CPU in kernel mode
-// (#152). Mirrored by CPUProfCount in internal/bpf/cpuprof.go.
-struct cpuprof_count {
-    __u64 samples;
-    __u64 kernel;
-};
-
+// Sized by the loader from the CPUs and the rate: 4 MiB at least, ~190
+// records.
 struct {
-    __uint(type, BPF_MAP_TYPE_HASH);
-    __type(key, __s32);
-    __type(value, struct cpuprof_count);
-    __uint(max_entries, 8192);
-} cpuprof_counts SEC(".maps");
-
-struct {
-    __uint(type, BPF_MAP_TYPE_STACK_TRACE);
-    __uint(key_size, sizeof(__u32));
-    __uint(value_size, CPUPROF_STACK_DEPTH * sizeof(__u64));
-    __uint(max_entries, 16384);
-} cpuprof_stacks SEC(".maps");
+    __uint(type, BPF_MAP_TYPE_RINGBUF);
+    __uint(max_entries, 4 << 20);
+} cpuprof_samples SEC(".maps");
 
 struct {
     __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
@@ -150,17 +184,31 @@ struct {
     __uint(max_entries, 1);
 } cpuprof_rate SEC(".maps");
 
-// cpuprof_slot returns this stack's counter, creating it at zero on first
-// sight. BPF_NOEXIST + re-lookup rather than a blind update, so two CPUs
-// sampling the same stack in the same instant cannot lose each other's count.
-static __always_inline struct cpuprof_count *cpuprof_slot(__s32 sid)
+// user_regs fills the sample's user registers, and says whether it could.
+static __always_inline int user_regs(struct bpf_perf_event_data *ctx, struct cpuprof_sample *s)
 {
-    struct cpuprof_count *n = bpf_map_lookup_elem(&cpuprof_counts, &sid);
-    if (n)
-        return n;
-    struct cpuprof_count zero = {};
-    bpf_map_update_elem(&cpuprof_counts, &sid, &zero, BPF_NOEXIST);
-    return bpf_map_lookup_elem(&cpuprof_counts, &sid);
+    bpf_user_pt_regs_t regs;
+    if (s->flags & CPUPROF_F_KERNEL) {
+        if (!have_task_regs)
+            return 0;
+        // The registers the task saved entering the kernel. The kernel's
+        // struct pt_regs begins with the user layout on both architectures:
+        // x86-64's is the same struct, arm64's embeds struct user_pt_regs.
+        void *saved = (void *)bpf_task_pt_regs(bpf_get_current_task_btf());
+        if (!saved || bpf_probe_read_kernel(&regs, sizeof(regs), saved))
+            return 0;
+    } else {
+        __builtin_memcpy(&regs, &ctx->regs, sizeof(regs));
+    }
+    s->pc = PT_REGS_IP(&regs);
+    s->sp = PT_REGS_SP(&regs);
+    s->fp = PT_REGS_FP(&regs);
+#if defined(__TARGET_ARCH_arm64)
+    s->lr = regs.regs[30];
+#else
+    s->lr = 0;
+#endif
+    return 1;
 }
 
 // handle_cpu_sample fires on the perf_event the Go loader opens per online CPU
@@ -185,13 +233,38 @@ int handle_cpu_sample(struct bpf_perf_event_data *ctx)
         return 0;
     r->hit += 1;
 
-    __s32 sid = (__s32)bpf_get_stackid(ctx, &cpuprof_stacks, BPF_F_USER_STACK);
-
-    struct cpuprof_count *n = cpuprof_slot(sid);
-    if (n) {
-        __sync_fetch_and_add(&n->samples, 1);
-        if ((__u64)PT_REGS_IP(&ctx->regs) >> 63)
-            __sync_fetch_and_add(&n->kernel, 1);
+    struct cpuprof_sample *s = bpf_ringbuf_reserve(&cpuprof_samples, sizeof(*s), 0);
+    if (!s) {
+        r->lost += 1;
+        return 0;
     }
+    s->flags = 0;
+    s->copied = 0;
+    s->fp_bytes = 0;
+    s->base = 0;
+    if ((__u64)PT_REGS_IP(&ctx->regs) >> 63)
+        s->flags |= CPUPROF_F_KERNEL;
+
+    if (user_regs(ctx, s)) {
+        s->flags |= CPUPROF_F_REGS;
+        __u64 base = s->sp & ~(__u64)(CPUPROF_PAGE - 1);
+        s->base = base;
+#pragma unroll
+        for (int i = 0; i < CPUPROF_STACK_PAGES; i++) {
+            if (bpf_probe_read_user(&s->stack[i * CPUPROF_PAGE], CPUPROF_PAGE,
+                                    (void *)(base + (__u64)i * CPUPROF_PAGE)))
+                break;
+            s->copied += CPUPROF_PAGE;
+        }
+    } else {
+        long n = bpf_get_stack(ctx, s->fpstack, sizeof(s->fpstack), BPF_F_USER_STACK);
+        if (n > 0) {
+            s->fp_bytes = (__u32)n;
+            s->flags |= CPUPROF_F_FP;
+        }
+    }
+    __u64 wake = bpf_ringbuf_query(&cpuprof_samples, BPF_RB_AVAIL_DATA) >= wake_bytes
+                     ? BPF_RB_FORCE_WAKEUP : BPF_RB_NO_WAKEUP;
+    bpf_ringbuf_submit(s, wake);
     return 0;
 }

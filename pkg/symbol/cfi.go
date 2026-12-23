@@ -1,6 +1,7 @@
 package symbol
 
 import (
+	"debug/elf"
 	"runtime/debug"
 	"sort"
 )
@@ -20,6 +21,34 @@ type CFA struct {
 	RAOff   int64
 	RAKnown bool
 }
+
+// FrameRule is a function's frame at one instruction, from the module's
+// .eh_frame: the canonical frame address (the caller's stack pointer) is
+// register CFAReg plus CFAOff, and RA and FP say where the return address
+// and the caller's frame pointer are (#221).
+type FrameRule struct {
+	CFAReg int // DWARF register number: 7 rsp and 6 rbp on x86-64, 31 sp and 29 fp on arm64
+	CFAOff int64
+	RA     SavedAt
+	RAOff  int64 // from the CFA, where RA is SavedAtCFA
+	FP     SavedAt
+	FPOff  int64 // from the CFA, where FP is SavedAtCFA
+}
+
+// SavedAt is where a frame keeps one of its caller's registers.
+type SavedAt uint8
+
+const (
+	// SavedSame: still in its register, untouched.
+	SavedSame SavedAt = iota
+	// SavedAtCFA: on the stack, at the CFA plus an offset.
+	SavedAtCFA
+	// SavedUndefined: nowhere. For the return address, the outermost frame.
+	SavedUndefined
+	// SavedElsewhere: in another register, or by an expression this does
+	// not evaluate.
+	SavedElsewhere
+)
 
 // cfiFDE is one function's entry: the addresses it covers (file vaddrs), its
 // CIE and its instructions, as offsets into .eh_frame.
@@ -60,8 +89,43 @@ const (
 // The section may be a slice of the mapped file, so this runs under the
 // fault guard like every other reader of the mapping (image.go).
 func (m *Module) CFAAt(fileVaddr uint64) (c CFA, ok bool) {
-	if len(m.ehFrame) == 0 {
+	r, ok := m.FrameRuleAt(fileVaddr)
+	if !ok {
 		return CFA{}, false
+	}
+	return CFA{Reg: r.CFAReg, Off: r.CFAOff, RAOff: r.RAOff, RAKnown: r.RA == SavedAtCFA}, true
+}
+
+// HasCFI says whether the module has an .eh_frame to unwind with. A Go
+// binary linked internally has none: it keeps frame pointers instead.
+func (m *Module) HasCFI() bool { return len(m.ehFrame) > 0 }
+
+// FrameRuleAt is the frame rule at fileVaddr: CFAAt's, with the frame
+// pointer's column too, and the return address's whatever its kind. ok is
+// false where .eh_frame covers no function at the address, or computes the
+// CFA by an expression.
+func (m *Module) FrameRuleAt(fileVaddr uint64) (r FrameRule, ok bool) {
+	r, c := m.frameRuleAt(fileVaddr)
+	return r, c == cfiRule
+}
+
+// cfiCover is what .eh_frame says at an address.
+type cfiCover uint8
+
+const (
+	cfiNone   cfiCover = iota // no FDE covers it
+	cfiRule                   // a rule FrameRule holds
+	cfiOpaque                 // an FDE covers it, by a rule this does not compute
+)
+
+// frameRuleAt is FrameRuleAt, telling an address no FDE covers from one an
+// FDE covers by a rule this does not compute (a CFA by an expression, as in
+// x86-64's PLT or a signal trampoline). The unwinder guesses by the frame
+// pointer only in the first: in the second the module says how the frame is
+// laid out, and it is not the frame pointer's way.
+func (m *Module) frameRuleAt(fileVaddr uint64) (r FrameRule, c cfiCover) {
+	if len(m.ehFrame) == 0 {
+		return FrameRule{}, cfiNone
 	}
 	if m.mapping != nil {
 		defer m.endFaultGuard(m.name, debug.SetPanicOnFault(true))
@@ -69,14 +133,30 @@ func (m *Module) CFAAt(fileVaddr uint64) (c CFA, ok bool) {
 	m.cfiOnce.Do(m.indexCFI)
 	i := sort.Search(len(m.fdes), func(i int) bool { return m.fdes[i].end > fileVaddr })
 	if i == len(m.fdes) || m.fdes[i].begin > fileVaddr {
-		return CFA{}, false
+		return FrameRule{}, cfiNone
 	}
 	fde := m.fdes[i]
 	cie, ok := m.cies[fde.cie]
 	if !ok {
-		return CFA{}, false
+		return FrameRule{}, cfiOpaque
 	}
-	return m.runCFI(cie, fde, fileVaddr)
+	if r, ok = m.runCFI(cie, fde, fileVaddr); !ok {
+		return FrameRule{}, cfiOpaque
+	}
+	return r, cfiRule
+}
+
+// fpRegister is the DWARF number of the frame pointer on the module's
+// machine: rbp on x86-64, x29 on arm64. Any other machine has no column
+// followed (^0).
+func (m *image) fpRegister() uint64 {
+	switch m.machine {
+	case elf.EM_X86_64:
+		return 6
+	case elf.EM_AARCH64:
+		return 29
+	}
+	return ^uint64(0)
 }
 
 // indexCFI reads every CIE and FDE in .eh_frame once.
@@ -168,9 +248,15 @@ func (m *image) parseCIE(p, end int) (cfiCIE, bool) {
 				c.fdeEnc = b[p]
 				p++
 			case 'P':
+				// The personality routine's pointer is not needed, only
+				// skipped, so it is read by its format alone: it is usually
+				// indirect (DW_EH_PE_indirect), which encoded refuses, and
+				// refusing it here lost the 'R' after it. Every FDE of a
+				// "zPLR" CIE, a C function with cleanups such as glibc's
+				// qsort_r, was then read with the wrong encoding (#221).
 				enc := b[p]
 				p++
-				if _, ok := m.encoded(b, &p, enc); !ok {
+				if _, ok := m.encoded(b, &p, enc&0x0f); !ok {
 					break data
 				}
 			case 'L':
@@ -276,14 +362,16 @@ func (m *image) encoded(b []byte, p *int, enc byte) (uint64, bool) {
 	return v, true
 }
 
-// cfiRow is the state the instructions build: the CFA rule and the return
-// address column's.
+// cfiRow is the state the instructions build: the CFA rule, the return
+// address column's and the frame pointer's.
 type cfiRow struct {
 	cfaReg   uint64
 	cfaOff   int64
 	cfaValid bool
 	raKind   uint8 // raUndefined, raSame, raOffset, raOther
 	raOff    int64
+	fpKind   uint8
+	fpOff    int64
 }
 
 const (
@@ -294,21 +382,37 @@ const (
 )
 
 // runCFI runs the CIE's initial instructions, then the FDE's up to pc.
-func (m *image) runCFI(c cfiCIE, f cfiFDE, pc uint64) (CFA, bool) {
+func (m *image) runCFI(c cfiCIE, f cfiFDE, pc uint64) (FrameRule, bool) {
 	var row cfiRow
-	row.raKind = raSame
-	if !m.cfiOps(c, c.instr, c.instrEnd, &row, cfiRow{}, nil, ^uint64(0)) {
-		return CFA{}, false
+	row.raKind, row.fpKind = raSame, raSame
+	if !m.cfiOps(c, c.instr, c.instrEnd, &row, cfiRow{raKind: raSame, fpKind: raSame}, nil, ^uint64(0)) {
+		return FrameRule{}, false
 	}
 	initial := row
 	loc := f.begin
 	if !m.cfiOps(c, f.instr, f.instrEnd, &row, initial, &loc, pc) {
-		return CFA{}, false
+		return FrameRule{}, false
 	}
 	if !row.cfaValid {
-		return CFA{}, false
+		return FrameRule{}, false
 	}
-	return CFA{Reg: int(row.cfaReg), Off: row.cfaOff, RAOff: row.raOff, RAKnown: row.raKind == raOffset}, true
+	return FrameRule{
+		CFAReg: int(row.cfaReg), CFAOff: row.cfaOff,
+		RA: savedAt(row.raKind), RAOff: row.raOff,
+		FP: savedAt(row.fpKind), FPOff: row.fpOff,
+	}, true
+}
+
+func savedAt(kind uint8) SavedAt {
+	switch kind {
+	case raSame:
+		return SavedSame
+	case raOffset:
+		return SavedAtCFA
+	case raUndefined:
+		return SavedUndefined
+	}
+	return SavedElsewhere
 }
 
 // cfiOps executes instructions [p, end) into row, stopping where an advance
@@ -328,9 +432,21 @@ func (m *image) cfiOps(c cfiCIE, p, end int, row *cfiRow, initial cfiRow, loc *u
 		*loc = next
 		return true
 	}
+	fpReg := m.fpRegister()
 	ra := func(reg uint64, kind uint8, off int64) {
 		if reg == c.raReg {
 			row.raKind, row.raOff = kind, off
+		}
+		if reg == fpReg {
+			row.fpKind, row.fpOff = kind, off
+		}
+	}
+	restore := func(reg uint64) {
+		if reg == c.raReg {
+			row.raKind, row.raOff = initial.raKind, initial.raOff
+		}
+		if reg == fpReg {
+			row.fpKind, row.fpOff = initial.fpKind, initial.fpOff
 		}
 	}
 	for p < end {
@@ -351,7 +467,7 @@ func (m *image) cfiOps(c cfiCIE, p, end int, row *cfiRow, initial cfiRow, loc *u
 			ra(uint64(op&0x3f), raOffset, int64(n)*c.dataAlign)
 			continue
 		case 3: // DW_CFA_restore
-			ra(uint64(op&0x3f), initial.raKind, initial.raOff)
+			restore(uint64(op & 0x3f))
 			continue
 		}
 		var reg, n uint64
@@ -399,7 +515,7 @@ func (m *image) cfiOps(c cfiCIE, p, end int, row *cfiRow, initial cfiRow, loc *u
 			if reg, ok = uleb(b, &p); !ok {
 				return false
 			}
-			ra(reg, initial.raKind, initial.raOff)
+			restore(reg)
 		case 0x07: // undefined
 			if reg, ok = uleb(b, &p); !ok {
 				return false

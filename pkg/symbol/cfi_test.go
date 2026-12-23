@@ -106,6 +106,42 @@ func TestCFAAtRefusesAnExpression(t *testing.T) {
 	if got, ok := m.CFAAt(0x101); ok {
 		t.Errorf("an expression CFA resolved to %+v", got)
 	}
+	// The unwinder tells the expression apart from an address no FDE covers:
+	// it ends the stack at the one and steps by the frame pointer past the
+	// other (#221).
+	if _, c := m.frameRuleAt(0x101); c != cfiOpaque {
+		t.Errorf("the expression's cover = %d, want opaque", c)
+	}
+	if _, c := m.frameRuleAt(0x110); c != cfiNone {
+		t.Errorf("past the FDE's end the cover = %d, want none", c)
+	}
+}
+
+// A C function with cleanups has a "zPLR" CIE: a personality routine, whose
+// pointer is indirect, then the LSDA's encoding and the FDEs'. The pointer
+// is skipped by its format. Refused as indirect, the 'R' after it was lost,
+// and every FDE of the CIE was read as an 8-byte absolute pointer: glibc's
+// qsort_r had no rule (#221).
+func TestCFAAtReadsACIEWithAPersonality(t *testing.T) {
+	e := &ehFrameBuilder{addr: 0x1000}
+	body := []byte{0, 0, 0, 0, 1, 'z', 'P', 'L', 'R', 0, 1, 0x78 /* -8 */, 16,
+		7,                // augmentation data: 1 + 4 + 1 + 1 bytes
+		0x9b, 0, 0, 0, 0, // indirect | pcrel | sdata4
+		0x1b, // the LSDA's
+		0x1b, // the FDEs'
+		0x0c, 7, 8, 0x80 | 16, 1}
+	c := e.entry(body)
+	start := e.buf.Len() + 4
+	var b [16]byte
+	binary.LittleEndian.PutUint32(b[0:], uint32(start-c))
+	binary.LittleEndian.PutUint32(b[4:], uint32(int64(0x2000)-int64(e.addr)-int64(start+4)))
+	binary.LittleEndian.PutUint32(b[8:], 0x40)
+	b[12] = 4 // augmentation length: the LSDA pointer
+	e.entry(append(append(b[:13], 0, 0, 0, 0), 0x41, 0x0e, 16))
+	m := e.module()
+	if got, ok := m.CFAAt(0x2001); !ok || got != (CFA{Reg: 7, Off: 16, RAOff: -8, RAKnown: true}) {
+		t.Errorf("CFAAt = %+v, %v; want rsp+16, the return address at -8", got, ok)
+	}
 }
 
 // The host's own libc: at every exported function's first instruction

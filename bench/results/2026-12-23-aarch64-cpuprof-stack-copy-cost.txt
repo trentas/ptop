@@ -1,0 +1,81 @@
+What the CPU sampler costs once it copies the stack (#221)
+==========================================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.6
+ptop          feat/221-unwinding against main (14fd72a), eBPF build (-tags=ebpf):
+                main     the sampler as it was: bpf_get_stackid, counts in a map
+                branch   each target sample a ring record: registers and the top
+                         20 KiB of the user stack, unwound by ptop with .eh_frame
+target        cmd/ebpfselftest/testdata/unwind.c, built -O2 -fomit-frame-pointer,
+              modes chain,libc,deep,kernel: four threads that burn, one of them
+              in read(2) of /dev/zero, ~395% of the 4 CPUs (the cpu probe's
+              exact reading)
+command       ptop --pid <target> --for 12s --probes cpuprof
+              sudo probecost -window 6s, from 4s into the capture
+
+probecost reads the kernel's own run time per program (run_time_ns /
+run_cnt). It counts the time inside handle_cpu_sample, not the interrupt that
+reaches it.
+
+1. The final design: a record wakes the reader only at half a ring, and the
+   reader reads every 50ms otherwise.
+
+arm     round  runs/s  ns a run  % of a core  ptop CPU mean / p95  samples
+main    r1     397      343      0.014%       0.22% / 0.79%        4333
+branch  r1     396     1369      0.054%       0.31% / 0.49%        3912
+main    r2     397      459      0.018%       0.19% / 0.40%        3923
+branch  r2     396     1545      0.061%       0.36% / 0.76%        3914
+main    r3     396      490      0.019%       0.20% / 0.32%        4316
+branch  r3     397     1673      0.066%       0.42% / 0.99%        4308
+
+(samples: over each report's span, 10s or 11s; 391-393 a second either way.)
+
+A sample on a target CPU costs +0.9 to +1.2µs inside the program: the 20 KiB
+copy, the reserve and the submit. At 99Hz that is ~0.1ms a second of each CPU
+the target runs on, 0.01%, and the samples of other tasks return at the filter
+as they did on main. ptop's own CPU rises by 0.1 to 0.2 points of a core at
+~396 target samples a second: the reader, the unwinding, the stack table.
+
+2. The first design woke the reader with every record. It was wrong, not only
+   dearer.
+
+arm     round  ns a run  ptop CPU mean / p95  samples a second
+branch  r1     1840      0.64% / 1.07%        335
+branch  r2     1775      0.60% / 1.20%        308
+branch  r3     2295      0.76% / 1.39%        389
+(main, the same rounds: 392, 389, 391 a second)
+
+Both arms attached to one target at once, so both saw the same CPU time:
+
+round  main    branch (wakeup per record)    branch (final)
+r1     392/s   363/s                         393/s
+r2     392/s   384/s                         391/s
+r3     393/s   333/s                         392/s
+
+And against the exact CPU time (the cpu probe in the same capture):
+
+arm                        target CPU   samples a second   expected (99Hz × CPUs used)
+main                       390.5%       388                387
+main                       395.7%       393                392
+wakeup per record          395.8%       325                392
+wakeup per record          395.7%       331                392
+
+Reading
+-------
+
+The CPUs' sampling timers fire in phase. The wakeup of each record put
+ptop's reader on another CPU just as that CPU's sample fired, so the reader
+was what the sample found running, and the target lost 16 to 18% of its
+samples. The kernel's own counters agreed with the collector (hit = samples
+counted, nothing lost in the ring): the samples were never the target's.
+
+Batching the wakeups removed it. The selftest's unwind case now grades the
+fixture's samples against its CPU time from /proc times the achieved rate,
+within 8%: 1174 for 1174. With a wakeup per record, 1059 for 1170, and the
+check fails.
+
+The ring is sized for a quarter second of every CPU's samples: 4 MiB here,
+from 4 MiB to 64 MiB (cpuprofRingBytes), a sample being a 20,792-byte record.

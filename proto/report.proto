@@ -246,6 +246,10 @@ message CpuProfileReport {
   double sample_rate_hz = 10;
   double requested_rate_hz = 11;
   StackScope stack_scope = 12;
+  // The windows' samples by their leaf's state and by how their stack ended
+  // (#221). Each sums to total_samples.
+  SymbolStateCounts leaf_states = 13;
+  StackEndCounts stack_ends = 14;
 }
 
 // ─── Threads ────────────────────────────────────────────────────────────────

@@ -701,6 +701,10 @@ type profAgg struct {
 	requested                 float64
 	scope                     pb.StackScope
 	truncated                 uint32
+	// The windows' samples by leaf state and stack end (#221), nil until a
+	// window carried them: a server older than the fields says nothing.
+	states *pb.SymbolStateCounts
+	ends   *pb.StackEndCounts
 }
 
 func (a *profAgg) add(ts int64, p *pb.CpuProfile) {
@@ -718,6 +722,26 @@ func (a *profAgg) add(ts int64, p *pb.CpuProfile) {
 	a.rateMs += p.GetSampleRateHz() * float64(p.GetWindowMs())
 	if p.GetTotalSites() > uint32(len(p.GetSites())) {
 		a.truncated++
+	}
+	if st := p.GetLeafStates(); st != nil {
+		if a.states == nil {
+			a.states = &pb.SymbolStateCounts{}
+		}
+		a.states.Symbolized += st.GetSymbolized()
+		a.states.FunctionOnly += st.GetFunctionOnly()
+		a.states.ModuleOffset += st.GetModuleOffset()
+		a.states.Unresolved += st.GetUnresolved()
+	}
+	if e := p.GetStackEnds(); e != nil {
+		if a.ends == nil {
+			a.ends = &pb.StackEndCounts{}
+		}
+		a.ends.Complete += e.GetComplete()
+		a.ends.Depth += e.GetDepth()
+		a.ends.Copy += e.GetCopy()
+		a.ends.Lost += e.GetLost()
+		a.ends.NotCaptured += e.GetNotCaptured()
+		a.ends.FramePointers += e.GetFramePointers()
 	}
 	for _, s := range p.GetSites() {
 		// The collector's own fold rule, so a function merges across windows
@@ -750,6 +774,8 @@ func (a *profAgg) report(n int) *pb.CpuProfileReport {
 		TruncatedReadings: a.truncated,
 		RequestedRateHz:   a.requested,
 		StackScope:        a.scope,
+		LeafStates:        a.states,
+		StackEnds:         a.ends,
 	}
 	if a.windowMs > 0 {
 		r.SampleRateHz = a.rateMs / float64(a.windowMs)

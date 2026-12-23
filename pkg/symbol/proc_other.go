@@ -20,3 +20,17 @@ func (*Symbolizer) Symbolize(uint64) Frame   { return Frame{} }
 func (*Symbolizer) Close() error             { return nil }
 func (*Symbolizer) ProcessBuildID() string   { return "" }
 func (*Symbolizer) CFAAt(uint64) (CFA, bool) { return CFA{}, false }
+
+// Unwinder is unavailable off Linux, with the Symbolizer it needs.
+type Unwinder struct{}
+
+func (*Symbolizer) NewUnwinder() *Unwinder { return &Unwinder{} }
+func (*Unwinder) FramePointersOnly()       {}
+
+// Unwind returns the leaf alone, as a walk that could not go on.
+func (*Unwinder) Unwind(r Regs, _ StackMemory, out []uint64) ([]uint64, StackEnd) {
+	if r.PC == 0 {
+		return out, StackLost
+	}
+	return append(out, r.PC), StackLost
+}

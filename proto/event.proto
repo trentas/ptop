@@ -44,6 +44,70 @@ message StackFrame {
   string module = 4;
   uint64 offset = 5;
   string build_id = 6;
+  // How much of the frame was named (#221). UNSPECIFIED is a server older
+  // than the field: read it from the fields above.
+  SymbolState state = 7;
+}
+
+// SymbolState is how much of a frame was named (#221). Each is a different
+// answer to "where is this", and a consumer comparing two captures needs to
+// know which one it has: a function that lost its name is not a function that
+// stopped running.
+enum SymbolState {
+  SYMBOL_STATE_UNSPECIFIED = 0;
+  // A function and its source file and line.
+  SYMBOL_STATE_SYMBOLIZED = 1;
+  // A function, no source line.
+  SYMBOL_STATE_FUNCTION_ONLY = 2;
+  // A module (and its build_id when it has one) and an offset in it, no
+  // function: a stripped binary with no symbols found for its build-id.
+  SYMBOL_STATE_MODULE_OFFSET = 3;
+  // In no module ptop could name; offset is the raw address.
+  SYMBOL_STATE_UNRESOLVED = 4;
+}
+
+// StackEnd is how an unwound stack ended (#221). A stack cut short is never
+// presented as a short stack.
+enum StackEnd {
+  STACK_END_UNSPECIFIED = 0;
+  // At the outermost frame: the one .eh_frame marks as having no caller, or
+  // the end of the frame-pointer chain.
+  STACK_END_COMPLETE = 1;
+  // Cut at the frame limit.
+  STACK_END_DEPTH = 2;
+  // The next frame was past the stack ptop copied.
+  STACK_END_COPY = 3;
+  // No rule to step over a frame, or a step that went nowhere: a frame with
+  // neither .eh_frame nor a frame pointer, or a corrupt one.
+  STACK_END_LOST = 4;
+  // No stack: the sample was counted, and the ring that carries stacks had no
+  // room for it.
+  STACK_END_NOT_CAPTURED = 5;
+  // The kernel's frame-pointer walk, on a kernel without bpf_task_pt_regs
+  // (before 5.15), for a sample taken in kernel mode. Where it ended is not
+  // known.
+  STACK_END_FRAME_POINTERS = 6;
+}
+
+// SymbolStateCounts counts samples by their leaf frame's state (#221). They
+// sum to the profile's total_samples.
+message SymbolStateCounts {
+  uint64 symbolized = 1;
+  uint64 function_only = 2;
+  uint64 module_offset = 3;
+  // Includes the samples with no stack at all (StackEndCounts.not_captured).
+  uint64 unresolved = 4;
+}
+
+// StackEndCounts counts samples by how their stack ended (#221). They sum to
+// the profile's total_samples.
+message StackEndCounts {
+  uint64 complete = 1;
+  uint64 depth = 2;
+  uint64 copy = 3;
+  uint64 lost = 4;
+  uint64 not_captured = 5;
+  uint64 frame_pointers = 6;
 }
 
 // Event is the single unified message on the stream. The envelope carries the
@@ -152,7 +216,7 @@ message CpuSite {
   int32 line = 5;
   string module = 6; // backing module basename ("" if unresolved)
   uint64 offset = 7; // module-relative offset — comparable across runs/ASLR
-  // Kernel stack-map id of the sample, for EventStreamService.ResolveStack
+  // Id of the dominant sample's stack, for EventStreamService.ResolveStack
   // (the full leaf-first stack). 0 when no stack was captured.
   uint64 stack_id = 8;
   // How many samples landed in this function during the window, and its share
@@ -171,6 +235,16 @@ message CpuSite {
   // because kernel frames are not named (#152). "This function's 40% is 35
   // points of syscall" reads here, where the function is ranked.
   uint64 kernel_mode_samples = 11;
+  // How much of the site's leaf was named (#221).
+  SymbolState state = 12;
+  // The dominant sample's stack, leaf first, unwound from a copy of the
+  // target's stack with each module's .eh_frame (#221): who called the
+  // function. At most 32 frames; stack_depth is how many the stack had, and
+  // ResolveStack(stack_id) returns them all.
+  repeated StackFrame stack = 13;
+  uint32 stack_depth = 14;
+  // How that stack ended.
+  StackEnd stack_end = 15;
 }
 
 // CpuProfile is the periodic per-function CPU attribution snapshot (#125): the
@@ -236,6 +310,11 @@ message CpuProfile {
   // stay in the share of the user frame that entered the kernel; this says how
   // much of the profile that is (#152).
   uint64 kernel_mode_samples = 10;
+  // The samples by how much of their leaf was named, and by how their stack
+  // ended (#221). Each sums to total_samples. Absent from a server older than
+  // the fields.
+  SymbolStateCounts leaf_states = 11;
+  StackEndCounts stack_ends = 12;
 }
 
 // StackScope is what a CPU profile's sites can be (#152).

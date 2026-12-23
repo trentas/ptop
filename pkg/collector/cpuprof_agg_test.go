@@ -211,3 +211,75 @@ func TestFoldCPUSitesCarriesKernelSamples(t *testing.T) {
 		t.Errorf("a user-only function carries %d kernel samples", s.KernelSamples)
 	}
 }
+
+// Stacks are interned by their addresses and how they ended: the same
+// addresses cut at the copy and walked to the end are two stacks, and a
+// window's counts are handed over once (#221).
+func TestCPUStacksInternByAddressesAndEnd(t *testing.T) {
+	st := newCPUStacks()
+	a := []uint64{0x10, 0x20, 0x30}
+	st.record(a, symbol.StackComplete, false)
+	st.record(a, symbol.StackComplete, true)
+	st.record(a, symbol.StackCopy, false)
+	st.record(nil, symbol.StackLost, true)
+	a[0] = 0x99 // the caller's buffer is reused: the table keeps its own copy
+	w := st.drain()
+	if len(w.byStack) != 2 || w.byStack[0] != (cpuCount{2, 1}) || w.byStack[1] != (cpuCount{1, 0}) {
+		t.Errorf("by stack = %+v, want id 0 {2 1} and id 1 {1 0}", w.byStack)
+	}
+	if w.none != (cpuCount{1, 1}) {
+		t.Errorf("no leaf = %+v, want {1 1}", w.none)
+	}
+	if w.ends != (StackEndCounts{Complete: 2, Copy: 1, Lost: 1}) {
+		t.Errorf("ends = %+v", w.ends)
+	}
+	if s, ok := st.stack(0); !ok || s.addrs[0] != 0x10 || s.end != symbol.StackComplete {
+		t.Errorf("stack 0 = %+v, %v", s, ok)
+	}
+	if _, ok := st.stack(2); ok {
+		t.Error("an id never handed out resolved")
+	}
+	if w := st.drain(); len(w.byStack) != 0 || w.ends != (StackEndCounts{}) || w.none != (cpuCount{}) {
+		t.Errorf("a second drain = %+v, want empty", w)
+	}
+}
+
+// Past the table's cap a new stack still counts, by its leaf, with no id; a
+// stack already interned keeps its own.
+func TestCPUStacksOverflowCountsByLeaf(t *testing.T) {
+	st := newCPUStacks()
+	for i := range cpuStackCap {
+		st.record([]uint64{uint64(i + 1), 0x1000}, symbol.StackComplete, false)
+	}
+	st.record([]uint64{0xfffff, 0x1000}, symbol.StackComplete, true)
+	st.record([]uint64{1, 0x1000}, symbol.StackComplete, false)
+	w := st.drain()
+	if w.byLeaf[0xfffff] != (cpuCount{1, 1}) || w.byStack[0] != (cpuCount{2, 0}) || len(w.byStack) != cpuStackCap {
+		t.Errorf("leaf %+v, stack 0 %+v, %d stacks", w.byLeaf[0xfffff], w.byStack[0], len(w.byStack))
+	}
+}
+
+// Every sample has one leaf state; one with no leaf is unresolved, which is
+// foldCPUSites' unresolved count.
+func TestCountLeafStatesMatchesTheFold(t *testing.T) {
+	raw := []rawCPUSite{
+		{Addr: 1, Samples: 5, Frame: symbol.Frame{Func: "f", File: "f.c", Module: "m"}},
+		{Addr: 2, Samples: 4, Frame: symbol.Frame{Func: "g", Module: "m"}},
+		{Addr: 3, Samples: 3, Frame: symbol.Frame{Module: "m", Offset: 3, BuildID: "ab"}},
+		{Addr: 4, Samples: 2, Frame: symbol.Frame{Offset: 4}},
+		{Samples: 1},
+	}
+	n := countLeafStates(raw)
+	if n != (SymbolStateCounts{Symbolized: 5, FunctionOnly: 4, ModuleOffset: 3, Unresolved: 3}) {
+		t.Errorf("states = %+v", n)
+	}
+	if _, unresolved := foldCPUSites(raw); unresolved != n.Unresolved {
+		t.Errorf("fold's unresolved %d, the states' %d", unresolved, n.Unresolved)
+	}
+	sites, _ := foldCPUSites(raw)
+	for _, s := range sites {
+		if s.Func == "f" && s.State != symbol.StateSymbolized || s.Module == "m" && s.Func == "" && s.State != symbol.StateModuleOffset {
+			t.Errorf("site %s/%s state %s", s.Func, s.Module, s.State)
+		}
+	}
+}

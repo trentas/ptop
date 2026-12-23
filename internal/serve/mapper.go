@@ -45,6 +45,15 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			OmittedSamples:    x.OmittedSamples,
 			StackScope:        stackScopes[x.StackScope],
 			KernelModeSamples: x.KernelSamples,
+			LeafStates: &pb.SymbolStateCounts{
+				Symbolized: x.LeafStates.Symbolized, FunctionOnly: x.LeafStates.FunctionOnly,
+				ModuleOffset: x.LeafStates.ModuleOffset, Unresolved: x.LeafStates.Unresolved,
+			},
+			StackEnds: &pb.StackEndCounts{
+				Complete: x.StackEnds.Complete, Depth: x.StackEnds.Depth, Copy: x.StackEnds.Copy,
+				Lost: x.StackEnds.Lost, NotCaptured: x.StackEnds.NotCaptured,
+				FramePointers: x.StackEnds.FramePointers,
+			},
 		}}
 
 	case []collector.SyscallEvent:
@@ -394,10 +403,10 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			WriteExec: x.WriteExec, Anon: x.Anon, Detail: x.Detail,
 		}
 		if x.Kind == "exec-map" {
-			sec.CallSite = &pb.StackFrame{
-				Func: x.Func, File: x.File, Line: int32(x.Line),
+			sec.CallSite = stackFrame(symbol.Frame{
+				Func: x.Func, File: x.File, Line: x.Line,
 				Module: x.Module, Offset: x.Offset,
-			}
+			})
 		}
 		ev.Payload = &pb.Event_Security{Security: sec}
 
@@ -453,9 +462,39 @@ func cpuSites(in []collector.CPUSite) []*pb.CpuSite {
 			SharePct: s.SharePct,
 
 			KernelModeSamples: s.KernelSamples,
+			State:             symbolStates[s.State],
+			Stack:             stackFrames(s.Stack),
+			StackDepth:        uint32(s.StackDepth),
+			StackEnd:          stackEnds[s.StackEnd],
 		}
 	}
 	return out
+}
+
+// symbolStates and stackEnds map the symbol package's answers onto the wire
+// enums (#221). A value this server does not know is UNSPECIFIED.
+var symbolStates = map[symbol.State]pb.SymbolState{
+	symbol.StateSymbolized:   pb.SymbolState_SYMBOL_STATE_SYMBOLIZED,
+	symbol.StateFunctionOnly: pb.SymbolState_SYMBOL_STATE_FUNCTION_ONLY,
+	symbol.StateModuleOffset: pb.SymbolState_SYMBOL_STATE_MODULE_OFFSET,
+	symbol.StateUnresolved:   pb.SymbolState_SYMBOL_STATE_UNRESOLVED,
+}
+
+var stackEnds = map[symbol.StackEnd]pb.StackEnd{
+	symbol.StackComplete:      pb.StackEnd_STACK_END_COMPLETE,
+	symbol.StackDepth:         pb.StackEnd_STACK_END_DEPTH,
+	symbol.StackCopy:          pb.StackEnd_STACK_END_COPY,
+	symbol.StackLost:          pb.StackEnd_STACK_END_LOST,
+	symbol.StackFramePointers: pb.StackEnd_STACK_END_FRAME_POINTERS,
+}
+
+// stackFrame is one frame on the wire, with how much of it was named.
+func stackFrame(f symbol.Frame) *pb.StackFrame {
+	return &pb.StackFrame{
+		Func: f.Func, File: f.File, Line: int32(f.Line),
+		Module: f.Module, Offset: f.Offset, BuildId: f.BuildID,
+		State: symbolStates[f.State()],
+	}
 }
 
 // stackRef builds the envelope StackRef for a stack-bearing event, or nil when
@@ -478,10 +517,10 @@ func lockCallSite(l collector.LockEntry) *pb.StackFrame {
 	if l.Func == "" && l.Module == "" && l.Offset == 0 {
 		return nil
 	}
-	return &pb.StackFrame{
-		Func: l.Func, File: l.File, Line: int32(l.Line),
+	return stackFrame(symbol.Frame{
+		Func: l.Func, File: l.File, Line: l.Line,
 		Module: l.Module, Offset: l.Offset,
-	}
+	})
 }
 
 // toOffCPU maps an offcpu reading (#228). A site's call site is absent when
@@ -512,10 +551,10 @@ func toOffCPU(x collector.OffCPU) *pb.OffCpu {
 			Count:   s.Count, SumNs: s.SumNs,
 		}
 		if s.Func != "" || s.Module != "" {
-			site.CallSite = &pb.StackFrame{
-				Func: s.Func, File: s.File, Line: int32(s.Line),
+			site.CallSite = stackFrame(symbol.Frame{
+				Func: s.Func, File: s.File, Line: s.Line,
 				Module: s.Module, Offset: s.Offset,
-			}
+			})
 		}
 		out.Sites = append(out.Sites, site)
 	}
@@ -641,7 +680,7 @@ func waitSocket(s *collector.WaitSocket) *pb.WaitSocket {
 func waitFrames(fs []collector.WaitFrame) []*pb.StackFrame {
 	out := make([]*pb.StackFrame, 0, len(fs))
 	for _, f := range fs {
-		out = append(out, &pb.StackFrame{Func: f.Func, File: f.File, Line: int32(f.Line), Module: f.Module, Offset: f.Offset, BuildId: f.BuildID})
+		out = append(out, stackFrame(symbol.Frame{Func: f.Func, File: f.File, Line: f.Line, Module: f.Module, Offset: f.Offset, BuildID: f.BuildID}))
 	}
 	return out
 }
@@ -670,12 +709,12 @@ func offCPUReason(r collector.OffCPUReason) pb.OffCpuReason {
 
 // stackFrames maps resolved symbol frames onto the wire form for ResolveStack.
 func stackFrames(in []symbol.Frame) []*pb.StackFrame {
+	if len(in) == 0 {
+		return nil
+	}
 	out := make([]*pb.StackFrame, len(in))
 	for i, f := range in {
-		out[i] = &pb.StackFrame{
-			Func: f.Func, File: f.File, Line: int32(f.Line),
-			Module: f.Module, Offset: f.Offset, BuildId: f.BuildID,
-		}
+		out[i] = stackFrame(f)
 	}
 	return out
 }
