@@ -748,3 +748,43 @@ func TestToEventConfigReads(t *testing.T) {
 		t.Errorf("a replaced volume: %v", vs[1])
 	}
 }
+
+func TestToEventTLSClassification(t *testing.T) {
+	t0 := time.Unix(2000, 0)
+	in := collector.TLSClassification{Timestamp: t0, ClassifiersVersion: 1,
+		Destinations: []collector.TLSDestination{
+			{Kind: collector.TLSDestRemote, Remote: "203.0.113.7:443", Dir: "write", Calls: 3, BytesInspected: 300, BytesSkipped: 10,
+				Counts: []collector.TLSClassCount{{Class: collector.DataClassCPF, Count: 2}, {Class: collector.DataClassJWT, Count: 1}}},
+			{Kind: collector.TLSDestAccepted, LocalPort: 8443, Dir: "read", Calls: 1},
+			{Kind: collector.TLSDestNoFD, Dir: "write", Calls: 1},
+		}}
+	ev := toEvent(1, "", in)
+	if ev.Category != pb.Category_CATEGORY_NETWORK || ev.TsUnixNano != t0.UnixNano() {
+		t.Errorf("category %v ts %d", ev.Category, ev.TsUnixNano)
+	}
+	c := ev.GetTlsClassification()
+	if c.GetClassifiersVersion() != 1 || len(c.GetDestinations()) != 3 {
+		t.Fatalf("%v", c)
+	}
+	if c.LostWriteCalls != nil {
+		t.Errorf("lost %d, want absent: the reading did not know it", c.GetLostWriteCalls())
+	}
+	d := c.GetDestinations()[0]
+	if d.Kind != pb.TlsDestinationKind_TLS_DESTINATION_KIND_REMOTE || d.Remote != "203.0.113.7:443" ||
+		d.Direction != pb.TlsDirection_TLS_DIRECTION_WRITE || d.Calls != 3 || d.BytesSkipped != 10 ||
+		len(d.Counts) != 2 || d.Counts[0].DataClass != pb.DataClass_DATA_CLASS_CPF || d.Counts[1].DataClass != pb.DataClass_DATA_CLASS_JWT {
+		t.Errorf("remote row %v", d)
+	}
+	if d.ServerName != nil {
+		t.Errorf("server_name %q before #215 fills it", d.GetServerName())
+	}
+	if a := c.GetDestinations()[1]; a.Kind != pb.TlsDestinationKind_TLS_DESTINATION_KIND_ACCEPTED || a.LocalPort != 8443 || a.Remote != "" ||
+		a.Direction != pb.TlsDirection_TLS_DIRECTION_READ {
+		t.Errorf("accepted row %v", a)
+	}
+	in.LostKnown, in.LostCalls, in.LostBytes = true, [2]uint64{4, 0}, [2]uint64{400, 0}
+	c = toEvent(1, "", in).GetTlsClassification()
+	if c.LostWriteCalls == nil || c.GetLostWriteCalls() != 4 || c.GetLostWriteBytes() != 400 || c.LostReadCalls == nil || c.GetLostReadCalls() != 0 {
+		t.Errorf("lost %v", c)
+	}
+}

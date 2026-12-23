@@ -72,6 +72,9 @@ type Config struct {
 	// TLS payload capture (#55) — opt-in, stream/export-only (no live panel).
 	TLS         bool
 	TLSMaxBytes int
+	// TLSClassify (#216): counts by class and destination, never the text;
+	// stream/export-only too.
+	TLSClassify bool
 	// Disable names subsystems not to collect; see collector.SetConfig.
 	Disable map[string]bool
 	// HeapSampleBytes is the Go allocation lane's sampling rate; see
@@ -128,6 +131,7 @@ type NetMsg []collector.NetConn
 type NetErrorMsg collector.NetError
 type SignalMsg collector.SignalEvent
 type TLSPayloadMsg collector.TLSPayload
+type TLSClassificationMsg collector.TLSClassification
 type ProcContextMsg collector.ProcContext
 type ProcLifecycleMsg collector.ProcLifecycleEvent
 type SecurityMsg collector.SecurityEvent
@@ -179,6 +183,7 @@ type Model struct {
 	Timeline       []collector.TimelineEvent
 	Signals        []collector.SignalEvent        // eBPF signals delivered to the target (#58), newest-first
 	TLSPayloads    []collector.TLSPayload         // eBPF TLS payloads (#55), newest-first; stream/export-only, no live panel
+	TLSClassified  *collector.TLSClassification   // --tls-classify's latest reading (#216); export-only, no live panel
 	ProcCtx        collector.ProcContext          // /proc namespace/cgroup/identity context (#60); zero value until first sample (or on macOS)
 	ProcEvents     []collector.ProcLifecycleEvent // eBPF exec lineage (#60): fork/exec/exit, newest-first
 	SecurityEvents []collector.SecurityEvent      // eBPF security (#59): exec-maps + LSM denials, newest-first
@@ -349,7 +354,7 @@ func NewModel(cfg Config) Model {
 		m.stopFeed = cancel
 		m.ownsFeed = true
 		m.feed = collector.StartFeed(ctx, collector.SetConfig{
-			PID: cfg.PID, NoEBPF: cfg.NoEBPF, TLS: cfg.TLS, TLSMaxBytes: cfg.TLSMaxBytes,
+			PID: cfg.PID, NoEBPF: cfg.NoEBPF, TLS: cfg.TLS, TLSMaxBytes: cfg.TLSMaxBytes, TLSClassify: cfg.TLSClassify,
 			Disable: cfg.Disable, HeapSampleBytes: cfg.HeapSampleBytes, OverheadBudgetPct: cfg.OverheadBudgetPct,
 			CPUProfHz: cfg.CPUProfHz,
 			Symbols:   cfg.Symbols,
@@ -644,6 +649,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.TLSPayloads) > 40 {
 			m.TLSPayloads = m.TLSPayloads[:40]
 		}
+		return m, m.waitBus()
+
+	case TLSClassificationMsg:
+		// --tls-classify's counts (#216): cumulative, so the latest reading
+		// is all the export needs.
+		c := collector.TLSClassification(v)
+		m.TLSClassified = &c
 		return m, m.waitBus()
 
 	case ProcContextMsg:
@@ -1518,6 +1530,8 @@ func busMsg(v interface{}) tea.Msg {
 		return SignalMsg(t)
 	case collector.TLSPayload:
 		return TLSPayloadMsg(t)
+	case collector.TLSClassification:
+		return TLSClassificationMsg(t)
 	case collector.ProcContext:
 		return ProcContextMsg(t)
 	case collector.ProcLifecycleEvent:

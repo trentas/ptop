@@ -85,6 +85,8 @@ message CaptureReport {
   // TREE mode (#226): the command ptop ran, and how it ended. Absent in the
   // other modes.
   CommandRun command = 24;
+  // #216: what --tls-classify counted in the window. Absent unless it ran.
+  TlsClassifyReport tls_classify = 25;
 }
 
 // WindowEnd is how a capture window ended.
@@ -324,6 +326,29 @@ message ConfigReadsReport {
   uint32 readings = 1;
   uint64 age_ns = 2; // how long before the window's end it was taken
   ConfigReads last = 3;
+}
+
+// TlsClassifyReport is what --tls-classify counted over the window (#216):
+// each destination's growth from the first reading to the last. Never the
+// text, as TlsClassification.
+message TlsClassifyReport {
+  uint32 readings = 1;
+  uint32 classifiers_version = 2;
+  // Ranked by values counted, then bytes inspected, and cut at the report's
+  // top-N.
+  repeated TlsDestination destinations = 3;
+  uint32 total_destinations = 4;
+  uint32 omitted_destinations = 5;
+  // Every class's count over every destination, the omitted ones included.
+  repeated DataClassCount totals = 6;
+  uint64 bytes_inspected = 7;
+  uint64 bytes_skipped = 8;
+  // Calls the ring had no room for in the window. Absent when the kernel's
+  // count was not read at both ends.
+  optional uint64 lost_write_calls = 9;
+  optional uint64 lost_write_bytes = 10;
+  optional uint64 lost_read_calls = 11;
+  optional uint64 lost_read_bytes = 12;
 }
 
 // OffCpuReasonSummary is one reason over the span.

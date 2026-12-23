@@ -146,6 +146,9 @@ sudo ./bin/ptop --cgroup <container-id> --serve unix:///run/ptop.sock
 # Capture TLS plaintext around libssl (OFF by default; sensitive — see below)
 sudo ./bin/ptop --pid <PID> --tls-bytes 256 --serve unix:///run/ptop.sock --export
 
+# Count the personal data and secrets in that plaintext, by class and destination, never the text
+sudo ./bin/ptop --pid <PID> --for 30s --tls-classify
+
 # Heap probe: drop it entirely, or make it exact instead of sampled (see below)
 sudo ./bin/ptop --pid <PID> --disable heap
 sudo ./bin/ptop --pid <PID> --heap-sample-bytes 0
@@ -187,7 +190,7 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > **a total covers its section's `span_ms`**, from the axis's first reading in
 > the window to its last, not the whole window. Heap is off unless `--probes`
 > names it, and named, it runs under a 5% `--overhead-budget` unless you set
-> one. `--tls` is refused. `--export` beside it also writes the window's raw
+> one. `--tls` is refused; `--tls-classify` is not. `--export` beside it also writes the window's raw
 > events. Exit codes: `0` the window ran (some probes may not have attached:
 > `target.probes` says which), `3` the target exited first (the report covers
 > what was seen), `4` nothing attached, `130` interrupted, `1`/`2` an error
@@ -291,6 +294,20 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > and the payload bytes (which may contain credentials/PII) are captured only
 > with `--tls-bytes N` (capped at 4096/call). Go and statically-linked targets
 > have no libssl, so capture is unavailable there.
+
+> **TLS classification** (`--tls-classify`, #216): the same probe, reading up
+> to 4,095 bytes of each call and shipping only counts. Each value found is
+> counted by class (CPF, CNPJ, email, card, IBAN, Brazilian phone, JWT, and
+> AWS, GitHub, Slack, Stripe, Google, OpenAI and Anthropic keys, private keys,
+> credentials in a URL) and by destination: the socket's remote address, or
+> the listener's port for a connection the target accepted (a caller's address
+> is never kept). Each class needs its own evidence (check digits, Luhn, mod
+> 97, a key's prefix), and the classifiers are versioned. The text is zeroed
+> once classified, and nothing on the wire can carry it. It runs on the
+> stream, the export and `--for`, not beside `--tls`, and `--mcp` refuses it.
+> An SSL whose socket was set before ptop attached reads `no_fd`, as does one
+> given a BIO of its own; a value split across two calls or compressed is not
+> seen. Calls the ring had no room for are counted, never dropped silently.
 
 ### Keys
 
@@ -521,7 +538,7 @@ stream's probe set reports it `disabled`.
 - `signal.bpf.c` — `signal:signal_generate` → signals delivered, with sender
 - `proc.bpf.c` — `sched_process_{fork,exec,exit}` → exec-lineage subtree
 - `security.bpf.c` — PROT_EXEC `mmap`/`mprotect` + SELinux AVC denials
-- `tls.bpf.c` — libssl `SSL_write`/`SSL_read` uprobes → plaintext (opt-in `--tls`)
+- `tls.bpf.c` — libssl `SSL_write`/`SSL_read` (and `_ex`) uprobes → plaintext (opt-in `--tls`), or counts by data class and destination (`--tls-classify`, #216). Reads each call's socket endpoints through the kernel's BTF
 
 ### What it costs the process it watches
 
@@ -1036,6 +1053,7 @@ envelope):
 | `NETWORK` | `NetThroughputSample.peer_health` | each peer the target connects to, counted in the kernel as connections open and close: handshakes and their lengths, round trips (the kernel's smoothed RTT, sampled at the sends and receives), lives, bytes and requests per connection (histograms, cumulative), and the time the target's data waited on the peer's window (`tcp_info`'s `rwnd_limited`, in the kernel's ticks, `tick_ns` beside); and the connections the target accepted, by local port (#229) |
 | `NETWORK` | `NetworkSnapshot` | the target's connections; on Linux 6.1+ in pid mode each carries its windows and queues: unread and unsent bytes, the target's receive window and the peer's, how long the target's window has been full, how long its data has waited on the peer's, and the time waited since the capture. A report lists the connections a zero window held at its end (`window_stalls`) (#229) |
 | `NETWORK` | `TLSPayloadEvent` | pre-encryption / post-decryption plaintext (opt-in `--tls`) |
+| `NETWORK` | `TlsClassification` | the values found in the TLS plaintext, counted by data class and destination, with the calls and bytes read and skipped and the calls the ring lost; never the text (opt-in `--tls-classify`, cumulative, every second) (#216) |
 | `IO` | `FSEvent` | filesystem semantics: permission denials, deletes, renames (real paths) |
 | `IO` | `ConfigReads` | the target's ConfigMap, Secret and projected volumes, found from its mount table: each key's opens since the attach, the kubelet's replacements of each volume (seen by polling `..data`, so placed in an interval), and per key whether its last open got the current payload, told by the inode; sub-path mounts flagged, never a file's content (a snapshot, every second, pid mode) (#245) |
 | `SIGNAL` | `SignalEvent` | signals delivered to the target, with the sending process |

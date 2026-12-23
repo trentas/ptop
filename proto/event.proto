@@ -183,6 +183,7 @@ message Event {
     Waits waits = 41; // #244 — the threads blocked right now, what each waits for, who holds it
     ConfigReads config_reads = 42; // #245 — what the target opened in its kubelet volumes, against their replacements
     LifecycleLost lifecycle_lost = 43; // #226 — what the lifecycle probe could not record, cumulative, every second
+    TlsClassification tls_classification = 44; // #216 — what --tls-classify counted in the TLS plaintext, by class and destination; never the text
   }
 }
 
@@ -798,6 +799,106 @@ message TLSPayloadEvent {
   int32 fd = 2;
   int32 len = 3;
   bytes data = 4; // captured plaintext (≤ cap; empty in metadata-only mode)
+}
+
+// ─── TLS classification (#216) ─────────────────────────────────────────────
+
+// TlsClassification is what --tls-classify counted in the target's TLS
+// plaintext, cumulative since the attach, every second: per destination and
+// direction, how many values of each class, and how many bytes were read and
+// left unread. A consumer differences two readings.
+//
+// NEVER THE TEXT. No field holds a byte of the plaintext: counts, enums, a
+// port, and `remote`, which ptop formats from the address the kernel's socket
+// holds, never from the plaintext. ptop zeroes each call's copy once it is
+// counted. A count is a floor: a value split between two calls, past the
+// per-call cap (bytes_skipped), compressed (gzip, HPACK's Huffman) or in a
+// call the ring had no room for (lost_*) is not counted.
+//
+// Category on the envelope is NETWORK, as the TLS payload's.
+message TlsClassification {
+  // The rules' version (collector.TLSClassifiersVersion): two counts compare
+  // only under one version.
+  uint32 classifiers_version = 1;
+  repeated TlsDestination destinations = 2;
+  // Calls the ring had no room for: never inspected, their destination
+  // unknown. Absent when the kernel's count could not be read.
+  optional uint64 lost_write_calls = 3;
+  optional uint64 lost_write_bytes = 4;
+  optional uint64 lost_read_calls = 5;
+  optional uint64 lost_read_bytes = 6;
+}
+
+// TlsDestinationKind says how a destination is named.
+enum TlsDestinationKind {
+  TLS_DESTINATION_KIND_UNSPECIFIED = 0;
+  // A connection on no listener of the target's: its peer's address and
+  // port, read from the socket at the call.
+  TLS_DESTINATION_KIND_REMOTE = 1;
+  // Accepted on one of the target's listeners: the listener's port. A
+  // caller's address is personal data too, and is not kept.
+  TLS_DESTINATION_KIND_ACCEPTED = 2;
+  // The library was given no fd (a BIO of its own: curl, Node): the socket
+  // is not known.
+  TLS_DESTINATION_KIND_NO_FD = 3;
+  // The fd is no inet socket, or could not be read.
+  TLS_DESTINATION_KIND_NOT_INET = 4;
+  // Destinations past the collector's cap (512), folded into one row per
+  // direction.
+  TLS_DESTINATION_KIND_OVERFLOW = 5;
+}
+
+// TlsDirection is the plaintext's way: written (sent, before encryption) or
+// read (received, after decryption).
+enum TlsDirection {
+  TLS_DIRECTION_UNSPECIFIED = 0;
+  TLS_DIRECTION_WRITE = 1;
+  TLS_DIRECTION_READ = 2;
+}
+
+// DataClass is what a value is. Personal data first, then secrets.
+enum DataClass {
+  DATA_CLASS_UNSPECIFIED = 0;
+  DATA_CLASS_CPF = 1; // Brazil's individual tax id, its check digits valid
+  DATA_CLASS_CNPJ = 2; // Brazil's company tax id, numeric or alphanumeric, its check digits valid
+  DATA_CLASS_EMAIL = 3;
+  DATA_CLASS_CARD = 4; // a network's prefix and length, Luhn valid
+  DATA_CLASS_IBAN = 5; // the country's length, mod 97 valid
+  DATA_CLASS_PHONE_BR = 6; // a Brazilian number with its area code, written as one
+  DATA_CLASS_JWT = 7; // a signed JWT whose header decodes
+  DATA_CLASS_AWS_ACCESS_KEY = 8; // AKIA or ASIA
+  DATA_CLASS_GITHUB_TOKEN = 9;
+  DATA_CLASS_PRIVATE_KEY = 10; // a PEM private key's header
+  DATA_CLASS_SLACK_TOKEN = 11;
+  DATA_CLASS_STRIPE_KEY = 12; // live secret or restricted
+  DATA_CLASS_GOOGLE_API_KEY = 13;
+  DATA_CLASS_URL_CREDENTIAL = 14; // scheme://user:password@
+  DATA_CLASS_OPENAI_API_KEY = 15;
+  DATA_CLASS_ANTHROPIC_API_KEY = 16;
+}
+
+// TlsDestination is one destination in one direction.
+message TlsDestination {
+  TlsDestinationKind kind = 1;
+  // "ip:port", REMOTE only.
+  string remote = 2;
+  // ACCEPTED only.
+  uint32 local_port = 3;
+  TlsDirection direction = 4;
+  uint64 calls = 5;
+  // Classified. bytes_skipped are the calls' bytes past the per-call cap
+  // (4095), never read: with any, the counts are a floor.
+  uint64 bytes_inspected = 6;
+  uint64 bytes_skipped = 7;
+  // The classes counted at least once.
+  repeated DataClassCount counts = 8;
+  // The server name the client asked for, for #215. Absent until then.
+  optional string server_name = 9;
+}
+
+message DataClassCount {
+  DataClass data_class = 1;
+  uint64 count = 2;
 }
 
 // ─── Memory ─────────────────────────────────────────────────────────────────

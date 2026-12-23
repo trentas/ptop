@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
 
@@ -304,6 +305,7 @@ func TestCheckMCPFlags(t *testing.T) {
 		{false, []string{"mcp-allow-any"}, "--mcp-allow-any goes with --mcp"},
 		{false, []string{"mcp-allow-cgroup"}, "goes with --mcp"},
 		{true, []string{"mcp-allow-any", "pid"}, "--pid does not go with --mcp"},
+		{true, []string{"mcp-allow-any", "tls-classify"}, "--tls-classify does not go with --mcp"},
 		{true, []string{"mcp-allow-any", "for"}, "--for does not go"},
 		{true, []string{"mcp-allow-any", "serve"}, "--serve does not go"},
 		{true, []string{"mcp-allow-any", "tls-bytes"}, "--tls-bytes does not go"},
@@ -345,6 +347,34 @@ func TestCommandArgs(t *testing.T) {
 	}
 }
 
+func TestCheckTLSClassifyFlags(t *testing.T) {
+	cases := []struct {
+		name            string
+		classify, tls   bool
+		capture         bool
+		probes, disable string
+		want            string // "" accepted
+	}{
+		{name: "off", tls: true},
+		{name: "alone", classify: true},
+		{name: "in a window", classify: true, capture: true},
+		{name: "in a window that names tls", classify: true, capture: true, probes: "cpu,tls"},
+		{name: "beside --tls", classify: true, tls: true, want: "pass one"},
+		{name: "tls disabled", classify: true, disable: "tls,heap", want: "--disable switches off"},
+		{name: "a window that leaves tls out", classify: true, capture: true, probes: "cpu,io", want: "name it in --probes"},
+	}
+	for _, c := range cases {
+		disable, err := collector.ParseDisable(c.disable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = checkTLSClassifyFlags(c.classify, c.tls, c.capture, c.probes, disable)
+		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+	}
+}
+
 func TestCheckCommandFlags(t *testing.T) {
 	cases := []struct {
 		command bool
@@ -362,6 +392,7 @@ func TestCheckCommandFlags(t *testing.T) {
 		{true, "r.json", false, []string{"for"}, "--for does not go"},
 		{true, "r.json", false, []string{"no-ebpf"}, "--no-ebpf does not go"},
 		{true, "r.json", false, []string{"serve"}, "--serve does not go"},
+		{true, "r.json", false, []string{"tls-classify"}, "--tls-classify does not go"},
 		{true, "r.json", false, []string{"probes", "disable"}, "pass one"},
 	}
 	for _, c := range cases {

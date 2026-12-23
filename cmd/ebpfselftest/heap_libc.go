@@ -91,6 +91,13 @@ func buildLibcWorkload(dir string) (string, error) {
 
 // buildC compiles one C source into dir with the first compiler on PATH.
 func buildC(dir, name string, source []byte, flags []string) (string, error) {
+	return buildCLinked(dir, name, source, flags, nil)
+}
+
+// buildCLinked is buildC with libraries, which go after the source: a linker
+// that drops a library nothing before it needs (Ubuntu's --as-needed) would
+// drop one named first.
+func buildCLinked(dir, name string, source []byte, flags, libs []string) (string, error) {
 	src := filepath.Join(dir, name+".c")
 	if err := os.WriteFile(src, source, 0o600); err != nil {
 		return "", err
@@ -108,14 +115,14 @@ func buildC(dir, name string, source []byte, flags []string) (string, error) {
 	if cc == "" {
 		return "", errors.New("no C compiler on PATH (tried $CC, cc, gcc, clang)")
 	}
-	return buildCWith(cc, dir, name, flags)
+	return buildCWith(cc, dir, name, flags, libs...)
 }
 
 // buildCWith compiles dir/name.c, already written, with the compiler cc.
-func buildCWith(cc, dir, name string, flags []string) (string, error) {
+func buildCWith(cc, dir, name string, flags []string, libs ...string) (string, error) {
 	src := filepath.Join(dir, name+".c")
 	bin := filepath.Join(dir, name)
-	args := append(append([]string{}, flags...), "-o", bin, src)
+	args := append(append(append([]string{}, flags...), "-o", bin, src), libs...)
 	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("%s: %w: %s", filepath.Base(cc), err, strings.TrimSpace(string(out)))
 	}

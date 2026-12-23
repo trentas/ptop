@@ -70,6 +70,8 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_OomKill{OomKill: p}
 	case *pb.LifecycleLost:
 		e.Payload = &pb.Event_LifecycleLost{LifecycleLost: p}
+	case *pb.TlsClassification:
+		e.Payload = &pb.Event_TlsClassification{TlsClassification: p}
 	default:
 		panic("ev: unhandled payload type")
 	}

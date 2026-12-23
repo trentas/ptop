@@ -244,7 +244,7 @@ func (s *server) setConfig(t serve.Target, disable map[string]bool) collector.Se
 	cfg.PID, cfg.Cgroup = t.PID, t.CgroupPath
 	cfg.Disable = disable
 	cfg.ListCap = report.CollectorListCap
-	cfg.TLS, cfg.TLSMaxBytes = false, 0
+	cfg.TLS, cfg.TLSMaxBytes, cfg.TLSClassify = false, 0, false
 	if !disable[collector.SubsystemHeap] && !s.cfg.BudgetGiven {
 		cfg.OverheadBudgetPct = serve.CaptureHeapBudgetPct
 	}

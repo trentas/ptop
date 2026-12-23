@@ -180,12 +180,15 @@ threads.bpf.o   bpf_tail_call
 
 tls.bpf.o       bpf_current_task_under_cgroup
 tls.bpf.o       bpf_get_current_pid_tgid
+tls.bpf.o       bpf_get_current_task
 tls.bpf.o       bpf_get_ns_current_pid_tgid
 tls.bpf.o       bpf_ktime_get_ns
 tls.bpf.o       bpf_map_delete_elem
 tls.bpf.o       bpf_map_lookup_elem
 tls.bpf.o       bpf_map_update_elem
+tls.bpf.o       bpf_probe_read_kernel
 tls.bpf.o       bpf_probe_read_user
+tls.bpf.o       bpf_ringbuf_query
 tls.bpf.o       bpf_ringbuf_reserve
 tls.bpf.o       bpf_ringbuf_submit
 

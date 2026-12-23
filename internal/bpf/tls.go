@@ -12,36 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
 )
-
-// tlsMaxData mirrors TLS_MAX_DATA in programs/tls.bpf.c — the hard per-call
-// capture cap and the fixed size of the event's data buffer.
-const tlsMaxData = 4096
-
-// TLS payload directions — mirror TLS_DIR_* in programs/tls.bpf.c.
-const (
-	TLSDirWrite uint32 = 0
-	TLSDirRead  uint32 = 1
-)
-
-// TLSEventRecord is the 1:1 layout of struct tls_event in programs/tls.bpf.c
-// (#55). Fixed size 4128 bytes; binary.LittleEndian parses it from the ring
-// buffer. Only the first Captured bytes of Data are valid.
-type TLSEventRecord struct {
-	TsNs     uint64
-	TGID     uint32
-	PID      uint32
-	FD       int32
-	Dir      uint32
-	Len      int32
-	Captured uint32
-	Data     [tlsMaxData]byte
-}
 
 // TLSTracer loads tls.bpf.o and attaches uprobes on the target's libssl
 // (SSL_write/SSL_read/SSL_set_fd), exposing Next() to deliver parsed payload
@@ -50,6 +27,7 @@ type TLSTracer struct {
 	coll    *ebpf.Collection
 	links   []link.Link
 	rb      *ringbuf.Reader
+	lost    *ebpf.Map
 	uprobes *uprobeLinker
 }
 
@@ -83,6 +61,11 @@ func OpenTLSTracer(pid, maxBytes int) (*TLSTracer, error) {
 	spec, _, err := loadCollectionSpec(tlsBPFObj, "tls")
 	if err != nil {
 		return nil, err
+	}
+	if ring := spec.Maps["tls_events"]; ring != nil {
+		if err := spec.Variables["wake_bytes"].Set(uint64(ring.MaxEntries / 4)); err != nil {
+			return nil, fmt.Errorf("tls: set wake_bytes: %w", err)
+		}
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {
@@ -132,11 +115,18 @@ func OpenTLSTracer(pid, maxBytes int) (*TLSTracer, error) {
 		return nil, fmt.Errorf("open libssl %s: %w", libsslPath, err)
 	}
 
+	// The _ex calls exist from OpenSSL 1.1.1, and SSL_free in every version:
+	// a library without them reads the plain calls alone (#216).
 	probes := []uprobeSite{
 		{sym: "SSL_write", prog: "uprobe_ssl_write"},
 		{sym: "SSL_read", prog: "uprobe_ssl_read"},
 		{sym: "SSL_read", prog: "uretprobe_ssl_read", ret: true},
+		{sym: "SSL_write_ex", prog: "uprobe_ssl_write_ex"},
+		{sym: "SSL_write_ex", prog: "uretprobe_ssl_write_ex", ret: true},
+		{sym: "SSL_read_ex", prog: "uprobe_ssl_read_ex"},
+		{sym: "SSL_read_ex", prog: "uretprobe_ssl_read_ex", ret: true},
 		{sym: "SSL_set_fd", prog: "uprobe_ssl_set_fd"},
+		{sym: "SSL_free", prog: "uprobe_ssl_free"},
 	}
 	var names []string
 	for _, p := range probes {
@@ -159,10 +149,10 @@ func OpenTLSTracer(pid, maxBytes int) (*TLSTracer, error) {
 			continue
 		}
 		t.links = append(t.links, l)
-		if p.sym == "SSL_write" {
+		if p.sym == "SSL_write" || p.sym == "SSL_write_ex" && p.ret {
 			haveWrite = true
 		}
-		if p.sym == "SSL_read" && !p.ret {
+		if (p.sym == "SSL_read" || p.sym == "SSL_read_ex") && p.ret {
 			haveRead = true
 		}
 	}
@@ -182,8 +172,63 @@ func OpenTLSTracer(pid, maxBytes int) (*TLSTracer, error) {
 		return nil, fmt.Errorf("ringbuf reader: %w", err)
 	}
 	t.rb = rb
+	t.rb.SetDeadline(time.Now().Add(tlsPoll))
+	t.lost = coll.Maps["tls_lost"]
 
 	return t, nil
+}
+
+// ReadRaw reads the next record into rec, reusing its buffer, and leaves the
+// bytes there: a caller that must not keep the plaintext zeroes rec.RawSample
+// once it is done (#216). Returns io.EOF when the tracer is closed.
+func (t *TLSTracer) ReadRaw(rec *ringbuf.Record) error {
+	if t == nil || t.rb == nil {
+		return errors.New("tracer not initialized")
+	}
+	for {
+		err := t.rb.ReadInto(rec)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			// The poll: the records the program did not wake the reader for.
+			t.rb.SetDeadline(time.Now().Add(tlsPoll))
+			continue
+		}
+		if errors.Is(err, ringbuf.ErrClosed) {
+			return io.EOF
+		}
+		return err
+	}
+}
+
+// tlsPoll is how often the reader reads the ring when no record woke it: a
+// call is read at most this long after it was made.
+const tlsPoll = 50 * time.Millisecond
+
+// Interrupt ends a blocked ReadRaw, and every later one, with io.EOF. It
+// releases nothing, so it is safe while a reader runs: Close, once the
+// reader has returned, does that.
+func (t *TLSTracer) Interrupt() {
+	if t != nil && t.rb != nil {
+		_ = t.rb.Close()
+	}
+}
+
+// Lost sums, over the CPUs, the calls the ring had no room for.
+func (t *TLSTracer) Lost() (TLSLost, error) {
+	var out TLSLost
+	if t == nil || t.lost == nil {
+		return out, errors.New("tls_lost map missing")
+	}
+	var per []TLSLost
+	if err := t.lost.Lookup(uint32(0), &per); err != nil {
+		return out, err
+	}
+	for _, l := range per {
+		for d := range 2 {
+			out.Calls[d] += l.Calls[d]
+			out.Bytes[d] += l.Bytes[d]
+		}
+	}
+	return out, nil
 }
 
 // Next blocks until the next TLS payload event arrives. Returns io.EOF when the
@@ -194,14 +239,11 @@ func (t *TLSTracer) Next() (TLSEventRecord, error) {
 	if t == nil || t.rb == nil {
 		return ev, errors.New("tracer not initialized")
 	}
-	rec, err := t.rb.Read()
-	if err != nil {
-		if errors.Is(err, ringbuf.ErrClosed) {
-			return ev, io.EOF
-		}
+	var rec ringbuf.Record
+	if err := t.ReadRaw(&rec); err != nil {
 		return ev, err
 	}
-	if len(rec.RawSample) < 4128 {
+	if len(rec.RawSample) < tlsEventSize {
 		return ev, fmt.Errorf("short tls event: %d bytes", len(rec.RawSample))
 	}
 	if err := binary.Read(bytes.NewReader(rec.RawSample), binary.LittleEndian, &ev); err != nil {

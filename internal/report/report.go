@@ -99,6 +99,7 @@ type Builder struct {
 	life    lifeAgg
 	sec     counts[*pb.SecurityCount]
 	fds     fdAgg
+	tls     tlsAgg // --tls-classify (#216)
 }
 
 // New returns an empty Builder.
@@ -165,6 +166,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.waits.add(ts, p.Waits)
 	case *pb.Event_ConfigReads:
 		b.config.add(ts, p.ConfigReads)
+	case *pb.Event_TlsClassification:
+		b.tls.add(ts, p.TlsClassification)
 	case *pb.Event_Memory:
 		b.mem.add(ts, p.Memory)
 	case *pb.Event_Heap:
@@ -245,6 +248,7 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 		OffCpu:       b.offcpu.report(n),
 		Waits:        b.waits.report(n, w.End),
 		ConfigReads:  b.config.report(w.End),
+		TlsClassify:  b.tls.report(n),
 	}
 	if d := b.cpu.dist(); d != nil {
 		r.Cpu = &pb.CpuReport{UsagePct: d}
@@ -338,6 +342,8 @@ func (b *Builder) retract(name string) {
 		b.locks = lockAgg{}
 	case collector.SubsystemSecurity:
 		b.sec = counts[*pb.SecurityCount]{}
+	case collector.SubsystemTLS:
+		b.tls = tlsAgg{}
 	}
 }
 
@@ -375,6 +381,8 @@ func payloadProbe(p any) string {
 		return collector.SubsystemFutex
 	case *pb.Event_Security:
 		return collector.SubsystemSecurity
+	case *pb.Event_TlsClassification:
+		return collector.SubsystemTLS
 	}
 	return ""
 }

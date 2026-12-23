@@ -147,6 +147,11 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			Dir: x.Dir, Fd: int32(x.FD), Len: int32(x.Len), Data: x.Data,
 		}}
 
+	case collector.TLSClassification:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_NETWORK
+		ev.Payload = &pb.Event_TlsClassification{TlsClassification: TLSClassificationPB(x)}
+
 	case collector.MemStats:
 		ev.TsUnixNano = nowNano()
 		ev.Category = pb.Category_CATEGORY_MEMORY
@@ -947,4 +952,68 @@ func netWindowsPB(c *pb.NetConn, w collector.NetWindows) {
 	if w.RwndMeasured {
 		c.RwndLimitedMs = proto.Float64(w.RwndLimitedMs)
 	}
+}
+
+// TLSClassificationPB is a --tls-classify reading on the wire (#216). It
+// copies counts, enums and the remote address the collector formatted from
+// the kernel's socket: the reading holds nothing else to copy.
+func TLSClassificationPB(x collector.TLSClassification) *pb.TlsClassification {
+	out := &pb.TlsClassification{ClassifiersVersion: uint32(x.ClassifiersVersion)}
+	for _, d := range x.Destinations {
+		out.Destinations = append(out.Destinations, TLSDestinationPB(d))
+	}
+	if x.LostKnown {
+		out.LostWriteCalls = proto.Uint64(x.LostCalls[0])
+		out.LostWriteBytes = proto.Uint64(x.LostBytes[0])
+		out.LostReadCalls = proto.Uint64(x.LostCalls[1])
+		out.LostReadBytes = proto.Uint64(x.LostBytes[1])
+	}
+	return out
+}
+
+// TLSDestinationPB is one destination row on the wire.
+func TLSDestinationPB(d collector.TLSDestination) *pb.TlsDestination {
+	out := &pb.TlsDestination{
+		Kind:           tlsDestKindPB(d.Kind),
+		Remote:         d.Remote,
+		LocalPort:      uint32(d.LocalPort),
+		Calls:          d.Calls,
+		BytesInspected: d.BytesInspected,
+		BytesSkipped:   d.BytesSkipped,
+	}
+	switch d.Dir {
+	case "write":
+		out.Direction = pb.TlsDirection_TLS_DIRECTION_WRITE
+	case "read":
+		out.Direction = pb.TlsDirection_TLS_DIRECTION_READ
+	}
+	for _, c := range d.Counts {
+		out.Counts = append(out.Counts, &pb.DataClassCount{DataClass: dataClassPB(c.Class), Count: c.Count})
+	}
+	return out
+}
+
+func tlsDestKindPB(k collector.TLSDestKind) pb.TlsDestinationKind {
+	switch k {
+	case collector.TLSDestRemote:
+		return pb.TlsDestinationKind_TLS_DESTINATION_KIND_REMOTE
+	case collector.TLSDestAccepted:
+		return pb.TlsDestinationKind_TLS_DESTINATION_KIND_ACCEPTED
+	case collector.TLSDestNoFD:
+		return pb.TlsDestinationKind_TLS_DESTINATION_KIND_NO_FD
+	case collector.TLSDestNotInet:
+		return pb.TlsDestinationKind_TLS_DESTINATION_KIND_NOT_INET
+	case collector.TLSDestOverflow:
+		return pb.TlsDestinationKind_TLS_DESTINATION_KIND_OVERFLOW
+	}
+	return pb.TlsDestinationKind_TLS_DESTINATION_KIND_UNSPECIFIED
+}
+
+// dataClassPB: the collector's classes and the wire's are numbered alike,
+// which TestDataClassesMatchTheWire holds.
+func dataClassPB(c collector.DataClass) pb.DataClass {
+	if _, ok := pb.DataClass_name[int32(c)]; ok {
+		return pb.DataClass(c)
+	}
+	return pb.DataClass_DATA_CLASS_UNSPECIFIED
 }

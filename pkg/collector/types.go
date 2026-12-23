@@ -509,6 +509,79 @@ type TLSPayload struct {
 	Data      []byte // captured plaintext (≤ cap; empty in metadata-only mode)
 }
 
+// TLSClassification is what --tls-classify counted in the target's TLS
+// plaintext (#216), cumulative since the attach: per destination and
+// direction, how many values of each class, and how many bytes were read and
+// left unread. A count is a floor. Never a byte of the text: no field holds
+// one, and the only string built from the call is the peer's address, read
+// from the kernel's socket.
+type TLSClassification struct {
+	Timestamp time.Time
+	// ClassifiersVersion names the rules (TLSClassifiersVersion): two counts
+	// compare only under one version.
+	ClassifiersVersion int
+	Destinations       []TLSDestination
+	// LostCalls and LostBytes are calls the ring had no room for, by
+	// direction (write, read): never inspected, their destination unknown.
+	// LostKnown is false when the kernel's count could not be read.
+	LostCalls [2]uint64
+	LostBytes [2]uint64
+	LostKnown bool
+}
+
+// TLSDestKind says how a destination is named.
+type TLSDestKind uint8
+
+const (
+	TLSDestUnspecified TLSDestKind = iota
+	// TLSDestRemote: a connection on no listener of the target's, named by
+	// its peer's address and port.
+	TLSDestRemote
+	// TLSDestAccepted: accepted on one of the target's listeners, named by
+	// the listener's port. A caller's address is personal data too, and one
+	// row per caller would fill the table.
+	TLSDestAccepted
+	// TLSDestNoFD: the library was given no fd (a BIO of its own: curl,
+	// Node), so the socket is not known.
+	TLSDestNoFD
+	// TLSDestNotInet: the fd is no inet socket, or could not be read.
+	TLSDestNotInet
+	// TLSDestOverflow: past the cap of destinations, folded into one row.
+	TLSDestOverflow
+)
+
+var tlsDestKindNames = [...]string{"unspecified", "remote", "accepted", "no_fd", "not_inet", "overflow"}
+
+func (k TLSDestKind) String() string {
+	if int(k) < len(tlsDestKindNames) {
+		return tlsDestKindNames[k]
+	}
+	return "unknown"
+}
+
+// MarshalText names the kind in a JSON export.
+func (k TLSDestKind) MarshalText() ([]byte, error) { return []byte(k.String()), nil }
+
+// TLSDestination is one destination in one direction.
+type TLSDestination struct {
+	Kind      TLSDestKind
+	Remote    string // "ip:port", TLSDestRemote only
+	LocalPort uint16 // TLSDestAccepted only
+	Dir       string // "write" | "read"
+	Calls     uint64
+	// BytesInspected were classified. BytesSkipped are the calls' bytes past
+	// the per-call cap, never read.
+	BytesInspected uint64
+	BytesSkipped   uint64
+	Counts         []TLSClassCount // classes counted at least once
+}
+
+// TLSClassCount is how many values of one class a destination saw.
+type TLSClassCount struct {
+	Class DataClass
+	Count uint64
+}
+
 // ─── Memory ───────────────────────────────────────────────────────────────────
 
 // MemStats is the process's memory, every second. None of it is the heap,
