@@ -67,6 +67,8 @@ func runPeer(spec string) {
 		runIOWaitReader(strings.TrimPrefix(spec, iowaitPeer)) // the iowait case's reader (#204)
 	case strings.HasPrefix(spec, treeLeafPeer):
 		runTreeLeaf(strings.TrimPrefix(spec, treeLeafPeer)) // the tree case's leaf (#226)
+	case strings.HasPrefix(spec, treeExecPeer):
+		runTreeExec(strings.TrimPrefix(spec, treeExecPeer)) // the tree case's launch (#226)
 	case strings.HasPrefix(spec, exitsPeer):
 		runExitsChild(strings.TrimPrefix(spec, exitsPeer)) // the exits case's children (#241)
 	case spec == "napper":

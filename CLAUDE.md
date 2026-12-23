@@ -100,7 +100,7 @@ ptop/
 │   │   ├── objects_other.go       nil vars for any other GOARCH
 │   │   ├── programs/obj/<goarch>/ compiled .bpf.o, per target arch (gitignored)
 │   │   ├── programs/              .bpf.c sources, compiled by `make gen`
-│   │   │   ├── target.bpf.h       shared target filter: pid namespace, or cgroup subtree (#94, #193)
+│   │   │   ├── target.bpf.h       shared target filter: pid namespace, cgroup subtree, or a command's tree the kernel follows (#94, #193, #226)
 │   │   │   ├── restart.bpf.h      a call the kernel re-runs after a signal is one call (#160)
 │   │   │   ├── probecost.bpf.h    heap probes count their hits and time their own body (#154)
 │   │   │   ├── fdfile.bpf.h       the file behind an fd, through the task's fd table, and its class (#162, #176, #228)
@@ -122,11 +122,12 @@ ptop/
 │   │   │   ├── futex.bpf.c        futex wait/wake on raw_syscalls (#261) → lock graph + acquire site; signal_deliver settles a re-run (#164)
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read uprobes → plaintext (#55)
-│   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup, what it could not record counted (#226)
+│   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
 │   │   ├── available.go           runtime feature flag (build-tag based)
 │   │   ├── target.go              target resolver: pid-namespace + cgroup (shared)
 │   │   ├── target_spec.go         bpf.Target + cgroup path/level/id helpers (#94)
+│   │   ├── tree.go                a command's tree the kernel follows: the members every program filters on, the launch (#226)
 │   │   ├── cpulist.go             /sys CPU-list parser (build-tag-free, #108)
 │   │   ├── goalloc.go             runtime.mallocgc uprobe loader + sampling rate
 │   │   ├── goalloc_spec.go        GoAllocDefaultSampleBytes (build-tag-free)
@@ -176,7 +177,7 @@ ptop/
 │   │   ├── serve.go               addr parse + privilege boundary + Run
 │   │   ├── capture.go             --for: one window through the hub into a report; WatchPID (#156); the readings a window waits for (#226)
 │   │   ├── command.go             `-- <command>`: options, the run, the errors that become exit codes (#226)
-│   │   ├── command_linux.go       RunCommand: a cgroup of its own, the probes, the baselines, the command born in it, its exit
+│   │   ├── command_linux.go       RunCommand: a cgroup of its own or the kernel's tree, the probes, the baselines, the command started in it, its exit
 │   │   ├── tls.go                 transport security: TLS/mTLS policy + hot reload (#95)
 │   │   ├── hub.go                 fan-in collectors → fan-out to sinks; probe set in the handshake (#112)
 │   │   ├── targetbuild.go         the target's Go build in the handshake, vcs.* settings only (#157)
@@ -2810,7 +2811,8 @@ which exists when a `--pid` or `--cgroup` could name it.
 - **The order is the point** (`serve.RunCommand`):
   1. A cgroup of its own, `ptop-tree-<pid>`, below ptop's own. A cgroup v2
      leaf holds processes whatever its parent does, and ptop's own cgroup is
-     one a user's slice delegates to them. Not writable is exit 125.
+     one a user's slice delegates to them. Not writable, the kernel follows
+     the tree instead (below).
   2. Every probe attaches in cgroup scope (#94's filter), and the window
      opens.
   3. The command waits for each axis's first reading, since the report
@@ -2829,8 +2831,44 @@ which exists when a `--pid` or `--cgroup` could name it.
      the cgroup left behind.
 - **The scope is `tree` on the wire** (`TARGET_MODE_TREE`, `TreeScope`), a
   population of its own, never diffed against a pid or a cgroup. The handshake
-  names the membership (`TREE_MEMBERSHIP_CGROUP`) and the command's path.
-  In-kernel tracking, for a host with no writable cgroup, is the second PR.
+  names how the tree was followed (`TreeMembership`) and the command's path.
+- **Where ptop may not make a cgroup, the kernel follows the tree**
+  (`TREE_MEMBERSHIP_TRACKING`, `bpf.TreeMembers`): a container whose cgroup
+  tree is read-only, or a session scope ptop's user does not own.
+  `MembershipAuto` tries the cgroup first, and stderr says when it falls back.
+  - The tree is a hash of global pids that `proc.bpf.c` keeps: a process's
+    leader from its fork until its last thread exits, and each other thread
+    for its own life. ptop creates it and hands it to every program as
+    `target.bpf.h`'s `ptop_tree` (TREE mode, `newTargetCollection`). A task
+    is the target when its tgid is a member, whatever pid namespace it enters.
+  - The root is picked out by the thread that forks it. On a locked thread,
+    ptop arms `proc_tree_arm` with that thread's tid in its own pid namespace.
+    The fork program notes that thread's last fork
+    (`bpf_get_ns_current_pid_tgid`), and that child's exec takes it in,
+    before its first instruction. Another thread's fork is never the root. A
+    fork that never execs, as Go's check of clone's pidfd support does, is a
+    note the next one replaces.
+  - The start returns before the exec is taken in. The vfork's parent wakes,
+    and the close-on-exec pipe Go reads closes, when the new image replaces
+    the old (`begin_new_exec`), and the tracepoint fires after. So `Disarm`
+    waits for the root, up to 1s. A command not taken in is killed, and ptop
+    exits 125.
+  - A thread that execs takes its leader's pid, and its own is released with
+    no exit. The exec removes it (`old_pid`), in pid mode too, where it used
+    to stay in `proc_tracked`.
+  - What outlived the command is counted by a task iterator (`tree_census`):
+    each live process whose leader is a member. Its pids are global, which
+    ptop's `/proc` does not number in a container. It is absent
+    (`CommandRun.outlived` is optional) when the count fails.
+  - It differs from a cgroup in four ways. A process that moves itself to
+    another cgroup stays in the tree. The cpu axis misses each process's last
+    slice, since its leader leaves the set at its exit's tracepoint, before
+    its last switch; not measured. The filter check (#199) does not run: its
+    evidence is `/proc`, and no namespace sits between the kernel and the
+    pids it wrote. The limits and the CPUs in the handshake are ptop's own
+    cgroup's, where the tree runs.
+  - The helper guard (#211) counts a hit in `ptop_tree` as consulting the
+    filter. Its writes are the lifecycle program's, in `proc.bpf.o`.
 - **Lifecycle runs in a tree,** where cgroup scope has none.
   - `proc.bpf.c` matches a fork by its parent's cgroup, and an exec or an
     exit by the task's (`in_tree`, a load-time constant in pid mode, so the
@@ -2869,10 +2907,12 @@ which exists when a `--pid` or `--cgroup` could name it.
   writes by directory class, the daemons a tree delegated to, the miss rate of
   per-binary probes, and the overhead on a reference build. The fork, exec and
   exit of every task on the host that is not tracked pay one
-  `bpf_current_task_under_cgroup` in tree scope; not measured.
+  `bpf_current_task_under_cgroup` in a cgroup, and a fork one array lookup
+  when the kernel follows the tree; not measured.
 
 The selftest's `tree` case runs `serve.RunCommand` on a shell script that
-calls itself four levels deep. Each level runs a copy of true(1) five times
+calls itself four levels deep, once in a cgroup and once with the kernel
+following the tree. Each level runs a copy of true(1) five times
 and a leaf (the selftest re-executed) that makes 500 `sysinfo` calls, which
 nothing else in the tree makes. Then it prints a line to each stream and exits
 with its own code. The top level leaves a sleep behind. Meanwhile, outside the tree,
@@ -2889,13 +2929,25 @@ own. It grades:
 - a SIGTERM passed on and a SIGINT not, by a script's traps;
 - a command SIGKILL ended, as killed in both.
 
-On the arm64 dev host (7.3), 12 of 12, three runs in a row. Each rule undone
+`checkTreeLaunch` grades the kernel's launch on its own. Armed, one thread
+forks a process that never execs, then a copy of this binary that execs.
+Meanwhile another thread forks and execs. The root must be the second fork of
+the armed thread. The root then execs from a thread other than its leader and
+exits, and the tree must be empty.
+
+On the arm64 dev host (7.3), 26 of 26, four runs in a row. Each rule undone
 fails its own check:
 - no cgroup rule in `proc.bpf.c`: no exec, no exit (4 checks);
 - the command started before the baselines: `sysinfo` reads 0 of 2,000;
 - no wait for the readings after the exit: the root's exit is missing, and
   `sysinfo` reads 0;
-- SIGINT passed on: the script exits by its INT trap, 43 for 42.
+- SIGINT passed on: the script exits by its INT trap, 43 for 42;
+- the tree's filter matching nothing: `sysinfo` reads 0 with the kernel
+  following the tree;
+- the launch noted from any thread, or the first fork kept: the root is not
+  the command;
+- no `old_pid` removal: one member left after the tree is gone;
+- the start not waited for: the kernel takes no command in, 3 runs of 3.
 
 ---
 
@@ -2961,8 +3013,9 @@ priority-based segment dropping pattern: copy it for any new dynamic strip.
 
 Every eBPF program filters through one shared helper, `pid_is_target()` in
 `programs/target.bpf.h`, reading a `struct target_filter` the Go loader wrote
-(`bpf/target.go`). It supports two ways of naming a target — `bpf.Target`,
-built with `TargetPID()` or `TargetCgroup()` (`bpf/target_spec.go`):
+(`bpf/target.go`). It supports three ways of naming a target — `bpf.Target`,
+built with `TargetPID()`, `TargetCgroup()` or `TargetTree()`
+(`bpf/target_spec.go`):
 
 **PID mode** resolves pids inside the target's PID namespace via
 `bpf_get_ns_current_pid_tgid()` (dev+inode of `/proc/<pid>/ns/pid`). This is
@@ -3002,6 +3055,12 @@ the inode is still the one it resolved before the fd goes in the map
 (`writeTargetCgroup`). It refuses the root of the hierarchy it sees, since on a
 host that would trace every process. Cgroup v2 only: the helper checks the
 default hierarchy.
+
+**Tree mode** (#226) targets a command's tree where ptop may not make it a
+cgroup: `target.bpf.h`'s `ptop_tree`, a hash of global pids the lifecycle
+program keeps, which the loader puts in place of each object's own
+(`newTargetCollection`). See "A command's tree" above. Its pids are root
+namespace ones, as in cgroup mode.
 
 **No depth may cross a cgroup namespace (#193).** The filter used to be
 `bpf_get_current_ancestor_cgroup_id(level) == id`, with the level counted below

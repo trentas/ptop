@@ -55,7 +55,7 @@ func OpenSecurityTracer(target Target) (*SecurityTracer, error) {
 	if err := target.validate(); err != nil {
 		return nil, err
 	}
-	if !target.IsCgroup() {
+	if target.IsPID() {
 		if err := refuseCompatTarget(target.PID, "security"); err != nil {
 			return nil, err
 		}
@@ -69,7 +69,7 @@ func OpenSecurityTracer(target Target) (*SecurityTracer, error) {
 	if err != nil {
 		return nil, err
 	}
-	coll, err := ebpf.NewCollection(spec)
+	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load security collection: %w", err)
 	}

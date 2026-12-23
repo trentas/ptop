@@ -42,8 +42,13 @@ var userReadHelpers = map[asm.BuiltinFunc]bool{
 	asm.FnProbeReadStr:     true,
 }
 
+// treeMapName is target.bpf.h's map of a tree's members (#226), named here
+// in a file every build compiles.
+const treeMapName = "ptop_tree"
+
 // filterHelpers are the calls pid_is_target makes: one per mode
-// (target.bpf.h). A path that calls one of them has consulted the filter.
+// (target.bpf.h) but TREE, whose filter is a lookup. A path that calls one of
+// them has consulted the filter.
 var filterHelpers = map[asm.BuiltinFunc]bool{
 	asm.FnGetNsCurrentPidTgid:    true,
 	asm.FnCurrentTaskUnderCgroup: true,
@@ -152,8 +157,9 @@ func sortedPrograms(spec *ebpf.CollectionSpec) []string {
 // some path reaches without consulting the target filter.
 //
 // A read is filtered when every path from the program's entry to it either
-// calls the filter (pid_is_target's helpers) or takes the non-null branch of
-// a lookup in a stash map. A stash map is one this object's programs write
+// calls the filter (pid_is_target's helpers), takes the non-null branch of a
+// lookup in the tree's members (ptop_tree: TREE mode's filter is that lookup,
+// #226), or takes the non-null branch of a lookup in a stash map. A stash map is one this object's programs write
 // only after the filter, or after a lookup in another stash map, so a hit in
 // it means a filtered path wrote it first: the io exits and the TLS return
 // probe read through stashes their entries made. Stashes are found from the
@@ -179,6 +185,12 @@ func UserReads(spec *ebpf.CollectionSpec) (reads, unfiltered []HelperCall, err e
 	// write whose map the block does not name could be to any of them, and
 	// then none is.
 	stashes := map[string]bool{}
+	// A hit in the tree's members is the filter itself in TREE mode. Their
+	// writes are the lifecycle program's, in proc.bpf.o; the selftest's tree
+	// case grades what they let through.
+	if s := spec.Maps[treeMapName]; s != nil && isHash(s.Type) {
+		stashes[treeMapName] = true
+	}
 	unnamed := false
 	for _, name := range sortedPrograms(spec) {
 		g := graphs[name]

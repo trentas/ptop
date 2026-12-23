@@ -76,7 +76,7 @@ func OpenCPUProfiler(target Target, hz int) (*CPUProfiler, error) {
 	if err != nil {
 		return nil, err
 	}
-	coll, err := ebpf.NewCollection(spec)
+	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load cpuprof BPF collection: %w", err)
 	}

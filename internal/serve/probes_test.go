@@ -204,3 +204,35 @@ func TestTreeHandshake(t *testing.T) {
 		t.Errorf("lifecycle = %v: a tree runs it", l)
 	}
 }
+
+// A tree the kernel follows (#226) names that membership and no cgroup, and
+// carries the limits of ptop's own cgroup, where the tree runs.
+func TestTreeTrackedHandshake(t *testing.T) {
+	set := collector.NewSet(collector.SetConfig{})
+	defer set.Stop()
+	target := TargetTreeTracked("/usr/bin/make")
+	if target.IsCgroup() || !target.IsTree() {
+		t.Fatalf("target %v: a tree, and no cgroup", target)
+	}
+
+	ti := NewHub(target, "", set).targetInfo()
+	if ti.GetMode() != pb.TargetMode_TARGET_MODE_TREE {
+		t.Fatalf("mode = %v, want TREE", ti.GetMode())
+	}
+	if tr := ti.GetTree(); tr.GetMembership() != pb.TreeMembership_TREE_MEMBERSHIP_TRACKING || tr.GetCommand() != "/usr/bin/make" {
+		t.Errorf("tree = %v, want the kernel's tracking and /usr/bin/make", tr)
+	}
+	if ti.GetCgroupPath() != "" || ti.GetCgroupId() != 0 || ti.GetPid() != 0 {
+		t.Errorf("cgroup %q id %d pid %d: a tree the kernel follows has none", ti.GetCgroupPath(), ti.GetCgroupId(), ti.GetPid())
+	}
+	own, err := collector.CgroupOf(os.Getpid())
+	if err != nil || own == "" {
+		if ti.GetLimits() != nil {
+			t.Errorf("limits %v, where ptop's own cgroup cannot be read (%v)", ti.GetLimits(), err)
+		}
+		return
+	}
+	if got := ti.GetLimits().GetCgroup(); got != own {
+		t.Errorf("limits of %q, want ptop's own cgroup %q", got, own)
+	}
+}

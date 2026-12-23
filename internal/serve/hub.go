@@ -81,7 +81,7 @@ func (h *Hub) targetInfo() *pb.TargetInfo {
 			CgroupPath: h.target.CgroupPath,
 			CgroupId:   h.target.CgroupID,
 			Tree: &pb.TreeScope{
-				Membership: pb.TreeMembership_TREE_MEMBERSHIP_CGROUP,
+				Membership: h.target.Membership(),
 				Command:    h.target.Command,
 			},
 			Probes: probes,

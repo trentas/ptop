@@ -163,7 +163,7 @@ func OpenIOTracer(target Target) (*IOTracer, error) {
 	if err := target.validate(); err != nil {
 		return nil, err
 	}
-	if !target.IsCgroup() {
+	if target.IsPID() {
 		if err := refuseCompatTarget(target.PID, "io"); err != nil {
 			return nil, err
 		}
@@ -183,7 +183,7 @@ func OpenIOTracer(target Target) (*IOTracer, error) {
 			}
 		}
 	}
-	coll, err := ebpf.NewCollection(spec)
+	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load io collection: %w", err)
 	}

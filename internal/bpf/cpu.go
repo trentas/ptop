@@ -42,7 +42,7 @@ func OpenCPUTracer(target Target) (*CPUTracer, error) {
 	if err != nil {
 		return nil, err
 	}
-	coll, err := ebpf.NewCollection(spec)
+	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load cpu BPF collection: %w", err)
 	}

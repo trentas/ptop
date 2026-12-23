@@ -116,6 +116,7 @@ proc.bpf.o      bpf_current_task_under_cgroup
 proc.bpf.o      bpf_get_current_comm
 proc.bpf.o      bpf_get_current_pid_tgid
 proc.bpf.o      bpf_get_current_task
+proc.bpf.o      bpf_get_ns_current_pid_tgid
 proc.bpf.o      bpf_ktime_get_ns
 proc.bpf.o      bpf_map_delete_elem
 proc.bpf.o      bpf_map_lookup_elem
@@ -124,6 +125,7 @@ proc.bpf.o      bpf_probe_read_kernel
 proc.bpf.o      bpf_probe_read_kernel_str
 proc.bpf.o      bpf_ringbuf_reserve
 proc.bpf.o      bpf_ringbuf_submit
+proc.bpf.o      bpf_seq_write
 
 security.bpf.o  bpf_current_task_under_cgroup
 security.bpf.o  bpf_get_current_pid_tgid

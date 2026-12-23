@@ -41,6 +41,19 @@
 // two events that run in another task's context: a signal names its receiver,
 // and an OOM mark its victim.
 //
+// A command's tree without a cgroup (#226, tree_tracking). Where ptop cannot
+// make the command a cgroup of its own (a container whose cgroup tree is read
+// only), the tree is proc_tracked itself, and ptop hands the same map to every
+// other program as their filter (target.bpf.h's ptop_tree). Its root is the
+// command, which ptop forks: ptop arms proc_tree_arm with the thread that
+// starts the command, named in ptop's own pid namespace, since that is how
+// ptop knows itself. A fork that thread makes while armed notes its child,
+// and that child's exec makes it the root: tracked from the exec on, before
+// its first instruction, and disarmed. A fork of the launcher that never
+// execs (Go checks clone's pidfd support with one) is a note the next fork
+// replaces. Every fork of a member after that is a member at birth, as in pid
+// mode. tree_census counts the members still running when the command exits.
+//
 // Why a process died (#241). At sched_process_exit the current task is the
 // exiting one, and do_exit() has set its exit_code before the tracepoint
 // fires. The exit of a thread group's LAST thread carries the status its
@@ -65,6 +78,7 @@
 //   proc_term     LRU_HASH  __u32 global tgid → its first SIGTERM
 //   proc_events   RINGBUF   per-event channel → user-space
 //   proc_lost     PERCPU    what was not recorded: a full ring, a full set
+//   proc_tree_arm ARRAY     the command's launch, for a tree followed here
 
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
@@ -99,6 +113,11 @@ const volatile __u32 derive_group_dead = 0;
 // cgroup the command was started in.
 const volatile __u32 in_cgroup = 0;
 
+// Set by the loader for a command's tree followed here (#226): proc_tracked
+// is the tree, every other program filters on it, and proc_tree_arm says
+// which fork of ptop's is the command.
+const volatile __u32 tree_tracking = 0;
+
 // proc_lost's slots, mirrored in internal/bpf/proc.go.
 #define LOST_RING      0 // a record the ring had no room for
 #define LOST_UNTRACKED 1 // a task proc_tracked had no room for
@@ -124,11 +143,14 @@ struct trace_event_raw_sched_process_fork___ptop {
 } __attribute__((preserve_access_index));
 
 // sched/sched_process_exec: __data_loc filename@8 (u32: low16 offset, high16
-// len), pid@12, old_pid@16.
+// len), pid@12, old_pid@16. old_pid differs from pid when a thread other than
+// the leader execs: it takes the leader's pid, and its own is released with
+// no exit of its own.
 struct sched_process_exec_args {
     unsigned long long _pad;
     unsigned int filename; // __data_loc
     int pid;
+    int old_pid;
 };
 
 // sched/sched_process_exit: comm[16]@8, pid@24, prio@28.
@@ -146,6 +168,8 @@ struct signal_struct___ptop {
 } __attribute__((preserve_access_index));
 
 struct task_struct___ptop {
+    int pid;
+    int tgid;
     int exit_code;
     struct task_struct___ptop *group_leader;
     struct signal_struct___ptop *signal;
@@ -216,6 +240,17 @@ struct term_note {
     __u32 _pad;
 };
 
+// The command's launch, for a tree followed here (#226). 32 bytes; keep
+// treeArm in internal/bpf/tree.go identical.
+struct tree_arm {
+    __u64 dev;   // ptop's pid namespace, for bpf_get_ns_current_pid_tgid
+    __u64 ino;
+    __u32 tid;   // the thread that starts the command, in that namespace; 0 disarmed
+    __u32 child; // the global pid of its last fork while armed
+    __u32 root;  // the global pid of the root, once its exec took it in
+    __u32 _pad;
+};
+
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __type(key, __u32);  // global pid
@@ -229,6 +264,14 @@ struct {
     __type(value, struct term_note);
     __uint(max_entries, 1024);
 } proc_term SEC(".maps");
+
+// Replaced by ptop's own for a tree followed here, which ptop arms and reads.
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __type(key, __u32);
+    __type(value, struct tree_arm);
+    __uint(max_entries, 1);
+} proc_tree_arm SEC(".maps");
 
 struct {
     __uint(type, BPF_MAP_TYPE_RINGBUF);
@@ -272,6 +315,38 @@ static __always_inline void track(__u32 pid)
         count_lost(LOST_UNTRACKED);
 }
 
+// note_launch: the current task forked child outside the tree. If it is the
+// thread ptop armed, child may be the command (#226).
+static __always_inline void note_launch(__u32 child)
+{
+    __u32 key = 0;
+    struct tree_arm *a = bpf_map_lookup_elem(&proc_tree_arm, &key);
+    if (!a || !a->tid)
+        return;
+    struct bpf_pidns_info ns = {};
+    if (bpf_get_ns_current_pid_tgid(a->dev, a->ino, &ns, sizeof(ns)) != 0 || ns.pid != a->tid)
+        return;
+    a->child = child;
+}
+
+// take_root: pid execs outside the tree. It is the root when it is the
+// launcher's last fork: tracked, and the arm spent.
+static __always_inline int take_root(__u32 pid)
+{
+    __u32 key = 0;
+    struct tree_arm *a = bpf_map_lookup_elem(&proc_tree_arm, &key);
+    if (!a || !a->tid || a->child != pid)
+        return 0;
+    __u8 one = 1;
+    if (bpf_map_update_elem(&proc_tracked, &pid, &one, BPF_ANY) != 0) {
+        count_lost(LOST_UNTRACKED);
+        return 0;
+    }
+    a->root = pid;
+    a->tid = 0;
+    return 1;
+}
+
 static __always_inline struct proc_event *reserve(void)
 {
     struct proc_event *e = bpf_ringbuf_reserve(&proc_events, sizeof(*e), 0);
@@ -286,8 +361,11 @@ int handle_fork(struct trace_event_raw_sched_process_fork___ptop *ctx)
     // current == parent at sched_process_fork, so the parent's global pid comes
     // from the helper (offset-free — avoids depending on the __data_loc layout).
     __u32 ppid = (__u32)bpf_get_current_pid_tgid();
-    if (!is_tracked(ppid) && !in_tree())
+    if (!is_tracked(ppid) && !in_tree()) {
+        if (tree_tracking)
+            note_launch((__u32)ctx->child_pid);
         return 0;
+    }
 
     // The child (process or thread) is a descendant — track it so its own
     // forks are attributed too.
@@ -316,10 +394,16 @@ int handle_exec(struct sched_process_exec_args *ctx)
     if (!is_tracked(pid)) {
         // The root of a command's tree: ptop forked it, so no fork of a
         // tracked task or of the tree's added it (#226).
-        if (!in_tree())
+        if (in_tree())
+            track(pid);
+        else if (!tree_tracking || !take_root(pid))
             return 0;
-        track(pid);
     }
+    // A thread that execs takes its leader's pid, and its own goes with no
+    // exit to remove it.
+    __u32 old = (__u32)ctx->old_pid;
+    if (old != pid)
+        bpf_map_delete_elem(&proc_tracked, &old);
 
     struct proc_event *e = reserve();
     if (!e)
@@ -463,5 +547,32 @@ int handle_oom(struct mark_victim_args *ctx)
         bpf_probe_read_kernel_str(e->comm, sizeof(e->comm), (void *)ctx + off);
     }
     bpf_ringbuf_submit(e, 0);
+    return 0;
+}
+
+// The members of a command's tree followed here that still run: each live
+// process whose leader is in proc_tracked, written as its global pid (#226).
+// A leader leaves the set when its process ends, so a zombie is not counted.
+// The context is the kernel's struct bpf_iter__task, two pointers, declared
+// plain as waits.bpf.c declares it. Loaded only for such a tree.
+struct seq_file;
+struct bpf_iter_meta___proc {
+    struct seq_file *seq;
+};
+struct bpf_iter__task___proc {
+    struct bpf_iter_meta___proc *meta;
+    void *task;
+};
+
+SEC("iter/task")
+int tree_census(struct bpf_iter__task___proc *ctx)
+{
+    struct task_struct___ptop *task = ctx->task;
+    if (!task)
+        return 0;
+    __u32 pid = (__u32)BPF_CORE_READ(task, pid);
+    if (pid != (__u32)BPF_CORE_READ(task, tgid) || !is_tracked(pid))
+        return 0;
+    bpf_seq_write(ctx->meta->seq, &pid, sizeof(pid));
     return 0;
 }

@@ -31,6 +31,10 @@ type ProcLost struct {
 
 func OpenProcTracer(int) (*ProcTracer, error)        { return nil, errProcStub }
 func OpenProcTracerTree(string) (*ProcTracer, error) { return nil, errProcStub }
-func (*ProcTracer) Next() (ProcRecord, error)        { return ProcRecord{}, io.EOF }
-func (*ProcTracer) Lost() (ProcLost, error)          { return ProcLost{}, errProcStub }
-func (*ProcTracer) Close() error                     { return nil }
+func OpenProcTracerTracking(*TreeMembers) (*ProcTracer, error) {
+	return nil, errProcStub
+}
+func (*ProcTracer) TreeCensus() (int, error)  { return 0, errProcStub }
+func (*ProcTracer) Next() (ProcRecord, error) { return ProcRecord{}, io.EOF }
+func (*ProcTracer) Lost() (ProcLost, error)   { return ProcLost{}, errProcStub }
+func (*ProcTracer) Close() error              { return nil }

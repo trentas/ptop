@@ -917,6 +917,8 @@ func runCommand(args []string, base collector.SetConfig, opts serve.CaptureOptio
 	if run.CgroupLeft {
 		fmt.Fprintf(os.Stderr, "[ptop] %d processes outlived the command and still run in %s, which is left in place\n",
 			run.Report.GetCommand().GetOutlived(), run.Cgroup)
+	} else if n := run.Report.GetCommand().GetOutlived(); n > 0 && run.Cgroup == "" {
+		fmt.Fprintf(os.Stderr, "[ptop] %d processes outlived the command and still run, unobserved from now on\n", n)
 	}
 	// A report that cannot be written is said, and the command's status
 	// still stands: an observer's failure is not the build's.
