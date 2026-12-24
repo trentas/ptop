@@ -11,7 +11,8 @@ import (
 // notMeasured are the subsystems with no eBPF program, and so nothing a kernel
 // can refuse.
 var notMeasured = map[string]bool{
-	collector.SubsystemFD: true,
+	collector.SubsystemFD:      true,
+	collector.SubsystemModules: true,
 }
 
 // A new collector gets a row, with an event planted for it, or a reason here.
