@@ -24,26 +24,41 @@ import (
 // process the record is about, and a victim reaped before its record was read
 // has no /proc entry left to name its cgroup. Either way the answer is unknown,
 // never global.
+//
+// Kills come close together too: two processes past one limit, or every process
+// of a cgroup with memory.oom.group. The first one's judgement reads the
+// counters after all of them, so the others find nothing risen. So a reading
+// carries when it was taken, and what it showed that no kill has accounted for.
 type oomJudge struct {
 	root  string
 	base  map[string]oomReading // cgroup → its "oom" count at the last reading
 	tasks map[int32]string      // pid → its cgroup, read at its fork or exec
+	now   func() uint64         // CLOCK_MONOTONIC, as the kernel stamps a kill
 }
 
-// oomReading is one cgroup's "oom" count. vouched: no OOM it is compared with
-// could already be in it.
+// oomReading is one cgroup's "oom" count.
 type oomReading struct {
-	n       uint64
-	vouched bool
+	n  uint64
+	at uint64 // when it had been read
+	// rose is how many OOMs the last rise showed that no kill has been given,
+	// and roseAt when it was read: a kill after that is none of them.
+	rose, roseAt uint64
+	// group: that rise killed every process below, so it is every kill's
+	// before roseAt.
+	group bool
 }
+
+// clears reports that no OOM behind a kill at ts can be in the reading, so
+// that a count still the same clears the cgroup. A count of 0 has none in it.
+func (r oomReading) clears(ts uint64) bool { return r.n == 0 || ts > r.at }
 
 // oomTasksMax bounds the pids remembered at once. A pid is forgotten at its
 // exit; past the bound a new one is not remembered, and an OOM kill of it whose
 // /proc entry is gone is judged unknown.
 const oomTasksMax = 1 << 16
 
-func newOOMJudge(root string) *oomJudge {
-	return &oomJudge{root: root, base: map[string]oomReading{}, tasks: map[int32]string{}}
+func newOOMJudge(root string, now func() uint64) *oomJudge {
+	return &oomJudge{root: root, now: now, base: map[string]oomReading{}, tasks: map[int32]string{}}
 }
 
 // cgroupChain is a cgroup and its ancestors, nearest first, without the root:
@@ -78,31 +93,21 @@ func (j *oomJudge) oomCount(cg string) (uint64, bool) {
 	return readKeyed(filepath.Join(j.root, cg, "memory.events.local"), "oom")
 }
 
-// baseline records the counters of cg's chain, when the capture starts. They
-// are vouched for: only an OOM in flight at that instant could be in them.
-func (j *oomJudge) baseline(cg string) {
-	for _, c := range cgroupChain(cg) {
-		if n, ok := j.oomCount(c); ok {
-			j.base[c] = oomReading{n: n, vouched: true}
-		}
-	}
-}
-
-// baselineNew records the counters of the cgroups of cg's chain not read
-// before, when the collector processes a fork or exec into it. A cgroup already
-// read keeps its reading: moving it on could pass over the rise of an OOM whose
-// record has not been read yet.
+// baseline records the counters of the cgroups of cg's chain not read before:
+// when the capture starts, and when the collector processes a fork or exec into
+// it. A cgroup already read keeps its reading: moving it on could pass over the
+// rise of an OOM whose record has not been read yet.
 //
-// The reading is taken late, and the process the record is about may have hit
-// its limit by then: a fresh cgroup's first process allocates at once. So a
-// reading vouches only when it is 0, which no OOM has raised (#265).
-func (j *oomJudge) baselineNew(cg string) {
+// At a fork or exec the reading is taken late, and the process the record is
+// about may have hit its limit by then: a fresh cgroup's first process
+// allocates at once (#265).
+func (j *oomJudge) baseline(cg string) {
 	for _, c := range cgroupChain(cg) {
 		if _, had := j.base[c]; had {
 			continue
 		}
 		if n, ok := j.oomCount(c); ok {
-			j.base[c] = oomReading{n: n, vouched: n == 0}
+			j.base[c] = oomReading{n: n, at: j.now()}
 		}
 	}
 }
@@ -113,7 +118,7 @@ func (j *oomJudge) sawTask(pid int32, cg string) {
 	if _, ok := j.tasks[pid]; ok || len(j.tasks) < oomTasksMax {
 		j.tasks[pid] = cg
 	}
-	j.baselineNew(cg)
+	j.baseline(cg)
 }
 
 // forgetTask drops a pid at its exit. Its OOM record, if any, came before.
@@ -131,11 +136,12 @@ func (j *oomJudge) victimCgroup(pid int32, live func(int) (string, error)) (cg s
 	return cg, false, ok
 }
 
-// judge reads the chain of the victim's cgroup against the baseline, then
-// makes the reading the new baseline. A cgroup with a counter and no
-// baseline, or one that does not vouch, makes a verdict of global impossible:
-// its limit may be the one. So does a chain that is not first-hand.
-func (j *oomJudge) judge(victimCgroup string, firstHand bool) OOMKill {
+// judge reads the chain of the victim's cgroup against the last readings, then
+// makes the reading the new baseline. ts is when the victim was killed. A
+// cgroup with a counter and no reading, or one whose reading can hold this very
+// kill, makes a verdict of global impossible: its limit may be the one. So does
+// a chain that is not first-hand.
+func (j *oomJudge) judge(victimCgroup string, firstHand bool, ts uint64) OOMKill {
 	chain := cgroupChain(victimCgroup)
 	k := OOMKill{Scope: OOMScopeGlobal}
 	at := -1
@@ -146,15 +152,23 @@ func (j *oomJudge) judge(victimCgroup string, firstHand bool) OOMKill {
 			continue // no memory controller here, so no limit
 		}
 		b, had := j.base[c]
-		j.base[c] = oomReading{n: n, vouched: true}
+		r := oomReading{n: n, at: j.now()}
+		if had && n >= b.n && ts <= b.roseAt { // still about the last rise
+			r.rose, r.roseAt, r.group = b.rose, b.roseAt, b.group
+		}
 		switch {
 		case !had, n < b.n: // never read, or a new cgroup at the same path
 			unknown = true
-		case n > b.n && at < 0:
-			at = i
-		case n == b.n && !b.vouched:
+		case n > b.n:
+			r.rose, r.roseAt, r.group = r.rose+n-b.n, r.at, false
+		case !b.clears(ts):
 			unknown = true
 		}
+		if at < 0 && (r.rose > 0 || r.group) {
+			at = i
+			r.rose -= min(r.rose, 1)
+		}
+		j.base[c] = r
 	}
 	switch {
 	case at == 0:
@@ -181,6 +195,11 @@ func (j *oomJudge) judge(victimCgroup string, firstHand bool) OOMKill {
 		if b, err := os.ReadFile(filepath.Join(j.root, chain[i], "memory.oom.group")); err == nil && strings.TrimSpace(string(b)) == "1" {
 			k.GroupKill = true
 		}
+	}
+	if at >= 0 && k.GroupKill {
+		r := j.base[chain[at]]
+		r.group = true
+		j.base[chain[at]] = r
 	}
 	statOf := k.LimitCgroup
 	if statOf == "" && len(chain) > 0 {
