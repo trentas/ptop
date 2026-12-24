@@ -55,7 +55,7 @@ func (c *ProcLifecycleEBPFCollector) Start(pid int) error {
 	if err != nil {
 		return fmt.Errorf("proc lifecycle eBPF: %w", err)
 	}
-	c.oom = newOOMJudge(cgroupRoot)
+	c.oom = newOOMJudge(cgroupRoot, monotonicNs)
 	if cg, err := CgroupOf(pid); err == nil {
 		c.oom.baseline(cg)
 		c.oom.tasks[int32(pid)] = cg
@@ -73,7 +73,7 @@ func (c *ProcLifecycleEBPFCollector) StartTree(cgroup string) error {
 	if err != nil {
 		return fmt.Errorf("proc lifecycle eBPF: %w", err)
 	}
-	c.oom = newOOMJudge(cgroupRoot)
+	c.oom = newOOMJudge(cgroupRoot, monotonicNs)
 	// A tree is fork and exec bursts by design: the selftest's script makes
 	// ~150 records in ~100ms, and a build makes thousands. The 64 slots a
 	// pid target gets keep 48 of them for events, and a bus that falls behind
@@ -96,7 +96,7 @@ func (c *ProcLifecycleEBPFCollector) StartTreeTracked(m *bpf.TreeMembers) error 
 	if err != nil {
 		return fmt.Errorf("proc lifecycle eBPF: %w", err)
 	}
-	c.oom = newOOMJudge(cgroupRoot)
+	c.oom = newOOMJudge(cgroupRoot, monotonicNs)
 	c.ch = make(chan interface{}, lifecycleTreeQueue)
 	c.run(tracer)
 	return nil
@@ -222,7 +222,15 @@ func (c *ProcLifecycleEBPFCollector) readLoop(tracer *bpf.ProcTracer) {
 			}
 		}
 		if rec.Kind == procKindExit {
-			c.oom.forgetTask(rec.PID)
+			// The leader's pid is the process's, and the OOM killer marks its
+			// victim after it has sent the SIGKILL: the leader can be gone by
+			// then, with the process still there.
+			if rec.PID != rec.TGID {
+				c.oom.forgetTask(rec.PID)
+			}
+			if rec.Flags&exitGroupDead != 0 {
+				c.oom.forgetTask(rec.TGID)
+			}
 		}
 		ev := decodeProcLifecycle(now, rec.Kind, rec.PID, rec.PPID,
 			rec.Comm[:], rec.Filename[:])
@@ -279,7 +287,7 @@ func (c *ProcLifecycleEBPFCollector) graceExit(e *ExitStatus) {
 func (c *ProcLifecycleEBPFCollector) oomKill(now time.Time, rec bpf.ProcRecord) OOMKill {
 	var k OOMKill
 	if cg, firstHand, ok := c.oom.victimCgroup(rec.PID, CgroupOf); ok {
-		k = c.oom.judge(cg, firstHand)
+		k = c.oom.judge(cg, firstHand, rec.TsNs)
 	}
 	k.Timestamp = now
 	k.PID = rec.PID
