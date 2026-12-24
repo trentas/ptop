@@ -369,8 +369,8 @@ message DnsReport {
   Dns dns = 3;
   uint32 omitted_rows = 4;
   uint64 omitted_row_queries = 5;
-  // Readings whose names the collector had already cut. While 0, every name's
-  // figures are exact.
+  // Readings whose names or zones the collector had already cut. While 0, every
+  // name's and zone's figures are exact.
   uint32 truncated_readings = 6;
 }
 
@@ -657,6 +657,9 @@ message PeerHealthReport {
   // connections the target opened that waited at all, closed in it.
   optional double rwnd_limited_ms = 14;
   uint64 rwnd_limited_conns = 15;
+  // As PeerHealth has them at the last reading (#217).
+  repeated string names = 16;
+  uint32 total_names = 17;
 }
 
 // AcceptPortReport is the connections the target accepted on one local port
@@ -668,12 +671,15 @@ message AcceptPortReport {
 }
 
 // NetErrorCount is how often one kind of error happened with one peer, in one
-// phase (NetErrorEvent.phase).
+// phase (NetErrorEvent.phase), for one name.
 message NetErrorCount {
   string kind = 1;
   string remote = 2;
   uint64 count = 3;
   string phase = 4;
+  // NetErrorEvent's (#217).
+  repeated string names = 5;
+  ConnNameState name_state = 6;
 }
 
 // ─── Locks ──────────────────────────────────────────────────────────────────

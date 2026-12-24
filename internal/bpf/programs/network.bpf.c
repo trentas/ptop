@@ -421,6 +421,10 @@ struct net_val {
     // peer's window.
     __u32 rwnd_seen;
     __u32 rwnd_j;
+    // #217: the process that called connect(); 0 when this program did not see
+    // the call.
+    __u32 tgid;
+    __u32 _pad;
 };
 
 // Net error kinds — must match NetErr* in internal/bpf/network.go and
@@ -465,7 +469,10 @@ struct net_error_event {
     __s32 err;            // sk_err at the close, a positive errno; 0 none
     __u32 reason;         // tcp_send_reset's reason; NET_REASON_UNSUPPORTED
     __u32 flags;          // NET_EV_*
-    __u32 _pad;
+    // #217: the process that called connect(), and when; 0 when this program
+    // did not see the call.
+    __u32 tgid;
+    __u64 syn_ns;
 };
 
 // A peer, for its idle histograms: the remote address alone. A server's
@@ -560,13 +567,18 @@ struct {
 } sock_to_key SEC(".maps");
 
 // connecting: sockets the target has called connect() on, sock pointer →
-// SYN_SENT timestamp. Held until the socket has a source port and leaves
-// SYN_SENT, which is when it gets a row; the timestamp becomes its handshake
-// RTT.
+// SYN_SENT timestamp and the process that called it. Held until the socket has
+// a source port and leaves SYN_SENT, which is when it gets a row; the
+// timestamp becomes its handshake RTT.
+struct connect_note {
+    __u64 ts;
+    __u32 tgid;
+    __u32 _pad;
+};
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH);
     __type(key, __u64);
-    __type(value, __u64);
+    __type(value, struct connect_note);
     __uint(max_entries, 4096);
 } connecting SEC(".maps");
 
@@ -1004,7 +1016,7 @@ static __always_inline struct net_val *own_sock(__u64 skaddr, struct net_key *k,
 {
     __u32 origin = 0;
     __u64 established = 0;
-    __u64 *syn = bpf_map_lookup_elem(&connecting, &skaddr);
+    struct connect_note *syn = bpf_map_lookup_elem(&connecting, &skaddr);
     struct passive_note *pn = bpf_map_lookup_elem(&passive_open, &skaddr);
     if (pn) {
         if (!syn && net_key_eq(&pn->key, k)) {
@@ -1025,8 +1037,9 @@ static __always_inline struct net_val *own_sock(__u64 skaddr, struct net_key *k,
             .flags          = origin,
         };
         if (syn) {
-            nv.first_seen_ns = *syn;
-            nv.syn_sent_ns   = *syn;
+            nv.first_seen_ns = syn->ts;
+            nv.syn_sent_ns   = syn->ts;
+            nv.tgid          = syn->tgid;
         }
         nv.tx_seq = write_seq_of((const void *)skaddr);
         if (bpf_map_update_elem(&net_conn_map, k, &nv, BPF_NOEXIST) < 0) {
@@ -1054,7 +1067,9 @@ static __always_inline struct net_val *own_sock(__u64 skaddr, struct net_key *k,
             note_accept(k);
         v->flags = (v->flags & ~NET_F_ORIGIN) | origin;
         if (syn && !v->syn_sent_ns && !(v->flags & NET_F_RTT))
-            v->syn_sent_ns = *syn;
+            v->syn_sent_ns = syn->ts;
+        if (syn)
+            v->tgid = syn->tgid;
         if (established && !v->established_ns)
             v->established_ns = established;
     }
@@ -1121,7 +1136,7 @@ static __always_inline void apply_state(struct net_val *v, const struct net_key 
 // kp points at a stack copy of the 5-tuple (never into map memory).
 static __always_inline void emit_net_error(const struct net_key *kp, __u32 kind, __u32 retransmits,
                                            __u64 detail_ns, __u64 idle_ns, __u64 send_gap_ns,
-                                           __s32 err, __u32 reason, __u32 flags)
+                                           __s32 err, __u32 reason, __u32 flags, const struct net_val *v)
 {
     struct net_error_event *e = bpf_ringbuf_reserve(&net_error_events, sizeof(*e), 0);
     if (!e)
@@ -1136,7 +1151,8 @@ static __always_inline void emit_net_error(const struct net_key *kp, __u32 kind,
     e->err         = err;
     e->reason      = reason;
     e->flags       = flags;
-    e->_pad        = 0;
+    e->tgid        = v ? v->tgid : 0;
+    e->syn_ns      = v ? v->syn_sent_ns : 0;
     bpf_ringbuf_submit(e, 0);
 }
 
@@ -1295,7 +1311,7 @@ static __always_inline void closed(const void *sk, struct net_val *v, struct net
     if (kind == NET_ERR_RESET && (flags & NET_EV_AFTER_SEND) && gap != NET_NS_UNKNOWN)
         peer_idle_add(k, gap, 1);
     v->unanswered_ns = 0;
-    emit_net_error(k, kind, v->retransmits, detail, idle, gap, err, 0, flags);
+    emit_net_error(k, kind, v->retransmits, detail, idle, gap, err, 0, flags, v);
 }
 
 // note_listener adds or removes a listener of the target's in listen_eps, by
@@ -1335,7 +1351,8 @@ int handle_inet_set_state(struct sock_set_state_args *ctx)
             // after this transition (sport=0 here), so there is no key to give.
             if (!is_net_target())
                 return 0;
-            bpf_map_update_elem(&connecting, &skaddr, &now, BPF_ANY);
+            struct connect_note cn = {.ts = now, .tgid = bpf_get_current_pid_tgid() >> 32};
+            bpf_map_update_elem(&connecting, &skaddr, &cn, BPF_ANY);
             return 0;
         }
         if (!key_from_ctx(ctx, &k))
@@ -1544,7 +1561,7 @@ int handle_tcp_retransmit(__u64 *ctx)
     __sync_fetch_and_add(&v->retransmits, 1);
     __u32 state = BPF_CORE_READ((const struct sock___ptop *)sk, __sk_common.skc_state);
     emit_net_error(&k, NET_ERR_RETRANSMIT, v->retransmits, 0, NET_NS_UNKNOWN, NET_NS_UNKNOWN, 0, 0,
-                   state == TCP_SYN_SENT ? NET_EV_HANDSHAKE : 0);
+                   state == TCP_SYN_SENT ? NET_EV_HANDSHAKE : 0, v);
     return 0;
 }
 
@@ -1604,7 +1621,7 @@ int handle_send_reset(__u64 *ctx)
             detail = now - v->established_ns;
         retransmits = v->retransmits;
     }
-    emit_net_error(&k, NET_ERR_RESET_SENT, retransmits, detail, idle, gap, 0, reason, flags);
+    emit_net_error(&k, NET_ERR_RESET_SENT, retransmits, detail, idle, gap, 0, reason, flags, v);
     return 0;
 }
 
@@ -1633,7 +1650,7 @@ int handle_synack_retransmit(__u64 *ctx)
         return 0;
     __u32 n = BPF_CORE_READ(req, num_retrans);
     emit_net_error(&k, NET_ERR_SYNACK_RETRANSMIT, n + 1, 0, NET_NS_UNKNOWN, NET_NS_UNKNOWN, 0, 0,
-                   NET_EV_HANDSHAKE);
+                   NET_EV_HANDSHAKE, 0);
     return 0;
 }
 

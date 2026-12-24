@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"sort"
 	"time"
@@ -74,6 +75,52 @@ type NetworkEBPFCollector struct {
 	// tick measures the kernel's tick from the (jiffies, clock) pairs the
 	// samples and the socket iterator carry (#229). publishLoop-only.
 	tick jiffyClock
+	// names is what the target's processes resolved, from the dns collector
+	// (#217); nil when it does not run. labels holds each connection's once it
+	// is known, as it was at the connect. publishLoop-only.
+	names  *connNames
+	labels map[bpf.NetConnKey]connLabel
+}
+
+type connLabel struct {
+	synNs uint64
+	names []string
+	state string
+}
+
+// label is the names of the connection a row is of.
+func (c *NetworkEBPFCollector) label(s *bpf.NetSnapshot) ([]string, string) {
+	if s.Origin != bpf.NetOriginConnected || s.SynSentNs == 0 {
+		return nil, ConnNameUnknown
+	}
+	if l, ok := c.labels[s.Key]; ok && l.synNs == s.SynSentNs {
+		return l.names, l.state
+	}
+	names, state := c.names.of(s.TGID, dnsAddr(s.Family, s.Key.DAddr), s.SynSentNs)
+	if state != ConnNameUnknown {
+		if c.labels == nil {
+			c.labels = make(map[bpf.NetConnKey]connLabel)
+		}
+		c.labels[s.Key] = connLabel{s.SynSentNs, names, state}
+	}
+	return names, state
+}
+
+// namePeers puts on each peer what the target resolved to its address.
+func (c *NetworkEBPFCollector) namePeers(peers []PeerHealth) {
+	want := make(map[netip.Addr]struct{}, len(peers))
+	for i := range peers {
+		if a, err := netip.ParseAddr(peers[i].Peer); err == nil {
+			want[a.Unmap()] = struct{}{}
+		}
+	}
+	names := c.names.peers(want)
+	for i := range peers {
+		if a, err := netip.ParseAddr(peers[i].Peer); err == nil {
+			l := names[a.Unmap()]
+			peers[i].Names, peers[i].TotalNames = l[:min(len(l), connNamesMost)], len(l)
+		}
+	}
 }
 
 // Caveat reports what an ACTIVE network probe could not see — pre-existing
@@ -230,7 +277,11 @@ func (c *NetworkEBPFCollector) readLoop(tracer *bpf.NetTracer) {
 			}
 			continue // transient (short/garbled record) — keep reading
 		}
-		publish(c.ch, decodeNetError(time.Now(), rec, tracer.ResetReasons))
+		e := decodeNetError(time.Now(), rec, tracer.ResetReasons)
+		// A connect refused at once is here before the answer that named it.
+		c.names.wait(rec.SynSentNs)
+		e.Names, e.NameState = c.names.of(rec.TGID, dnsAddr(rec.Key.Family, rec.Key.DAddr), rec.SynSentNs)
+		publish(c.ch, e)
 	}
 }
 
@@ -376,6 +427,7 @@ func (c *NetworkEBPFCollector) snapshot() ([]NetConn, NetThroughputSample) {
 			// and has its own origin.
 			delete(c.preexisting, s.Key)
 			delete(c.onListener, s.Key)
+			delete(c.labels, s.Key)
 		}
 	}
 	tput := c.tput.observe(readings, time.Now())
@@ -413,6 +465,7 @@ func (c *NetworkEBPFCollector) snapshot() ([]NetConn, NetThroughputSample) {
 	}
 	if raw, err := c.tracer.PeerHealth(); err == nil {
 		tput.PeerHealth = peerHealth(raw)
+		c.namePeers(tput.PeerHealth)
 	}
 	if raw, err := c.tracer.AcceptPorts(); err == nil {
 		tput.AcceptPorts = acceptPorts(raw)
@@ -428,10 +481,12 @@ func (c *NetworkEBPFCollector) snapshot() ([]NetConn, NetThroughputSample) {
 	// compares entries that no longer line up once CLOSE rows are skipped.
 	sort.SliceStable(snaps, func(i, j int) bool { return snaps[i].LastNs > snaps[j].LastNs })
 	out := make([]NetConn, 0, len(snaps))
-	for _, s := range snaps {
+	for i := range snaps {
+		s := snaps[i]
 		_, pre := c.preexisting[s.Key]
 		_, onListener := c.onListener[s.Key]
 		if nc, ok := netConnFromRow(s, pre, onListener, socks[s.Key], tickNs); ok {
+			nc.Names, nc.NameState = c.label(&s)
 			out = append(out, nc)
 		}
 	}

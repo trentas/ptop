@@ -275,6 +275,11 @@ type NetConn struct {
 	// ConnOriginAccepted, or "" when nothing saw the open (#195). "" is
 	// unknown, never a guess either way.
 	Origin string
+	// Names is what the process that opened the connection had resolved to the
+	// peer's address, the latest first, and NameState how they are to be read
+	// (ConnName*, #217). At most four. eBPF lane only.
+	Names     []string
+	NameState string
 	// LatencyMs is the handshake RTT, and a measurement only when RTTMeasured
 	// is set. Unset, it is 0 because nothing was timed — an accepted
 	// connection, one older than the capture, or a source with no RTT at all —
@@ -456,6 +461,11 @@ type PeerHealth struct {
 	// all, counted at their close.
 	RwndTicks uint64 `json:"rwnd_ticks"`
 	RwndConns uint64 `json:"rwnd_conns"`
+	// Names is what the target resolved to this address since the attach, at
+	// most four of TotalNames, in order (#217). Not which of them the
+	// connections were for.
+	Names      []string `json:"names,omitempty"`
+	TotalNames int      `json:"total_names,omitempty"`
 }
 
 // AcceptPort is how many connections the target accepted on one local port,
@@ -491,6 +501,9 @@ type NetError struct {
 	SendGapMs *float64
 	// AfterSend: a reset within a second of that send, which it answered.
 	AfterSend bool
+	// Names and NameState are NetConn's, of the connection that failed (#217).
+	Names     []string
+	NameState string
 }
 
 // TLSPayload is plaintext observed around a TLS call (#55), captured via libssl
@@ -1651,6 +1664,18 @@ type DNS struct {
 	Failures []DNSFailure
 	Search   []DNSSearch // by type
 
+	// What was asked (#217). The names by queries, the zones by the names new
+	// to them. Omitted counts the queries of the ones not listed; Overflowed
+	// says there were more than are kept, so that Total is a floor.
+	Names              []DNSAsked
+	TotalNames         int
+	OmittedNameQueries uint64
+	NamesOverflowed    bool
+	Zones              []DNSZone
+	TotalZones         int
+	OmittedZoneQueries uint64
+	ZonesOverflowed    bool
+
 	LateAnswers uint64 // read after the wait: their queries timed out
 	Unmatched   uint64 // answers to no query seen, older than the attach
 
@@ -1698,6 +1723,31 @@ type DNSName struct {
 }
 
 func (n DNSName) failures() uint64 { return n.Count - n.SearchPath }
+
+// DNSAsked is a name the target asked for, as DNSName shows one.
+type DNSAsked struct {
+	Name     string
+	Count    uint64
+	Answered uint64 // with records
+}
+
+// DNSZone is what the target asked of one registered domain (#217), by the
+// public suffix list. The names under it are not in it.
+type DNSZone struct {
+	Zone    string
+	Queries uint64
+	// NewNames is the names it had not asked for since the attach. Untold is
+	// the queries of which that is not known: too many names are remembered.
+	NewNames uint64
+	Untold   uint64
+	// SubdomainBytes is the length of what is in front of the zone, over the
+	// queries: what they can carry out.
+	SubdomainBytes   uint64
+	LongestSubdomain int
+	// EntropyMillibits sums, over NewNames, the entropy of that part, in
+	// thousandths of a bit a character.
+	EntropyMillibits uint64
+}
 
 // DNSSearch is the lookups of one type that walked a search list to a name
 // that exists. Buckets[i] counts those that took i+1 names that do not, the

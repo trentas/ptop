@@ -1873,8 +1873,8 @@ type DnsReport struct {
 	Dns               *Dns   `protobuf:"bytes,3,opt,name=dns,proto3" json:"dns,omitempty"`
 	OmittedRows       uint32 `protobuf:"varint,4,opt,name=omitted_rows,json=omittedRows,proto3" json:"omitted_rows,omitempty"`
 	OmittedRowQueries uint64 `protobuf:"varint,5,opt,name=omitted_row_queries,json=omittedRowQueries,proto3" json:"omitted_row_queries,omitempty"`
-	// Readings whose names the collector had already cut. While 0, every name's
-	// figures are exact.
+	// Readings whose names or zones the collector had already cut. While 0, every
+	// name's and zone's figures are exact.
 	TruncatedReadings uint32 `protobuf:"varint,6,opt,name=truncated_readings,json=truncatedReadings,proto3" json:"truncated_readings,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
@@ -3364,8 +3364,11 @@ type PeerHealthReport struct {
 	// connections the target opened that waited at all, closed in it.
 	RwndLimitedMs    *float64 `protobuf:"fixed64,14,opt,name=rwnd_limited_ms,json=rwndLimitedMs,proto3,oneof" json:"rwnd_limited_ms,omitempty"`
 	RwndLimitedConns uint64   `protobuf:"varint,15,opt,name=rwnd_limited_conns,json=rwndLimitedConns,proto3" json:"rwnd_limited_conns,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// As PeerHealth has them at the last reading (#217).
+	Names         []string `protobuf:"bytes,16,rep,name=names,proto3" json:"names,omitempty"`
+	TotalNames    uint32   `protobuf:"varint,17,opt,name=total_names,json=totalNames,proto3" json:"total_names,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PeerHealthReport) Reset() {
@@ -3503,6 +3506,20 @@ func (x *PeerHealthReport) GetRwndLimitedConns() uint64 {
 	return 0
 }
 
+func (x *PeerHealthReport) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+func (x *PeerHealthReport) GetTotalNames() uint32 {
+	if x != nil {
+		return x.TotalNames
+	}
+	return 0
+}
+
 // AcceptPortReport is the connections the target accepted on one local port
 // over the window (#229).
 type AcceptPortReport struct {
@@ -3566,13 +3583,16 @@ func (x *AcceptPortReport) GetAcceptedPerS() float64 {
 }
 
 // NetErrorCount is how often one kind of error happened with one peer, in one
-// phase (NetErrorEvent.phase).
+// phase (NetErrorEvent.phase), for one name.
 type NetErrorCount struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Remote        string                 `protobuf:"bytes,2,opt,name=remote,proto3" json:"remote,omitempty"`
-	Count         uint64                 `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
-	Phase         string                 `protobuf:"bytes,4,opt,name=phase,proto3" json:"phase,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Kind   string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Remote string                 `protobuf:"bytes,2,opt,name=remote,proto3" json:"remote,omitempty"`
+	Count  uint64                 `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	Phase  string                 `protobuf:"bytes,4,opt,name=phase,proto3" json:"phase,omitempty"`
+	// NetErrorEvent's (#217).
+	Names         []string      `protobuf:"bytes,5,rep,name=names,proto3" json:"names,omitempty"`
+	NameState     ConnNameState `protobuf:"varint,6,opt,name=name_state,json=nameState,proto3,enum=ptop.v1.ConnNameState" json:"name_state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3633,6 +3653,20 @@ func (x *NetErrorCount) GetPhase() string {
 		return x.Phase
 	}
 	return ""
+}
+
+func (x *NetErrorCount) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+func (x *NetErrorCount) GetNameState() ConnNameState {
+	if x != nil {
+		return x.NameState
+	}
+	return ConnNameState_CONN_NAME_STATE_UNSPECIFIED
 }
 
 // LocksReport is the contended futexes over the span (#89).
@@ -4986,7 +5020,7 @@ const file_report_proto_rawDesc = "" +
 	"\x10SkippedRunsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01B\t\n" +
-	"\a_errors\"\xa5\x04\n" +
+	"\a_errors\"\xdc\x04\n" +
 	"\x10PeerHealthReport\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\tR\x04peer\x12+\n" +
 	"\x06origin\x18\x02 \x01(\x0e2\x13.ptop.v1.ConnOriginR\x06origin\x12\x16\n" +
@@ -5005,19 +5039,25 @@ const file_report_proto_rawDesc = "" +
 	"\vrtt_mean_ms\x18\f \x01(\x01H\x01R\trttMeanMs\x88\x01\x01\x12\x10\n" +
 	"\x03rtt\x18\r \x03(\x04R\x03rtt\x12+\n" +
 	"\x0frwnd_limited_ms\x18\x0e \x01(\x01H\x02R\rrwndLimitedMs\x88\x01\x01\x12,\n" +
-	"\x12rwnd_limited_conns\x18\x0f \x01(\x04R\x10rwndLimitedConnsB\x12\n" +
+	"\x12rwnd_limited_conns\x18\x0f \x01(\x04R\x10rwndLimitedConns\x12\x14\n" +
+	"\x05names\x18\x10 \x03(\tR\x05names\x12\x1f\n" +
+	"\vtotal_names\x18\x11 \x01(\rR\n" +
+	"totalNamesB\x12\n" +
 	"\x10_connect_mean_msB\x0e\n" +
 	"\f_rtt_mean_msB\x12\n" +
 	"\x10_rwnd_limited_ms\"h\n" +
 	"\x10AcceptPortReport\x12\x12\n" +
 	"\x04port\x18\x01 \x01(\rR\x04port\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\x04R\baccepted\x12$\n" +
-	"\x0eaccepted_per_s\x18\x03 \x01(\x01R\facceptedPerS\"g\n" +
+	"\x0eaccepted_per_s\x18\x03 \x01(\x01R\facceptedPerS\"\xb4\x01\n" +
 	"\rNetErrorCount\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06remote\x18\x02 \x01(\tR\x06remote\x12\x14\n" +
 	"\x05count\x18\x03 \x01(\x04R\x05count\x12\x14\n" +
-	"\x05phase\x18\x04 \x01(\tR\x05phase\"\xba\x02\n" +
+	"\x05phase\x18\x04 \x01(\tR\x05phase\x12\x14\n" +
+	"\x05names\x18\x05 \x03(\tR\x05names\x125\n" +
+	"\n" +
+	"name_state\x18\x06 \x01(\x0e2\x16.ptop.v1.ConnNameStateR\tnameState\"\xba\x02\n" +
 	"\vLocksReport\x12\x1a\n" +
 	"\breadings\x18\x01 \x01(\rR\breadings\x12\x17\n" +
 	"\aspan_ms\x18\x02 \x01(\x04R\x06spanMs\x12\x14\n" +
@@ -5210,11 +5250,12 @@ var file_report_proto_goTypes = []any{
 	(*NetConn)(nil),             // 69: ptop.v1.NetConn
 	(*PeerIdleHistogram)(nil),   // 70: ptop.v1.PeerIdleHistogram
 	(ConnOrigin)(0),             // 71: ptop.v1.ConnOrigin
-	(*StackFrame)(nil),          // 72: ptop.v1.StackFrame
-	(StackEnd)(0),               // 73: ptop.v1.StackEnd
-	(SignalSender)(0),           // 74: ptop.v1.SignalSender
-	(*OomKillEvent)(nil),        // 75: ptop.v1.OomKillEvent
-	(*ExitStatus)(nil),          // 76: ptop.v1.ExitStatus
+	(ConnNameState)(0),          // 72: ptop.v1.ConnNameState
+	(*StackFrame)(nil),          // 73: ptop.v1.StackFrame
+	(StackEnd)(0),               // 74: ptop.v1.StackEnd
+	(SignalSender)(0),           // 75: ptop.v1.SignalSender
+	(*OomKillEvent)(nil),        // 76: ptop.v1.OomKillEvent
+	(*ExitStatus)(nil),          // 77: ptop.v1.ExitStatus
 }
 var file_report_proto_depIdxs = []int32{
 	46,  // 0: ptop.v1.CaptureReport.target:type_name -> ptop.v1.TargetInfo
@@ -5305,26 +5346,27 @@ var file_report_proto_depIdxs = []int32{
 	31,  // 85: ptop.v1.NetworkReport.accept_ports:type_name -> ptop.v1.AcceptPortReport
 	69,  // 86: ptop.v1.NetworkReport.window_stalls:type_name -> ptop.v1.NetConn
 	71,  // 87: ptop.v1.PeerHealthReport.origin:type_name -> ptop.v1.ConnOrigin
-	34,  // 88: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
-	72,  // 89: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
-	73,  // 90: ptop.v1.LockSummary.stack_end:type_name -> ptop.v1.StackEnd
-	36,  // 91: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
-	74,  // 92: ptop.v1.SignalCount.sender:type_name -> ptop.v1.SignalSender
-	40,  // 93: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
-	39,  // 94: ptop.v1.LifecycleReport.process_exit_list:type_name -> ptop.v1.ProcessExit
-	75,  // 95: ptop.v1.LifecycleReport.oom_kills:type_name -> ptop.v1.OomKillEvent
-	76,  // 96: ptop.v1.CommandRun.exit:type_name -> ptop.v1.ExitStatus
-	76,  // 97: ptop.v1.ProcessExit.exit:type_name -> ptop.v1.ExitStatus
-	42,  // 98: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
-	72,  // 99: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
-	73,  // 100: ptop.v1.SecurityCount.stack_end:type_name -> ptop.v1.StackEnd
-	4,   // 101: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
-	44,  // 102: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
-	103, // [103:103] is the sub-list for method output_type
-	103, // [103:103] is the sub-list for method input_type
-	103, // [103:103] is the sub-list for extension type_name
-	103, // [103:103] is the sub-list for extension extendee
-	0,   // [0:103] is the sub-list for field type_name
+	72,  // 88: ptop.v1.NetErrorCount.name_state:type_name -> ptop.v1.ConnNameState
+	34,  // 89: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
+	73,  // 90: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
+	74,  // 91: ptop.v1.LockSummary.stack_end:type_name -> ptop.v1.StackEnd
+	36,  // 92: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
+	75,  // 93: ptop.v1.SignalCount.sender:type_name -> ptop.v1.SignalSender
+	40,  // 94: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
+	39,  // 95: ptop.v1.LifecycleReport.process_exit_list:type_name -> ptop.v1.ProcessExit
+	76,  // 96: ptop.v1.LifecycleReport.oom_kills:type_name -> ptop.v1.OomKillEvent
+	77,  // 97: ptop.v1.CommandRun.exit:type_name -> ptop.v1.ExitStatus
+	77,  // 98: ptop.v1.ProcessExit.exit:type_name -> ptop.v1.ExitStatus
+	42,  // 99: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
+	73,  // 100: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
+	74,  // 101: ptop.v1.SecurityCount.stack_end:type_name -> ptop.v1.StackEnd
+	4,   // 102: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
+	44,  // 103: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
+	104, // [104:104] is the sub-list for method output_type
+	104, // [104:104] is the sub-list for method input_type
+	104, // [104:104] is the sub-list for extension type_name
+	104, // [104:104] is the sub-list for extension extendee
+	0,   // [0:104] is the sub-list for field type_name
 }
 
 func init() { file_report_proto_init() }

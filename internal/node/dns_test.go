@@ -114,10 +114,13 @@ func TestDNSFailuresAreCountedForWhoeverAsked(t *testing.T) {
 // said that they are, nor that there are none.
 func TestANameThatDidNotExistWaitsForItsWalk(t *testing.T) {
 	r, pod, _ := dnsRecorder(t)
+	// All of the walk before the recorder decides on any of it: it is 20s old.
+	unlock := r.HoldDNSForSelftest()
 	for _, form := range []string{"api.example.com.ns.svc.cluster.local", "api.example.com.svc.cluster.local", "api.example.com.cluster.local"} {
 		pod.lookup(20*time.Second, form, nxdomain)
 	}
 	pod.lookup(19*time.Second, "api.example.com", 0)
+	unlock()
 	if c := countOf(t, summarize(t, r, dnsWindow(r)).Workloads[0], kDNS); say(c) != "0" {
 		t.Errorf("a walk that found its name: %s, want 0", say(c))
 	}

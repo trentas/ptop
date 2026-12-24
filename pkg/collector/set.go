@@ -444,7 +444,10 @@ func NewSet(cfg SetConfig) *Set {
 			s.Sources.IOFiles = "eBPF"
 		})
 
+		// What the target's processes resolve names its connections (#217).
+		names := newConnNames()
 		c3 := NewNetworkEBPFCollector()
+		c3.names = names
 		startEBPF(SubsystemNetwork, c3, func() {
 			s.NetworkEBPF = c3
 			s.Sources.Net = SourceNetworkRich
@@ -453,6 +456,7 @@ func NewSet(cfg SetConfig) *Set {
 		// The DNS queries the target sends and what became of each (#237), at
 		// the system calls that carry them.
 		c15 := NewDNSEBPFCollector()
+		c15.names = names
 		c15.SetListCap(cfg.ListCap)
 		startEBPF(SubsystemDNS, c15, func() {
 			s.DNSEBPF = c15
@@ -894,11 +898,15 @@ func (s *Set) startCgroup(cfg SetConfig) {
 		s.IOEBPF = c
 		s.Sources.IOFiles = "eBPF"
 	}
-	if c := NewNetworkEBPFCollector(); s.startCgroupCollector(SubsystemNetwork, c, cfg) {
+	names := newConnNames() // what the processes resolve names their connections (#217)
+	network := NewNetworkEBPFCollector()
+	network.names = names
+	if c := network; s.startCgroupCollector(SubsystemNetwork, c, cfg) {
 		s.NetworkEBPF = c
 		s.Sources.Net = SourceNetworkRich
 	}
 	dns := NewDNSEBPFCollector()
+	dns.names = names
 	dns.SetListCap(cfg.ListCap)
 	if s.startCgroupCollector(SubsystemDNS, dns, cfg) {
 		s.DNSEBPF = dns

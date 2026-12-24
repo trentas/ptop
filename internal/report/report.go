@@ -24,6 +24,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -195,8 +196,11 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.net.addConns(ts, p.Network)
 	case *pb.Event_NetError:
 		e := p.NetError
-		b.netErr.add(e.GetKind()+"\x00"+e.GetPhase()+"\x00"+e.GetRemote(), func() *pb.NetErrorCount {
-			return &pb.NetErrorCount{Kind: e.GetKind(), Phase: e.GetPhase(), Remote: e.GetRemote()}
+		k := fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%s", e.GetKind(), e.GetPhase(), e.GetRemote(), e.GetNameState(),
+			strings.Join(e.GetNames(), " "))
+		b.netErr.add(k, func() *pb.NetErrorCount {
+			return &pb.NetErrorCount{Kind: e.GetKind(), Phase: e.GetPhase(), Remote: e.GetRemote(),
+				Names: e.GetNames(), NameState: e.GetNameState()}
 		})
 	case *pb.Event_Locks:
 		b.locks.add(ts, p.Locks, b.listCap)
@@ -1720,6 +1724,8 @@ type healthRow struct {
 	rwnd, rwndConns                         mono // ticks; connections
 	connectB, lifetimeB, bytesB, requestsB  [collector.PeerHealthBuckets]mono
 	rttB                                    [collector.PeerHealthBuckets]mono
+	names                                   []string // the last reading's (#217)
+	totalNames                              uint32
 }
 
 func seeBuckets(b *[collector.PeerHealthBuckets]mono, v []uint64, base bool) {
@@ -1787,6 +1793,7 @@ func (a *netAgg) addThroughput(ts int64, s *pb.NetThroughputSample) {
 			r = &healthRow{key: k, peer: h.GetPeer(), origin: h.GetOrigin()}
 			a.health[k] = r
 		}
+		r.names, r.totalNames = h.GetNames(), h.GetTotalNames()
 		r.opened.see(h.GetOpened(), base)
 		r.connectSum.see(h.GetConnectSumNs(), base)
 		r.closed.see(h.GetClosed(), base)
@@ -1887,7 +1894,8 @@ func (a *netAgg) peerHealth(n int) (top []*pb.PeerHealthReport, total uint32, om
 			Opened: r.opened.delta(), Connect: bucketDeltas(&r.connectB),
 			Closed: r.closed.delta(), Lifetime: bucketDeltas(&r.lifetimeB),
 			Bytes: bucketDeltas(&r.bytesB), Requests: bucketDeltas(&r.requestsB),
-			RttSamples: r.rtt.delta(), Rtt: bucketDeltas(&r.rttB)}
+			RttSamples: r.rtt.delta(), Rtt: bucketDeltas(&r.rttB),
+			Names: r.names, TotalNames: r.totalNames}
 		if secs > 0 {
 			h.OpenedPerS = float64(h.Opened) / secs
 		}

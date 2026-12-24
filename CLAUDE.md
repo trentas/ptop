@@ -141,7 +141,7 @@ ptop/
 │   │   │   ├── jvmpause.bpf.c     HotSpot safepoint uprobes + gc__begin/gc__end USDT → JVM pauses, two lanes (#189)
 │   │   │   ├── futex.bpf.c        futex wait/wake on raw_syscalls (#261) → lock graph + acquire site; signal_deliver settles a re-run (#164)
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
-│   │   │   ├── dns.bpf.c           DNS messages on port 53, on raw_syscalls: header and question, never an answer's records (#237)
+│   │   │   ├── dns.bpf.c           DNS messages on port 53, on raw_syscalls: header and question (#237); the answers to A and AAAA, for the names of connections (#217)
 │   │   │   ├── dnsmsg.bpf.h       a DNS message's record, and its question copied a label at a time: dns and nodedns (#237)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216); the socket of an SSL whose fd was never seen set, from the syscalls inside its calls (#297)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
@@ -307,6 +307,8 @@ ptop/
 │       ├── tlsclassify_ebpf.go    --tls-classify: the reader, a reading every second
 │       ├── dns.go                 queries matched with their answers, re-asks, a search list's misses (build-tag-free, #237)
 │       ├── dns_ebpf.go            DNS every second
+│       ├── connnames.go           which name a connection's peer was resolved from, and what is known of it; an answer's records parsed (build-tag-free, #217)
+│       ├── dnszones.go            what the target asks of each registered domain: new names, their length and entropy (build-tag-free, #217)
 │       ├── dns_node.go            the same rules over every process, for node mode: failures alone, told once (build-tag-free, #237)
 │       ├── gopause_ebpf.go        GoPauses every second (#175)
 │       ├── jvmpause_ebpf.go       JVMPauses every second; a lane that did not attach is nil (#189)
@@ -1497,10 +1499,11 @@ tree. Node mode has a lane of its own ("DNS on a node", below).
   every packet, sees a TCP segment and not a message, and on receive runs in
   softirq with no owner (#135). Node mode measured both, and
   took neither (below).
-- **The header and the question, never a record.** The program copies the
-  question label by label and stops at its end. An answer's count of records is
-  all that is read of them. A reverse lookup's name is an address, so it is
-  shown as `*.in-addr.arpa` or `*.ip6.arpa`.
+- **No reading carries an address that was answered.** The program copies the
+  question label by label. Of an answer to A or AAAA it copies the records too,
+  for the names of connections (#217, below), and they stay in a table in ptop.
+  A reverse lookup's name is an address, so it is shown as `*.in-addr.arpa` or
+  `*.ip6.arpa`.
 - **Every query has one outcome:** `queries` = the rows + `pending` +
   `untracked`. So a failure rate has its denominator.
   - A query times out 5s after its send (`DNSTimeout`, on the wire). An answer
@@ -1549,6 +1552,89 @@ On the arm64 dev host (7.3), 13 of 13. Each rule undone fails its own check:
 - no search rule: 20 misses read as failures;
 - no retransmit, a late answer taken as one, truncation ignored, a reverse name
   shown, port 853 or the ring's losses not counted: each its own.
+
+### Which name a connection is for (#217)
+
+An egress row said `1.2.3.4:443`, and an address of a CDN is thousands of names.
+The answers the target read say which name it had asked for. Each connection it
+opened carries them (`NetConn.names`, `name_state`), and so does each connect that
+failed (`NetErrorEvent`).
+
+- **The kernel sends the answers as they are,** up to 1,024 bytes past the
+  question, behind their response, and ptop parses them (`parseDNSAnswers`). A
+  ring is read in the order its records were reserved, not submitted: the first
+  version waited for the answers ahead of their response, and named nothing.
+- **A name is the process's and the connect's.** The table (`connNames`) is keyed
+  by the process that read the answer and the address. A connection takes what
+  its process had read before its connect() (`net_val.tgid`, `syn_sent_ns`). What
+  a child resolved is not its parent's.
+- **The states are what is known,** and there is no best guess:
+  - `RESOLVED`: one name, live at the connect. A name is live for its TTL, or
+    for 30s when that is shorter: a program resolves and then connects, and a TTL
+    of 0 is common.
+  - `AMBIGUOUS`: several, the latest first.
+  - `EXPIRED`: the process kept an address past its TTL.
+  - `UNRESOLVED`: it read no answer with this address.
+  - `UNSPECIFIED`: accepted, older than the capture, no dns probe, or an answer
+    that may have named it was lost, cut or not understood. A loss is dated, and
+    spoils only the connections after it.
+- **A connect's name waits for the answers read before it.** They come by another
+  ring, read every 50ms. A connection's row is named again at each reading until
+  they are in. A failed connect is one event, so it waits, 500ms at most.
+- **A peer carries every name its address was resolved from** (`PeerHealth.names`),
+  not which of them its connections were for.
+- **What the target asks of each zone** (`Dns.zones`): queries, names it had not
+  asked for before, the bytes in front of the zone, and those names' entropy. A
+  tunnel's names are new each time, long, of many characters. A CDN's hashed ones
+  are few and come back. No verdict. A zone is the registered domain, by the
+  public suffix list (`golang.org/x/net/publicsuffix`, a module gRPC brings
+  already). `Dns.names` is every name asked for.
+- **The program is at the old verifiers' edge.** The answers' place used the
+  length the name's loop had returned, and the verifier then followed each of
+  its 48 ends alone, in each of the 4 messages a call can carry: 5.10 gave up past
+  a million instructions. Read back from the record, the length is any number:
+  292k instructions became 138k on 7.3, against 121k without the answers.
+- **What it cannot say:**
+  - A name from `/etc/hosts`, DNS over TLS or HTTPS, a resolver behind a unix
+    socket (nscd, systemd-resolved's own API) or a cache filled before the
+    capture. Its connection is `UNRESOLVED`. The resolvers' own functions are the
+    next part of #217.
+  - A resolver that is another process of the target: the answer is that
+    process's.
+  - The hints of an HTTPS record, and an address past the 1,024 bytes.
+  - A CNI that rewrites the address at connect() shows the backend's.
+
+The selftest's `names` case runs a glibc program (`testdata/names.c`) that
+resolves and connects as told, by pid and in a cgroup. Each planted address is one
+connection, graded by its name and state: one name, two on one address, an alias,
+a TTL of 0, one that is over, a mapped and an IPv6 address, one resolved after the
+connect, one by a child, none, one from before the attach, and the first and the
+last of an answer of 90 addresses. Then two refused connects, a peer's names, and
+300 queries each of a tunnel's zone and a CDN's.
+
+Last, 64 answers read at once into a ring of one page: a connection before the
+loss is `UNRESOLVED`, and one after it is not.
+
+On the arm64 dev host (7.3), 13 of 13. Each rule undone fails its own check:
+- the table by address alone: the child's name is its parent's (in the cgroup);
+- an answer read after the connect taken: the one resolved too late is resolved;
+- no expiry, or no 30s: the name that is over is live, or the TTL of 0 is over;
+- the latest of several taken as the name: 127.0.0.63 reads resolved;
+- a cut answer not said: its 90th address reads unresolved;
+- a lost answer not said: the connection after it reads unresolved;
+- a connection from before the attach asked about: unresolved;
+- a failed connect that does not wait: no refused connect has a name;
+- AAAA answers left out: the IPv6 connection;
+- every name new, or the dots counted: the CDN's 300 for 20, the entropy.
+
+A mapped address is unmapped in two places, so `connnames_test.go` holds that one.
+
+The losses are read before the table is said to be complete up to a moment
+(`advanceNames`). Read once a second with the snapshot, as they first were, a
+connection opened in that second was told to have no name, for good.
+
+The cost (`bench/results/2026-12-24-aarch64-dns-answers-cost.txt`): +0.2 to +0.5µs
+a query with an answer, and ptop's 2µs a query become 4 to 5.
 
 ### A probe that attached can still miss calls (#210)
 

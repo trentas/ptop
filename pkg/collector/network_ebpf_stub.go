@@ -7,7 +7,7 @@ import "errors"
 // NetworkEBPFCollector is a no-op stub for builds without -tags=ebpf on
 // platforms that don't have a Tier 1 substitute. macOS has its own
 // real implementation in network_darwin.go.
-type NetworkEBPFCollector struct{}
+type NetworkEBPFCollector struct{ names *connNames }
 
 func NewNetworkEBPFCollector() *NetworkEBPFCollector {
 	return &NetworkEBPFCollector{}

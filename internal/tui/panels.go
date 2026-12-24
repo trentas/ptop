@@ -858,7 +858,7 @@ func renderNetMini(conns []collector.NetConn, w, h int, showTraffic bool) string
 		if dir == "" {
 			dir = "↔"
 		}
-		remote := lipgloss.NewStyle().Foreground(ColorBright).Background(ColorPanel).Width(remoteW).Render(truncate(dir+" "+c.Remote, remoteW))
+		remote := lipgloss.NewStyle().Foreground(ColorBright).Background(ColorPanel).Width(remoteW).Render(truncate(dir+" "+c.Remote+connName(c), remoteW))
 		state := lipgloss.NewStyle().Foreground(netStateColor(c.State)).Background(ColorPanel).Width(stateW).Render(c.State)
 		latText, latColor := netLatency(c, "%.0fms")
 		lat := lipgloss.NewStyle().Foreground(latColor).Background(ColorPanel).Width(latW).Align(lipgloss.Right).
@@ -872,6 +872,18 @@ func renderNetMini(conns []collector.NetConn, w, h int, showTraffic bool) string
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// connName is what follows a connection's peer: the name it was resolved from
+// (#217), with a ? where that is not certain.
+func connName(c collector.NetConn) string {
+	switch {
+	case len(c.Names) == 0:
+		return ""
+	case c.NameState == collector.ConnNameResolved:
+		return " " + c.Names[0]
+	}
+	return " " + c.Names[0] + "?"
 }
 
 // ─── Memory ──────────────────────────────────────────────────────────────────
