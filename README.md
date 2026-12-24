@@ -1127,13 +1127,31 @@ program start and about 0.6µs a TCP connection, on the thread that makes them.
 ptop itself takes ~2.6% of a core at 11,000 program starts a second, and
 ~110 MiB with a full 64 MiB ring.
 
+**It has a budget** (#220): 5% of one core (`--node-max-cpu`), the probes and
+ptop together, and 160 MiB (`--node-max-memory`). Past a burst it stops
+watching one kind at a time, the most expensive first: connections, then
+credential changes, then program starts. Far past it, everything but program
+starts goes at once. Each comes back when the excess has been paid for. A dump
+that overlaps such a time lists it, so "no connection" and "not watching
+between 14:02 and 14:09" do not read the same. `ptop --node --dry-run` prints
+the budget and the order.
+
+Measured from outside ptop, a minute of each load with every default
+([raw data](bench/results/2026-12-24-aarch64-node-budget.txt)):
+
+| Load | CPU, of one core | What was shed |
+|---|---:|---|
+| 11,000 program starts a second | 2.9% | nothing |
+| 110,000 TCP connections a second | 2.3% (30% with no budget) | connections, most of the time |
+| both at once | 4.8% | connections, most of the time |
+| connections, 3s on and 3s off | 2.8% | connections, most of the time |
+
 It takes the capabilities of the default grant (`ptop --caps` has its row), and
 in a container the host's pid namespace too: cgroup paths and pod names are read
 through pid 1's root. Without it, what is older than ptop stays unresolved.
 
 Not there yet: DNS names (#217, #237), credential-file reads (#225), failures
-(#234), triggers (#235) and a budget that sheds load by itself (#220). There is
-no dump command in the CLI either: a client speaks gRPC. On a host whose
+(#234) and triggers (#235). There is no dump command in the CLI either: a client speaks gRPC. On a host whose
 containers are in cgroup v1 most events stay unresolved, and the probe says so.
 
 ## Architecture

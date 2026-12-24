@@ -125,6 +125,7 @@ func suite() []selfCase {
 		{"unmatched", "a target filter that matches nothing fails every probe behind it, with both numbers; an idle target and a real filter fail nothing (#199)", checkUnmatched},
 		{"tree", "ptop -- <command>: a script four levels deep, its plants and leaves each living milliseconds, counted exactly by path, by exit and by syscall, nothing from outside the tree; its exit code, stdout and stderr passed through; a SIGTERM passed on and a SIGINT left to the terminal; a SIGKILL death reported as one; what outlived it said (#226)", checkTree},
 		{"node", "ptop --node: two pods' execs, connects, accepts and credential changes, exact in a dumped window and attributed by name, a pod already gone included; a program written after its pod started told from one that was there; what the kernel's ring lost, counted (#214)", checkNode},
+		{"nodebudget", "ptop --node under a flood of connections: its estimate of its programs' cost against the kernel's, everything but the execs shed by the hard stop, said on the dumps that overlap it, and back once it is over (#220)", checkNodeBudget},
 		{"report", "a --for window counts the calls made in it and not before, credits writes to their file, ends when its target exits (#156), and judges the fds open against the limit (#203)", checkReport},
 	}
 }

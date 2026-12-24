@@ -145,6 +145,48 @@ struct {
     __type(value, __u64);
 } node_lost SEC(".maps");
 
+// What each program costs, for the budget (#220): every run counted, and one in
+// 64 timed. The gap to the next timed run is drawn at random, since a
+// connection's transitions repeat and a fixed one could time the same step of
+// every connection.
+struct node_cost {
+    __u64 runs;
+    __u64 timed;
+    __u64 timed_ns;
+    __u64 left; // runs until the next one timed
+};
+struct {
+    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+    __uint(max_entries, NODE_KINDS);
+    __type(key, __u32);
+    __type(value, struct node_cost);
+} node_cost SEC(".maps");
+
+static __always_inline __u64 cost_begin(__u32 prog)
+{
+    struct node_cost *c = bpf_map_lookup_elem(&node_cost, &prog);
+    if (!c)
+        return 0;
+    c->runs++;
+    if (c->left) {
+        c->left--;
+        return 0;
+    }
+    c->left = bpf_get_prandom_u32() & 127; // 63.5 on average
+    return bpf_ktime_get_ns();
+}
+
+static __always_inline void cost_end(__u32 prog, __u64 t0)
+{
+    if (!t0)
+        return;
+    struct node_cost *c = bpf_map_lookup_elem(&node_cost, &prog);
+    if (!c)
+        return;
+    c->timed++;
+    c->timed_ns += bpf_ktime_get_ns() - t0;
+}
+
 static __always_inline void lost(__u32 kind)
 {
     __u64 *n = bpf_map_lookup_elem(&node_lost, &kind);
@@ -208,8 +250,7 @@ struct sched_process_exec_args {
     int _old_pid;
 };
 
-SEC("tracepoint/sched/sched_process_exec")
-int handle_node_exec(struct sched_process_exec_args *ctx)
+static __always_inline int node_exec(struct sched_process_exec_args *ctx)
 {
     struct node_event *e = bpf_ringbuf_reserve(&node_events, sizeof(*e), 0);
     if (!e) {
@@ -258,6 +299,15 @@ int handle_node_exec(struct sched_process_exec_args *ctx)
     return 0;
 }
 
+SEC("tracepoint/sched/sched_process_exec")
+int handle_node_exec(struct sched_process_exec_args *ctx)
+{
+    __u64 t0 = cost_begin(NODE_EXEC);
+    node_exec(ctx);
+    cost_end(NODE_EXEC, t0);
+    return 0;
+}
+
 // sock/inet_sock_set_state, checked against the running kernel's format
 // (tplayout.go).
 struct sock_set_state_args {
@@ -291,8 +341,7 @@ static __always_inline __u64 sock_cgroup_id(const void *sk)
     return BPF_CORE_READ(cg, kn, id);
 }
 
-SEC("tracepoint/sock/inet_sock_set_state")
-int handle_node_tcp(struct sock_set_state_args *ctx)
+static __always_inline int node_tcp(struct sock_set_state_args *ctx)
 {
     __u32 kind;
     if (ctx->newstate == TCP_SYN_SENT)
@@ -327,6 +376,15 @@ int handle_node_tcp(struct sock_set_state_args *ctx)
     return 0;
 }
 
+SEC("tracepoint/sock/inet_sock_set_state")
+int handle_node_tcp(struct sock_set_state_args *ctx)
+{
+    __u64 t0 = cost_begin(NODE_CONNECT);
+    node_tcp(ctx);
+    cost_end(NODE_CONNECT, t0);
+    return 0;
+}
+
 static __always_inline __u64 caps_of(const struct cred___ptop *c)
 {
     __u64 caps = 0;
@@ -335,8 +393,7 @@ static __always_inline __u64 caps_of(const struct cred___ptop *c)
     return caps;
 }
 
-SEC("kprobe/commit_creds")
-int BPF_KPROBE(handle_node_cred, const struct cred___ptop *new)
+static __always_inline int node_cred(const struct cred___ptop *new)
 {
     struct task_struct___ptop *task = (void *)bpf_get_current_task();
     const struct cred___ptop *old = BPF_CORE_READ(task, cred);
@@ -364,8 +421,16 @@ int BPF_KPROBE(handle_node_cred, const struct cred___ptop *new)
     return 0;
 }
 
-SEC("tp_btf/cgroup_mkdir")
-int BPF_PROG(handle_node_mkdir, struct cgroup___ptop *cgrp, const char *path)
+SEC("kprobe/commit_creds")
+int BPF_KPROBE(handle_node_cred, const struct cred___ptop *new)
+{
+    __u64 t0 = cost_begin(NODE_CRED);
+    node_cred(new);
+    cost_end(NODE_CRED, t0);
+    return 0;
+}
+
+static __always_inline int node_mkdir(struct cgroup___ptop *cgrp, const char *path)
 {
     if (BPF_CORE_READ(cgrp, root, hierarchy_id) != 0)
         return 0; // a v1 hierarchy numbers its cgroups on its own
@@ -381,5 +446,14 @@ int BPF_PROG(handle_node_mkdir, struct cgroup___ptop *cgrp, const char *path)
     if (n == sizeof(e->path))
         e->flags |= NODE_F_PATH_CUT;
     submit(e);
+    return 0;
+}
+
+SEC("tp_btf/cgroup_mkdir")
+int BPF_PROG(handle_node_mkdir, struct cgroup___ptop *cgrp, const char *path)
+{
+    __u64 t0 = cost_begin(NODE_MKDIR);
+    node_mkdir(cgrp, path);
+    cost_end(NODE_MKDIR, t0);
     return 0;
 }

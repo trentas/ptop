@@ -20,20 +20,37 @@ import (
 // nodeOnly go with --node, and nodeTakes are the others that do. Every other
 // flag chooses a target, or how one is shown, and node mode has none.
 var (
-	nodeOnly  = []string{"events", "node-ring-bytes", "node-ring-age"}
+	nodeOnly  = []string{"events", "node-ring-bytes", "node-ring-age", "node-max-cpu", "node-max-memory", "dry-run"}
 	nodeTakes = map[string]bool{
 		"node": true, "serve": true, "serve-tls-cert": true, "serve-tls-key": true,
 		"serve-tls-client-ca": true, "serve-insecure": true, "pprof": true,
 	}
 )
 
-func checkNodeFlags(nodeMode bool, serveAddr, events string, ringBytes int, ringAge time.Duration, given map[string]bool) error {
+// nodeFlags is what --node was given.
+type nodeFlags struct {
+	on        bool
+	events    string
+	ringBytes int
+	ringAge   time.Duration
+	maxCPU    float64 // % of one core
+	maxMemory int     // MiB
+	dryRun    bool
+}
+
+func (f nodeFlags) options() node.Options {
+	return node.Options{RingBytes: f.ringBytes, RingAge: f.ringAge, Budget: node.Budget{
+		MaxCPUPct: f.maxCPU, MaxMemoryBytes: uint64(f.maxMemory) << 20,
+	}}
+}
+
+func checkNodeFlags(n nodeFlags, serveAddr string, given map[string]bool) error {
 	for _, f := range nodeOnly {
-		if given[f] && !nodeMode {
+		if given[f] && !n.on {
 			return fmt.Errorf("--%s goes with --node", f)
 		}
 	}
-	if !nodeMode {
+	if !n.on {
 		return nil
 	}
 	for f := range given {
@@ -41,16 +58,22 @@ func checkNodeFlags(nodeMode bool, serveAddr, events string, ringBytes int, ring
 			return fmt.Errorf("--%s does not go with --node: it records every process, and shows none", f)
 		}
 	}
-	if serveAddr == "" {
+	if serveAddr == "" && !n.dryRun {
 		return errors.New("--node needs --serve: the recording is sent only to a client that asks for it")
 	}
-	if ringBytes < node.MinRingBytes {
+	if n.ringBytes < node.MinRingBytes {
 		return fmt.Errorf("--node-ring-bytes must be at least %d", node.MinRingBytes)
 	}
-	if ringAge < time.Second {
+	if n.ringAge < time.Second {
 		return errors.New("--node-ring-age must be at least 1s")
 	}
-	return node.CheckClasses(events)
+	if n.maxCPU <= 0 || n.maxMemory <= 0 {
+		return errors.New("--node-max-cpu and --node-max-memory must be above 0: node mode always has a budget")
+	}
+	if err := node.CheckMemory(n.ringBytes, uint64(n.maxMemory)<<20); err != nil {
+		return fmt.Errorf("%w: lower --node-ring-bytes or raise --node-max-memory", err)
+	}
+	return node.CheckClasses(n.events)
 }
 
 // runNode records the machine until SIGINT or SIGTERM (#214).

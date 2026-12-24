@@ -195,6 +195,8 @@ ptop/
 │   │   ├── owner.go               a cgroup id → host, container or pod: the kernel's mkdir records, and a walk for the older ones
 │   │   ├── ring.go                the events held, by bytes and by age, and since when all of them are
 │   │   ├── recorder.go            the read loop, the losses placed in time, a window's dump
+│   │   ├── budget.go              the budget, the order kinds are shed in, the governor that decides: no clock, no I/O (#220)
+│   │   ├── govern.go              what node mode costs, read every second; hooks detached and put back; the sheds on a dump (#220)
 │   │   └── event.go               a kernel record → streampb.NodeEvent
 │   ├── report/                    stream events → bounded CaptureReport (#156)
 │   ├── mcp/                       ptop --mcp: the capture as an MCP tool over stdio (#187)
@@ -3315,8 +3317,8 @@ gRPC service of its own (`NodeRecorderService`). A client that expects
     after the event;
   - a capability exercised rather than gained, and an executable mapping: both
     hook a path that runs often;
-  - DNS (#217, #237), credential files read (#225), failures (#234). Budget
-    shedding (#220) and triggers (#235) are not there yet either.
+  - DNS (#217, #237), credential files read (#225), failures (#234). Triggers
+    (#235) are not there yet either.
 
 The selftest's `node` case makes two pods out of cgroups named as the kubelet
 names them. One is older than the recorder. The other is made after it and is
@@ -3335,6 +3337,76 @@ On the arm64 dev host (7.3), 17 of 17. Each rule undone fails its own check:
 - every `commit_creds` recorded: 12 changes that changed nothing.
 
 No flush passes there by luck, and fails `internal/node`'s tests every run.
+
+### Node mode stays within a budget, and says what that cost (#220)
+
+An always-on recorder has two ways to fail: it takes the CPU of a node that is
+already short of it, or it protects itself by dropping, and the gap is later
+read as "nothing happened". So node mode has a budget (`--node-max-cpu`, 5% of
+one core; `--node-max-memory`, 160 MiB), and what it does to stay within it is
+an interval on the wire (`NodeShed`).
+
+- **What it costs is measured every second** (`govern`).
+  - The programs: each counts its runs and times one in 64, the gap drawn at
+    random (`node_cost`). Their cost is the runs at the mean of the timed ones,
+    per program, never pooled: an exec costs ten times a TCP transition. It
+    reads about a fifth under the kernel's own statistics, which also time the
+    accounting. `BPF_ENABLE_STATS` is not used: it slows every program on the
+    host.
+  - ptop: `getrusage`, and resident memory with the maps' memlock figure.
+- **One account decides** (`governor`): the debt is what was spent past the
+  budget and not yet earned back.
+  - Ten seconds' worth of the budget is let through as a burst. Past it, one
+    unit is shed, and the next only after as much again.
+  - A unit comes back once the debt is paid, the cooldown (30s) is over and
+    what is left on takes under half the budget. Paying first is what holds the
+    average since the start to the budget, whatever the load does. A moving
+    average did not: a two-second burst a minute, half the budget on average,
+    had the connections off half the time.
+  - Shed again soon after, the cooldown doubles, up to 16 minutes.
+- **The order** (`shedOrder`): connections, credential changes, execs. A
+  cgroup's creation is never shed: it fires once a container and names the
+  rest.
+- **The hard stop:** three readings in a row over twice the budget take
+  everything but the execs at once. If the execs are the cost, three more take
+  them too.
+- **A shed is a detach,** so what is off costs the machine nothing. Its interval
+  opens before the detach and closes after the attach.
+- **A dump whose window overlaps one** lists it with its reason and is
+  `partial`. It is incomplete only for the kinds shed: the execs asked for
+  alone are still a whole window.
+- **A dump's own CPU is the client's.** ptop cannot tell it from the
+  recording's, and a client that asks without a pause costs it a whole core.
+  So while dumps run, ptop's cost is the records it read at the price a
+  reading with no dump in it gave (`price`). Counted as ptop's, the dumps kept
+  the connections off for ever. Not counted at all, they would have hidden a
+  flood.
+- **Memory over the budget shrinks the ring,** by a quarter at most a second.
+  The ring then covers less time, and `covered_from` says so. A ring that could
+  not fit its budget once full is refused at startup (`CheckMemory`).
+- **`--node --dry-run` prints** the budget, the method and the order. Every
+  dump carries them too (`NodeBudget`), with the last reading.
+
+The selftest's `nodebudget` case floods the host with connections from another
+process. It first reads what that costs with no limit, and grades the programs'
+runs (±2%) and time (±35%) against the kernel's statistics. The budget is then
+that cost over 2.6, so the flood is past the hard stop on any host. All along a
+client asks for dumps without a pause. It grades what is off and why, what the
+overlapping dump says, 20 execs planted meanwhile (all there), both hooks back
+after the flood, and 50 connects read whole after that. Each rule undone fails
+its own check:
+- dumps counted as ptop's cost: nothing comes back in 30s;
+- dumps hiding a flood: nothing is shed;
+- no hard stop: the credential changes stay on;
+- the sheds not put on the header: the overlap says nothing;
+- half the runs counted, or their time doubled: the kernel's statistics;
+- the execs first: 0 of the 20.
+
+`budget_test.go` drives the governor through an hour of each hostile load (a
+flood that never ends, one that swings about the limit, one that comes back as
+soon as it is watched for): the average stays under the budget, and it moves at
+most 40 times. `bench/nodeload/budget.sh` measures it from outside
+(`bench/results/2026-12-24-aarch64-node-budget.txt`).
 
 ---
 
@@ -3625,6 +3697,8 @@ ptop --pid <PID> --for 30s --probes cpu,syscalls,io --top 20   only those probes
 ptop --report out.json -- make test   run a command under observation, everything it starts included; exit as it did (#226)
 ptop --node --serve unix:///run/ptop.sock   record every process on the machine in memory; send a window when a client asks (#214)
 ptop --node ... --events security-core --node-ring-bytes N --node-ring-age 15m   its event class (the one there is) and its bounds
+ptop --node ... --node-max-cpu 5 --node-max-memory 160   its budget: % of one core, and MiB (#220)
+ptop --node --dry-run       print the budget, how it is measured and what is shed first, and exit
 ptop --mcp --mcp-allow-uid 1000      the --for capture as an MCP tool over stdio, for processes of uid 1000 (#187)
 ptop --mcp --mcp-allow-cgroup <path>  … for a cgroup subtree; --mcp-allow-any for every process (opt-in)
 ptop --caps                 which capabilities this binary holds, which collectors they run, which only in part here (#210)

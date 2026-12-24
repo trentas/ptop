@@ -168,6 +168,7 @@ node.bpf.o      bpf_get_current_comm
 node.bpf.o      bpf_get_current_pid_tgid
 node.bpf.o      bpf_get_current_task
 node.bpf.o      bpf_get_current_uid_gid
+node.bpf.o      bpf_get_prandom_u32
 node.bpf.o      bpf_ktime_get_boot_ns
 node.bpf.o      bpf_ktime_get_ns
 node.bpf.o      bpf_map_lookup_elem

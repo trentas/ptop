@@ -143,6 +143,55 @@ func (NodeAttribution) EnumDescriptor() ([]byte, []int) {
 	return file_node_proto_rawDescGZIP(), []int{1}
 }
 
+type NodeShedReason int32
+
+const (
+	NodeShedReason_NODE_SHED_REASON_UNSPECIFIED NodeShedReason = 0
+	NodeShedReason_NODE_SHED_REASON_BUDGET      NodeShedReason = 1 // over the CPU budget by more than a burst
+	NodeShedReason_NODE_SHED_REASON_HARD_STOP   NodeShedReason = 2 // over twice the budget, reading after reading
+)
+
+// Enum value maps for NodeShedReason.
+var (
+	NodeShedReason_name = map[int32]string{
+		0: "NODE_SHED_REASON_UNSPECIFIED",
+		1: "NODE_SHED_REASON_BUDGET",
+		2: "NODE_SHED_REASON_HARD_STOP",
+	}
+	NodeShedReason_value = map[string]int32{
+		"NODE_SHED_REASON_UNSPECIFIED": 0,
+		"NODE_SHED_REASON_BUDGET":      1,
+		"NODE_SHED_REASON_HARD_STOP":   2,
+	}
+)
+
+func (x NodeShedReason) Enum() *NodeShedReason {
+	p := new(NodeShedReason)
+	*p = x
+	return p
+}
+
+func (x NodeShedReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (NodeShedReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_node_proto_enumTypes[2].Descriptor()
+}
+
+func (NodeShedReason) Type() protoreflect.EnumType {
+	return &file_node_proto_enumTypes[2]
+}
+
+func (x NodeShedReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use NodeShedReason.Descriptor instead.
+func (NodeShedReason) EnumDescriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{2}
+}
+
 // NodeOwner is whose an event is, by the cgroup it ran in.
 type NodeOwner struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -928,18 +977,25 @@ type DumpHeader struct {
 	// The ring holds everything recorded since then: the recorder's start, or
 	// the last record evicted for room or age.
 	CoveredFrom *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=covered_from,json=coveredFrom,proto3" json:"covered_from,omitempty"`
-	// The window is whole: it begins no earlier than covered_from, does not end
-	// in the future, and no record was lost in it. A probe that is PARTIAL can
-	// still have missed an event; probe says which.
+	// The window is whole for the kinds asked for: it begins no earlier than
+	// covered_from, does not end in the future, and none of them was lost or
+	// shed in it. A probe that is PARTIAL can still have missed an event; probe
+	// says which.
 	Complete bool   `protobuf:"varint,4,opt,name=complete,proto3" json:"complete,omitempty"`
 	Events   uint64 `protobuf:"varint,5,opt,name=events,proto3" json:"events,omitempty"` // that follow
 	// Events in the window, of the kinds asked for, whose owner is unresolved.
 	Unresolved uint64 `protobuf:"varint,6,opt,name=unresolved,proto3" json:"unresolved,omitempty"`
 	// Records the kernel's ring had no room for, during the window.
-	Losses        []*NodeLoss `protobuf:"bytes,7,rep,name=losses,proto3" json:"losses,omitempty"`
-	Probe         *ProbeInfo  `protobuf:"bytes,8,opt,name=probe,proto3" json:"probe,omitempty"`
-	Ptop          *PtopBuild  `protobuf:"bytes,9,opt,name=ptop,proto3" json:"ptop,omitempty"`
-	Ring          *NodeRing   `protobuf:"bytes,10,opt,name=ring,proto3" json:"ring,omitempty"`
+	Losses []*NodeLoss `protobuf:"bytes,7,rep,name=losses,proto3" json:"losses,omitempty"`
+	// PARTIAL when a hook may miss events, and for a window that overlaps one of
+	// sheds.
+	Probe *ProbeInfo `protobuf:"bytes,8,opt,name=probe,proto3" json:"probe,omitempty"`
+	Ptop  *PtopBuild `protobuf:"bytes,9,opt,name=ptop,proto3" json:"ptop,omitempty"`
+	Ring  *NodeRing  `protobuf:"bytes,10,opt,name=ring,proto3" json:"ring,omitempty"`
+	// The times in the window when some kinds were not watched, to stay within
+	// the budget (#220). No event of theirs then is not "nothing happened".
+	Sheds         []*NodeShed `protobuf:"bytes,11,rep,name=sheds,proto3" json:"sheds,omitempty"`
+	Budget        *NodeBudget `protobuf:"bytes,12,opt,name=budget,proto3" json:"budget,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1044,6 +1100,185 @@ func (x *DumpHeader) GetRing() *NodeRing {
 	return nil
 }
 
+func (x *DumpHeader) GetSheds() []*NodeShed {
+	if x != nil {
+		return x.Sheds
+	}
+	return nil
+}
+
+func (x *DumpHeader) GetBudget() *NodeBudget {
+	if x != nil {
+		return x.Budget
+	}
+	return nil
+}
+
+// NodeShed is a time during which kinds were not watched.
+type NodeShed struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kinds         []NodeEventKind        `protobuf:"varint,1,rep,packed,name=kinds,proto3,enum=ptop.v1.NodeEventKind" json:"kinds,omitempty"`
+	From          *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	To            *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"` // absent: they still are not
+	Reason        NodeShedReason         `protobuf:"varint,4,opt,name=reason,proto3,enum=ptop.v1.NodeShedReason" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NodeShed) Reset() {
+	*x = NodeShed{}
+	mi := &file_node_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NodeShed) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NodeShed) ProtoMessage() {}
+
+func (x *NodeShed) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NodeShed.ProtoReflect.Descriptor instead.
+func (*NodeShed) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *NodeShed) GetKinds() []NodeEventKind {
+	if x != nil {
+		return x.Kinds
+	}
+	return nil
+}
+
+func (x *NodeShed) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *NodeShed) GetTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *NodeShed) GetReason() NodeShedReason {
+	if x != nil {
+		return x.Reason
+	}
+	return NodeShedReason_NODE_SHED_REASON_UNSPECIFIED
+}
+
+// NodeBudget is what node mode may cost, and what it does.
+type NodeBudget struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	MaxCpuPct      float64                `protobuf:"fixed64,1,opt,name=max_cpu_pct,json=maxCpuPct,proto3" json:"max_cpu_pct,omitempty"` // of one core
+	MaxMemoryBytes uint64                 `protobuf:"varint,2,opt,name=max_memory_bytes,json=maxMemoryBytes,proto3" json:"max_memory_bytes,omitempty"`
+	// The last second's reading: the programs, on the threads that trip them, and
+	// ptop's own process. Absent before the first. While a dump is sent, whose
+	// cost is not the recording's, ptop's is estimated from the records it read.
+	ProgramsCpuPct *float64 `protobuf:"fixed64,3,opt,name=programs_cpu_pct,json=programsCpuPct,proto3,oneof" json:"programs_cpu_pct,omitempty"`
+	PtopCpuPct     *float64 `protobuf:"fixed64,4,opt,name=ptop_cpu_pct,json=ptopCpuPct,proto3,oneof" json:"ptop_cpu_pct,omitempty"`
+	MemoryBytes    *uint64  `protobuf:"varint,5,opt,name=memory_bytes,json=memoryBytes,proto3,oneof" json:"memory_bytes,omitempty"` // ptop's resident memory, and the maps
+	Method         string   `protobuf:"bytes,6,opt,name=method,proto3" json:"method,omitempty"`                                     // how those were measured
+	ShedOrder      []string `protobuf:"bytes,7,rep,name=shed_order,json=shedOrder,proto3" json:"shed_order,omitempty"`              // what goes first, first
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *NodeBudget) Reset() {
+	*x = NodeBudget{}
+	mi := &file_node_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NodeBudget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NodeBudget) ProtoMessage() {}
+
+func (x *NodeBudget) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NodeBudget.ProtoReflect.Descriptor instead.
+func (*NodeBudget) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *NodeBudget) GetMaxCpuPct() float64 {
+	if x != nil {
+		return x.MaxCpuPct
+	}
+	return 0
+}
+
+func (x *NodeBudget) GetMaxMemoryBytes() uint64 {
+	if x != nil {
+		return x.MaxMemoryBytes
+	}
+	return 0
+}
+
+func (x *NodeBudget) GetProgramsCpuPct() float64 {
+	if x != nil && x.ProgramsCpuPct != nil {
+		return *x.ProgramsCpuPct
+	}
+	return 0
+}
+
+func (x *NodeBudget) GetPtopCpuPct() float64 {
+	if x != nil && x.PtopCpuPct != nil {
+		return *x.PtopCpuPct
+	}
+	return 0
+}
+
+func (x *NodeBudget) GetMemoryBytes() uint64 {
+	if x != nil && x.MemoryBytes != nil {
+		return *x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *NodeBudget) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *NodeBudget) GetShedOrder() []string {
+	if x != nil {
+		return x.ShedOrder
+	}
+	return nil
+}
+
 // NodeLoss is records lost between two readings of the kernel's counters.
 type NodeLoss struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
@@ -1060,7 +1295,7 @@ type NodeLoss struct {
 
 func (x *NodeLoss) Reset() {
 	*x = NodeLoss{}
-	mi := &file_node_proto_msgTypes[10]
+	mi := &file_node_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1072,7 +1307,7 @@ func (x *NodeLoss) String() string {
 func (*NodeLoss) ProtoMessage() {}
 
 func (x *NodeLoss) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[10]
+	mi := &file_node_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1085,7 +1320,7 @@ func (x *NodeLoss) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeLoss.ProtoReflect.Descriptor instead.
 func (*NodeLoss) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{10}
+	return file_node_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *NodeLoss) GetAfter() *timestamppb.Timestamp {
@@ -1119,7 +1354,7 @@ func (x *NodeLoss) GetRecords() uint64 {
 // NodeRing is the ring's bounds and what it holds.
 type NodeRing struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	MaxBytes      uint64                 `protobuf:"varint,1,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	MaxBytes      uint64                 `protobuf:"varint,1,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"` // less than what was configured once memory ran over the budget
 	MaxAgeSeconds uint64                 `protobuf:"varint,2,opt,name=max_age_seconds,json=maxAgeSeconds,proto3" json:"max_age_seconds,omitempty"`
 	Bytes         uint64                 `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	Events        uint64                 `protobuf:"varint,4,opt,name=events,proto3" json:"events,omitempty"`
@@ -1129,7 +1364,7 @@ type NodeRing struct {
 
 func (x *NodeRing) Reset() {
 	*x = NodeRing{}
-	mi := &file_node_proto_msgTypes[11]
+	mi := &file_node_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1141,7 +1376,7 @@ func (x *NodeRing) String() string {
 func (*NodeRing) ProtoMessage() {}
 
 func (x *NodeRing) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[11]
+	mi := &file_node_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1154,7 +1389,7 @@ func (x *NodeRing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeRing.ProtoReflect.Descriptor instead.
 func (*NodeRing) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{11}
+	return file_node_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *NodeRing) GetMaxBytes() uint64 {
@@ -1252,7 +1487,7 @@ const file_node_proto_rawDesc = "" +
 	"\fDumpResponse\x12-\n" +
 	"\x06header\x18\x01 \x01(\v2\x13.ptop.v1.DumpHeaderH\x00R\x06header\x12*\n" +
 	"\x05event\x18\x02 \x01(\v2\x12.ptop.v1.NodeEventH\x00R\x05eventB\x06\n" +
-	"\x04kind\"\x9f\x03\n" +
+	"\x04kind\"\xf5\x03\n" +
 	"\n" +
 	"DumpHeader\x12.\n" +
 	"\x04from\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
@@ -1267,7 +1502,28 @@ const file_node_proto_rawDesc = "" +
 	"\x05probe\x18\b \x01(\v2\x12.ptop.v1.ProbeInfoR\x05probe\x12&\n" +
 	"\x04ptop\x18\t \x01(\v2\x12.ptop.v1.PtopBuildR\x04ptop\x12%\n" +
 	"\x04ring\x18\n" +
-	" \x01(\v2\x11.ptop.v1.NodeRingR\x04ring\"\xb6\x01\n" +
+	" \x01(\v2\x11.ptop.v1.NodeRingR\x04ring\x12'\n" +
+	"\x05sheds\x18\v \x03(\v2\x11.ptop.v1.NodeShedR\x05sheds\x12+\n" +
+	"\x06budget\x18\f \x01(\v2\x13.ptop.v1.NodeBudgetR\x06budget\"\xc5\x01\n" +
+	"\bNodeShed\x12,\n" +
+	"\x05kinds\x18\x01 \x03(\x0e2\x16.ptop.v1.NodeEventKindR\x05kinds\x12.\n" +
+	"\x04from\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
+	"\x02to\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12/\n" +
+	"\x06reason\x18\x04 \x01(\x0e2\x17.ptop.v1.NodeShedReasonR\x06reason\"\xc2\x02\n" +
+	"\n" +
+	"NodeBudget\x12\x1e\n" +
+	"\vmax_cpu_pct\x18\x01 \x01(\x01R\tmaxCpuPct\x12(\n" +
+	"\x10max_memory_bytes\x18\x02 \x01(\x04R\x0emaxMemoryBytes\x12-\n" +
+	"\x10programs_cpu_pct\x18\x03 \x01(\x01H\x00R\x0eprogramsCpuPct\x88\x01\x01\x12%\n" +
+	"\fptop_cpu_pct\x18\x04 \x01(\x01H\x01R\n" +
+	"ptopCpuPct\x88\x01\x01\x12&\n" +
+	"\fmemory_bytes\x18\x05 \x01(\x04H\x02R\vmemoryBytes\x88\x01\x01\x12\x16\n" +
+	"\x06method\x18\x06 \x01(\tR\x06method\x12\x1d\n" +
+	"\n" +
+	"shed_order\x18\a \x03(\tR\tshedOrderB\x13\n" +
+	"\x11_programs_cpu_pctB\x0f\n" +
+	"\r_ptop_cpu_pctB\x0f\n" +
+	"\r_memory_bytes\"\xb6\x01\n" +
 	"\bNodeLoss\x120\n" +
 	"\x05after\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05after\x122\n" +
 	"\x06before\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x06before\x12*\n" +
@@ -1289,7 +1545,11 @@ const file_node_proto_rawDesc = "" +
 	"\x1bNODE_ATTRIBUTION_UNRESOLVED\x10\x01\x12\x19\n" +
 	"\x15NODE_ATTRIBUTION_HOST\x10\x02\x12\x1e\n" +
 	"\x1aNODE_ATTRIBUTION_CONTAINER\x10\x03\x12\x18\n" +
-	"\x14NODE_ATTRIBUTION_POD\x10\x042L\n" +
+	"\x14NODE_ATTRIBUTION_POD\x10\x04*o\n" +
+	"\x0eNodeShedReason\x12 \n" +
+	"\x1cNODE_SHED_REASON_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17NODE_SHED_REASON_BUDGET\x10\x01\x12\x1e\n" +
+	"\x1aNODE_SHED_REASON_HARD_STOP\x10\x022L\n" +
 	"\x13NodeRecorderService\x125\n" +
 	"\x04Dump\x12\x14.ptop.v1.DumpRequest\x1a\x15.ptop.v1.DumpResponse0\x01B\x84\x01\n" +
 	"\vcom.ptop.v1B\tNodeProtoP\x01Z-github.com/trentas/ptop/pkg/streampb;streampb\xa2\x02\x03PXX\xaa\x02\aPtop.V1\xca\x02\aPtop\\V1\xe2\x02\x13Ptop\\V1\\GPBMetadata\xea\x02\bPtop::V1b\x06proto3"
@@ -1306,62 +1566,71 @@ func file_node_proto_rawDescGZIP() []byte {
 	return file_node_proto_rawDescData
 }
 
-var file_node_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_node_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_node_proto_goTypes = []any{
 	(NodeEventKind)(0),            // 0: ptop.v1.NodeEventKind
 	(NodeAttribution)(0),          // 1: ptop.v1.NodeAttribution
-	(*NodeOwner)(nil),             // 2: ptop.v1.NodeOwner
-	(*NodeProcess)(nil),           // 3: ptop.v1.NodeProcess
-	(*NodeEvent)(nil),             // 4: ptop.v1.NodeEvent
-	(*NodeExec)(nil),              // 5: ptop.v1.NodeExec
-	(*NodeConnection)(nil),        // 6: ptop.v1.NodeConnection
-	(*NodeCredChange)(nil),        // 7: ptop.v1.NodeCredChange
-	(*NodeCreds)(nil),             // 8: ptop.v1.NodeCreds
-	(*DumpRequest)(nil),           // 9: ptop.v1.DumpRequest
-	(*DumpResponse)(nil),          // 10: ptop.v1.DumpResponse
-	(*DumpHeader)(nil),            // 11: ptop.v1.DumpHeader
-	(*NodeLoss)(nil),              // 12: ptop.v1.NodeLoss
-	(*NodeRing)(nil),              // 13: ptop.v1.NodeRing
-	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
-	(*ProbeInfo)(nil),             // 15: ptop.v1.ProbeInfo
-	(*PtopBuild)(nil),             // 16: ptop.v1.PtopBuild
+	(NodeShedReason)(0),           // 2: ptop.v1.NodeShedReason
+	(*NodeOwner)(nil),             // 3: ptop.v1.NodeOwner
+	(*NodeProcess)(nil),           // 4: ptop.v1.NodeProcess
+	(*NodeEvent)(nil),             // 5: ptop.v1.NodeEvent
+	(*NodeExec)(nil),              // 6: ptop.v1.NodeExec
+	(*NodeConnection)(nil),        // 7: ptop.v1.NodeConnection
+	(*NodeCredChange)(nil),        // 8: ptop.v1.NodeCredChange
+	(*NodeCreds)(nil),             // 9: ptop.v1.NodeCreds
+	(*DumpRequest)(nil),           // 10: ptop.v1.DumpRequest
+	(*DumpResponse)(nil),          // 11: ptop.v1.DumpResponse
+	(*DumpHeader)(nil),            // 12: ptop.v1.DumpHeader
+	(*NodeShed)(nil),              // 13: ptop.v1.NodeShed
+	(*NodeBudget)(nil),            // 14: ptop.v1.NodeBudget
+	(*NodeLoss)(nil),              // 15: ptop.v1.NodeLoss
+	(*NodeRing)(nil),              // 16: ptop.v1.NodeRing
+	(*timestamppb.Timestamp)(nil), // 17: google.protobuf.Timestamp
+	(*ProbeInfo)(nil),             // 18: ptop.v1.ProbeInfo
+	(*PtopBuild)(nil),             // 19: ptop.v1.PtopBuild
 }
 var file_node_proto_depIdxs = []int32{
 	1,  // 0: ptop.v1.NodeOwner.attribution:type_name -> ptop.v1.NodeAttribution
-	14, // 1: ptop.v1.NodeEvent.time:type_name -> google.protobuf.Timestamp
+	17, // 1: ptop.v1.NodeEvent.time:type_name -> google.protobuf.Timestamp
 	0,  // 2: ptop.v1.NodeEvent.kind:type_name -> ptop.v1.NodeEventKind
-	2,  // 3: ptop.v1.NodeEvent.owner:type_name -> ptop.v1.NodeOwner
-	3,  // 4: ptop.v1.NodeEvent.process:type_name -> ptop.v1.NodeProcess
-	5,  // 5: ptop.v1.NodeEvent.exec:type_name -> ptop.v1.NodeExec
-	6,  // 6: ptop.v1.NodeEvent.connection:type_name -> ptop.v1.NodeConnection
-	7,  // 7: ptop.v1.NodeEvent.cred_change:type_name -> ptop.v1.NodeCredChange
-	14, // 8: ptop.v1.NodeExec.namespace_started:type_name -> google.protobuf.Timestamp
-	14, // 9: ptop.v1.NodeExec.file_changed:type_name -> google.protobuf.Timestamp
-	8,  // 10: ptop.v1.NodeCredChange.before:type_name -> ptop.v1.NodeCreds
-	8,  // 11: ptop.v1.NodeCredChange.after:type_name -> ptop.v1.NodeCreds
-	14, // 12: ptop.v1.DumpRequest.from:type_name -> google.protobuf.Timestamp
-	14, // 13: ptop.v1.DumpRequest.to:type_name -> google.protobuf.Timestamp
+	3,  // 3: ptop.v1.NodeEvent.owner:type_name -> ptop.v1.NodeOwner
+	4,  // 4: ptop.v1.NodeEvent.process:type_name -> ptop.v1.NodeProcess
+	6,  // 5: ptop.v1.NodeEvent.exec:type_name -> ptop.v1.NodeExec
+	7,  // 6: ptop.v1.NodeEvent.connection:type_name -> ptop.v1.NodeConnection
+	8,  // 7: ptop.v1.NodeEvent.cred_change:type_name -> ptop.v1.NodeCredChange
+	17, // 8: ptop.v1.NodeExec.namespace_started:type_name -> google.protobuf.Timestamp
+	17, // 9: ptop.v1.NodeExec.file_changed:type_name -> google.protobuf.Timestamp
+	9,  // 10: ptop.v1.NodeCredChange.before:type_name -> ptop.v1.NodeCreds
+	9,  // 11: ptop.v1.NodeCredChange.after:type_name -> ptop.v1.NodeCreds
+	17, // 12: ptop.v1.DumpRequest.from:type_name -> google.protobuf.Timestamp
+	17, // 13: ptop.v1.DumpRequest.to:type_name -> google.protobuf.Timestamp
 	0,  // 14: ptop.v1.DumpRequest.kinds:type_name -> ptop.v1.NodeEventKind
-	11, // 15: ptop.v1.DumpResponse.header:type_name -> ptop.v1.DumpHeader
-	4,  // 16: ptop.v1.DumpResponse.event:type_name -> ptop.v1.NodeEvent
-	14, // 17: ptop.v1.DumpHeader.from:type_name -> google.protobuf.Timestamp
-	14, // 18: ptop.v1.DumpHeader.to:type_name -> google.protobuf.Timestamp
-	14, // 19: ptop.v1.DumpHeader.covered_from:type_name -> google.protobuf.Timestamp
-	12, // 20: ptop.v1.DumpHeader.losses:type_name -> ptop.v1.NodeLoss
-	15, // 21: ptop.v1.DumpHeader.probe:type_name -> ptop.v1.ProbeInfo
-	16, // 22: ptop.v1.DumpHeader.ptop:type_name -> ptop.v1.PtopBuild
-	13, // 23: ptop.v1.DumpHeader.ring:type_name -> ptop.v1.NodeRing
-	14, // 24: ptop.v1.NodeLoss.after:type_name -> google.protobuf.Timestamp
-	14, // 25: ptop.v1.NodeLoss.before:type_name -> google.protobuf.Timestamp
-	0,  // 26: ptop.v1.NodeLoss.kind:type_name -> ptop.v1.NodeEventKind
-	9,  // 27: ptop.v1.NodeRecorderService.Dump:input_type -> ptop.v1.DumpRequest
-	10, // 28: ptop.v1.NodeRecorderService.Dump:output_type -> ptop.v1.DumpResponse
-	28, // [28:29] is the sub-list for method output_type
-	27, // [27:28] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	12, // 15: ptop.v1.DumpResponse.header:type_name -> ptop.v1.DumpHeader
+	5,  // 16: ptop.v1.DumpResponse.event:type_name -> ptop.v1.NodeEvent
+	17, // 17: ptop.v1.DumpHeader.from:type_name -> google.protobuf.Timestamp
+	17, // 18: ptop.v1.DumpHeader.to:type_name -> google.protobuf.Timestamp
+	17, // 19: ptop.v1.DumpHeader.covered_from:type_name -> google.protobuf.Timestamp
+	15, // 20: ptop.v1.DumpHeader.losses:type_name -> ptop.v1.NodeLoss
+	18, // 21: ptop.v1.DumpHeader.probe:type_name -> ptop.v1.ProbeInfo
+	19, // 22: ptop.v1.DumpHeader.ptop:type_name -> ptop.v1.PtopBuild
+	16, // 23: ptop.v1.DumpHeader.ring:type_name -> ptop.v1.NodeRing
+	13, // 24: ptop.v1.DumpHeader.sheds:type_name -> ptop.v1.NodeShed
+	14, // 25: ptop.v1.DumpHeader.budget:type_name -> ptop.v1.NodeBudget
+	0,  // 26: ptop.v1.NodeShed.kinds:type_name -> ptop.v1.NodeEventKind
+	17, // 27: ptop.v1.NodeShed.from:type_name -> google.protobuf.Timestamp
+	17, // 28: ptop.v1.NodeShed.to:type_name -> google.protobuf.Timestamp
+	2,  // 29: ptop.v1.NodeShed.reason:type_name -> ptop.v1.NodeShedReason
+	17, // 30: ptop.v1.NodeLoss.after:type_name -> google.protobuf.Timestamp
+	17, // 31: ptop.v1.NodeLoss.before:type_name -> google.protobuf.Timestamp
+	0,  // 32: ptop.v1.NodeLoss.kind:type_name -> ptop.v1.NodeEventKind
+	10, // 33: ptop.v1.NodeRecorderService.Dump:input_type -> ptop.v1.DumpRequest
+	11, // 34: ptop.v1.NodeRecorderService.Dump:output_type -> ptop.v1.DumpResponse
+	34, // [34:35] is the sub-list for method output_type
+	33, // [33:34] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_node_proto_init() }
@@ -1381,13 +1650,14 @@ func file_node_proto_init() {
 		(*DumpResponse_Header)(nil),
 		(*DumpResponse_Event)(nil),
 	}
+	file_node_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_node_proto_rawDesc), len(file_node_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   12,
+			NumEnums:      3,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
