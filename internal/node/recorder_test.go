@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/netip"
 	"sync"
@@ -18,15 +19,50 @@ import (
 // until the recorder reads them.
 type fake struct {
 	recs chan bpf.NodeRecord
-	once sync.Once
 
 	mu   sync.Mutex
 	lost map[bpf.NodeKind]uint64
+	off  map[bpf.NodeHook]bool
+	cost float64 // % of a core the programs take while connections are on
+	ns   float64
+	read time.Time
+	stay bool // Attach fails
+	shut bool
 }
+
+func (f *fake) Attach(h bpf.NodeHook) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stay {
+		return errors.New("no")
+	}
+	delete(f.off, h)
+	return nil
+}
+func (f *fake) Detach(h bpf.NodeHook) { f.mu.Lock(); f.off[h] = true; f.mu.Unlock() }
+func (f *fake) Attached(h bpf.NodeHook) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.off[h]
+}
+func (f *fake) Cost() (bpf.NodeCost, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := time.Now()
+	if !f.off[bpf.NodeHookTCP] && !f.read.IsZero() {
+		f.ns += f.cost / 100 * float64(now.Sub(f.read))
+	}
+	f.read = now
+	return bpf.NodeCost{Ns: f.ns}, nil
+}
+func (f *fake) MapBytes() uint64 { return 0 }
+func (f *fake) load(pct float64) { f.mu.Lock(); f.cost = pct; f.mu.Unlock() }
 
 const flushMark = ^bpf.NodeKind(0)
 
-func newFake() *fake { return &fake{recs: make(chan bpf.NodeRecord, 1000)} }
+func newFake() *fake {
+	return &fake{recs: make(chan bpf.NodeRecord, 1000), off: map[bpf.NodeHook]bool{}}
+}
 
 func (f *fake) Next() (bpf.NodeRecord, error) {
 	r, ok := <-f.recs
@@ -38,7 +74,14 @@ func (f *fake) Next() (bpf.NodeRecord, error) {
 	}
 	return r, nil
 }
-func (f *fake) Flush() error { f.recs <- bpf.NodeRecord{Kind: flushMark}; return nil }
+func (f *fake) Flush() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.shut {
+		f.recs <- bpf.NodeRecord{Kind: flushMark}
+	}
+	return nil
+}
 func (f *fake) Lost() map[bpf.NodeKind]uint64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -53,7 +96,15 @@ func (f *fake) lose(k bpf.NodeKind, total uint64) {
 	defer f.mu.Unlock()
 	f.lost = map[bpf.NodeKind]uint64{k: total}
 }
-func (f *fake) Close() error { f.once.Do(func() { close(f.recs) }); return nil }
+func (f *fake) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.shut {
+		close(f.recs)
+	}
+	f.shut = true
+	return nil
+}
 
 func record(kind bpf.NodeKind, cgroup uint64) bpf.NodeRecord {
 	r := bpf.NodeRecord{
@@ -93,6 +144,7 @@ func testRecorder(t *testing.T, opts Options) (*Recorder, *fake) {
 	own.now = time.Now
 	own.walk()
 	f := newFake()
+	opts.self = func() (time.Duration, uint64, bool) { return 0, 0, true }
 	r := start(f, own, nil, nil, opts)
 	t.Cleanup(func() { _ = r.Close() })
 	return r, f
@@ -220,15 +272,10 @@ func TestDumpAfterCloseIsRefused(t *testing.T) {
 	r, _ := testRecorder(t, Options{})
 	_ = r.Close()
 	<-r.done
-	r.src = closedSource{r.src}
 	if err := r.Dump(context.Background(), &pb.DumpRequest{}, func(*pb.DumpResponse) error { return nil }); err == nil {
 		t.Error("a dump of a closed recorder was answered")
 	}
 }
-
-type closedSource struct{ source }
-
-func (closedSource) Flush() error { return nil }
 
 // The program of a container's own image, and one dropped into it since.
 func TestExecSaysWhetherItsFileCameAfterTheContainer(t *testing.T) {

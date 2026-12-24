@@ -154,18 +154,53 @@ message DumpHeader {
   // The ring holds everything recorded since then: the recorder's start, or
   // the last record evicted for room or age.
   google.protobuf.Timestamp covered_from = 3;
-  // The window is whole: it begins no earlier than covered_from, does not end
-  // in the future, and no record was lost in it. A probe that is PARTIAL can
-  // still have missed an event; probe says which.
+  // The window is whole for the kinds asked for: it begins no earlier than
+  // covered_from, does not end in the future, and none of them was lost or
+  // shed in it. A probe that is PARTIAL can still have missed an event; probe
+  // says which.
   bool complete = 4;
   uint64 events = 5; // that follow
   // Events in the window, of the kinds asked for, whose owner is unresolved.
   uint64 unresolved = 6;
   // Records the kernel's ring had no room for, during the window.
   repeated NodeLoss losses = 7;
+  // PARTIAL when a hook may miss events, and for a window that overlaps one of
+  // sheds.
   ProbeInfo probe = 8;
   PtopBuild ptop = 9;
   NodeRing ring = 10;
+  // The times in the window when some kinds were not watched, to stay within
+  // the budget (#220). No event of theirs then is not "nothing happened".
+  repeated NodeShed sheds = 11;
+  NodeBudget budget = 12;
+}
+
+enum NodeShedReason {
+  NODE_SHED_REASON_UNSPECIFIED = 0;
+  NODE_SHED_REASON_BUDGET = 1; // over the CPU budget by more than a burst
+  NODE_SHED_REASON_HARD_STOP = 2; // over twice the budget, reading after reading
+}
+
+// NodeShed is a time during which kinds were not watched.
+message NodeShed {
+  repeated NodeEventKind kinds = 1;
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3; // absent: they still are not
+  NodeShedReason reason = 4;
+}
+
+// NodeBudget is what node mode may cost, and what it does.
+message NodeBudget {
+  double max_cpu_pct = 1; // of one core
+  uint64 max_memory_bytes = 2;
+  // The last second's reading: the programs, on the threads that trip them, and
+  // ptop's own process. Absent before the first. While a dump is sent, whose
+  // cost is not the recording's, ptop's is estimated from the records it read.
+  optional double programs_cpu_pct = 3;
+  optional double ptop_cpu_pct = 4;
+  optional uint64 memory_bytes = 5; // ptop's resident memory, and the maps
+  string method = 6; // how those were measured
+  repeated string shed_order = 7; // what goes first, first
 }
 
 // NodeLoss is records lost between two readings of the kernel's counters.
@@ -181,7 +216,7 @@ message NodeLoss {
 
 // NodeRing is the ring's bounds and what it holds.
 message NodeRing {
-  uint64 max_bytes = 1;
+  uint64 max_bytes = 1; // less than what was configured once memory ran over the budget
   uint64 max_age_seconds = 2;
   uint64 bytes = 3;
   uint64 events = 4;

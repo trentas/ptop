@@ -1,6 +1,7 @@
 package node
 
 import (
+	"iter"
 	"testing"
 	"time"
 )
@@ -78,5 +79,41 @@ func TestRingTakesARecordLargerThanItself(t *testing.T) {
 	r.add(time.Unix(5, 0), make([]byte, 200))
 	if _, m := held(&r); len(m) != 0 || r.bytes != 0 || !r.since.Equal(time.Unix(5, 0)) {
 		t.Errorf("%d held, %d bytes, covering from %v", len(m), r.bytes, r.since)
+	}
+}
+
+func TestBetweenSkipsOnlyWhatIsOutside(t *testing.T) {
+	r := ring{maxBytes: 64 << 20, maxAge: time.Hour}
+	start := time.Unix(1000, 0)
+	const n = 20000
+	for i := range n { // 10ms apart, every other one half a second early
+		at := start.Add(time.Duration(i) * 10 * time.Millisecond)
+		if i%2 == 1 {
+			at = at.Add(-500 * time.Millisecond)
+		}
+		r.add(at, make([]byte, 400))
+	}
+	if len(r.segs) < 4 {
+		t.Fatalf("%d segments: nothing to skip", len(r.segs))
+	}
+	for _, w := range [][2]time.Duration{{0, time.Hour}, {-time.Hour, 0}, {95 * time.Second, 97 * time.Second}, {190 * time.Second, time.Hour}} {
+		from, to := start.Add(w[0]), start.Add(w[1])
+		count := func(events iter.Seq2[time.Time, []byte]) (in, all int) {
+			for at := range events {
+				all++
+				if !at.Before(from) && !at.After(to) {
+					in++
+				}
+			}
+			return in, all
+		}
+		want, _ := count(r.live())
+		got, seen := count(r.between(from, to))
+		if got != want {
+			t.Errorf("%v: %d events, want %d", w, got, want)
+		}
+		if w[0] == 95*time.Second && seen > n/2 {
+			t.Errorf("%v: read %d of %d events for %d", w, seen, n, got)
+		}
 	}
 }

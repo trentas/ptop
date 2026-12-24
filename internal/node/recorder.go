@@ -57,6 +57,11 @@ type source interface {
 	Next() (bpf.NodeRecord, error)
 	Flush() error
 	Lost() map[bpf.NodeKind]uint64
+	Attach(bpf.NodeHook) error
+	Detach(bpf.NodeHook)
+	Attached(bpf.NodeHook) bool
+	Cost() (bpf.NodeCost, error)
+	MapBytes() uint64
 	Close() error
 }
 
@@ -64,7 +69,10 @@ type source interface {
 type Options struct {
 	RingBytes int
 	RingAge   time.Duration
+	Budget    Budget
 	Build     *pb.PtopBuild
+
+	self func() (cpu time.Duration, rss uint64, ok bool) // tests: ptop's own cost
 }
 
 // Recorder records until Close, and serves dumps meanwhile.
@@ -85,6 +93,24 @@ type Recorder struct {
 	losses   []loss
 	lost     map[bpf.NodeKind]uint64 // as last read
 	lostRead time.Time
+	sheds    []shed
+	usage    usage  // the last readings
+	dumps    int    // being sent
+	dumped   bool   // one was, since the last reading
+	records  uint64 // read since the start
+}
+
+// shed is a time a unit was off. A zero to: it still is.
+type shed struct {
+	unit     shedUnit
+	from, to time.Time
+	reason   pb.NodeShedReason
+}
+
+type usage struct {
+	programs, ptop float64 // % of one core
+	memory         uint64
+	known          bool
 }
 
 type loss struct {
@@ -114,6 +140,10 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.RingAge <= 0 {
 		opts.RingAge = DefaultRingAge
 	}
+	opts.Budget = opts.Budget.withDefaults()
+	if opts.self == nil {
+		opts.self = self
+	}
 	now := time.Now()
 	r := &Recorder{
 		opts: opts, src: src, owners: own,
@@ -131,6 +161,7 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	}
 	go r.read()
 	go r.watchLosses()
+	go r.govern()
 	return r
 }
 
@@ -173,6 +204,7 @@ func (r *Recorder) read() {
 			continue // a string that is not UTF-8 was made valid already
 		}
 		r.mu.Lock()
+		r.records++
 		r.ring.add(ev.Time.AsTime(), msg)
 		r.mu.Unlock()
 	}
@@ -189,6 +221,7 @@ func (r *Recorder) watchLosses() {
 			r.readLosses()
 			r.mu.Lock()
 			r.ring.expire(now) // on a quiet machine no event does it
+			r.forget()
 			r.mu.Unlock()
 		}
 	}
@@ -243,6 +276,15 @@ func (r *Recorder) sync(ctx context.Context) error {
 
 // Dump sends a window of the ring: a header, then its events.
 func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.DumpResponse) error) error {
+	r.mu.Lock()
+	r.dumps++
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.dumps--
+		r.dumped = true
+		r.mu.Unlock()
+	}()
 	asked := time.Now()
 	if err := r.sync(ctx); err != nil {
 		return err
@@ -255,7 +297,7 @@ func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.
 		CoveredFrom: timestamppb.New(r.ring.since),
 		Probe:       r.probe, Ptop: r.opts.Build,
 		Ring: &pb.NodeRing{
-			MaxBytes: uint64(r.opts.RingBytes), MaxAgeSeconds: uint64(r.opts.RingAge / time.Second),
+			MaxBytes: uint64(r.ring.maxBytes), MaxAgeSeconds: uint64(r.opts.RingAge / time.Second),
 			Bytes: uint64(r.ring.bytes), Events: uint64(r.ring.n),
 		},
 	}
@@ -278,12 +320,14 @@ func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.
 		})
 		// A cgroup's creation is no event: losing one leaves its events
 		// unresolved, and present.
-		if l.kind != bpf.NodeMkdir {
+		if l.kind != bpf.NodeMkdir && (l.kind == 0 || wantsKind(req, eventKinds[l.kind])) {
 			h.Complete = false
 		}
 	}
+	r.coverSheds(h, req, from, to)
+	h.Budget = r.budget()
 	var window [][]byte
-	for at, msg := range r.ring.live() {
+	for at, msg := range r.ring.between(from, to) {
 		if !at.Before(from) && !at.After(to) {
 			window = append(window, msg)
 		}

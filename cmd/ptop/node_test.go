@@ -8,29 +8,36 @@ import (
 )
 
 func TestCheckNodeFlags(t *testing.T) {
+	good := nodeFlags{
+		on: true, events: node.ClassSecurityCore, ringBytes: node.DefaultRingBytes, ringAge: time.Minute,
+		maxCPU: node.DefaultMaxCPUPct, maxMemory: node.DefaultMaxMemoryBytes >> 20,
+	}
+	with := func(change func(*nodeFlags)) nodeFlags { n := good; change(&n); return n }
 	for _, c := range []struct {
 		name  string
-		node  bool
+		n     nodeFlags
 		serve string
-		bytes int
-		age   time.Duration
 		given []string
 		ok    bool
 	}{
-		{"no node mode", false, "", 0, 0, []string{"pid"}, true},
-		{"its flag without it", false, "", 0, 0, []string{"node-ring-age"}, false},
-		{"served", true, "unix:///x", node.DefaultRingBytes, time.Minute, []string{"node", "serve", "events"}, true},
-		{"not served", true, "", node.DefaultRingBytes, time.Minute, []string{"node"}, false},
-		{"with a target", true, "unix:///x", node.DefaultRingBytes, time.Minute, []string{"node", "serve", "pid"}, false},
-		{"with an export", true, "unix:///x", node.DefaultRingBytes, time.Minute, []string{"node", "serve", "export"}, false},
-		{"a ring that holds nothing", true, "unix:///x", 1, time.Minute, []string{"node", "serve"}, false},
-		{"a ring of no age", true, "unix:///x", node.DefaultRingBytes, 0, []string{"node", "serve"}, false},
+		{"no node mode", nodeFlags{}, "", []string{"pid"}, true},
+		{"its flag without it", nodeFlags{}, "", []string{"node-ring-age"}, false},
+		{"served", good, "unix:///x", []string{"node", "serve", "events", "node-max-cpu"}, true},
+		{"not served", good, "", []string{"node"}, false},
+		{"a dry run, not served", with(func(n *nodeFlags) { n.dryRun = true }), "", []string{"node", "dry-run"}, true},
+		{"with a target", good, "unix:///x", []string{"node", "serve", "pid"}, false},
+		{"with an export", good, "unix:///x", []string{"node", "serve", "export"}, false},
+		{"a ring that holds nothing", with(func(n *nodeFlags) { n.ringBytes = 1 }), "unix:///x", nil, false},
+		{"a ring of no age", with(func(n *nodeFlags) { n.ringAge = 0 }), "unix:///x", nil, false},
+		{"no budget", with(func(n *nodeFlags) { n.maxCPU = 0 }), "unix:///x", nil, false},
+		{"a ring past the memory budget", with(func(n *nodeFlags) { n.ringBytes = 128 << 20 }), "unix:///x", nil, false},
+		{"that ring with room for it", with(func(n *nodeFlags) { n.ringBytes, n.maxMemory = 128<<20, 256 }), "unix:///x", nil, true},
 	} {
 		given := map[string]bool{}
 		for _, f := range c.given {
 			given[f] = true
 		}
-		if err := checkNodeFlags(c.node, c.serve, node.ClassSecurityCore, c.bytes, c.age, given); (err == nil) != c.ok {
+		if err := checkNodeFlags(c.n, c.serve, given); (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}

@@ -40,10 +40,7 @@ func (r *ring) add(at time.Time, msg []byte) {
 	if len(r.segs) == 0 || cap(r.tail().buf)-len(r.tail().buf) < need {
 		size := max(min(r.maxBytes/8, maxSegment), need)
 		for len(r.segs) > 0 && r.bytes+size > r.maxBytes {
-			for r.segs[0].n > 0 {
-				r.evict()
-			}
-			r.dropHead()
+			r.evictHead()
 		}
 		if size > r.maxBytes {
 			r.evicted(at)
@@ -59,6 +56,21 @@ func (r *ring) add(at time.Time, msg []byte) {
 	t.n++
 	r.n++
 	r.expire(at)
+}
+
+// resize changes the ring's bound, evicting what is past it.
+func (r *ring) resize(maxBytes int) {
+	r.maxBytes = maxBytes
+	for len(r.segs) > 0 && r.bytes > r.maxBytes {
+		r.evictHead()
+	}
+}
+
+func (r *ring) evictHead() {
+	for r.segs[0].n > 0 {
+		r.evict()
+	}
+	r.dropHead()
 }
 
 func (r *ring) tail() *segment { return r.segs[len(r.segs)-1] }
@@ -109,8 +121,24 @@ func (r *ring) dropHead() {
 // live yields the events held, oldest first. The bytes stay as they are once
 // the ring has moved on.
 func (r *ring) live() iter.Seq2[time.Time, []byte] {
+	return r.between(time.Time{}, time.Unix(1<<40, 0))
+}
+
+// disorder is how far from sorted two records can be: each CPU takes its time
+// before its place in the kernel's ring.
+const disorder = time.Second
+
+// between is live without the segments that lie outside the window. Those at
+// its ends come whole.
+func (r *ring) between(from, to time.Time) iter.Seq2[time.Time, []byte] {
 	return func(yield func(time.Time, []byte) bool) {
-		for _, s := range r.segs {
+		for i, s := range r.segs {
+			if i+1 < len(r.segs) && r.segs[i+1].starts().Before(from.Add(-disorder)) {
+				continue
+			}
+			if s.starts().After(to.Add(disorder)) {
+				return
+			}
 			for off := s.head; off < len(s.buf); {
 				at, msg, next := s.at(off)
 				if !yield(at, msg) {
@@ -120,4 +148,14 @@ func (r *ring) live() iter.Seq2[time.Time, []byte] {
 			}
 		}
 	}
+}
+
+// starts is the time of the first event a segment still holds. An empty one
+// is the ring's last, being filled.
+func (s *segment) starts() time.Time {
+	if s.head >= len(s.buf) {
+		return time.Time{}
+	}
+	at, _, _ := s.at(s.head)
+	return at
 }

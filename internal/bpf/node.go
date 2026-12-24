@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -34,19 +35,25 @@ func ShrinkNodeRingForSelftest() func() {
 // and credential changes of every process on the machine, with no target.
 type NodeTracer struct {
 	coll  *ebpf.Collection
-	links []link.Link
+	mu    sync.Mutex // links: the budget detaches and attaches while Next reads
+	links map[NodeHook]link.Link
 	rb    *ringbuf.Reader
 	rec   ringbuf.Record
 	// Gaps is what did not attach, or may be missed: the probe is partial.
 	Gaps []string
 }
 
+type nodeHook struct {
+	hook                        NodeHook
+	prog, group, event, without string
+}
+
 // nodeHooks are the programs, and what is missing without each.
-var nodeHooks = []struct{ prog, group, event, without string }{
-	{"handle_node_exec", "sched", "sched_process_exec", "no exec is seen"},
-	{"handle_node_tcp", "sock", "inet_sock_set_state", "no connection is seen"},
-	{"handle_node_cred", "", "", "no credential change is seen"},
-	{"handle_node_mkdir", "", "", "a container that ends before its first event is read stays unresolved"},
+var nodeHooks = []nodeHook{
+	{NodeHookExec, "handle_node_exec", "sched", "sched_process_exec", "no exec is seen"},
+	{NodeHookTCP, "handle_node_tcp", "sock", "inet_sock_set_state", "no connection is seen"},
+	{NodeHookCred, "handle_node_cred", "", "", "no credential change is seen"},
+	{NodeHookMkdir, "handle_node_mkdir", "", "", "a container that ends before its first event is read stays unresolved"},
 }
 
 func OpenNodeTracer() (*NodeTracer, error) {
@@ -71,7 +78,7 @@ func OpenNodeTracer() (*NodeTracer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("node mode reads tasks, files and sockets through the kernel's BTF: %w", err)
 	}
-	t := &NodeTracer{}
+	t := &NodeTracer{links: map[NodeHook]link.Link{}}
 	gap := func(what, why, without string) {
 		t.Gaps = append(t.Gaps, fmt.Sprintf("%s not attached (%s): %s", what, why, without))
 	}
@@ -103,29 +110,14 @@ func OpenNodeTracer() (*NodeTracer, error) {
 
 	attached := 0
 	for _, h := range nodeHooks {
-		prog := coll.Programs[h.prog]
-		if prog == nil {
+		if coll.Programs[h.prog] == nil {
 			continue
 		}
-		var l link.Link
-		var err error
-		what := h.group + "/" + h.event
-		switch ap, isPoint := attachPointFor(h.prog); {
-		case !isPoint:
-			l, err = link.Tracepoint(h.group, h.event, prog, nil)
-		case ap.Kind == AttachKindKprobe:
-			what = "kprobe " + ap.Name
-			l, err = link.Kprobe(ap.Name, prog, nil)
-		default:
-			what = "tp_btf " + ap.Name
-			l, err = link.AttachTracing(link.TracingOptions{Program: prog})
-		}
-		if err != nil {
-			gap(what, err.Error(), h.without)
+		if err := t.Attach(h.hook); err != nil {
+			gap(h.point(), err.Error(), h.without)
 			continue
 		}
-		t.links = append(t.links, l)
-		if h.prog != "handle_node_mkdir" {
+		if h.hook != NodeHookMkdir {
 			attached++
 		}
 		// A kprobe that attached says what it may still miss.
@@ -148,6 +140,91 @@ func OpenNodeTracer() (*NodeTracer, error) {
 	}
 	t.rb.SetDeadline(time.Now().Add(nodePoll))
 	return t, nil
+}
+
+// point names where h attaches.
+func (h nodeHook) point() string {
+	switch ap, ok := attachPointFor(h.prog); {
+	case !ok:
+		return h.group + "/" + h.event
+	case ap.Kind == AttachKindKprobe:
+		return "kprobe " + ap.Name
+	default:
+		return "tp_btf " + ap.Name
+	}
+}
+
+// Attach puts a hook back that Detach took off. One that is on stays.
+func (t *NodeTracer) Attach(hook NodeHook) error {
+	h := nodeHooks[hook]
+	prog := t.coll.Programs[h.prog]
+	if prog == nil {
+		return errors.New(h.prog + " was not loaded")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.links == nil {
+		return errors.New("node tracer closed")
+	}
+	if t.links[hook] != nil {
+		return nil
+	}
+	var l link.Link
+	var err error
+	switch ap, isPoint := attachPointFor(h.prog); {
+	case !isPoint:
+		l, err = link.Tracepoint(h.group, h.event, prog, nil)
+	case ap.Kind == AttachKindKprobe:
+		l, err = link.Kprobe(ap.Name, prog, nil)
+	default:
+		l, err = link.AttachTracing(link.TracingOptions{Program: prog})
+	}
+	if err == nil {
+		t.links[hook] = l
+	}
+	return err
+}
+
+// Detach takes a hook off. Its program stays loaded.
+func (t *NodeTracer) Detach(hook NodeHook) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if l := t.links[hook]; l != nil {
+		_ = l.Close()
+		delete(t.links, hook)
+	}
+}
+
+// Attached reports whether a hook is on.
+func (t *NodeTracer) Attached(hook NodeHook) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.links[hook] != nil
+}
+
+// Cost is what the programs have cost since the attach.
+func (t *NodeTracer) Cost() (NodeCost, error) {
+	progs := make([][]nodeProgCost, nodeKinds)
+	for k := range uint32(nodeKinds) {
+		progs[k] = make([]nodeProgCost, ebpf.MustPossibleCPU())
+		if err := t.coll.Maps["node_cost"].Lookup(k, &progs[k]); err != nil {
+			return NodeCost{}, err
+		}
+	}
+	return sumNodeCost(progs), nil
+}
+
+// MapBytes is the kernel memory the maps are charged.
+func (t *NodeTracer) MapBytes() uint64 {
+	var n uint64
+	for _, m := range t.coll.Maps {
+		if info, err := m.Info(); err == nil {
+			if b, ok := info.Memlock(); ok {
+				n += b
+			}
+		}
+	}
+	return n
 }
 
 func withoutNodeHook(prog string) string {
@@ -207,9 +284,12 @@ func (t *NodeTracer) Close() error {
 	if t.rb != nil {
 		_ = t.rb.Close()
 	}
+	t.mu.Lock()
 	for _, l := range t.links {
 		_ = l.Close()
 	}
+	t.links = nil
+	t.mu.Unlock()
 	if t.coll != nil {
 		t.coll.Close()
 	}

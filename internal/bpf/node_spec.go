@@ -144,3 +144,43 @@ func cstr(b []byte) string {
 	s, _, _ := strings.Cut(string(b), "\x00")
 	return s
 }
+
+// NodeHook is one of node mode's programs, as the budget sheds them (#220).
+type NodeHook int
+
+const (
+	NodeHookExec NodeHook = iota
+	NodeHookTCP
+	NodeHookCred
+	NodeHookMkdir
+)
+
+// NodeCost is what the programs have cost since the attach: every run
+// counted, and the time estimated from the runs that were timed. The
+// tracepoint's own machinery around a program is not in it.
+type NodeCost struct {
+	Runs uint64
+	Ns   float64
+}
+
+// nodeProgCost mirrors struct node_cost.
+type nodeProgCost struct{ Runs, Timed, TimedNs, Left uint64 }
+
+// sumNodeCost adds each program's estimate: its runs at the mean of its timed
+// ones. The programs differ tenfold, so their times are never pooled.
+func sumNodeCost(progs [][]nodeProgCost) NodeCost {
+	var out NodeCost
+	for _, cpus := range progs {
+		var p nodeProgCost
+		for _, c := range cpus {
+			p.Runs += c.Runs
+			p.Timed += c.Timed
+			p.TimedNs += c.TimedNs
+		}
+		out.Runs += p.Runs
+		if p.Timed > 0 {
+			out.Ns += float64(p.TimedNs) / float64(p.Timed) * float64(p.Runs)
+		}
+	}
+	return out
+}

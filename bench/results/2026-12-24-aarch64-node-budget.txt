@@ -1,0 +1,49 @@
+Node mode's budget, under loads made to break it (#220)
+=======================================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM)
+kernel        7.3.8-26-omarchy
+ptop          feat/220-node-budget, eBPF build (-tags=ebpf), every default:
+              5% of one core, 160 MiB, a ring of 64 MiB
+procedure     sudo bench/nodeload/budget.sh <ptop> 60: each load for 60s, one
+              run each
+
+Loads (bench/nodeload/nodeload.c, one thread each, as fast as it goes)
+  conn    TCP connects to a listener on loopback, accepted and reset: ~110,000 a
+          second, two records and six state transitions each
+  exec    posix_spawn + wait of a program that exits at once: ~11,000 a second
+  both    the two at once
+  swing   conn, 3s on and 3s off
+
+"ptop" is the process's on-CPU time (schedstat) and "programs" the kernel's own
+run-time statistics of them, both read from outside ptop. The lines under a load
+are what ptop said it did.
+
+conn    60s  ptop  2.02%  programs  0.23%  total  2.25% of a core   peak RSS 133 MiB  maps 4.0 MiB
+         not watching connections: 29.4% of a core (programs 3.1%, ptop 26.3%), over the budget of 5%
+         watching connections again
+         not watching connections: 32.6% of a core (programs 3.4%, ptop 29.2%), over the budget of 5%
+exec    60s  ptop  2.37%  programs  0.50%  total  2.87% of a core   peak RSS 132 MiB  maps 4.0 MiB
+both    60s  ptop  4.11%  programs  0.73%  total  4.84% of a core   peak RSS 134 MiB  maps 4.0 MiB
+         not watching connections: 33.0% of a core (programs 3.5%, ptop 29.6%), over the budget of 5%
+         watching connections again
+         not watching connections: 31.6% of a core (programs 3.7%, ptop 27.8%), over the budget of 5%
+swing   60s  ptop  2.48%  programs  0.29%  total  2.76% of a core   peak RSS 134 MiB  maps 4.0 MiB
+         not watching connections: 31.0% of a core (programs 3.3%, ptop 27.6%), over the budget of 5%
+         watching connections again
+         not watching connections: 27.5% of a core (programs 3.1%, ptop 24.5%), over the budget of 5%
+
+   With no budget, conn costs 27% of a core for ptop and 3% for the programs
+   (2026-12-24-aarch64-node-mode-cost.txt). The first reading past the burst
+   sheds the connections, a second in; they come back once the excess is paid
+   for, meet the load again, and are off for twice as long. The execs fit the
+   budget and are never shed.
+
+   The peak of memory is about the same in every load. The cost bench read 37 MiB
+   resident after 30,000 execs and 110 with a full ring, so the peak looks like
+   the start's (loading the programs and the kernel's BTF), not the ring's.
+
+   Packet and futex storms are not here: node mode has no hook on a packet, a
+   syscall or a context switch, so neither costs it anything.
