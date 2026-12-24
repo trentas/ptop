@@ -1,0 +1,66 @@
+What the dns probe costs (#237)
+===============================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.8
+ptop          feat/237-dns, eBPF build (-tags=ebpf)
+target        bench/dnsload/dnsload.c, on a CPU of its own; the resolver
+              (responder.py) on another. 45,000 queries, 900,000 write+read
+              pairs, 3,600,000 getppids.
+command       sudo env PATH="$PATH" ROUNDS=4 bench/dnsload/run.sh bin/ptop
+
+Every figure is the target thread's CPU time, the fastest of 15 parts:
+  query       a send to port 53 and its answer read, on one connected socket
+  write+read  64 bytes through a UNIX socketpair: two calls the probe matches by
+              number, on a socket that is not DNS
+  getppid     a call it does not match
+"three" is syscalls, io and futex: on raw_syscalls already, and in the default
+set. "ptop cpu" is ptop's own over the whole run, in 10ms ticks.
+
+round arm          query ns  write+read ns  getppid ns    ptop cpu ms
+   r1 none             8285            498         111              -
+   r1 dns              9024            741         190            100
+   r1 three            8979           1229         325             10
+   r1 three+dns        8759           1316         328            120
+   r2 dns              8961            715         189             90
+   r2 three            8552           1234         325              0
+   r2 three+dns        9147           1315         329            110
+   r2 none             7942            529         111              -
+   r3 three            8498           1285         324             10
+   r3 three+dns        9071           1317         329            110
+   r3 none             7915            530         111              -
+   r3 dns              8918            690         189             90
+   r4 three+dns        9155           1309         327            110
+   r4 none            10884            521         117              -
+   r4 dns              8023            701         188            100
+   r4 three            8669           1296         324             10
+
+The programs' own run time, from the kernel (bench/probecost, 4s a load), the
+dns probe alone:
+
+  load                          runs/s  handle_dns_enter  handle_dns_exit
+  queries                      142,208       198 ns            134 ns
+  write+read, then getppid   2,415,355        66 ns             17 ns
+
+A query is four calls there, two of the target's and two of its resolver's,
+which end at the target filter.
+
+Reading
+-------
+
+A query: ~1.2us in the programs, by the kernel's count, which includes its own
+timestamps. On the target's clock +0.1 to +1.1us on ~8us, leaving out the
+first arm of round 4, where the bare query read 10.9us. Beside the three it is
+within the noise.
+
+Another read or write of the target: +80 to +110ns alone, and +10 to +45ns
+beside the three.
+
+A call it does not match, which every process on the host pays: +78ns with
+nothing else on raw_syscalls, most of it the tracepoint being on at all (#297
+read the same), and +2 to +5ns beside the three.
+
+ptop: ~2us of its own CPU a query. At 100 queries a second that is 0.02% of a
+core.

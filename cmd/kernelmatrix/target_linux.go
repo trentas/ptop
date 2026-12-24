@@ -39,7 +39,8 @@ var (
 
 const (
 	dataFile         = "/ptop-matrix.data" // below os.TempDir()
-	futexWaitPrivate = 128                 // FUTEX_WAIT | FUTEX_PRIVATE_FLAG
+	resolverIP       = "127.0.0.97"
+	futexWaitPrivate = 128 // FUTEX_WAIT | FUTEX_PRIVATE_FLAG
 )
 
 func runTarget(peer string) {
@@ -101,6 +102,19 @@ func runTarget(peer string) {
 				_ = exec.Command("/proc/self/exe", "-noop").Run()
 			}
 			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	// A question on one socket, and its answer read.
+	go func() {
+		q := []byte("\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x06matrix\x04test\x00\x00\x01\x00\x01")
+		for {
+			if c, err := net.Dial("udp4", resolverIP+":53"); err == nil {
+				_ = c.SetDeadline(time.Now().Add(time.Second))
+				_, _ = c.Write(q)
+				_, _ = c.Read(make([]byte, 512))
+				_ = c.Close()
+			}
+			time.Sleep(100 * time.Millisecond)
 		}
 	}()
 	fmt.Println("ready")

@@ -11,7 +11,8 @@
 #
 # bpf_probe_read_user and bpf_probe_read_user_str read a process's memory.
 # They are listed for io (the paths a call passed), syscalls (a failed path
-# call's path, #242), tls (the plaintext), and cpuprof, futex, heap, offcpu
+# call's path, #242), dns (the header and the question of a message on port 53,
+# #237), tls (the plaintext), and cpuprof, futex, heap, offcpu
 # and security (the top of the stack, which ptop unwinds and never sends on,
 # #221) only. TestUserReadsAreFiltered
 # proves every such call is reached through the target filter, and pins the
@@ -42,6 +43,21 @@ cpuprof.bpf.o   bpf_ringbuf_query
 cpuprof.bpf.o   bpf_ringbuf_reserve
 cpuprof.bpf.o   bpf_ringbuf_submit
 cpuprof.bpf.o   bpf_task_pt_regs
+
+dns.bpf.o       bpf_current_task_under_cgroup
+dns.bpf.o       bpf_get_current_pid_tgid
+dns.bpf.o       bpf_get_current_task
+dns.bpf.o       bpf_get_ns_current_pid_tgid
+dns.bpf.o       bpf_ktime_get_ns
+dns.bpf.o       bpf_map_delete_elem
+dns.bpf.o       bpf_map_lookup_elem
+dns.bpf.o       bpf_map_update_elem
+dns.bpf.o       bpf_probe_read_kernel
+dns.bpf.o       bpf_probe_read_user
+dns.bpf.o       bpf_ringbuf_discard
+dns.bpf.o       bpf_ringbuf_query
+dns.bpf.o       bpf_ringbuf_reserve
+dns.bpf.o       bpf_ringbuf_submit
 
 futex.bpf.o     bpf_current_task_under_cgroup
 futex.bpf.o     bpf_get_current_pid_tgid

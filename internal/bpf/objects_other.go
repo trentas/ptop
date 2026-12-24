@@ -20,6 +20,7 @@ var ioBPFObj []byte
 var jvmpauseBPFObj []byte
 var memoryBPFObj []byte
 var networkBPFObj []byte
+var dnsBPFObj []byte
 var offcpuBPFObj []byte
 var procBPFObj []byte
 var securityBPFObj []byte

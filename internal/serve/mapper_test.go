@@ -729,6 +729,45 @@ func TestToEventLoadedModules(t *testing.T) {
 	}
 }
 
+func TestDNSOutcomesMatchTheWire(t *testing.T) {
+	n := 0
+	for v, name := range pb.DnsOutcome_name {
+		if got, want := collector.DNSOutcome(v).String(), strings.ToLower(strings.TrimPrefix(name, "DNS_OUTCOME_")); got != want {
+			t.Errorf("outcome %d: collector %q, wire %q", v, got, want)
+		}
+		n++
+	}
+	if n != int(collector.DNSUnread)+1 {
+		t.Errorf("the wire has %d outcomes, the collector %d", n, collector.DNSUnread+1)
+	}
+}
+
+// What the kernel counts is absent when it could not be read, never 0 (#237).
+func TestToEventDNS(t *testing.T) {
+	in := collector.DNS{Timestamp: time.Unix(1000, 0), TimeoutNs: 5e9, Queries: 3, Untracked: 1,
+		Rows: []collector.DNSRow{{Resolver: "10.0.0.2", QType: "A", Outcome: collector.DNSNXDomain, Count: 2, SearchPath: 1, LatencyCount: 2, LatencySumNs: 9}},
+		Failures: []collector.DNSFailure{{Outcome: collector.DNSNXDomain, TotalNames: 4, OmittedQueries: 5, Overflowed: true,
+			Names: []collector.DNSName{{Name: "a.example", Count: 1}}}},
+		Search: []collector.DNSSearch{{QType: "A", Lookups: 1, Expansions: 1}}}
+	ev := toEvent(1, "", in)
+	d := ev.GetDns()
+	if ev.GetCategory() != pb.Category_CATEGORY_NETWORK || ev.GetTsUnixNano() != in.Timestamp.UnixNano() || d.GetQueries() != 3 || d.GetUntracked() != 1 {
+		t.Errorf("envelope or totals: %v", ev)
+	}
+	if d.RingLost != nil || d.EncryptedSends != nil {
+		t.Errorf("counts nobody read are on the wire: %v", d)
+	}
+	r, f := d.GetRows()[0], d.GetFailures()[0]
+	if r.Outcome != pb.DnsOutcome_DNS_OUTCOME_NXDOMAIN || r.SearchPath != 1 || r.LatencySumNs != 9 || f.TotalNames != 4 || !f.Overflowed || f.Names[0].Name != "a.example" ||
+		d.GetSearch()[0].Lookups != 1 {
+		t.Errorf("rows %v failures %v", d.Rows, d.Failures)
+	}
+	in.KernelKnown = true
+	if d := toEvent(1, "", in).GetDns(); d.RingLost == nil || *d.RingLost != 0 || d.EncryptedSends == nil {
+		t.Errorf("a count of 0 is absent: %v", d)
+	}
+}
+
 func TestConfigReadsEnumsMatchTheWire(t *testing.T) {
 	for k := collector.ConfigKindConfigMap; k <= collector.ConfigKindProjected; k++ {
 		if got := strings.ToLower(strings.TrimPrefix(pb.ConfigKind(k).String(), "CONFIG_KIND_")); got != k.String() {

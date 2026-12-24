@@ -186,6 +186,7 @@ message Event {
     LifecycleLost lifecycle_lost = 43; // #226 — what the lifecycle probe could not record, cumulative, every second
     TlsClassification tls_classification = 44; // #216 — what --tls-classify counted in the TLS plaintext, by class and destination; never the text
     LoadedModules loaded_modules = 45; // #290 — the files the target has mapped executable, on change and every minute
+    Dns dns = 46; // #237 — the DNS queries the target sent and what became of each, cumulative, every second
   }
 }
 
@@ -2111,6 +2112,132 @@ message LockSnapshot {
 }
 
 // ─── Kubelet volumes (#245) ─────────────────────────────────────────────────
+
+// DnsOutcome is what became of one DNS query (#237).
+enum DnsOutcome {
+  DNS_OUTCOME_UNSPECIFIED = 0;
+  // NOERROR, with at least one record.
+  DNS_OUTCOME_ANSWERED = 1;
+  // NOERROR, with none: the name exists, without a record of this type.
+  DNS_OUTCOME_NO_DATA = 2;
+  // The name does not exist. DnsRow.search_path says how many were steps of a
+  // search list, which are no failure.
+  DNS_OUTCOME_NXDOMAIN = 3;
+  DNS_OUTCOME_SERVFAIL = 4;
+  DNS_OUTCOME_REFUSED = 5;
+  // Any other response code: detail names it.
+  DNS_OUTCOME_OTHER_ERROR = 6;
+  // The answer did not fit in UDP: the target asks again over TCP, and that is
+  // another query.
+  DNS_OUTCOME_TRUNCATED = 7;
+  // No response was read within Dns.timeout_ns.
+  DNS_OUTCOME_TIMEOUT = 8;
+  // The send or the read failed: detail names the errno, or "closed" for a TCP
+  // resolver that closed the connection, or "unsent" for a query sendmmsg left.
+  DNS_OUTCOME_SOCKET_ERROR = 9;
+  // Asked of several resolvers at once, and another answered first.
+  DNS_OUTCOME_SUPERSEDED = 10;
+  // An answer came, and ptop could not read it: a TCP stream read in pieces cut
+  // inside a message's header, or several answers read at once.
+  DNS_OUTCOME_UNREAD = 11;
+}
+
+// Dns is the target's DNS on port 53, over UDP and TCP, cumulative since the
+// attach (#237). It is read at the system calls that carry it: a response
+// counts when the target reads it.
+//
+// Every send is a query with one outcome: queries is the sum of rows' counts,
+// plus pending and untracked. A library that asks again after its timeout has
+// made two queries: the first timed out, and the second is a retransmit.
+//
+// NO ADDRESS FROM AN ANSWER is here, and none was read: of the answers, only
+// their number. The only addresses are the resolvers'.
+//
+// Not seen, so an absence here does not cover them: DNS over HTTPS, a resolver
+// on another port than 53, a lookup answered from a cache in the process or
+// asked of a daemon over a unix socket (nscd), and a socket driven by io_uring.
+// DNS over TLS is seen and not read: encrypted_sends.
+message Dns {
+  uint64 timeout_ns = 1; // the wait after which a query timed out
+  uint64 queries = 2;
+  uint64 tcp_queries = 3; // of queries
+  uint64 pending = 4; // no answer yet, within the wait
+  uint64 untracked = 5; // sent past the cap of queries waiting (16384): no outcome
+
+  // The same question sent again with no answer to the last one: with the same
+  // id to the same resolver, or a second or more after. retransmit_gaps[i]
+  // counts gaps of [2^i, 2^(i+1)) µs: a library's own timeout is its peak.
+  uint64 retransmits = 6;
+  repeated uint64 retransmit_gaps = 7;
+  uint64 retransmit_gap_sum_ns = 8;
+
+  repeated DnsRow rows = 9; // by count
+  repeated DnsFailure failures = 10; // the names, by kind of failure
+  repeated DnsSearch search = 11; // the search lists walked, by query type
+
+  uint64 late_answers = 12; // read after the wait: their queries timed out
+  uint64 unmatched = 13; // answers to no query seen: older than the attach
+
+  // Messages on port 53 that are no query or answer ptop can read: a
+  // server's side, another opcode, a stream cut where it cannot be followed.
+  uint64 unread = 14;
+  // Messages the ring had no room for. A query lost is missing; an answer lost
+  // reads as a timeout. Absent, as encrypted_sends, when the kernel's counts
+  // could not be read.
+  optional uint64 ring_lost = 15;
+  // Sends on a socket to port 853, DNS over TLS: NOT OBSERVED, as nothing in
+  // them is in the clear. Above 0, the target asks questions that are not here.
+  optional uint64 encrypted_sends = 16;
+}
+
+// DnsRow is the queries of one type to one resolver with one outcome.
+message DnsRow {
+  // Empty, with qtype, on the row that folds what is past the cap (512 rows).
+  string resolver = 1;
+  string qtype = 2; // "A", "AAAA", …, or "TYPE<n>"
+  DnsOutcome outcome = 3;
+  string detail = 4; // the response code's name, or the errno's
+  uint64 count = 5;
+  // Of an NXDOMAIN row's count, the steps of a search list: another form of
+  // the name was asked for next, and exists. count - search_path are failures.
+  // A step is known for one when its walk ends, so the last seconds' may not be
+  // yet. A walk is told by its names, and one over unrelated domains is not.
+  uint64 search_path = 6;
+  // From the send to the read of the response, buckets as retransmit_gaps.
+  // latency_count is under count where one answer came for two sends of one
+  // id: which it answers is not known.
+  repeated uint64 latency_buckets = 7;
+  uint64 latency_count = 8;
+  uint64 latency_sum_ns = 9;
+}
+
+// DnsFailure is the names of one kind of failure.
+message DnsFailure {
+  DnsOutcome outcome = 1;
+  repeated DnsName names = 2; // by count - search_path
+  uint32 total_names = 3; // with a failure; a floor when overflowed
+  uint64 omitted_queries = 4; // failures of the names not listed
+  bool overflowed = 5; // more names than are kept (2048 of a kind)
+}
+
+message DnsName {
+  // In lower case. A reverse lookup's name holds an address, and reads
+  // "*.in-addr.arpa" or "*.ip6.arpa".
+  string name = 1;
+  uint64 count = 2;
+  uint64 search_path = 3; // of count, as DnsRow's
+}
+
+// DnsSearch is the lookups of one query type that walked a search list to a
+// name that exists. An application's lookup of a host is one of A and one of
+// AAAA.
+message DnsSearch {
+  string qtype = 1;
+  uint64 lookups = 2;
+  uint64 expansions = 3; // the names tried that do not exist
+  // buckets[i] counts the lookups of i+1 expansions, the last those of more.
+  repeated uint64 buckets = 4;
+}
 
 // ConfigReads is what the target opened in the volumes the kubelet manages for
 // it (ConfigMap, Secret, projected), and whether it opened them again after
