@@ -9,7 +9,7 @@ import (
 
 func TestCheckNodeFlags(t *testing.T) {
 	good := nodeFlags{
-		on: true, events: node.ClassSecurityCore, ringBytes: node.DefaultRingBytes, ringAge: time.Minute,
+		on: true, events: node.DefaultClasses, ringBytes: node.DefaultRingBytes, failureRingBytes: node.DefaultFailureRingBytes, ringAge: time.Minute,
 		maxCPU: node.DefaultMaxCPUPct, maxMemory: node.DefaultMaxMemoryBytes >> 20,
 	}
 	with := func(change func(*nodeFlags)) nodeFlags { n := good; change(&n); return n }
@@ -28,6 +28,11 @@ func TestCheckNodeFlags(t *testing.T) {
 		{"with a target", good, "unix:///x", []string{"node", "serve", "pid"}, false},
 		{"with an export", good, "unix:///x", []string{"node", "serve", "export"}, false},
 		{"a ring that holds nothing", with(func(n *nodeFlags) { n.ringBytes = 1 }), "unix:///x", nil, false},
+		{"a failure ring that holds nothing", with(func(n *nodeFlags) { n.failureRingBytes = 1 }), "unix:///x", nil, false},
+		{"one class", with(func(n *nodeFlags) { n.events = node.ClassFailure }), "unix:///x", nil, true},
+		{"an unknown class", with(func(n *nodeFlags) { n.events = "health" }), "unix:///x", nil, false},
+		{"rings past the memory budget together", with(func(n *nodeFlags) { n.failureRingBytes = 80 << 20 }), "unix:///x", nil, false},
+		{"the same, with one of them off", with(func(n *nodeFlags) { n.failureRingBytes, n.events = 80<<20, node.ClassSecurityCore }), "unix:///x", nil, true},
 		{"a ring of no age", with(func(n *nodeFlags) { n.ringAge = 0 }), "unix:///x", nil, false},
 		{"no budget", with(func(n *nodeFlags) { n.maxCPU = 0 }), "unix:///x", nil, false},
 		{"a ring past the memory budget", with(func(n *nodeFlags) { n.ringBytes = 128 << 20 }), "unix:///x", nil, false},

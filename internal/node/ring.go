@@ -15,6 +15,9 @@ import (
 type ring struct {
 	maxBytes int
 	maxAge   time.Duration
+	// disorder is how far from sorted two records can be. Zero is a second:
+	// each CPU takes its time before its place in the kernel's ring.
+	disorder time.Duration
 
 	segs  []*segment
 	bytes int // of every segment's buffer
@@ -124,13 +127,10 @@ func (r *ring) live() iter.Seq2[time.Time, []byte] {
 	return r.between(time.Time{}, time.Unix(1<<40, 0))
 }
 
-// disorder is how far from sorted two records can be: each CPU takes its time
-// before its place in the kernel's ring.
-const disorder = time.Second
-
 // between is live without the segments that lie outside the window. Those at
 // its ends come whole.
 func (r *ring) between(from, to time.Time) iter.Seq2[time.Time, []byte] {
+	disorder := max(r.disorder, time.Second)
 	return func(yield func(time.Time, []byte) bool) {
 		for i, s := range r.segs {
 			if i+1 < len(r.segs) && r.segs[i+1].starts().Before(from.Add(-disorder)) {

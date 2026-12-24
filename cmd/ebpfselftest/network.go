@@ -63,6 +63,8 @@ func runPeer(spec string) {
 		runPidNSChild() // the pidns case's child (#197)
 	case spec == nodeFloodPeer:
 		runNodeFlood() // the nodebudget case's load (#220)
+	case strings.HasPrefix(spec, nodeFailPeer):
+		runNodeFail(strings.TrimPrefix(spec, nodeFailPeer)) // the nodefail case's pod (#234)
 	case strings.HasPrefix(spec, nodePodPeer):
 		runNodePod(strings.TrimPrefix(spec, nodePodPeer)) // the node case's pod (#214)
 	case strings.HasPrefix(spec, fdHoldPeer):

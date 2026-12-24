@@ -18,6 +18,10 @@ func TestNodeDumpRefusesABadRequest(t *testing.T) {
 	if status.Code(err) != codes.InvalidArgument {
 		t.Errorf("%v", err)
 	}
+	_, err = (&nodeRecorderService{}).Summarize(context.Background(), &pb.SummarizeRequest{CgroupIds: []uint64{0}})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("a summary: %v", err)
+	}
 }
 
 // What every process on the machine did does not go over cleartext TCP unless

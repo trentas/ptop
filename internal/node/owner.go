@@ -6,11 +6,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/trentas/ptop/internal/bpf"
+	"github.com/trentas/ptop/internal/oom"
 	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
@@ -20,8 +22,10 @@ import (
 // ones older than the recorder. An id with no path stays unresolved: it is
 // reported, and never given to somebody else.
 type owners struct {
-	root string // the cgroup2 mount; "" when it cannot be walked
-	pods string // the kubelet's log directory
+	mu   sync.Mutex // the read loop's and the answers'
+	oom  *oom.Judge // whose limit an OOM kill enforced; nil when nobody asks
+	root string     // the cgroup2 mount; "" when it cannot be walked
+	pods string     // the kubelet's log directory
 	// v1: containers are in v1 hierarchies, and the id is the unified one's.
 	// A path that names no container then says nothing.
 	v1 bool
@@ -141,6 +145,9 @@ func (o *owners) walk() {
 	for id, c := range o.byID {
 		if now.Sub(c.seen) > ownerGrace {
 			delete(o.byID, id)
+			if o.oom != nil {
+				o.oom.Forget(c.owner.CgroupPath)
+			}
 		}
 	}
 	if len(o.missing) > maxMissing {
@@ -166,6 +173,76 @@ func (o *owners) walk() {
 	}
 }
 
+// made records a cgroup the kernel said it has just made.
+func (o *owners) made(id uint64, path string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.learn(id, path)
+	if o.oom != nil {
+		o.oom.Fresh(path)
+	}
+}
+
+// watchOOM reads every cgroup's OOM count, which a kill is judged against. An
+// older cgroup found later has no reading before the kill, and its verdict is
+// unknown.
+func (o *owners) watchOOM() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.root == "" {
+		return
+	}
+	o.oom = oom.New(o.root, func() uint64 { return uint64(time.Since(bootWall())) })
+	for _, c := range o.byID {
+		o.oom.Baseline(c.owner.CgroupPath)
+	}
+}
+
+// oomKill fills in whose limit killed a process of the cgroup id at boot, and
+// returns whose that limit is.
+func (o *owners) oomKill(id uint64, at time.Duration, k *pb.OomKillEvent) *pb.NodeOwner {
+	victim := o.of(id)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.oom == nil || victim.CgroupPath == "" {
+		return nil
+	}
+	v := o.oom.Judge(victim.CgroupPath, true, uint64(at))
+	k.LimitCgroup, k.LimitBytes, k.GroupKill = v.LimitCgroup, v.LimitBytes, v.GroupKill
+	if m := v.Memory; m != nil {
+		k.Cgroup = &pb.OomCgroupMemory{Cgroup: m.Cgroup, AnonBytes: m.AnonBytes, FileBytes: m.FileBytes, ShmemBytes: m.ShmemBytes}
+	}
+	switch v.Scope {
+	case oom.Cgroup:
+		k.Scope = pb.OomScope_OOM_SCOPE_CGROUP
+	case oom.Ancestor:
+		k.Scope = pb.OomScope_OOM_SCOPE_ANCESTOR
+	case oom.Global:
+		k.Scope = pb.OomScope_OOM_SCOPE_GLOBAL
+	}
+	if v.LimitCgroup == "" {
+		return nil
+	}
+	for _, c := range o.byID {
+		if c.owner.CgroupPath == v.LimitCgroup {
+			return c.owner
+		}
+	}
+	return o.describe(0, v.LimitCgroup)
+}
+
+// find returns an owner known now that ok accepts.
+func (o *owners) find(ok func(*pb.NodeOwner) bool) *pb.NodeOwner {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, c := range o.byID {
+		if ok(c.owner) {
+			return c.owner
+		}
+	}
+	return nil
+}
+
 // learn records a cgroup's path.
 func (o *owners) learn(id uint64, path string) {
 	o.byID[id] = &cgroup{owner: o.describe(id, path), seen: o.now()}
@@ -174,6 +251,8 @@ func (o *owners) learn(id uint64, path string) {
 
 // of is the owner of the cgroup id.
 func (o *owners) of(id uint64) *pb.NodeOwner {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	unresolved := &pb.NodeOwner{Attribution: pb.NodeAttribution_NODE_ATTRIBUTION_UNRESOLVED, CgroupId: id}
 	if id == 0 {
 		return unresolved

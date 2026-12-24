@@ -47,6 +47,15 @@ const (
 	siAsyncnl = -60
 )
 
+// SignalName is signo's name, as the signal events carry it. Node mode (#234)
+// reads the same records with no collector.
+func SignalName(signo int32) string { return signalName(signo) }
+
+// SignalSenderOf decides who sent a signal, as the signal events do.
+func SignalSenderOf(signo, code int32, senderTGID, targetTGID uint32) SignalSender {
+	return signalSender(signo, code, senderTGID, targetTGID)
+}
+
 // signalSender decides who sent a signal, si_code first (#241). senderTGID is
 // the current task's process at generation, targetTGID the receiver's.
 func signalSender(signo, code int32, senderTGID, targetTGID uint32) SignalSender {

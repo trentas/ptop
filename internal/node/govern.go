@@ -4,12 +4,10 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
-	"strings"
+	"slices"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
-
+	"github.com/trentas/ptop/internal/bpf"
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
 
@@ -26,11 +24,14 @@ func (r *Recorder) govern() {
 	units := []shedUnit{}
 	hard := 0
 	for _, u := range shedOrder {
-		if !r.src.Attached(u.hook) { // a gap, and costs nothing
+		// One that is not on is a gap, or not wanted, and costs nothing.
+		u.hooks = slices.DeleteFunc(slices.Clone(u.hooks), func(h bpf.NodeHook) bool { return !r.src.Attached(h) })
+		if len(u.hooks) == 0 {
 			continue
 		}
+		u.kinds = kindsOfHooks(u.hooks...)
 		units = append(units, u)
-		if u.hook != shedOrder[len(shedOrder)-1].hook {
+		if u.name != shedOrder[len(shedOrder)-1].name {
 			hard = len(units)
 		}
 	}
@@ -119,18 +120,25 @@ func (r *Recorder) shed(u shedUnit, why pb.NodeShedReason, use usage) {
 	r.mu.Lock()
 	r.sheds = append(r.sheds, shed{unit: u, from: time.Now(), reason: why})
 	r.mu.Unlock()
-	r.src.Detach(u.hook)
+	for _, h := range u.hooks {
+		r.src.Detach(h)
+	}
 	fmt.Fprintf(os.Stderr, "[ptop] node: not watching %s: %.1f%% of a core (programs %.1f%%, ptop %.1f%%), over the budget of %.3g%%\n",
 		u.name, use.programs+use.ptop, use.programs, use.ptop, r.opts.Budget.MaxCPUPct)
 }
 
 func (r *Recorder) restore(u shedUnit) error {
-	if err := r.src.Attach(u.hook); err != nil {
-		return err
+	for _, h := range u.hooks {
+		if err := r.src.Attach(h); err != nil {
+			for _, h := range u.hooks {
+				r.src.Detach(h)
+			}
+			return err
+		}
 	}
 	r.mu.Lock()
 	for i := range r.sheds {
-		if s := &r.sheds[i]; s.unit.hook == u.hook && s.to.IsZero() {
+		if s := &r.sheds[i]; s.unit.name == u.name && s.to.IsZero() {
 			s.to = time.Now()
 		}
 	}
@@ -139,66 +147,47 @@ func (r *Recorder) restore(u shedUnit) error {
 	return nil
 }
 
-// fitMemory shrinks the ring when ptop's memory is over the budget. What it
-// gives up is how far back the ring goes, and the ring says so.
+// fitMemory shrinks the rings, by the same share, when ptop's memory is over
+// the budget. What they give up is how far back they go, and they say so.
 func (r *Recorder) fitMemory(used uint64) {
 	r.mu.Lock()
-	was := r.ring.maxBytes
+	was := 0
+	for _, g := range r.rings {
+		was += g.maxBytes
+	}
 	next := smallerRing(was, used, r.opts.Budget.MaxMemoryBytes)
 	if next < was {
-		r.ring.resize(next)
+		for _, g := range r.rings {
+			g.resize(max(int(int64(g.maxBytes)*int64(next)/int64(was)), MinRingBytes))
+		}
 	}
 	r.mu.Unlock()
 	if next < was {
 		debug.FreeOSMemory()
-		fmt.Fprintf(os.Stderr, "[ptop] node: %d MiB of memory, over the budget of %d: the ring now holds %.1f MiB at most\n",
+		fmt.Fprintf(os.Stderr, "[ptop] node: %d MiB of memory, over the budget of %d: the rings now hold %.1f MiB at most\n",
 			used>>20, r.opts.Budget.MaxMemoryBytes>>20, float64(next)/(1<<20))
 	}
 }
 
-// forget drops the losses and sheds that ended before what the ring covers. A
+// forget drops the losses and sheds that ended before what the rings cover. A
 // window that reaches back to them is incomplete without them.
 func (r *Recorder) forget() {
-	for len(r.losses) > 0 && r.losses[0].before.Before(r.ring.since) {
+	var since time.Time // the ring that goes back furthest
+	for _, g := range r.rings {
+		if since.IsZero() || g.since.Before(since) {
+			since = g.since
+		}
+	}
+	for len(r.losses) > 0 && r.losses[0].before.Before(since) {
 		r.losses = r.losses[1:]
 	}
 	kept := r.sheds[:0]
 	for _, s := range r.sheds {
-		if s.to.IsZero() || !s.to.Before(r.ring.since) {
+		if s.to.IsZero() || !s.to.Before(since) {
 			kept = append(kept, s)
 		}
 	}
 	r.sheds = kept
-}
-
-// coverSheds puts on h what was not watched during the window.
-func (r *Recorder) coverSheds(h *pb.DumpHeader, req *pb.DumpRequest, from, to time.Time) {
-	var names []string
-	for _, s := range r.sheds {
-		if s.from.After(to) || !s.to.IsZero() && s.to.Before(from) {
-			continue
-		}
-		out := &pb.NodeShed{Kinds: s.unit.kinds, From: timestamppb.New(s.from), Reason: s.reason}
-		if !s.to.IsZero() {
-			out.To = timestamppb.New(s.to)
-		}
-		h.Sheds = append(h.Sheds, out)
-		for _, k := range s.unit.kinds {
-			if wantsKind(req, k) {
-				h.Complete = false
-			}
-		}
-		if !strings.Contains(strings.Join(names, ","), s.unit.name) {
-			names = append(names, s.unit.name)
-		}
-	}
-	if len(names) == 0 {
-		return
-	}
-	p := proto.Clone(h.Probe).(*pb.ProbeInfo)
-	p.State = pb.ProbeState_PROBE_STATE_PARTIAL
-	p.Detail = strings.TrimPrefix(p.Detail+"; not watched for part of the window, to stay within the budget: "+strings.Join(names, ", "), "; ")
-	h.Probe = p
 }
 
 // Budget is what node mode may cost, and does.

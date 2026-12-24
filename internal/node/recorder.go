@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,28 +21,17 @@ import (
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
 
-// ClassSecurityCore is the one class of events there is so far.
-const ClassSecurityCore = "security-core"
-
-// KnownClasses lists the classes --events takes.
-func KnownClasses() string { return ClassSecurityCore }
-
-// CheckClasses refuses an --events list that names anything else, or nothing.
-func CheckClasses(spec string) error {
-	for _, c := range strings.Split(spec, ",") {
-		if c = strings.TrimSpace(c); c != ClassSecurityCore {
-			return fmt.Errorf("unknown event class %q (known: %s)", c, KnownClasses())
-		}
-	}
-	return nil
-}
-
 // MinRingBytes is the least a ring is worth having at.
 const MinRingBytes = 64 << 10
 
 const (
-	DefaultRingBytes = 64 << 20
-	DefaultRingAge   = 15 * time.Minute
+	DefaultRingBytes        = 64 << 20
+	DefaultFailureRingBytes = 16 << 20
+	DefaultRingAge          = 15 * time.Minute
+
+	// countedSettle is how long after an interval its counts are taken: a run
+	// that began in it may still be counting.
+	countedSettle = time.Second
 
 	// lossEvery is how often the kernel's lost counters are read, and so how
 	// narrow a loss is placed.
@@ -57,6 +47,10 @@ type source interface {
 	Next() (bpf.NodeRecord, error)
 	Flush() error
 	Lost() map[bpf.NodeKind]uint64
+	Skipped() map[bpf.NodeHook]uint64
+	Missing() map[bpf.NodeHook]string
+	Aggregates(done time.Duration) (ended, open []bpf.NodeAggregate, err error)
+	AggInterval() time.Duration
 	Attach(bpf.NodeHook) error
 	Detach(bpf.NodeHook)
 	Attached(bpf.NodeHook) bool
@@ -65,12 +59,14 @@ type source interface {
 	Close() error
 }
 
-// Options bound the ring. Zero is the default.
+// Options bound the rings, and say what is recorded. Zero is the default.
 type Options struct {
-	RingBytes int
-	RingAge   time.Duration
-	Budget    Budget
-	Build     *pb.PtopBuild
+	Watch            bpf.NodeOptions // neither class: both
+	RingBytes        int             // the security core's
+	FailureRingBytes int
+	RingAge          time.Duration
+	Budget           Budget
+	Build            *pb.PtopBuild
 
 	self func() (cpu time.Duration, rss uint64, ok bool) // tests: ptop's own cost
 }
@@ -80,18 +76,22 @@ type Recorder struct {
 	opts   Options
 	src    source
 	probe  *pb.ProbeInfo
-	owners *owners // the read loop's
+	owners *owners
 
 	flushed chan struct{}
 	syncMu  sync.Mutex // one flush at a time
 	done    chan struct{}
 	stop    chan struct{}
 	closing sync.Once
+	aggErr  sync.Once
+
+	aggMu sync.Mutex // one reading of the counted failures at a time; before mu
 
 	mu       sync.Mutex
-	ring     ring
+	rings    map[pb.NodeEventClass]*ring // of the classes recorded
 	losses   []loss
 	lost     map[bpf.NodeKind]uint64 // as last read
+	skipped  map[bpf.NodeHook]uint64 // as last read
 	lostRead time.Time
 	sheds    []shed
 	usage    usage  // the last readings
@@ -113,29 +113,63 @@ type usage struct {
 	known          bool
 }
 
+// TotalRingBytes is what the rings of the classes watched hold at most.
+func (o Options) TotalRingBytes() (n int) {
+	if o.Watch.Core {
+		n += o.RingBytes
+	}
+	if o.Watch.Failures {
+		n += o.FailureRingBytes
+	}
+	return n
+}
+
+// loss is records lost, or runs skipped, between two readings of the counters.
 type loss struct {
 	after, before time.Time
-	kind          bpf.NodeKind
-	n             uint64
+	// kinds may have lost them. None: losses of several kinds, merged, unless
+	// they are of cgroups' creations.
+	kinds   []pb.NodeEventKind
+	mkdir   bool
+	n       uint64
+	skipped bool
+}
+
+// touches reports whether the loss can leave k short. A cgroup's creation is
+// no event: losing one leaves its events unresolved, and present.
+func (l loss) touches(k pb.NodeEventKind) bool {
+	return !l.mkdir && (len(l.kinds) == 0 || slices.Contains(l.kinds, k))
 }
 
 // Start attaches the probe and begins recording.
 func Start(opts Options) (*Recorder, error) {
-	tr, err := bpf.OpenNodeTracer()
+	if !opts.Watch.Core && !opts.Watch.Failures {
+		opts.Watch.Core, opts.Watch.Failures = true, true
+	}
+	tr, err := bpf.OpenNodeTracer(opts.Watch)
 	if err != nil {
 		return nil, err
 	}
 	// After the attach: a cgroup made in between is in both the walk and the
 	// ring, and none is in neither.
 	own, gaps := newOwners()
+	if opts.Watch.Failures {
+		own.watchOOM()
+	}
 	return start(tr, own, tr.Gaps, gaps, opts), nil
 }
 
 // start runs a recorder over src. missed is what the probe may not see, and
 // makes it partial; unresolved is what it sees and cannot attribute.
 func start(src source, own *owners, missed, unresolved []string, opts Options) *Recorder {
+	if !opts.Watch.Core && !opts.Watch.Failures {
+		opts.Watch.Core, opts.Watch.Failures = true, true
+	}
 	if opts.RingBytes <= 0 {
 		opts.RingBytes = DefaultRingBytes
+	}
+	if opts.FailureRingBytes <= 0 {
+		opts.FailureRingBytes = DefaultFailureRingBytes
 	}
 	if opts.RingAge <= 0 {
 		opts.RingAge = DefaultRingAge
@@ -152,9 +186,19 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 			Detail: strings.Join(append(append([]string{}, missed...), unresolved...), "; "),
 		},
 		flushed: make(chan struct{}, 1), done: make(chan struct{}), stop: make(chan struct{}),
-		ring:     ring{maxBytes: opts.RingBytes, maxAge: opts.RingAge, since: now},
+		rings:    map[pb.NodeEventClass]*ring{},
 		lost:     map[bpf.NodeKind]uint64{},
+		skipped:  map[bpf.NodeHook]uint64{},
 		lostRead: now,
+	}
+	if opts.Watch.Core {
+		r.rings[core] = &ring{maxBytes: opts.RingBytes, maxAge: opts.RingAge, since: now}
+	}
+	if opts.Watch.Failures {
+		// Counted failures are filed by their last one, once their interval is
+		// over.
+		r.rings[failures] = &ring{maxBytes: opts.FailureRingBytes, maxAge: opts.RingAge, since: now,
+			disorder: 2*src.AggInterval() + 2*countedSettle}
 	}
 	if len(missed) > 0 {
 		r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
@@ -191,11 +235,11 @@ func (r *Recorder) read() {
 		}
 		if rec.Kind == bpf.NodeMkdir {
 			if !rec.PathCut {
-				r.owners.learn(rec.CgroupID, rec.Path)
+				r.owners.made(rec.CgroupID, rec.Path)
 			}
 			continue
 		}
-		ev := event(rec, r.owners.of(rec.CgroupID), bootWall())
+		ev := event(rec, r.owners, bootWall())
 		if ev == nil {
 			continue
 		}
@@ -203,11 +247,51 @@ func (r *Recorder) read() {
 		if err != nil {
 			continue // a string that is not UTF-8 was made valid already
 		}
+		i, _ := kindOf(ev.Kind)
 		r.mu.Lock()
 		r.records++
-		r.ring.add(ev.Time.AsTime(), msg)
+		if g := r.rings[i.class]; g != nil {
+			g.add(ev.Time.AsTime(), msg)
+		}
 		r.mu.Unlock()
 	}
+}
+
+// takeCounted files the counted failures of the intervals that have ended, and
+// returns those of the ones that have not. The caller holds aggMu and mu.
+func (r *Recorder) takeCounted(ended, open []bpf.NodeAggregate) (rest []event1) {
+	if r.rings[failures] == nil {
+		return nil
+	}
+	boot, every := bootWall(), r.src.AggInterval()
+	put := func(a bpf.NodeAggregate, to func(time.Time, []byte)) {
+		if a.Count == 0 {
+			return
+		}
+		if msg, err := proto.Marshal(counted(a, every, r.owners, boot)); err == nil {
+			to(boot.Add(a.Last), msg)
+		}
+	}
+	for _, a := range ended {
+		put(a, r.rings[failures].add)
+	}
+	for _, a := range open {
+		put(a, func(at time.Time, msg []byte) { rest = append(rest, event1{at, msg}) })
+	}
+	return rest
+}
+
+// readCounted reads the kernel's counts. An error leaves rows for next time.
+func (r *Recorder) readCounted() (ended, open []bpf.NodeAggregate) {
+	if r.rings[failures] == nil {
+		return nil, nil
+	}
+	ended, open, err := r.src.Aggregates(time.Since(bootWall()) - countedSettle)
+	if err != nil {
+		r.aggErr.Do(func() { fmt.Fprintf(os.Stderr, "[ptop] node: reading the counted failures: %v\n", err) })
+	}
+	slices.SortFunc(ended, func(a, b bpf.NodeAggregate) int { return int(a.Last - b.Last) })
+	return ended, open
 }
 
 func (r *Recorder) watchLosses() {
@@ -219,8 +303,14 @@ func (r *Recorder) watchLosses() {
 			return
 		case now := <-t.C:
 			r.readLosses()
+			r.aggMu.Lock()
+			ended, _ := r.readCounted()
 			r.mu.Lock()
-			r.ring.expire(now) // on a quiet machine no event does it
+			r.takeCounted(ended, nil)
+			r.aggMu.Unlock()
+			for _, g := range r.rings { // on a quiet machine no event does it
+				g.expire(now)
+			}
 			r.forget()
 			r.mu.Unlock()
 		}
@@ -232,20 +322,29 @@ func (r *Recorder) watchLosses() {
 func (r *Recorder) readLosses() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	lost, now := r.src.Lost(), time.Now()
+	lost, skipped, now := r.src.Lost(), r.src.Skipped(), time.Now()
 	for k, n := range lost {
 		if gained := n - r.lost[k]; gained > 0 {
-			r.losses = append(r.losses, loss{after: r.lostRead, before: now, kind: k, n: gained})
+			r.losses = append(r.losses, loss{after: r.lostRead, before: now, n: gained, mkdir: k == bpf.NodeMkdir,
+				kinds: kindsWhere(func(i kindInfo) bool { return i.rec == k })})
 		}
 		r.lost[k] = n
+	}
+	for h, n := range skipped {
+		if gained := n - r.skipped[h]; gained > 0 {
+			r.losses = append(r.losses, loss{after: r.lostRead, before: now, n: gained, mkdir: h == bpf.NodeHookMkdir,
+				kinds: kindsOfHooks(h), skipped: true})
+		}
+		r.skipped[h] = n
 	}
 	r.lostRead = now
 	for len(r.losses) > maxLosses {
 		a, b := r.losses[0], &r.losses[1]
 		b.after = a.after
-		if a.kind != b.kind {
-			b.kind = 0
+		if a.mkdir != b.mkdir || !slices.Equal(a.kinds, b.kinds) {
+			b.kinds, b.mkdir = nil, false
 		}
+		b.skipped = a.skipped && b.skipped
 		b.n += a.n
 		r.losses = r.losses[1:]
 	}
@@ -274,74 +373,36 @@ func (r *Recorder) sync(ctx context.Context) error {
 	}
 }
 
-// Dump sends a window of the ring: a header, then its events.
+// Dump sends a window of the rings: a header, then its events.
 func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.DumpResponse) error) error {
-	r.mu.Lock()
-	r.dumps++
-	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		r.dumps--
-		r.dumped = true
-		r.mu.Unlock()
-	}()
-	asked := time.Now()
-	if err := r.sync(ctx); err != nil {
+	defer r.answering()()
+	fail := slices.ContainsFunc(req.Kinds, func(k pb.NodeEventKind) bool { i, _ := kindOf(k); return i.class == failures })
+	sec := len(req.Kinds) == 0 || slices.ContainsFunc(req.Kinds, func(k pb.NodeEventKind) bool { i, _ := kindOf(k); return i.class == core })
+	v, err := r.window(ctx, req.From, req.To, sec, fail)
+	if err != nil {
 		return err
 	}
-	r.readLosses()
-
-	r.mu.Lock()
-	r.ring.expire(asked)
 	h := &pb.DumpHeader{
-		CoveredFrom: timestamppb.New(r.ring.since),
-		Probe:       r.probe, Ptop: r.opts.Build,
-		Ring: &pb.NodeRing{
-			MaxBytes: uint64(r.ring.maxBytes), MaxAgeSeconds: uint64(r.opts.RingAge / time.Second),
-			Bytes: uint64(r.ring.bytes), Events: uint64(r.ring.n),
-		},
+		From: timestamppb.New(v.from), To: timestamppb.New(v.to), CoveredFrom: timestamppb.New(v.covered(sec, fail)),
+		Complete: true, Ptop: r.opts.Build, Ring: v.rings[core], FailureRing: v.rings[failures],
+		Losses: v.wireLosses(nil), Sheds: v.wireSheds(nil), Probe: v.probe(r.probe), Budget: v.budget,
 	}
-	from, to := r.ring.since, asked
-	if req.From != nil {
-		from = req.From.AsTime()
-	}
-	if req.To != nil {
-		to = req.To.AsTime()
-	}
-	h.From, h.To = timestamppb.New(from), timestamppb.New(to)
-	h.Complete = !from.Before(r.ring.since) && !to.After(asked)
-	for _, l := range r.losses {
-		if l.before.Before(from) || l.after.After(to) {
+	for _, i := range kinds {
+		if i.rec == 0 || !wantsKind(req, i.kind) {
 			continue
 		}
-		h.Losses = append(h.Losses, &pb.NodeLoss{
-			After: timestamppb.New(l.after), Before: timestamppb.New(l.before),
-			Kind: eventKinds[l.kind], Records: l.n,
-		})
-		// A cgroup's creation is no event: losing one leaves its events
-		// unresolved, and present.
-		if l.kind != bpf.NodeMkdir && (l.kind == 0 || wantsKind(req, eventKinds[l.kind])) {
+		if why, _ := v.status(i); why != whole {
 			h.Complete = false
 		}
 	}
-	r.coverSheds(h, req, from, to)
-	h.Budget = r.budget()
-	var window [][]byte
-	for at, msg := range r.ring.between(from, to) {
-		if !at.Before(from) && !at.After(to) {
-			window = append(window, msg)
-		}
-	}
-	r.mu.Unlock()
-
 	// Picked before the header goes out, which counts them.
-	picked := window[:0]
-	for _, msg := range window {
+	picked := v.events[:0]
+	for _, e := range v.events {
 		var ev pb.NodeEvent
-		if err := proto.Unmarshal(msg, &ev); err != nil {
+		if err := proto.Unmarshal(e.msg, &ev); err != nil {
 			return err
 		}
-		if !wantsKind(req, ev.Kind) {
+		if !wantsKind(req, ev.Kind) || !v.holds(&ev) {
 			continue
 		}
 		unresolved := ev.Owner.Attribution == pb.NodeAttribution_NODE_ATTRIBUTION_UNRESOLVED
@@ -349,16 +410,16 @@ func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.
 			h.Unresolved++
 		}
 		if wantsOwner(req, ev.Owner) || unresolved && req.IncludeUnresolved {
-			picked = append(picked, msg)
+			picked = append(picked, e)
 		}
 	}
 	h.Events = uint64(len(picked))
 	if err := send(&pb.DumpResponse{Kind: &pb.DumpResponse_Header{Header: h}}); err != nil {
 		return err
 	}
-	for _, msg := range picked {
+	for _, e := range picked {
 		ev := &pb.NodeEvent{}
-		if err := proto.Unmarshal(msg, ev); err != nil {
+		if err := proto.Unmarshal(e.msg, ev); err != nil {
 			return err
 		}
 		if err := send(&pb.DumpResponse{Kind: &pb.DumpResponse_Event{Event: ev}}); err != nil {
@@ -368,13 +429,16 @@ func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.
 	return nil
 }
 
+// wantsKind reports whether a dump sends k: with no kinds named, the security
+// core's.
 func wantsKind(req *pb.DumpRequest, k pb.NodeEventKind) bool {
 	for _, want := range req.Kinds {
 		if want == k {
 			return true
 		}
 	}
-	return len(req.Kinds) == 0
+	i, _ := kindOf(k)
+	return len(req.Kinds) == 0 && i.class == core
 }
 
 // wantsOwner reports whether o passes both filters that are set.
@@ -409,11 +473,17 @@ func CheckRequest(req *pb.DumpRequest) error {
 		}
 	}
 	for _, k := range req.Kinds {
-		if _, ok := pb.NodeEventKind_name[int32(k)]; !ok || k == pb.NodeEventKind_NODE_EVENT_KIND_UNSPECIFIED {
+		if i, ok := kindOf(k); !ok {
 			return fmt.Errorf("unknown event kind %d", int32(k))
+		} else if i.rec == 0 {
+			return fmt.Errorf("this ptop records no %s", k)
 		}
 	}
-	if req.From != nil && req.To != nil && req.To.AsTime().Before(req.From.AsTime()) {
+	return checkWindow(req.From, req.To)
+}
+
+func checkWindow(from, to *timestamppb.Timestamp) error {
+	if from != nil && to != nil && to.AsTime().Before(from.AsTime()) {
 		return errors.New("the window ends before it begins")
 	}
 	return nil

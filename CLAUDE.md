@@ -143,7 +143,7 @@ ptop/
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216); the socket of an SSL whose fd was never seen set, from the syscalls inside its calls (#297)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
-│   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214)
+│   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214); exits, signals, OOM kills, and failed connections counted by interval (#234)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
 │   │   ├── available.go           runtime feature flag (build-tag based)
 │   │   ├── target.go              target resolver: pid-namespace + cgroup (shared)
@@ -194,10 +194,14 @@ ptop/
 │   │   ├── node.go                node mode's loader: a hook that does not attach is a gap (#214)
 │   │   ├── node_spec.go           its record, parsed (build-tag-free)
 │   │   └── *_stub.go              stubs for non-Linux / no-ebpf builds
+│   ├── oom/                       whose limit an OOM kill enforced, from memory.events.local; global only on evidence: the lifecycle collector's and node mode's (#241, #265, #234)
 │   ├── node/                      node mode (#214)
+│   │   ├── class.go               the event classes, and every kind: its class, its hook, or that no ptop records it yet (#234)
 │   │   ├── owner.go               a cgroup id → host, container or pod: the kernel's mkdir records, and a walk for the older ones
-│   │   ├── ring.go                the events held, by bytes and by age, and since when all of them are
-│   │   ├── recorder.go            the read loop, the losses placed in time, a window's dump
+│   │   ├── ring.go                the events held, by bytes and by age, and since when all of them are; one ring a class
+│   │   ├── recorder.go            the read loop, the counted failures filed, the losses placed in time, a window's dump
+│   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)
+│   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)
 │   │   ├── budget.go              the budget, the order kinds are shed in, the governor that decides: no clock, no I/O (#220)
 │   │   ├── govern.go              what node mode costs, read every second; hooks detached and put back; the sheds on a dump (#220)
 │   │   └── event.go               a kernel record → streampb.NodeEvent
@@ -315,7 +319,6 @@ ptop/
 │       ├── filtercheck.go         a target filter that matches nothing fails its probes: /proc switches vs the filter's witness (#199)
 │       ├── proclifecycle_ebpf.go  sched fork/exec/exit → exec lineage subtree (#60)
 │       ├── proclifecycle_decode.go  kind/comm/filename decode; the wait-status encoding (build-tag-free)
-│       ├── oomscope.go            whose limit an OOM kill enforced, from memory.events.local; global only on evidence (#241, #265, build-tag-free)
 │       ├── gracewaits.go          what the target waited on between its SIGTERM and its exit: offcpu read at each, differenced (#241, build-tag-free)
 │       ├── security_ebpf.go       PROT_EXEC mmap/mprotect + LSM denials (#59)
 │       ├── security_decode.go     prot/kind/detail decode (build-tag-free)
@@ -3528,8 +3531,8 @@ gRPC service of its own (`NodeRecorderService`). A client that expects
     after the event;
   - a capability exercised rather than gained, and an executable mapping: both
     hook a path that runs often;
-  - DNS (#217, #237), credential files read (#225), failures (#234). Triggers
-    (#235) are not there yet either.
+  - DNS (#217, #237) and credential files read (#225). Triggers (#235) are not
+    there yet either.
 
 The selftest's `node` case makes two pods out of cgroups named as the kubelet
 names them. One is older than the recorder. The other is made after it and is
@@ -3575,9 +3578,9 @@ an interval on the wire (`NodeShed`).
     average did not: a two-second burst a minute, half the budget on average,
     had the connections off half the time.
   - Shed again soon after, the cooldown doubles, up to 16 minutes.
-- **The order** (`shedOrder`): connections, credential changes, execs. A
-  cgroup's creation is never shed: it fires once a container and names the
-  rest.
+- **The order** (`shedOrder`): the failure class (#234), connections,
+  credential changes, execs. A cgroup's creation is never shed: it fires once a
+  container and names the rest.
 - **The hard stop:** three readings in a row over twice the budget take
   everything but the execs at once. If the execs are the cost, three more take
   them too.
@@ -3618,6 +3621,89 @@ flood that never ends, one that swings about the limit, one that comes back as
 soon as it is watched for): the average stays under the budget, and it moves at
 most 40 times. `bench/nodeload/budget.sh` measures it from outside
 (`bench/results/2026-12-24-aarch64-node-budget.txt`).
+
+### What failed on a node, and counts that can be believed (#234)
+
+By the time somebody looks, the process has restarted and the connection is
+closed. `--events security-core,failure` (the default) also records what
+failed, in a ring of its own (16 MiB, `--node-failure-ring-bytes`), and
+`Summarize` answers "what failed in this pod between these two times" with
+counts.
+
+- **A record each, or a count.**
+  - A record: an exit with a code other than 0 or by a signal, the end of a
+    container's first process whatever its code, a signal, an OOM kill.
+  - What can repeat fast is counted in the kernel, by 10s interval
+    (`node_agg`): the exits with code 0, the signals a process raises on
+    itself, and the connections that failed. A crash loop's faults or a client
+    retrying a dead peer cannot fill the ring.
+  - An interval's rows are read once it is over, and filed in the ring by their
+    last failure. A window that reaches into the open one reads it as it is.
+- **The signals are a closed set:** the ones that end, stop or fault a process.
+  SIGURG, SIGPROF and SIGCHLD come by the thousand and are no failure.
+  - A SIGKILL the kernel sends to a process that is ending already is left out.
+    The end of a pid namespace's init sends one to each of its own threads.
+- **A connection's failure is `sk_err` at its CLOSE** (#236), in the hook node
+  mode has on `inet_sock_set_state`. A socket whose owner has closed it is left
+  out: nobody was left to see that error.
+- **An OOM victim's cgroup is read at its SIGKILL,** in the kernel. The mark
+  comes after, by a pid that may be gone when ptop looks. `internal/oom` judges
+  whose limit it was, with a baseline of every cgroup from the start, and a
+  cgroup made since at 0.
+- **A count is a number only when the whole window of its kind was recorded**
+  (`window.status`). So a 0 is a measurement. Otherwise there is no number, and
+  one reason:
+  - `NOT_COVERED`: the ring is younger than the window;
+  - `SHED`, `DISABLED`, `UNSUPPORTED_KERNEL`, `NOT_IMPLEMENTED`: not watched;
+  - `LOST`: records had no room, or the kernel skipped a program's run (#236),
+    which node mode's losses did not count before;
+  - `INTERVAL_CUT`: failures counted together lie across an edge of the window.
+    Only the first and the last have a time, so the count is between `at_least`
+    and `at_most`;
+  - `UNRESOLVED`: an event of the kind has no owner, and may be this one's;
+  - `UNKNOWN_WORKLOAD`: no such pod or cgroup was ever seen.
+
+  `at_least` is what was recorded.
+- **A workload that is named is in the answer** with or without events. A pod
+  counts all its containers, and a cgroup id all the cgroups below it. With none
+  named, every workload with an event is, up to 1,000.
+- **The summary holds no path, argument or address,** so it is what a consumer
+  can send off the machine. A failure's rows are closed fields and the
+  container's id. `Dump` has the rest, and sends the failure kinds only when
+  they are named: a client written before them reads the same dump.
+- **Kinds nobody records yet are listed** (failed syscalls, accept overflows,
+  DNS, node events, config swaps), so their absence is not read as nothing.
+- **It goes first** when the budget is spent, before the security core. Each unit
+  shed has let a burst through, so a flood's first minute can read a point or two
+  over the budget: 6.8% in 60s and 4.4% in 200s
+  (`bench/results/2026-12-24-aarch64-node-failures.txt`).
+- **What it cannot say:**
+  - An exit of 0 is counted, not named, unless it ended a container.
+  - A process killed before its cgroup's creation was read, on a machine that
+    lost that record, is unresolved.
+  - Two intervals are not told apart inside: 50 refused connects in one second
+    of ten read as 50 between a first and a last.
+
+The selftest's `nodefail` case has a pod plant each failure a distinct number
+of times: exits of code 7, by SIGTERM and of code 0, connects refused, given
+up and reset, resets of connections it had closed already, a second container
+OOM-killed at its own limit, and at last a SIGKILL of its entrypoint. The
+summary must give those numbers, by fields, and 0 for a pod that did nothing.
+Then a window older than the ring, one that begins between the refused connects,
+the class off, and how a process's end is told before 6.16.
+
+On the arm64 dev host (7.3), 24 of 24. Each rule undone fails its own check:
+- the kernel's SIGKILL to a process already ending, kept: 5 signals for 4, and
+  the entrypoint's SIGKILL reads as the kernel's;
+- a socket its owner had closed, counted: 14 resets for 5;
+- the errno ignored: the refused connects read as resets;
+- the counts of a window older than the ring, or of the class off: a number
+  where there is none;
+- an interval cut by the window's edge not bounded: 56 for "around 31";
+- no baseline of `memory.events.local`: the OOM kill's scope is unspecified;
+- every workload answered, asked for or not: one too many;
+- before 6.16, two last threads not told apart: 313 to 315 exits for 312, in 3
+  runs of 4. It is a race, so the case has 312 processes of 64 threads exit.
 
 ---
 

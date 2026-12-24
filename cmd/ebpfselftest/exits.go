@@ -51,20 +51,32 @@ const (
 	graceWait = 300 * time.Millisecond
 )
 
+// exitCrowd is enough threads that some of them end at the same time.
+const exitCrowd = 64
+
+// parkThreads gives this process threads of its own, asleep, so that its exit
+// has more than one to end.
+func parkThreads(n int) {
+	for range n {
+		go func() {
+			runtime.LockOSThread()
+			select {}
+		}()
+	}
+}
+
 // runExitsChild is the child's side. It waits for a line on stdin before it
 // acts, so the parent can attach to it, or move it, first.
 func runExitsChild(mode string) {
 	in := bufio.NewReader(os.Stdin)
 	go1 := func() { _, _ = in.ReadString('\n') }
 	switch mode {
-	case "exit3", "exit4":
-		// Threads of its own, parked, so the exit has more than one to end.
-		for range 4 {
-			go func() {
-				runtime.LockOSThread()
-				select {}
-			}()
+	case "exit3", "exit4", "exit3crowd":
+		n := 4
+		if strings.HasSuffix(mode, "crowd") {
+			n = exitCrowd
 		}
+		parkThreads(n)
 		go1()
 		time.Sleep(50 * time.Millisecond)
 		os.Exit(int(mode[4] - '0'))

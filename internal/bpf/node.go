@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,16 +32,27 @@ func ShrinkNodeRingForSelftest() func() {
 	return func() { nodeRingBytes.Store(0) }
 }
 
-// NodeTracer is node mode's security core (#214): the execs, TCP connections
-// and credential changes of every process on the machine, with no target.
+// NodeOptions is what a NodeTracer watches.
+type NodeOptions struct {
+	Core     bool // execs, connections, credential changes
+	Failures bool // exits, signals, OOM kills, failed connections (#234)
+	// AggInterval is how long failures are counted together. 0: 10s.
+	AggInterval time.Duration
+}
+
+// NodeTracer is node mode's probe: what every process on the machine did
+// (#214) and what failed (#234), with no target.
 type NodeTracer struct {
 	coll  *ebpf.Collection
-	mu    sync.Mutex // links: the budget detaches and attaches while Next reads
+	opts  NodeOptions
+	mu    sync.Mutex // links and on: the budget detaches and attaches while Next reads
 	links map[NodeHook]link.Link
+	on    map[NodeHook]bool
 	rb    *ringbuf.Reader
 	rec   ringbuf.Record
 	// Gaps is what did not attach, or may be missed: the probe is partial.
-	Gaps []string
+	Gaps    []string
+	missing map[NodeHook]string // the hooks that did not attach, and why
 }
 
 type nodeHook struct {
@@ -54,9 +66,27 @@ var nodeHooks = []nodeHook{
 	{NodeHookTCP, "handle_node_tcp", "sock", "inet_sock_set_state", "no connection is seen"},
 	{NodeHookCred, "handle_node_cred", "", "", "no credential change is seen"},
 	{NodeHookMkdir, "handle_node_mkdir", "", "", "a container that ends before its first event is read stays unresolved"},
+	{NodeHookExit, "handle_node_exit", "sched", "sched_process_exit", "no exit is seen"},
+	{NodeHookSignal, "handle_node_signal", "", "", "no signal is seen, and an OOM kill's victim can stay unresolved"},
+	{NodeHookOOM, "handle_node_oom", "oom", "mark_victim", "no OOM kill is seen"},
 }
 
-func OpenNodeTracer() (*NodeTracer, error) {
+// wanted reports whether opts asks for a hook. NodeHookTCP's program is
+// NodeHookTCPFailures' too.
+func (o NodeOptions) wanted(h NodeHook) bool {
+	switch h {
+	case NodeHookMkdir:
+		return true
+	case NodeHookExec, NodeHookTCP, NodeHookCred:
+		return o.Core
+	}
+	return o.Failures
+}
+
+func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
+	if opts.AggInterval <= 0 {
+		opts.AggInterval = NodeAggInterval
+	}
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("rlimit: %w", err)
 	}
@@ -78,21 +108,28 @@ func OpenNodeTracer() (*NodeTracer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("node mode reads tasks, files and sockets through the kernel's BTF: %w", err)
 	}
-	t := &NodeTracer{links: map[NodeHook]link.Link{}}
-	gap := func(what, why, without string) {
-		t.Gaps = append(t.Gaps, fmt.Sprintf("%s not attached (%s): %s", what, why, without))
+	t := &NodeTracer{opts: opts, links: map[NodeHook]link.Link{}, on: map[NodeHook]bool{}, missing: map[NodeHook]string{}}
+	gap := func(h nodeHook, what, why string) {
+		wanted := slices.DeleteFunc(h.hooks(), func(k NodeHook) bool { return !opts.wanted(k) })
+		if len(wanted) == 0 {
+			return
+		}
+		for _, k := range wanted {
+			t.missing[k] = fmt.Sprintf("%s not attached (%s)", what, why)
+		}
+		t.Gaps = append(t.Gaps, fmt.Sprintf("%s not attached (%s): %s", what, why, h.without))
 	}
 	for _, h := range nodeHooks {
 		if why, ok := refused[h.prog]; ok {
 			delete(spec.Programs, h.prog)
-			gap(h.group+"/"+h.event, why, h.without)
+			gap(h, h.group+"/"+h.event, why)
 		}
 	}
 	for i, ap := range points {
 		if v := view.check(ap); v.Refused != "" {
 			delete(spec.Programs, ap.Program)
 			points[i].Program = ""
-			gap(v.Point(), v.Refused, withoutNodeHook(ap.Program))
+			gap(nodeHookOf(ap.Program), v.Point(), v.Refused)
 		}
 	}
 	ring := spec.Maps["node_events"]
@@ -101,6 +138,17 @@ func OpenNodeTracer() (*NodeTracer, error) {
 	}
 	if err := spec.Variables["wake_bytes"].Set(uint64(ring.MaxEntries / 4)); err != nil {
 		return nil, fmt.Errorf("node: set wake_bytes: %w", err)
+	}
+	if deriveGroupDead.Load() {
+		if err := spec.Variables["derive_group_dead"].Set(uint32(1)); err != nil {
+			return nil, fmt.Errorf("node: set derive_group_dead: %w", err)
+		}
+	}
+	if err := spec.Variables["agg_interval_ns"].Set(uint64(opts.AggInterval)); err != nil {
+		return nil, fmt.Errorf("node: set agg_interval_ns: %w", err)
+	}
+	if err := spec.Variables["tcp_wants"].Set(uint32(0)); err != nil {
+		return nil, fmt.Errorf("node: set tcp_wants: %w", err)
 	}
 	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{Cache: view.cache})
 	if err != nil {
@@ -113,8 +161,16 @@ func OpenNodeTracer() (*NodeTracer, error) {
 		if coll.Programs[h.prog] == nil {
 			continue
 		}
-		if err := t.Attach(h.hook); err != nil {
-			gap(h.point(), err.Error(), h.without)
+		hooks := slices.DeleteFunc(h.hooks(), func(h NodeHook) bool { return !opts.wanted(h) })
+		if len(hooks) == 0 {
+			continue
+		}
+		var err error
+		for _, hook := range hooks {
+			err = errors.Join(err, t.Attach(hook))
+		}
+		if err != nil {
+			gap(h, h.point(), err.Error())
 			continue
 		}
 		if h.hook != NodeHookMkdir {
@@ -154,9 +210,37 @@ func (h nodeHook) point() string {
 	}
 }
 
+// tcpHooks share one program, and tcp_wants says which of them are on.
+var tcpHooks = map[NodeHook]uint32{NodeHookTCP: 1, NodeHookTCPFailures: 2}
+
+// setTCP turns one of the TCP hooks on or off, and reports how many are on.
+func (t *NodeTracer) setTCP(hook NodeHook, on bool) (int, error) {
+	var bits uint32
+	n := 0
+	for h, bit := range tcpHooks {
+		if h == hook && on || h != hook && t.on[h] {
+			bits |= bit
+			n++
+		}
+	}
+	return n, t.coll.Variables["tcp_wants"].Set(bits)
+}
+
+func hookEntry(hook NodeHook) nodeHook {
+	if hook == NodeHookTCPFailures {
+		hook = NodeHookTCP
+	}
+	for _, h := range nodeHooks {
+		if h.hook == hook {
+			return h
+		}
+	}
+	panic(fmt.Sprintf("node: no program for hook %d", hook))
+}
+
 // Attach puts a hook back that Detach took off. One that is on stays.
 func (t *NodeTracer) Attach(hook NodeHook) error {
-	h := nodeHooks[hook]
+	h := hookEntry(hook)
 	prog := t.coll.Programs[h.prog]
 	if prog == nil {
 		return errors.New(h.prog + " was not loaded")
@@ -166,8 +250,17 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 	if t.links == nil {
 		return errors.New("node tracer closed")
 	}
-	if t.links[hook] != nil {
+	if t.on[hook] {
 		return nil
+	}
+	if tcpHooks[hook] != 0 {
+		if _, err := t.setTCP(hook, true); err != nil {
+			return err
+		}
+		if t.links[h.hook] != nil {
+			t.on[hook] = true
+			return nil
+		}
 	}
 	var l link.Link
 	var err error
@@ -180,7 +273,7 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 		l, err = link.AttachTracing(link.TracingOptions{Program: prog})
 	}
 	if err == nil {
-		t.links[hook] = l
+		t.links[h.hook], t.on[hook] = l, true
 	}
 	return err
 }
@@ -189,6 +282,16 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 func (t *NodeTracer) Detach(hook NodeHook) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if !t.on[hook] {
+		return
+	}
+	delete(t.on, hook)
+	if tcpHooks[hook] != 0 {
+		if left, _ := t.setTCP(hook, false); left > 0 {
+			return
+		}
+		hook = NodeHookTCP
+	}
 	if l := t.links[hook]; l != nil {
 		_ = l.Close()
 		delete(t.links, hook)
@@ -199,7 +302,62 @@ func (t *NodeTracer) Detach(hook NodeHook) {
 func (t *NodeTracer) Attached(hook NodeHook) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.links[hook] != nil
+	return t.on[hook]
+}
+
+// Aggregates reads the failures counted, by interval. done takes the intervals
+// that ended before it (their rows are removed); the others are read and stay.
+func (t *NodeTracer) Aggregates(done time.Duration) (ended, open []NodeAggregate, err error) {
+	m := t.coll.Maps["node_agg"]
+	last := uint64(max(done, 0) / t.opts.AggInterval) // the first interval not ended by then
+	var k nodeAggKey
+	var v nodeAggVal
+	var gone []nodeAggKey
+	for it := m.Iterate(); ; {
+		if !it.Next(&k, &v) {
+			err = it.Err()
+			break
+		}
+		a := k.aggregate(v, t.opts.AggInterval)
+		if k.Slot < last {
+			gone = append(gone, k)
+			ended = append(ended, a)
+		} else {
+			open = append(open, a)
+		}
+	}
+	for i := range gone {
+		// Read again as it goes: a run that began in the interval may have
+		// counted since.
+		if m.LookupAndDelete(&gone[i], &v) == nil {
+			ended[i] = gone[i].aggregate(v, t.opts.AggInterval)
+		}
+	}
+	return ended, open, err
+}
+
+// AggInterval is how long failures are counted together.
+func (t *NodeTracer) AggInterval() time.Duration { return t.opts.AggInterval }
+
+// Skipped is how many runs of each hook's program the kernel skipped, because
+// one was already running on that CPU: each may be an event not recorded
+// (#236). The hooks that skipped none are left out.
+func (t *NodeTracer) Skipped() map[NodeHook]uint64 {
+	out := map[NodeHook]uint64{}
+	for _, h := range nodeHooks {
+		p := t.coll.Programs[h.prog]
+		if p == nil {
+			continue
+		}
+		if s, err := p.Stats(); err == nil && s.RecursionMisses > 0 {
+			for _, k := range h.hooks() {
+				if t.opts.wanted(k) {
+					out[k] = s.RecursionMisses
+				}
+			}
+		}
+	}
+	return out
 }
 
 // Cost is what the programs have cost since the attach.
@@ -227,14 +385,25 @@ func (t *NodeTracer) MapBytes() uint64 {
 	return n
 }
 
-func withoutNodeHook(prog string) string {
+func nodeHookOf(prog string) nodeHook {
 	for _, h := range nodeHooks {
 		if h.prog == prog {
-			return h.without
+			return h
 		}
 	}
-	return ""
+	panic("node: no hook for program " + prog)
 }
+
+// hooks are the hooks one program is.
+func (h nodeHook) hooks() []NodeHook {
+	if h.hook == NodeHookTCP {
+		return []NodeHook{NodeHookTCP, NodeHookTCPFailures}
+	}
+	return []NodeHook{h.hook}
+}
+
+// Missing is the hooks asked for that did not attach, and why.
+func (t *NodeTracer) Missing() map[NodeHook]string { return t.missing }
 
 // Next blocks until the next record: io.EOF once closed, ErrNodeFlushed once
 // what a Flush found in the ring has been delivered. Any other error is of one

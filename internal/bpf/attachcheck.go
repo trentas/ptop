@@ -84,6 +84,10 @@ const (
 	argCgroupPtr
 	// argCharPtr: a kernel string.
 	argCharPtr
+	// argTaskPtr: a pointer to struct task_struct (#234).
+	argTaskPtr
+	// argSiginfoPtr: a pointer to struct kernel_siginfo, or 0 or 1 (#234).
+	argSiginfoPtr
 )
 
 // argStructs is the struct each pointer kind points to.
@@ -92,6 +96,8 @@ var argStructs = map[argKind]string{
 	argReqSockPtr: "request_sock",
 	argCredPtr:    "cred",
 	argCgroupPtr:  "cgroup",
+	argTaskPtr:    "task_struct",
+	argSiginfoPtr: "kernel_siginfo",
 }
 
 func (k argKind) String() string {
@@ -175,6 +181,14 @@ var attachPoints = []attachPoint{
 		Args: []argWant{
 			{Index: 0, Name: "cgrp", Kind: argCgroupPtr},
 			{Index: 1, Name: "path", Kind: argCharPtr},
+		}},
+	{Collector: "node", Kind: AttachKindRawTP, Group: "signal", Name: "signal_generate", Program: "handle_node_signal",
+		Lane: nodeLaneName,
+		Args: []argWant{
+			{Index: 0, Name: "sig", Kind: argInt},
+			{Index: 1, Name: "info", Kind: argSiginfoPtr},
+			{Index: 2, Name: "task", Kind: argTaskPtr},
+			{Index: 4, Name: "result", Kind: argInt},
 		}},
 }
 
@@ -471,7 +485,7 @@ func matches(t btf.Type, k argKind) bool {
 		}
 		c, ok := btf.UnderlyingType(ptr.Target).(*btf.Int)
 		return ok && c.Size == 1
-	case argSockPtr, argReqSockPtr, argCredPtr, argCgroupPtr:
+	case argSockPtr, argReqSockPtr, argCredPtr, argCgroupPtr, argTaskPtr, argSiginfoPtr:
 		want := argStructs[k]
 		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
 		if !ok {

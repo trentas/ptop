@@ -6,11 +6,13 @@ kprobe     commit_creds                node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   unused absent
 tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint oom:mark_victim             node       used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
@@ -23,6 +25,7 @@ tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
@@ -45,11 +48,13 @@ kprobe     commit_creds                node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint oom:mark_victim             node       used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
@@ -62,6 +67,7 @@ tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
@@ -84,11 +90,13 @@ kprobe     commit_creds                node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint oom:mark_victim             node       used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
@@ -101,6 +109,7 @@ tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
@@ -123,11 +132,13 @@ kprobe     commit_creds                node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint oom:mark_victim             node       used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
@@ -140,6 +151,7 @@ tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
@@ -162,11 +174,13 @@ kprobe     commit_creds                node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint oom:mark_victim             node       used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
@@ -179,6 +193,7 @@ tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
@@ -201,11 +216,13 @@ kprobe     commit_creds                node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint oom:mark_victim             node       used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
@@ -218,6 +235,7 @@ tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
@@ -240,11 +258,13 @@ kprobe     commit_creds                node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint oom:mark_victim             node       used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
@@ -257,6 +277,7 @@ tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
@@ -279,11 +300,13 @@ kprobe     commit_creds                node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint oom:mark_victim             lifecycle  used   whole
+tracepoint oom:mark_victim             node       used   whole
 tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
@@ -296,6 +319,7 @@ tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
+tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole

@@ -21,8 +21,20 @@ const (
 	NodeCred    NodeKind = 4
 	NodeMkdir   NodeKind = 5 // a cgroup was made: never an event, it names one
 
-	nodeKinds = 6
+	// The failure class (#234).
+	NodeExit   NodeKind = 6
+	NodeSignal NodeKind = 7
+	NodeOOM    NodeKind = 8
+	// Only ever counted, never a record.
+	NodeConnectFailure NodeKind = 9
+	NodeReset          NodeKind = 10
+	NodeSockError      NodeKind = 11
+
+	nodeKinds = 12
 )
+
+// NodeAggInterval is how long failures are counted together.
+const NodeAggInterval = 10 * time.Second
 
 func (k NodeKind) String() string {
 	switch k {
@@ -36,6 +48,18 @@ func (k NodeKind) String() string {
 		return "cred_change"
 	case NodeMkdir:
 		return "cgroup_mkdir"
+	case NodeExit:
+		return "exit"
+	case NodeSignal:
+		return "signal"
+	case NodeOOM:
+		return "oom_kill"
+	case NodeConnectFailure:
+		return "connect_failure"
+	case NodeReset:
+		return "reset"
+	case NodeSockError:
+		return "sock_error"
 	}
 	return fmt.Sprintf("kind_%d", uint32(k))
 }
@@ -45,6 +69,9 @@ const (
 	nodeFlagUnlinked = 1 << 1
 	nodeFlagPathCut  = 1 << 2
 	nodeFlagChildNS  = 1 << 3
+	nodeFlagOOM      = 1 << 4
+	nodeFlagVictim   = 1 << 5
+	nodeFlagMemory   = 1 << 6
 
 	nodeFixedSize = 152 // up to the path
 	nodeFixedPath = nodeFixedSize
@@ -83,6 +110,80 @@ type NodeRecord struct {
 	// Credentials, before and after.
 	Old, New    NodeCreds
 	ChildUserNS bool
+
+	// Exit. Status is what wait() reads; NamespacePID is set too. OOMKilled:
+	// the OOM killer had chosen the process.
+	Status    int32
+	Started   time.Duration
+	OOMKilled bool
+
+	// Signal: PID is the receiver, and Comm its name.
+	Signal NodeSignalInfo
+
+	// OOM: PID is the victim, and VictimKnown says CgroupID is its.
+	VictimKnown bool
+	Memory      *NodeMemory // nil before 6.9
+}
+
+// NodeSignalInfo is a signal, and the task that was running when it was
+// generated: its sender, when the code says a process sent it.
+type NodeSignalInfo struct {
+	Number, Code, Result int32
+	SenderPID            uint32
+	SenderComm           string
+	SenderCgroupID       uint64
+}
+
+// NodeMemory is an OOM victim's memory.
+type NodeMemory struct {
+	AnonKB, FileKB, ShmemKB, VirtualKB, PageTablesKB uint64
+	ScoreAdj                                         int32
+}
+
+// NodeAggregate is failures of one kind and one set of fields, counted
+// together over an interval.
+type NodeAggregate struct {
+	Interval    time.Duration // when it began, on CLOCK_BOOTTIME
+	Kind        NodeKind
+	CgroupID    uint64
+	Count       uint64
+	First, Last time.Duration
+
+	Signal    NodeSignalInfo // number, code and result
+	Errno     int32          // connections: 0 for a connect given up
+	Handshake bool           // the connection never established
+	Peer      netip.AddrPort // the port only in the handshake
+}
+
+// nodeAggKey and nodeAggVal mirror struct agg_key and struct agg_val.
+type nodeAggKey struct {
+	Slot, CgroupID uint64
+	Kind, A, B, C  uint32
+	Family, Port   uint32
+	Peer           [16]byte
+}
+type nodeAggVal struct{ Count, First, Last uint64 }
+
+func (k nodeAggKey) aggregate(v nodeAggVal, every time.Duration) NodeAggregate {
+	a := NodeAggregate{
+		Interval: time.Duration(k.Slot) * every, Kind: NodeKind(k.Kind), CgroupID: k.CgroupID,
+		Count: v.Count, First: time.Duration(v.First), Last: time.Duration(v.Last),
+	}
+	switch a.Kind {
+	case NodeSignal:
+		a.Signal = NodeSignalInfo{Number: int32(k.A), Code: int32(k.B), Result: int32(k.C)}
+	case NodeConnectFailure, NodeReset, NodeSockError:
+		a.Errno, a.Handshake = int32(k.A), k.B == 1
+		a.Peer = netip.AddrPortFrom(nodeAddr(k.Family, k.Peer[:]), uint16(k.Port))
+	}
+	return a
+}
+
+func nodeAddr(family uint32, b []byte) netip.Addr {
+	if family == 2 { // AF_INET
+		return netip.AddrFrom4([4]byte(b[:4]))
+	}
+	return netip.AddrFrom16([16]byte(b[:16])).Unmap()
 }
 
 // NodeCreds is the part of a task's credentials a change is reported by.
@@ -124,18 +225,32 @@ func parseNodeRecord(b []byte) (NodeRecord, error) {
 			r.NamespaceBoot = time.Duration(u64(72))
 		}
 	case NodeConnect, NodeAccept:
-		addr := func(o int) netip.Addr {
-			if u32(96) == 2 { // AF_INET
-				return netip.AddrFrom4([4]byte(b[o : o+4]))
-			}
-			return netip.AddrFrom16([16]byte(b[o : o+16])).Unmap()
-		}
-		r.Local = netip.AddrPortFrom(addr(112), uint16(u32(100)))
-		r.Remote = netip.AddrPortFrom(addr(128), uint16(u32(104)))
+		r.Local = netip.AddrPortFrom(nodeAddr(u32(96), b[112:128]), uint16(u32(100)))
+		r.Remote = netip.AddrPortFrom(nodeAddr(u32(96), b[128:144]), uint16(u32(104)))
 	case NodeCred:
 		r.Old = NodeCreds{UID: u32(96), EUID: u32(100), Caps: u64(64)}
 		r.New = NodeCreds{UID: u32(104), EUID: u32(108), Caps: u64(72)}
 		r.ChildUserNS = flags&nodeFlagChildNS != 0
+	case NodeExit:
+		r.Status, r.Started = int32(u32(96)), time.Duration(u64(64))
+		if u32(104) > 0 {
+			r.NamespacePID = u32(100)
+		}
+		r.OOMKilled = flags&nodeFlagOOM != 0
+	case NodeSignal:
+		r.Signal = NodeSignalInfo{
+			Number: int32(u32(96)), Code: int32(u32(100)), Result: int32(u32(104)),
+			SenderPID: u32(108), SenderComm: r.ParentComm, SenderCgroupID: u64(64),
+		}
+		r.ParentComm = ""
+	case NodeOOM:
+		r.VictimKnown = flags&nodeFlagVictim != 0
+		if flags&nodeFlagMemory != 0 {
+			r.Memory = &NodeMemory{
+				AnonKB: u64(64), FileKB: u64(72), ShmemKB: u64(80), VirtualKB: u64(88),
+				PageTablesKB: uint64(u32(96)), ScoreAdj: int32(u32(100)),
+			}
+		}
 	}
 	return r, nil
 }
@@ -153,6 +268,11 @@ const (
 	NodeHookTCP
 	NodeHookCred
 	NodeHookMkdir
+	NodeHookExit
+	NodeHookSignal
+	NodeHookOOM
+	// NodeHookTCPFailures is NodeHookTCP's program, for the other class.
+	NodeHookTCPFailures
 )
 
 // NodeCost is what the programs have cost since the attach: every run

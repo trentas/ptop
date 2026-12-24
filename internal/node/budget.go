@@ -61,10 +61,10 @@ func (b Budget) withDefaults() Budget {
 	return b
 }
 
-// CheckMemory refuses a ring that would not fit the budget once full.
+// CheckMemory refuses rings that would not fit the budget once full.
 func CheckMemory(ringBytes int, budget uint64) error {
 	if need := uint64(float64(ringBytes)*ringOverhead) + ringSpare; need > budget {
-		return fmt.Errorf("a ring of %d MiB takes about %d MiB of memory once full, over the budget of %d MiB",
+		return fmt.Errorf("%d MiB of rings take about %d MiB of memory once full, over the budget of %d MiB",
 			ringBytes>>20, need>>20, budget>>20)
 	}
 	return nil
@@ -73,17 +73,19 @@ func CheckMemory(ringBytes int, budget uint64) error {
 // shedUnit is what the budget sheds at once.
 type shedUnit struct {
 	name  string
-	hook  bpf.NodeHook
-	kinds []pb.NodeEventKind
+	hooks []bpf.NodeHook
+	kinds []pb.NodeEventKind // the hooks'
 }
 
-// shedOrder is the order they go in: the first costs the most, by its rate,
-// and says the least of each event. A cgroup's creation is never shed: it
-// fires once a container, and names everything else.
+// shedOrder is the order they go in. The failure class goes before the security
+// core. Within the core, the first costs the most, by its rate, and says the
+// least of each event. A cgroup's creation is never shed: it fires once a
+// container, and names everything else.
 var shedOrder = []shedUnit{
-	{"connections", bpf.NodeHookTCP, []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_CONNECT, pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT}},
-	{"credential changes", bpf.NodeHookCred, []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_CRED_CHANGE}},
-	{"execs", bpf.NodeHookExec, []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_EXEC}},
+	{name: "failures", hooks: []bpf.NodeHook{bpf.NodeHookExit, bpf.NodeHookSignal, bpf.NodeHookOOM, bpf.NodeHookTCPFailures}},
+	{name: "connections", hooks: []bpf.NodeHook{bpf.NodeHookTCP}},
+	{name: "credential changes", hooks: []bpf.NodeHook{bpf.NodeHookCred}},
+	{name: "execs", hooks: []bpf.NodeHook{bpf.NodeHookExec}},
 }
 
 func shedNames() []string {
@@ -97,12 +99,13 @@ func shedNames() []string {
 const costMethod = "programs: every run counted, one in 64 timed; ptop: getrusage and VmRSS; maps: the kernel's memlock figure"
 
 // Describe says what the budget is, how it is measured and what goes first.
+// ringBytes is every ring's together.
 func (b Budget) Describe(ringBytes int, ringAge time.Duration) string {
 	b = b.withDefaults()
 	var s strings.Builder
 	fmt.Fprintf(&s, "node mode's budget\n")
 	fmt.Fprintf(&s, "  CPU      %g%% of one core, with room for a burst of %v of it\n", b.MaxCPUPct, burstReadings*b.Every)
-	fmt.Fprintf(&s, "  memory   %d MiB, of which the ring at most %d MiB and %v\n", b.MaxMemoryBytes>>20, ringBytes>>20, ringAge)
+	fmt.Fprintf(&s, "  memory   %d MiB, of which the rings at most %d MiB and %v\n", b.MaxMemoryBytes>>20, ringBytes>>20, ringAge)
 	fmt.Fprintf(&s, "  measured %s\n", costMethod)
 	fmt.Fprintf(&s, "over the CPU budget, one at a time, in this order:\n")
 	for i, u := range shedOrder {
@@ -112,7 +115,7 @@ func (b Budget) Describe(ringBytes int, ringAge time.Duration) string {
 	fmt.Fprintf(&s, "over %d times it for %v: everything but execs, at once\n", hardTimes, hardReadings*b.Every)
 	fmt.Fprintf(&s, "each comes back once the excess is paid for, after %v at least; shed again soon, it waits twice as long, up to %v\n",
 		b.Cooldown, maxBackoff*b.Cooldown)
-	fmt.Fprintf(&s, "over the memory budget: the ring shrinks, and covers less time\n")
+	fmt.Fprintf(&s, "over the memory budget: the rings shrink, and cover less time\n")
 	return s.String()
 }
 

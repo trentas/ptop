@@ -57,8 +57,13 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 		return row, fmt.Errorf("the container: %w: %s", err, out)
 	}
 
-	missing := map[string]bool{"old exec": true, "dropped exec": true, "connect": true, "accept": true, "cred": true}
-	err = rec.Dump(ctx, &pb.DumpRequest{ContainerIds: []string{cid}}, func(r *pb.DumpResponse) error {
+	missing := map[string]bool{"old exec": true, "dropped exec": true, "connect": true, "accept": true, "cred": true,
+		"exit": true, "signal": true, "refused": true}
+	var all []pb.NodeEventKind
+	for k := pb.NodeEventKind_NODE_EVENT_KIND_EXEC; k <= pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR; k++ {
+		all = append(all, k)
+	}
+	err = rec.Dump(ctx, &pb.DumpRequest{ContainerIds: []string{cid}, Kinds: all}, func(r *pb.DumpResponse) error {
 		switch e := r.GetEvent(); e.GetKind() {
 		case pb.NodeEventKind_NODE_EVENT_KIND_EXEC:
 			x := e.GetExec()
@@ -77,6 +82,18 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 		case pb.NodeEventKind_NODE_EVENT_KIND_CRED_CHANGE:
 			if e.GetCredChange().After.Uid == 65534 {
 				delete(missing, "cred")
+			}
+		case pb.NodeEventKind_NODE_EVENT_KIND_EXIT:
+			if e.GetExit().Status.GetStatus() == 7 {
+				delete(missing, "exit")
+			}
+		case pb.NodeEventKind_NODE_EVENT_KIND_SIGNAL:
+			if e.GetSignal().Signal == "SIGTERM" {
+				delete(missing, "signal")
+			}
+		case pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE:
+			if e.GetConnectionFailure().Reason == "refused" {
+				delete(missing, "refused")
 			}
 		}
 		return nil
@@ -116,6 +133,15 @@ func runNodePlant(peer string) error {
 		if err := c.Run(); err != nil {
 			return fmt.Errorf("%s: %w", c.Path, err)
 		}
+	}
+	for _, sh := range []string{"exit 7", "kill -TERM $$"} {
+		if err := exec.Command("sh", "-c", sh).Run(); err == nil {
+			return fmt.Errorf("sh -c %q succeeded", sh)
+		}
+	}
+	if c, err := net.Dial("tcp4", "127.0.0.1:1"); err == nil {
+		_ = c.Close()
+		return errors.New("something listens on 127.0.0.1:1")
 	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

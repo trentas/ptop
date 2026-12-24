@@ -281,7 +281,7 @@ func gradeNodeWindow(g *grader, p nodePod, dir, peer, port string, pid int, h *p
 // or counted lost.
 func checkNodeLoss(g *grader, axis string) {
 	defer bpf.ShrinkNodeRingForSelftest()()
-	tr, err := bpf.OpenNodeTracer()
+	tr, err := bpf.OpenNodeTracer(bpf.NodeOptions{Core: true, Failures: true})
 	if err != nil {
 		g.broken(axis, "open a tracer on a one-page ring", err)
 		return

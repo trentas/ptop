@@ -552,7 +552,7 @@ simulates, as it does for any subsystem with no collector behind it, and the
 stream's probe set reports it `disabled`.
 - `signal.bpf.c` — `signal:signal_generate` → signals delivered, with sender
 - `proc.bpf.c` — `sched_process_{fork,exec,exit}` → exec-lineage subtree
-- `node.bpf.c` — node mode's hooks (`--node`, #214): every exec, TCP connect and accept, and credential change on the machine, each with its cgroup's id; and each cgroup's creation, so a container that has ended still has a name. No target filter, and nothing on the path of a syscall, a packet or a context switch. Needs the kernel's BTF
+- `node.bpf.c` — node mode's hooks (`--node`, #214): every exec, TCP connect and accept, and credential change on the machine, each with its cgroup's id; and each cgroup's creation, so a container that has ended still has a name. Every failed exit, signal and OOM kill too, and failed connections counted by interval (#234). No target filter, and nothing on the path of a syscall, a packet or a context switch. Needs the kernel's BTF
 - `security.bpf.c` — PROT_EXEC `mmap`/`mprotect` + SELinux AVC denials
 - `tls.bpf.c` — libssl `SSL_write`/`SSL_read` (and `_ex`) uprobes → plaintext (opt-in `--tls`), or counts by data class and destination (`--tls-classify`, #216). Reads each call's socket endpoints through the kernel's BTF, and finds the socket of an SSL whose fd it never saw set on `raw_syscalls/sys_enter` (#297)
 
@@ -1137,6 +1137,13 @@ names a pod and a minute, and what ran there is still held.
 | every TCP `connect()` | who made it, and the address |
 | every TCP connection accepted | the listener's container and port, and the caller |
 | every change of uid, euid or effective capabilities | before and after |
+| every process that failed, and every container's end | the code or the signal, and whether the OOM killer chose it |
+| every signal that ends, stops or faults a process | who sent it, and whose they are |
+| every OOM kill | whose limit was reached, the limit, and the victim's memory |
+| every TCP connection refused, timed out, reset, unreachable or given up | counted by 10s intervals, with the address |
+
+The last four are the failure class (#234), in a ring of its own.
+`--events security-core` leaves it off.
 
 Each event says whose it is: a pod (namespace, name and uid), a container, or
 the host, from the cgroup it ran in. Where that cannot be told it says
@@ -1146,45 +1153,58 @@ the host, from the cgroup it ran in. Where that cannot be told it says
 sudo ./bin/ptop --node --serve unix:///run/ptop.sock --node-ring-bytes 67108864 --node-ring-age 15m
 ```
 
-The ring is bounded by memory (64 MiB) and by age (15 minutes), whichever comes
-first. `NodeRecorderService.Dump` ([`proto/node.proto`](proto/node.proto))
+The ring is bounded by memory (64 MiB, and 16 MiB for the failures) and by age
+(15 minutes), whichever comes first. `NodeRecorderService.Dump` ([`proto/node.proto`](proto/node.proto))
 takes a window, pods, containers and kinds, and answers with a header and then
 the events. The header is what makes an absence readable: how far back the ring
 goes, whether the window is whole, and how many records were lost in it and
 when.
 
+**`Summarize` answers with counts** (#234): a window, and pods or cgroups. It
+says how many of each kind each one had, by code, signal or errno, with no path
+and no address in it. A 0 there means it was watched all through the window and
+did not happen. Where that cannot be said there is no number but a reason: the
+ring does not go back that far, the kind was shed, this kernel cannot see it.
+
 What it costs, measured
-([raw data](bench/results/2026-12-24-aarch64-node-mode-cost.txt)): under 3µs a
-program start and about 0.6µs a TCP connection, on the thread that makes them.
-ptop itself takes ~2.6% of a core at 11,000 program starts a second, and
-~110 MiB with a full 64 MiB ring.
+([the core](bench/results/2026-12-24-aarch64-node-mode-cost.txt),
+[with the failures](bench/results/2026-12-24-aarch64-node-failures.txt)): under
+3µs a program start, 1 to 2µs a TCP connection, and about 1µs a signal, on the
+thread that makes them. On an idle machine it all takes 0.4% of a core. ptop
+itself takes ~4% of a core at 11,000 program starts a second, and ~135 MiB with
+both rings full.
 
 **It has a budget** (#220): 5% of one core (`--node-max-cpu`), the probes and
 ptop together, and 160 MiB (`--node-max-memory`). Past a burst it stops
-watching one kind at a time, the most expensive first: connections, then
-credential changes, then program starts. Far past it, everything but program
+watching one kind at a time: the failures first, then connections, credential
+changes and program starts. Far past it, everything but program
 starts goes at once. Each comes back when the excess has been paid for. A dump
 that overlaps such a time lists it, so "no connection" and "not watching
 between 14:02 and 14:09" do not read the same. `ptop --node --dry-run` prints
 the budget and the order.
 
-Measured from outside ptop, a minute of each load with every default
-([raw data](bench/results/2026-12-24-aarch64-node-budget.txt)):
+Measured from outside ptop, with every default
+([raw data](bench/results/2026-12-24-aarch64-node-failures.txt)):
 
 | Load | CPU, of one core | What was shed |
 |---|---:|---|
-| 11,000 program starts a second | 2.9% | nothing |
-| 110,000 TCP connections a second | 2.3% (30% with no budget) | connections, most of the time |
-| both at once | 4.8% | connections, most of the time |
-| connections, 3s on and 3s off | 2.8% | connections, most of the time |
+| an idle machine | 0.4% | nothing |
+| 7,500 failed program starts a second, 200s | 4.1% | failures |
+| connections and program starts at once, 200s | 4.4% | failures, connections |
+| 160,000 refused connects a second, 60s | 4.9% | failures, connections |
+| 1.1 million signals a second, 60s | 5.3% | failures |
+
+The first minute of a flood can go a point or two over, by the bursts it lets
+through before it sheds. That is paid back before anything is watched again.
 
 It takes the capabilities of the default grant (`ptop --caps` has its row), and
 in a container the host's pid namespace too: cgroup paths and pod names are read
 through pid 1's root. Without it, what is older than ptop stays unresolved.
 
-Not there yet: DNS names (#217, #237), credential-file reads (#225), failures
-(#234) and triggers (#235). There is no dump command in the CLI either: a client speaks gRPC. On a host whose
-containers are in cgroup v1 most events stay unresolved, and the probe says so.
+Not there yet: DNS names (#217, #237), credential-file reads (#225), failed
+syscalls and accept overflows (#234), and triggers (#235). There is no dump
+command in the CLI either: a client speaks gRPC. On a host whose containers are
+in cgroup v1 most events stay unresolved, and the probe says so.
 
 ## Architecture
 

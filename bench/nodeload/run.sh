@@ -1,21 +1,22 @@
 #!/bin/bash
 # What node mode costs the machine (#214). As root:
 #
-#   sudo bench/nodeload/run.sh <ptop> <probecost>
+#   sudo bench/nodeload/run.sh <ptop> <probecost> [load...]
 #
 # ptop is a -tags=ebpf build; probecost is bench/probecost, built. Five rounds
-# of program starts and of connections, each with and without `ptop --node`, in
+# of each load of nodeload.c (exec and conn), each with and without `ptop --node`, in
 # alternating order: the CPU time an operation takes, its rate, the programs'
 # own run time (probecost), and ptop's CPU and memory.
 set -eu
+LOADS=${*:3}; LOADS=${LOADS:-exec conn}
 PTOP=$(realpath "$1") PROBECOST=$(realpath "$2") HERE=$(dirname "$(realpath "$0")")
 D=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$D"' EXIT
 cc -O2 -static -o "$D/nodeload" "$HERE/nodeload.c"
 oncpu() { cat /proc/$1/task/*/schedstat | awk '{s += $1} END {print s + 0}'; }
-declare -A N=([exec]=30000 [conn]=400000)
+declare -A N=([exec]=30000 [conn]=400000 [fail]=30000 [refused]=400000 [signal]=2000000)
 printf '%-5s %-3s %-7s %9s %9s %12s %10s\n' load "" arm "cpu ns/op" ops/s "ptop % core" "ptop RSS"
-for load in exec conn; do
+for load in $LOADS; do
 	for round in 1 2 3 4 5; do
 		arms="none node"
 		[ $((round % 2)) = 0 ] && arms="node none"
@@ -42,4 +43,4 @@ for load in exec conn; do
 		done
 	done
 done
-for load in exec conn; do echo; echo "programs, under $load:"; grep -E '^(PROG|prog|handle_node)' "$D/pc.$load" || cat "$D/pc.$load"; done
+for load in $LOADS; do echo; echo "programs, under $load:"; grep -E '^(PROG|prog|handle_node)' "$D/pc.$load" || cat "$D/pc.$load"; done
