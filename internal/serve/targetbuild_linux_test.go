@@ -11,6 +11,9 @@ import (
 	"runtime/debug"
 	"testing"
 	"time"
+
+	"github.com/trentas/ptop/pkg/collector"
+	pb "github.com/trentas/ptop/pkg/streampb"
 )
 
 // The test binary is a Go binary built from this module, and the runtime's
@@ -85,6 +88,34 @@ func waitForExec(t *testing.T, pid int) {
 			t.Fatalf("pid %d still runs the test binary 5s after Start (%v)", pid, err)
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// The handshake lists what the target has mapped, and nothing at all when the
+// probe is off: an absent list and an empty one are different answers (#290).
+func TestHandshakeCarriesTheLoadedModules(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := collector.NewSet(collector.SetConfig{PID: os.Getpid(), NoEBPF: true})
+	defer set.Stop()
+	m := NewHub(TargetPID(os.Getpid()), "", set).targetInfo().GetModules()
+	if len(m.GetModules()) == 0 || m.GetModules()[0].GetPath() != exe || !m.GetModules()[0].GetAtAttach() {
+		t.Errorf("modules %v, want this binary, %s", m, exe)
+	}
+
+	off := collector.NewSet(collector.SetConfig{PID: os.Getpid(), NoEBPF: true,
+		Disable: map[string]bool{collector.SubsystemModules: true}})
+	defer off.Stop()
+	ti := NewHub(TargetPID(os.Getpid()), "", off).targetInfo()
+	if ti.GetModules() != nil {
+		t.Errorf("modules %v with the probe off", ti.GetModules())
+	}
+	for _, p := range ti.GetProbes() {
+		if p.GetName() == collector.SubsystemModules && p.GetState() != pb.ProbeState_PROBE_STATE_DISABLED {
+			t.Errorf("probe %v", p)
+		}
 	}
 }
 

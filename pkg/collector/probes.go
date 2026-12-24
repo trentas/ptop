@@ -264,6 +264,7 @@ var cgroupUnsupported = map[string]string{
 	SubsystemTLS:       "cgroup scope: the libssl uprobe attaches into one process's mapped libssl",
 	SubsystemSignals:   "cgroup scope: the signal probe filters on a global pid of its own",
 	SubsystemLifecycle: "cgroup scope: the exec-lineage probe filters on a global pid of its own",
+	SubsystemModules:   "cgroup scope: it reads one process's mappings",
 	SubsystemFD:        "cgroup scope: fd enumeration comes from /proc/<pid>/fd and a subtree has no single pid",
 	// Not merely unresolved — WRONG. Sites are folded by function, resolved
 	// against one process's memory map, so across a subtree the same address

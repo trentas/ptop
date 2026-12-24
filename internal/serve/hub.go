@@ -50,13 +50,17 @@ type Hub struct {
 	// when the hub has no Set.
 	shedSrc   shedSource
 	shedState shedState
+
+	// modules reads the target's mapped files for a handshake (#290); nil
+	// when that probe does not run.
+	modules func() (collector.LoadedModules, bool)
 }
 
 // NewHub builds the hub for one target. set is the running collectors behind it,
 // whose per-probe outcome goes into the handshake (#112); nil is accepted and
 // yields an empty probe set, which a consumer reads as "unknown", not as "none".
 func NewHub(target Target, buildID string, set *collector.Set) *Hub {
-	return &Hub{
+	h := &Hub{
 		target:  target,
 		buildID: buildID,
 		probes:  probeInfos(set),
@@ -64,6 +68,23 @@ func NewHub(target Target, buildID string, set *collector.Set) *Hub {
 		sinks:   make(map[Sink]struct{}),
 		shedSrc: shedSourceOf(set),
 	}
+	if set != nil && set.Modules != nil {
+		h.modules = set.Modules.Loaded
+	}
+	return h
+}
+
+// loadedModules is the target's mapped files for a handshake, nil when there
+// is no reading: never an empty list, which would say nothing is loaded.
+func (h *Hub) loadedModules() *pb.LoadedModules {
+	if h.modules == nil {
+		return nil
+	}
+	m, ok := h.modules()
+	if !ok {
+		return nil
+	}
+	return toLoadedModules(m)
 }
 
 // targetInfo renders the handshake every subscriber receives before its first
@@ -109,6 +130,7 @@ func (h *Hub) targetInfo() *pb.TargetInfo {
 		TargetBuild: h.targetBuild,
 		Host:        h.host,
 		Limits:      targetLimits(h.target),
+		Modules:     h.loadedModules(),
 	}
 }
 
@@ -160,6 +182,7 @@ var probeCategories = map[string]pb.Category{
 	collector.SubsystemFD:        pb.Category_CATEGORY_FD,
 	collector.SubsystemGoPause:   pb.Category_CATEGORY_THREAD,
 	collector.SubsystemJVMPause:  pb.Category_CATEGORY_THREAD,
+	collector.SubsystemModules:   pb.Category_CATEGORY_PROCESS,
 }
 
 func probeCategory(name string) pb.Category {

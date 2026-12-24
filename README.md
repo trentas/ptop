@@ -993,6 +993,28 @@ The field is absent for a target with no Go build info (C, Rust, JVM), for an
 executable ptop cannot read, and in cgroup mode, where one process's build would
 not be the subtree's. Absent means unknown.
 
+And in pid mode it carries **what the target has loaded**, `modules` (#290):
+every file it has mapped executable, sampled or not, so a consumer can answer
+"does this process have the vulnerable library mapped" for a library no stack
+ever passed through.
+- Each file has its path in the target's root and its GNU build-id, read from
+  the target's memory: the build that is running, stripped or not, even when an
+  upgrade has replaced the file on disk. That one is flagged `deleted`.
+- Where the target's root has a dpkg or apk database, each file also has its
+  package, name and version as installed. `packages` lists the databases found
+  and whether each was read: rpm's is found and not read. A file already
+  replaced when ptop first saw it has no package, since the database then
+  describes its replacement.
+- A `LoadedModules` event follows each change. A file loaded during the capture
+  carries when: the time of the call that mapped it with the security probe on,
+  an interval of up to ten seconds without.
+
+It needs no eBPF, so it is there under `--no-ebpf`. The field is absent, never
+an empty list, when there is no reading (cgroup mode, `--disable modules`,
+another user's process without `cap_sys_ptrace`), and the `modules` entry of
+the probe set says why. A `--for` report carries it as its own `modules`
+section.
+
 It also carries **the machine and the limits** the target runs under (#153).
 - `host` is read once from `/proc` and `/sys`:
   - the kernel release and `uname -m`;
@@ -1068,6 +1090,7 @@ envelope):
 | `THREAD` | `RunqLatency` | every wait for a CPU the target's threads finished, by length (log2 µs histogram, cumulative) (#151) |
 | `THREAD` | `Waits` | the threads blocked right now, at least 5s long: what each waits on (lock, condition, socket, poll, disk, sleep, fault), how long (exact, or since the attach and flagged), its stack; the locks they wait on and who holds each, or why that is unknown; deadlocks; and where each chain of owners ends, with the threads behind it. A thread blocked on a TCP socket carries its peer and how long since each side last spoke; the connections waiting on an answer are listed, sent without reply (acknowledged by the peer's kernel or not) or received without reply, longest first, whether or not a thread waits on them (a snapshot, every second) (#244) |
 | `THREAD` | `OffCpu` | where the threads' asleep time went: by reason (lock, disk, net, poll, sleep, fault, other) with a histogram each, and by call site; the reasons add up to the threads' asleep time, a futex wait's site is the lock probe's, `partial` when a stack was lost (cumulative) (#228) |
+| `PROCESS` | `LoadedModules` | every file the target has mapped executable, with its build-id, its package, whether it was replaced on disk, and when it was loaded or unloaded (the whole list on each change and every minute, pid mode, no eBPF) (#290) |
 | `PROCESS` | `CaptureCost` | the heap probe's estimated cost to the target and ptop's own CPU, every second, with the estimate's basis (#154) |
 | `PROCESS` | `HostSample` | host steal per second; the target cgroup's limits re-read (#153), its CPU throttling and its PSI for cpu, memory and io (#151); the host's pace (#273) |
 | `PROCESS` | `ProcLifecycleEvent` | exec lineage: fork/exec/exit across the descendant subtree |

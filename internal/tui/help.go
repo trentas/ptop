@@ -206,6 +206,9 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// on top of the mmap/mprotect tracepoints.
 		statusRowProbe("security", collector.SubsystemSecurity, m.securitySource,
 			"needs eBPF (PROT_EXEC mmap/mprotect, SELinux AVC)"),
+		// The files mapped executable (#290): /proc, never simulated, no panel.
+		statusRowProbe("modules", collector.SubsystemModules, m.modulesSource,
+			"read from /proc/<pid>/maps, Linux only"),
 		// The view is one consumer of the collector bus (#71), never the only
 		// one. A non-zero drop count is the honest signal that this view fell
 		// behind and is missing values — the same thing a stream subscriber is

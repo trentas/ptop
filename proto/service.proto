@@ -122,6 +122,12 @@ message TargetInfo {
   // TREE mode (#226): how the tree was followed, and what command it is.
   // Absent in the other modes.
   TreeScope tree = 10;
+  // The files the target has mapped executable when this subscriber
+  // subscribed (#290), with their build-ids and packages. Pid mode only.
+  // Absent when there is no reading, never an empty list: the "modules" entry
+  // of probes says why. Later changes are LoadedModules events. A
+  // CaptureReport carries it in its own modules section, not here.
+  LoadedModules modules = 11;
 }
 
 // HostInfo is the hardware class of the host. A field ptop could not read is

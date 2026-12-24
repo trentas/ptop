@@ -100,6 +100,7 @@ type Builder struct {
 	sec     counts[*pb.SecurityCount]
 	fds     fdAgg
 	tls     tlsAgg // --tls-classify (#216)
+	modules modulesAgg
 }
 
 // New returns an empty Builder.
@@ -168,6 +169,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.config.add(ts, p.ConfigReads)
 	case *pb.Event_TlsClassification:
 		b.tls.add(ts, p.TlsClassification)
+	case *pb.Event_LoadedModules:
+		b.modules.add(ts, p.LoadedModules)
 	case *pb.Event_Memory:
 		b.mem.add(ts, p.Memory)
 	case *pb.Event_Heap:
@@ -222,6 +225,7 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 	defer b.mu.Unlock()
 
 	n := b.topN
+	target, modules := b.modules.report(target)
 	r := &pb.CaptureReport{
 		Target: target,
 		Window: &pb.CaptureWindow{
@@ -249,6 +253,7 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 		Waits:        b.waits.report(n, w.End),
 		ConfigReads:  b.config.report(w.End),
 		TlsClassify:  b.tls.report(n),
+		Modules:      modules,
 	}
 	if d := b.cpu.dist(); d != nil {
 		r.Cpu = &pb.CpuReport{UsagePct: d}
@@ -925,6 +930,37 @@ func (h *histAgg) report() *pb.LatencyHistogram {
 		r.Buckets = append(r.Buckets, b.delta())
 	}
 	return r
+}
+
+// ─── Loaded modules (#290) ──────────────────────────────────────────────────
+
+// modulesAgg keeps the last inventory of mapped files the window saw. Each one
+// is whole, so nothing is summed or differenced.
+type modulesAgg struct {
+	last   *pb.LoadedModules
+	lastTs int64
+}
+
+func (a *modulesAgg) add(ts int64, m *pb.LoadedModules) {
+	if a.last == nil || ts >= a.lastTs {
+		a.last, a.lastTs = m, ts
+	}
+}
+
+// report is the inventory, and the handshake without its own copy. The
+// handshake's stands when no event came: the collector publishes on a change,
+// and the first inventory usually leaves before the window opens.
+func (a *modulesAgg) report(target *pb.TargetInfo) (*pb.TargetInfo, *pb.LoadedModules) {
+	m := a.last
+	if target.GetModules() == nil {
+		return target, m
+	}
+	if m == nil {
+		m = target.GetModules()
+	}
+	target = proto.Clone(target).(*pb.TargetInfo)
+	target.Modules = nil
+	return target, m
 }
 
 // ─── Off-CPU (#228) ─────────────────────────────────────────────────────────

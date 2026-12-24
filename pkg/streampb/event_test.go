@@ -58,6 +58,7 @@ func TestEventPayloadArms(t *testing.T) {
 		{"fds", &Event_Fds{Fds: &FdSnapshot{Fds: []*FdEntry{{Fd: 9}}}}, func(e *Event) bool { return len(e.GetFds().GetFds()) == 1 }},
 		{"fd_event", &Event_FdEvent{FdEvent: &FdEvent{Message: "open"}}, func(e *Event) bool { return e.GetFdEvent().GetMessage() == "open" }},
 		{"locks", &Event_Locks{Locks: &LockSnapshot{Locks: []*LockEntry{{Uaddr: 10}}}}, func(e *Event) bool { return len(e.GetLocks().GetLocks()) == 1 }},
+		{"loaded_modules", &Event_LoadedModules{LoadedModules: &LoadedModules{Omitted: 11}}, func(e *Event) bool { return e.GetLoadedModules().GetOmitted() == 11 }},
 		{"timeline", &Event_Timeline{Timeline: &TimelineEvent{Message: "tick"}}, func(e *Event) bool { return e.GetTimeline().GetMessage() == "tick" }},
 	}
 
