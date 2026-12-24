@@ -1,0 +1,1712 @@
+{
+  "cells": [
+    {
+      "kernel": "5.10",
+      "release": "5.10.270",
+      "arch": "amd64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+        },
+        {
+          "collector": "waits",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "network",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "5.10",
+      "release": "5.10.270",
+      "arch": "arm64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+        },
+        {
+          "collector": "waits",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "network",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "missed"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "missed"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "5.15",
+      "release": "5.15.221",
+      "arch": "amd64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "every snapshot walks every task on the host: this kernel takes no process to iterate (6.1+); no socket list: unsupported: the socket list needs a kernel that links an iterator to one process (6.1+)"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "network",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "5.15",
+      "release": "5.15.221",
+      "arch": "arm64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "every snapshot walks every task on the host: this kernel takes no process to iterate (6.1+); no socket list: unsupported: the socket list needs a kernel that links an iterator to one process (6.1+)"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "no iowait: this kernel has no delay accounting: kernel.task_delayacct does not exist (built without CONFIG_TASK_DELAY_ACCT)"
+        },
+        {
+          "collector": "network",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "6.1",
+      "release": "6.1.196",
+      "arch": "amd64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "network",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "6.1",
+      "release": "6.1.196",
+      "arch": "arm64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "no iowait: this kernel has no delay accounting: kernel.task_delayacct does not exist (built without CONFIG_TASK_DELAY_ACCT)"
+        },
+        {
+          "collector": "network",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "6.6",
+      "release": "6.6.166",
+      "arch": "amd64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "6.6",
+      "release": "6.6.166",
+      "arch": "arm64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "no iowait: this kernel has no delay accounting: kernel.task_delayacct does not exist (built without CONFIG_TASK_DELAY_ACCT)"
+        },
+        {
+          "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "6.12",
+      "release": "6.12.123",
+      "arch": "amd64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "6.12",
+      "release": "6.12.123",
+      "arch": "arm64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "no iowait: this kernel has no delay accounting: kernel.task_delayacct does not exist (built without CONFIG_TASK_DELAY_ACCT)"
+        },
+        {
+          "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "6.18",
+      "release": "6.18.70",
+      "arch": "amd64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "6.18",
+      "release": "6.18.70",
+      "arch": "arm64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "no iowait: this kernel has no delay accounting: kernel.task_delayacct does not exist (built without CONFIG_TASK_DELAY_ACCT)"
+        },
+        {
+          "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "7.4",
+      "release": "7.4.0",
+      "arch": "amd64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    },
+    {
+      "kernel": "7.4",
+      "release": "7.4.0",
+      "arch": "arm64",
+      "collectors": [
+        {
+          "collector": "cpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "cpuprof",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "threads",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "offcpu",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "waits",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "memory",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "io",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "no iowait: this kernel has no delay accounting: kernel.task_delayacct does not exist (built without CONFIG_TASK_DELAY_ACCT)"
+        },
+        {
+          "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "syscalls",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "futex",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "security",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "lifecycle",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "signals",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "heap (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "gopause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "jvmpause",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tls",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen",
+          "detail": "--tls-classify: counts by class and destination, never the text"
+        }
+      ]
+    }
+  ]
+}

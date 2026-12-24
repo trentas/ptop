@@ -107,7 +107,10 @@ ptop/
 ├── cmd/ptop/main.go               entrypoint: parse flags, start model
 ├── cmd/ptop/exitlike_linux.go     `-- <command>`: ptop exits as the command did, by its code or its signal (#226)
 ├── cmd/ebpfselftest/              root-only planted-behaviour suite: each axis graded against a known workload, in CI (#155)
+├── cmd/kernelmatrix/              every collector on every pinned kernel, booted in QEMU, in CI (#219)
+├── docs/kernel-matrix.{json,md}   what it measured, committed: generated, never edited
 ├── internal/
+│   ├── kernelmatrix/              the pins (kernels.json), the table, the diff the gate fails on (#219)
 │   ├── bpf/                       eBPF programs + loader (build tag `ebpf`)
 │   │   ├── objects_amd64.go       per-arch embeds of the compiled objects (#123)
 │   │   ├── objects_arm64.go       same set, arm64-built — see "Build tags"
@@ -1521,6 +1524,47 @@ DWARF whether a function was inlined at any call site.
   runtime cannot know that, so it still calls every kprobe a gap.
 - **What it cannot say:** the dataset ends at 6.8 and has no arm64 build
   past 5.4, and its records are Ubuntu's configuration.
+
+### Every collector, on kernels that are booted (#219)
+
+DepSurf's records say what a kernel looked like. They cannot say that a program
+loads on it. `cmd/kernelmatrix` boots each pinned kernel (5.10 to 7.4, amd64
+and arm64), attaches each collector alone, and waits for one event its target
+plants. The result is committed: `docs/kernel-matrix.json`, and the page it
+renders to.
+
+- **A row is what a consumer would get:** the state, source, attach path and
+  detail of the probe set, then whether the planted event was read. `active`
+  with no event is its own verdict. A load that failed and an attach that
+  failed are both `failed`, and the detail says which.
+- **The gate is a byte comparison** (`-merge … -check`). A cell that changed is
+  a diff in a pull request, for better or worse. When the change is meant,
+  commit the `kernel-matrix` artifact the failed job uploaded. Nobody can
+  generate it alone: it needs both architectures.
+- **A kernel that did not boot fails the merge.** It never leaves the table.
+- **The kernels are cilium/ebpf's own CI images** (`ghcr.io/cilium/ci-kernels`),
+  pinned by digest in `kernels.json`. Moving a pin moves the matrix in the same
+  commit. `mainline` is a tag that moves: it runs as a canary, never blocks, and
+  is not in the committed file.
+- **Plain QEMU, with the host's root over 9p,** and the tool as pid 1. vimto and
+  vmtest want KVM or an image of their own, and GitHub's arm64 runners have no
+  `/dev/kvm`. There the kernels run emulated, on arm64, in about 90s a pair.
+  The host's root is what gives the C, TLS and JVM targets their libraries.
+- **The cell runs in a process pid 1 starts after the mounts.** cilium/ebpf's
+  rlimit package reads `/proc` in its `init()`, and keeps the error.
+- **A new collector needs a row** (`probeCases`), or a reason not to have one:
+  `TestEveryCollectorHasARow`.
+- **What it cannot say:** these are upstream builds, not a distribution's.
+  `sudo bin/kernelmatrix -cell out.json -only <row>` measures the kernel it
+  runs on, and no GKE, EKS, Bottlerocket or Ubuntu node has been recorded yet.
+  One event is not accuracy: that is the selftest's, on the runners' kernels.
+
+What it found the day it first ran, each on a kernel no host here ran:
+- 7.4 loaded no CO-RE program, and 5.10 neither heap (libc) nor io (see the
+  notes on cilium/ebpf and `-mcpu` at the top);
+- offcpu and waits said `failed` before 5.15, where they are `unsupported`;
+- before 5.14, arm64's frame-pointer walk refuses Go's frames, which are 8-byte
+  aligned. futex and the Go heap lane name no call site there.
 
 ### The observer's cost is charged to the target
 

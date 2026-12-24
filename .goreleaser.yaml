@@ -179,6 +179,16 @@ release:
     dropped axes publish zeros, and zero is a measurement (#117). Run
     `ptop --caps` to see which collectors your privileges actually run.
 
+    ### Kernels
+
+    What each collector does on each kernel is measured by CI:
+    [the matrix](https://github.com/trentas/ptop/blob/{{ .Tag }}/docs/kernel-matrix.md) (#219).
+    Changed since the last release:
+
+    ```
+    {{ .Env.KERNEL_MATRIX_DELTA }}
+    ```
+
     ### Integrity verification
 
     ```bash
