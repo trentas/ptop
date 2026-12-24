@@ -58,6 +58,7 @@ type laneRun struct {
 	last            any
 	events          []collector.SecurityEvent
 	shortNs, longNs uint64 // the sleeping thread's own clock
+	shorts, longs   uint64 // its sleeps, by its voluntary switches
 	stacks          map[int32][]symbol.Frame
 	err             error
 }
@@ -181,8 +182,8 @@ func checkUnwindLanes(g *grader, _ int) {
 			}
 		}
 		g.check("unwindlanes", "offcpu, no task registers: every sleep counted, on the kernel's walk",
-			n == laneNapsShort+laneNapsLong && len(ends) == 1 && ends["frame_pointers"],
-			fmt.Sprintf("%d, frame_pointers", laneNapsShort+laneNapsLong), fmt.Sprintf("%d, %v", n, ends))
+			n == r.shorts+r.longs && len(ends) == 1 && ends["frame_pointers"],
+			fmt.Sprintf("%d, frame_pointers", r.shorts+r.longs), fmt.Sprintf("%d, %v", n, ends))
 	}
 }
 
@@ -277,8 +278,8 @@ func gradeLaneOffCPU(g *grader, r laneRun) {
 		n, floor uint64
 		clock    uint64
 	}{
-		{"naps_short", laneNapsShort, laneNapsShort * laneShortNs, r.shortNs},
-		{"naps_long", laneNapsLong, laneNapsLong * laneLongNs, r.longNs},
+		{"naps_short", r.shorts, r.shorts * laneShortNs, r.shortNs},
+		{"naps_long", r.longs, r.longs * laneLongNs, r.longNs},
 	} {
 		s, ok := sites[p.fn]
 		if !g.check("unwindlanes", "offcpu: a site for "+p.fn, ok, p.fn, strings.Join(names, ", ")) {
@@ -424,7 +425,7 @@ func runLane(bin string, p lanePlant) (out laneRun) {
 	go func() {
 		line, err := bufio.NewReader(stdout).ReadString('\n')
 		if err == nil {
-			_, err = fmt.Sscanf(line, "done %d %d", &out.shortNs, &out.longNs)
+			_, err = fmt.Sscanf(line, "done %d %d %d %d", &out.shortNs, &out.longNs, &out.shorts, &out.longs)
 		}
 		done <- err
 	}()
