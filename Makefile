@@ -278,6 +278,12 @@ ebpf-selftest: gen alpine-musl
 	$(GO) build -tags=ebpf -o bin/ebpf-selftest ./cmd/ebpfselftest
 	@echo "built bin/ebpf-selftest — run as root: sudo ./bin/ebpf-selftest"
 
+# The kernel matrix's tool (#219): cmd/kernelmatrix/run.sh boots the pinned
+# kernels with it as their init. Static, since the guest has nothing else yet.
+.PHONY: kernelmatrix
+kernelmatrix: gen
+	CGO_ENABLED=0 $(GO) build -tags=ebpf -o bin/kernelmatrix ./cmd/kernelmatrix
+
 # Alpine's musl, for the selftest's waitsmusl case (#244): the loader of a
 # pinned Alpine release, the libc most musl containers run. It lands beside
 # the selftest, which runs a program under it. The case grades each

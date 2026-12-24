@@ -1,0 +1,10 @@
+[
+  {"series": "5.10", "image": "5.10.270@sha256:ffe0b0f7e2f62df32eda743b3fdc4c252a499bf60309ae40299ea4a4392b92dc",
+   "notes": ["futex and heap (Go) on arm64: before 5.14 the kernel's frame-pointer walk refuses a frame that is not 16-byte aligned, and Go's are 8. Both run, and count, but a call site is the stack's leaf alone, so the planted function is never named."]},
+  {"series": "5.15", "image": "5.15.221@sha256:bcf59f0dac62dfdcf2daec02a3cc8d03ed68a72e519913c191bfd609bde4b16e"},
+  {"series": "6.1", "image": "6.1.196@sha256:02b5f7dd940939a4f1bcc7d48bc6b8302e36bd65864a05bbf2c21212bf17e63e"},
+  {"series": "6.6", "image": "6.6.166@sha256:b200282bfc692eef05c6c229e05cb9071eae7a7394332341ed381bfc38bf6d46"},
+  {"series": "6.12", "image": "6.12.123@sha256:fa952902fa39f0194eb12cf424e4b27074629efe49f3017804b72a8fbb675dc5"},
+  {"series": "6.18", "image": "6.18.70@sha256:4ad9ea42e7320599310cfac42f834a1e33f466467435d7e04fad6fdca50a3628"},
+  {"series": "7.4", "image": "7.4@sha256:19d5cebda47ec3db6c3b6c8a5392e54a604aac2daf0ef6a02eede88f9050d343"}
+]

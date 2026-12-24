@@ -66,6 +66,8 @@ replace this section soon.
 
 - Linux, kernel **5.8+** (BTF + ring buffer + `CAP_BPF`)
   - `offcpu` and `waits` need **5.15+**, and are reported `unsupported` before it
+  - What each collector does on each kernel, measured in CI:
+    [docs/kernel-matrix.md](docs/kernel-matrix.md)
 - `amd64` or `arm64`
 - For full mode: root, or the binary with the capabilities below. On a kernel
   that takes the uprobe multi link without it (6.6+; measured on 7.0 and 7.3),

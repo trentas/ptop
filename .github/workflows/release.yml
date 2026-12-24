@@ -126,6 +126,19 @@ jobs:
           b=$(ls internal/bpf/programs/obj/arm64/*.bpf.o | xargs -n1 basename | sort)
           test "$a" = "$b" || { echo "the two architectures carry different programs"; diff <(echo "$a") <(echo "$b"); exit 1; }
 
+      # What the kernels do differently since the last release (#219), for the
+      # notes. A release from before the matrix has nothing to compare with.
+      - name: kernel matrix delta
+        run: |
+          old="$RUNNER_TEMP/kernel-matrix.json"
+          prev=$(git describe --tags --abbrev=0 "$GITHUB_SHA^" 2>/dev/null || true)
+          if [ -n "$prev" ] && git show "$prev:docs/kernel-matrix.json" > "$old" 2>/dev/null; then
+            delta=$(go run ./cmd/kernelmatrix -delta "$old" | sed '2,$s/^/    /')
+          else
+            delta="The first release with a matrix."
+          fi
+          { echo 'KERNEL_MATRIX_DELTA<<END_OF_DELTA'; echo "$delta"; echo 'END_OF_DELTA'; } >> "$GITHUB_ENV"
+
       - uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
