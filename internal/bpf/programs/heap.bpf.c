@@ -235,7 +235,7 @@ static __always_inline void do_free(__u64 ptr, __u32 tgid)
     // Attribute the freed bytes back to the ALLOC site, not the free site.
     struct callsite_stat *cs = bpf_map_lookup_elem(&heap_callsite_live, &sid);
     if (cs) {
-        __sync_fetch_and_add(&cs->live_bytes, -(__s64)size);
+        ATOMIC_ADD(&cs->live_bytes, -(__s64)size);
         __sync_fetch_and_add(&cs->live_count, -1);
         __sync_fetch_and_add(&cs->lifetime_sum_ns, lifetime);
         __sync_fetch_and_add(&cs->lifetime_count, 1);

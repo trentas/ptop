@@ -398,6 +398,11 @@ func NewSet(cfg SetConfig) *Set {
 					s.probes.unsupported(name, "the target is not a JVM (no libjvm.so mapped)")
 					return
 				}
+				// Nor can it run on a kernel older than what its program calls.
+				if errors.Is(err, bpf.ErrKernelTooOld) {
+					s.probes.unsupported(name, bpf.ErrKernelTooOld.Error())
+					return
+				}
 				warnEBPFFailure(name, err)
 				s.probes.failed(name, err, bpf.Available)
 				return
