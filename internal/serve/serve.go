@@ -229,8 +229,22 @@ func runServer(ctx context.Context, lis net.Listener, creds credentials.Transpor
 		fmt.Fprintf(os.Stderr, "[ptop] also exporting events to %s\n", opts.JSONLPath)
 	}
 
+	register := func(srv *grpc.Server) {
+		pb.RegisterEventStreamServiceServer(srv, &eventStreamService{reg: reg})
+	}
+	return serveGRPC(ctx, lis, creds, mode, "serving events for "+reg.describe(), register, func() {
+		if sinkHub != nil {
+			sinkHub.reportProbes()
+		}
+	}, opts.Ready)
+}
+
+// serveGRPC serves what register adds on lis until ctx ends. announce runs
+// once the endpoint is said to be up.
+func serveGRPC(ctx context.Context, lis net.Listener, creds credentials.TransportCredentials, mode, what string,
+	register func(*grpc.Server), announce func(), ready chan<- struct{}) error {
 	srv := grpc.NewServer(grpc.Creds(creds))
-	pb.RegisterEventStreamServiceServer(srv, &eventStreamService{reg: reg})
+	register(srv)
 
 	// On cancel, Stop() (not GracefulStop): Subscribe streams are long-lived and
 	// only end when the client disconnects, so GracefulStop would block forever.
@@ -244,13 +258,11 @@ func runServer(ctx context.Context, lis net.Listener, creds credentials.Transpor
 		fmt.Fprintln(os.Stderr, "[ptop] ⚠ --serve-insecure: this TCP stream is unencrypted and")
 		fmt.Fprintln(os.Stderr, "       unauthenticated. Anyone who reaches the port reads process internals.")
 	}
-	fmt.Fprintf(os.Stderr, "[ptop] serving events for %s on %s://%s (%s)\n",
-		reg.describe(), lis.Addr().Network(), lis.Addr().String(), mode)
-	if sinkHub != nil {
-		sinkHub.reportProbes()
-	}
-	if opts.Ready != nil {
-		close(opts.Ready)
+	fmt.Fprintf(os.Stderr, "[ptop] %s on %s://%s (%s)\n",
+		what, lis.Addr().Network(), lis.Addr().String(), mode)
+	announce()
+	if ready != nil {
+		close(ready)
 	}
 	if err := srv.Serve(lis); err != nil {
 		return fmt.Errorf("serve: %w", err)

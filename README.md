@@ -146,6 +146,9 @@ sudo ./bin/ptop --pid <PID> --serve tcp://10.1.2.3:50051 \
 sudo ./bin/ptop --cgroup /kubepods.slice/.../cri-containerd-<id>.scope --serve unix:///run/ptop.sock
 sudo ./bin/ptop --cgroup <container-id> --serve unix:///run/ptop.sock
 
+# Record every process on the machine, in memory, and send a window only when asked
+sudo ./bin/ptop --node --serve unix:///run/ptop.sock
+
 # Capture TLS plaintext around libssl (OFF by default; sensitive — see below)
 sudo ./bin/ptop --pid <PID> --tls-bytes 256 --serve unix:///run/ptop.sock --export
 
@@ -540,6 +543,7 @@ simulates, as it does for any subsystem with no collector behind it, and the
 stream's probe set reports it `disabled`.
 - `signal.bpf.c` — `signal:signal_generate` → signals delivered, with sender
 - `proc.bpf.c` — `sched_process_{fork,exec,exit}` → exec-lineage subtree
+- `node.bpf.c` — node mode's hooks (`--node`, #214): every exec, TCP connect and accept, and credential change on the machine, each with its cgroup's id; and each cgroup's creation, so a container that has ended still has a name. No target filter, and nothing on the path of a syscall, a packet or a context switch. Needs the kernel's BTF
 - `security.bpf.c` — PROT_EXEC `mmap`/`mprotect` + SELinux AVC denials
 - `tls.bpf.c` — libssl `SSL_write`/`SSL_read` (and `_ex`) uprobes → plaintext (opt-in `--tls`), or counts by data class and destination (`--tls-classify`, #216). Reads each call's socket endpoints through the kernel's BTF
 
@@ -1088,6 +1092,50 @@ The schema lives in [`proto/event.proto`](proto/event.proto); collectors and
 their source-priority selection are shared verbatim between the TUI and the
 server, so both see identical data.
 
+### Node mode: a flight recorder
+
+`ptop --node --serve <addr>` has no target. It records what every process on
+the machine does, keeps it in memory, and **sends nothing until a client asks
+for a window** (#214). The question it answers comes after the fact: an alert
+names a pod and a minute, and what ran there is still held.
+
+| Recorded | With |
+|---|---|
+| every program start | the path (never the arguments), whether it has a terminal, whether its file was deleted, its pid in the container, and whether its file changed after the container started |
+| every TCP `connect()` | who made it, and the address |
+| every TCP connection accepted | the listener's container and port, and the caller |
+| every change of uid, euid or effective capabilities | before and after |
+
+Each event says whose it is: a pod (namespace, name and uid), a container, or
+the host, from the cgroup it ran in. Where that cannot be told it says
+`UNRESOLVED`, never a guess, and the dump's header counts those.
+
+```bash
+sudo ./bin/ptop --node --serve unix:///run/ptop.sock --node-ring-bytes 67108864 --node-ring-age 15m
+```
+
+The ring is bounded by memory (64 MiB) and by age (15 minutes), whichever comes
+first. `NodeRecorderService.Dump` ([`proto/node.proto`](proto/node.proto))
+takes a window, pods, containers and kinds, and answers with a header and then
+the events. The header is what makes an absence readable: how far back the ring
+goes, whether the window is whole, and how many records were lost in it and
+when.
+
+What it costs, measured
+([raw data](bench/results/2026-12-24-aarch64-node-mode-cost.txt)): under 3µs a
+program start and about 0.6µs a TCP connection, on the thread that makes them.
+ptop itself takes ~2.6% of a core at 11,000 program starts a second, and
+~110 MiB with a full 64 MiB ring.
+
+It takes the capabilities of the default grant (`ptop --caps` has its row), and
+in a container the host's pid namespace too: cgroup paths and pod names are read
+through pid 1's root. Without it, what is older than ptop stays unresolved.
+
+Not there yet: DNS names (#217, #237), credential-file reads (#225), failures
+(#234), triggers (#235) and a budget that sheds load by itself (#220). There is
+no dump command in the CLI either: a client speaks gRPC. On a host whose
+containers are in cgroup v1 most events stay unresolved, and the probe says so.
+
 ## Architecture
 
 ```
@@ -1096,6 +1144,7 @@ ptop/
 ├── proto/                    event-stream schema (package ptop.v1)
 ├── internal/
 │   ├── bpf/                  eBPF programs + loader (build tag `ebpf`)
+│   ├── node/                 node mode's recorder: owners, ring, dumps (ptop --node)
 │   ├── serve/                headless gRPC server (ptop --serve)
 │   └── tui/                  Bubbletea + Lipgloss views
 ├── pkg/                      importable API surface

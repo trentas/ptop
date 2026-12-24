@@ -119,6 +119,13 @@
           "attach": "perf_uprobe",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -241,6 +248,13 @@
           "attach": "perf_uprobe",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -364,6 +378,13 @@
           "attach": "perf_uprobe",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -488,6 +509,13 @@
           "attach": "perf_uprobe",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -610,6 +638,13 @@
           "attach": "perf_uprobe",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -733,6 +768,13 @@
           "attach": "perf_uprobe",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -854,6 +896,13 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -976,6 +1025,13 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1097,6 +1153,13 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1219,6 +1282,13 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1340,6 +1410,13 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1462,6 +1539,13 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1583,6 +1667,13 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1705,6 +1796,13 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "node",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     }

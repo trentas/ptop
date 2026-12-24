@@ -14,10 +14,12 @@ import (
 // — `ptop --caps` would report on a collector nobody can name to --disable, or
 // omit one that exists. These tests are the join the compiler cannot make.
 
+// Node mode's probe is in the table and is no collector: --node runs it, and
+// there is nothing for --disable to name.
 func TestCapGateSubsystemsAreKnown(t *testing.T) {
 	for _, g := range bpf.GetCapStatus().Gates() {
 		for _, name := range g.Subsystems {
-			if !knownSubsystems[name] {
+			if !knownSubsystems[name] && name != bpf.NodeProbe {
 				t.Errorf("%s claims to gate %q, which --disable does not know; known: %s",
 					g.Cap, name, KnownSubsystems())
 			}
@@ -28,7 +30,7 @@ func TestCapGateSubsystemsAreKnown(t *testing.T) {
 func TestCapOutlookCoversEveryEBPFSubsystem(t *testing.T) {
 	inOutlook := map[string]bool{}
 	for _, o := range bpf.GetCapStatus().Outlook() {
-		if !knownSubsystems[o.Subsystem] {
+		if !knownSubsystems[o.Subsystem] && o.Subsystem != bpf.NodeProbe {
 			t.Errorf("--caps reports on %q, which --disable does not know; known: %s",
 				o.Subsystem, KnownSubsystems())
 		}

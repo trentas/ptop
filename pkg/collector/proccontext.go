@@ -60,37 +60,45 @@ func parseCgroup(data string) string {
 // name rather than a hex id, so the trailing path segment is used. Returns ""
 // when the path isn't from a recognized container runtime.
 func deriveContainer(cgroupPath string) string {
+	runtime, id := ContainerOf(cgroupPath)
+	if runtime != "lxc" { // a name, not a hash
+		id = shortHex(id)
+	}
+	return withID(runtime, id)
+}
+
+// ContainerOf reads a container out of its cgroup's path: the runtime's label
+// and the container's id, whole (an LXC container's name). Either is empty
+// when the path does not say; both are when it is no known container's.
+func ContainerOf(cgroupPath string) (runtime, id string) {
 	if cgroupPath == "" {
-		return ""
+		return "", ""
 	}
 	lower := strings.ToLower(cgroupPath)
-	id := shortHex(longestHexRun(lower, 32))
+	id = longestHexRun(lower, 32)
 
 	switch {
 	case strings.Contains(lower, "lxc"):
 		// "/lxc/<name>" or "lxc.payload.<name>" — the name isn't hex.
-		if name := lxcName(cgroupPath); name != "" {
-			return "lxc:" + name
-		}
-		return "lxc"
+		return "lxc", lxcName(cgroupPath)
 	case strings.Contains(lower, "libpod"):
-		return withID("libpod", id)
+		return "libpod", id
 	case strings.Contains(lower, "cri-containerd") || strings.Contains(lower, "containerd"):
-		return withID("containerd", id)
+		return "containerd", id
 	case strings.Contains(lower, "crio") || strings.Contains(lower, "cri-o"):
-		return withID("crio", id)
+		return "crio", id
 	case strings.Contains(lower, "docker"):
-		return withID("docker", id)
+		return "docker", id
 	case strings.Contains(lower, "kubepods"):
 		// Generic Kubernetes pod with no embedded runtime keyword.
-		return withID("kubepods", id)
+		return "kubepods", id
 	default:
 		// No runtime keyword, but a bare 64-hex leaf is still very likely a
 		// container (some setups mount the container cgroup directly).
 		if id != "" && looksLikeContainerLeaf(lower) {
-			return "container:" + id
+			return "container", id
 		}
-		return ""
+		return "", ""
 	}
 }
 

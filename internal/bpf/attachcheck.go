@@ -78,16 +78,31 @@ const (
 	// argReqSockPtr: a pointer to struct request_sock, a passive open's
 	// request (#236).
 	argReqSockPtr
+	// argCredPtr: a pointer to struct cred (#214).
+	argCredPtr
+	// argCgroupPtr: a pointer to struct cgroup (#214).
+	argCgroupPtr
+	// argCharPtr: a kernel string.
+	argCharPtr
 )
 
+// argStructs is the struct each pointer kind points to.
+var argStructs = map[argKind]string{
+	argSockPtr:    "sock",
+	argReqSockPtr: "request_sock",
+	argCredPtr:    "cred",
+	argCgroupPtr:  "cgroup",
+}
+
 func (k argKind) String() string {
+	if s, ok := argStructs[k]; ok {
+		return "struct " + s + " *"
+	}
 	switch k {
-	case argSockPtr:
-		return "struct sock *"
 	case argInt:
 		return "an integer"
-	case argReqSockPtr:
-		return "struct request_sock *"
+	case argCharPtr:
+		return "a string"
 	}
 	return "?"
 }
@@ -152,11 +167,23 @@ var attachPoints = []attachPoint{
 			{Index: 0, Name: "sk", Kind: argSockPtr},
 			{Index: 1, Name: "copied", Kind: argInt},
 		}},
+	{Collector: "node", Kind: AttachKindKprobe, Name: "commit_creds", Program: "handle_node_cred",
+		Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "new", Kind: argCredPtr}}},
+	{Collector: "node", Kind: AttachKindRawTP, Group: "cgroup", Name: "cgroup_mkdir", Program: "handle_node_mkdir",
+		Lane: nodeLaneName,
+		Args: []argWant{
+			{Index: 0, Name: "cgrp", Kind: argCgroupPtr},
+			{Index: 1, Name: "path", Kind: argCharPtr},
+		}},
 }
 
 // netKprobeLaneName is when network's kprobes are used: kernels without the
 // sock_{send,recv}_length tracepoints.
 const netKprobeLaneName = "bytes, on kernels before 6.4"
+
+// nodeLaneName is when the node programs are used.
+const nodeLaneName = "--node"
 
 // attachPointFor returns the table's row for a program.
 func attachPointFor(program string) (attachPoint, bool) {
@@ -437,11 +464,15 @@ func sameParams(protos []*btf.FuncProto) bool {
 
 func matches(t btf.Type, k argKind) bool {
 	switch k {
-	case argSockPtr, argReqSockPtr:
-		want := "sock"
-		if k == argReqSockPtr {
-			want = "request_sock"
+	case argCharPtr:
+		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
+		if !ok {
+			return false
 		}
+		c, ok := btf.UnderlyingType(ptr.Target).(*btf.Int)
+		return ok && c.Size == 1
+	case argSockPtr, argReqSockPtr, argCredPtr, argCgroupPtr:
+		want := argStructs[k]
 		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
 		if !ok {
 			return false

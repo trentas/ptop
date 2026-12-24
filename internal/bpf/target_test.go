@@ -70,7 +70,7 @@ func TestResolveTargetSelfCgroup(t *testing.T) {
 	if err != nil {
 		t.Skipf("no mountinfo: %v", err)
 	}
-	root, err := cgroup2Root(string(mi))
+	root, err := Cgroup2Mount(string(mi))
 	if err != nil {
 		t.Skipf("no cgroup2 hierarchy: %v", err)
 	}
