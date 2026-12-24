@@ -74,15 +74,14 @@ struct stack_copy {
 };
 
 // Per CPU, and written without a lock: a uprobe program can be preempted by
-// another on its CPU, and what a race loses is a little of the pacing. seq is
-// the exception, since an id must be unique.
+// another on its CPU, and what a race loses is a little of the pacing. An id
+// must be unique, so it is not counted here: see stackcopy_take.
 struct stackcopy_state {
     __u32 cap;        // copies per window, written by the loader; 0: off
     __u32 taken;      // this window's
     __u64 started;    // when this window began
     __u64 n, prev_n;  // events this window, and the last
     __u64 bytes, prev_bytes;
-    __u64 seq;
     __u64 taken_total;
     __u64 lost;       // drawn, and refused by the ring
 };
@@ -193,8 +192,11 @@ static __always_inline __u64 stackcopy_take(struct stackcopy_state *st, void *re
         st->lost += 1;
         return 0;
     }
-    __u64 id = ((__u64)bpf_get_smp_processor_id() << 40) |
-               ((__sync_fetch_and_add(&st->seq, 1) + 1) & 0xffffffffffULL);
+    // The thread, and the clock: a thread takes one copy at a time, and each
+    // lasts longer than a tick. A counter would need an atomic that returns the
+    // value, which no kernel before 5.12 loads. A pid has at most 22 bits, and
+    // 42 of the clock come round in 73 minutes, long after a copy is read.
+    __u64 id = (bpf_get_current_pid_tgid() << 42) | (bpf_ktime_get_ns() & ((1ULL << 42) - 1));
     c->id = id;
     c->aux = aux;
     c->fp_stack = fp_stack;

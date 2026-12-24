@@ -30,7 +30,6 @@ type stackCopyState struct {
 	Started          uint64
 	N, PrevN         uint64
 	Bytes, PrevBytes uint64
-	Seq              uint64
 	TakenTotal       uint64
 	Lost             uint64
 }
