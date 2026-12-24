@@ -2,6 +2,7 @@ package collector
 
 import (
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -59,9 +60,14 @@ type connNameKey struct {
 	addr netip.Addr
 }
 
+// resolvedName is a stretch of time in which a name was live for an address.
+// Each answer read within it extends it, and one read after it is another: a
+// program that resolves before each connect must not lose the first one's name
+// to the second one's answer.
 type resolvedName struct {
 	name  string
-	at    uint64 // when its answer was read, CLOCK_MONOTONIC
+	at    uint64 // when its first answer was read, CLOCK_MONOTONIC
+	last  uint64 // when its latest was
 	until uint64 // live until
 }
 
@@ -126,11 +132,12 @@ func (t *connNames) resolved(tgid uint32, name string, at uint64, addrs []dnsAdd
 	}
 	for _, a := range addrs {
 		k := connNameKey{tgid, a.addr}
-		until := at + uint64(max(time.Duration(a.ttl)*time.Second, grace))
+		n := resolvedName{name, at, at, at + uint64(max(time.Duration(a.ttl)*time.Second, grace))}
 		list := t.names[k]
-		for i := range list {
-			if list[i].name == name { // to the end: the last answer is the latest
-				list = append(list[:i], list[i+1:]...)
+		for i := len(list) - 1; i >= 0; i-- {
+			if e := list[i]; e.name == name && at <= e.until && e.at <= n.until {
+				n.at, n.last, n.until = min(e.at, at), max(e.last, at), max(e.until, n.until)
+				list = append(list[:i], list[i+1:]...) // to the end: the last answer is the latest
 				t.entries--
 				break
 			}
@@ -139,7 +146,7 @@ func (t *connNames) resolved(tgid uint32, name string, at uint64, addrs []dnsAdd
 			list = append(list[:0], list[1:]...)
 			t.entries-- // the address has other names: nothing is unresolved for it
 		}
-		t.names[k] = append(list, resolvedName{name, at, until})
+		t.names[k] = append(list, n)
 		t.entries++
 	}
 	if t.entries > connNameEntries {
@@ -152,7 +159,7 @@ func (t *connNames) shrink() {
 	ats := make([]uint64, 0, t.entries)
 	for _, l := range t.names {
 		for _, n := range l {
-			ats = append(ats, n.at)
+			ats = append(ats, n.last)
 		}
 	}
 	sort.Slice(ats, func(i, j int) bool { return ats[i] < ats[j] })
@@ -161,7 +168,7 @@ func (t *connNames) shrink() {
 	for k, l := range t.names {
 		kept := l[:0]
 		for _, n := range l {
-			if n.at > cut {
+			if n.last > cut {
 				kept = append(kept, n)
 			}
 		}
@@ -196,7 +203,7 @@ func (t *connNames) of(tgid uint32, addr netip.Addr, connectNs uint64) ([]string
 		case n.at > connectNs:
 		case n.until >= connectNs:
 			live = append(live, n.name)
-		default:
+		case !slices.Contains(dead, n.name):
 			dead = append(dead, n.name)
 		}
 	}

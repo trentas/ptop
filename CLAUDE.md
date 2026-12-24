@@ -1581,6 +1581,10 @@ failed (`NetErrorEvent`).
 - **A connect's name waits for the answers read before it.** They come by another
   ring, read every 50ms. A connection's row is named again at each reading until
   they are in. A failed connect is one event, so it waits, 500ms at most.
+- **A name is live for stretches of time,** each from an answer to the end of the
+  last one's time to live. A program that resolves before every connect reads a
+  second answer before its first connection is named. Kept by its latest answer
+  alone, the first connection was told it had no name.
 - **A peer carries every name its address was resolved from** (`PeerHealth.names`),
   not which of them its connections were for.
 - **What the target asks of each zone** (`Dns.zones`): queries, names it had not
@@ -1608,9 +1612,10 @@ The selftest's `names` case runs a glibc program (`testdata/names.c`) that
 resolves and connects as told, by pid and in a cgroup. Each planted address is one
 connection, graded by its name and state: one name, two on one address, an alias,
 a TTL of 0, one that is over, a mapped and an IPv6 address, one resolved after the
-connect, one by a child, none, one from before the attach, and the first and the
-last of an answer of 90 addresses. Then two refused connects, a peer's names, and
-300 queries each of a tunnel's zone and a CDN's.
+connect, one resolved again right after it, one by a child, none, one from before
+the attach, and the first and the last of an answer of 90 addresses. Then two
+refused connects, a peer's names, and 300 queries each of a tunnel's zone and a
+CDN's.
 
 Last, 64 answers read at once into a ring of one page: a connection before the
 loss is `UNRESOLVED`, and one after it is not.
@@ -1618,6 +1623,7 @@ loss is `UNRESOLVED`, and one after it is not.
 On the arm64 dev host (7.3), 13 of 13. Each rule undone fails its own check:
 - the table by address alone: the child's name is its parent's (in the cgroup);
 - an answer read after the connect taken: the one resolved too late is resolved;
+- a name kept by its latest answer alone: the one resolved again is unresolved;
 - no expiry, or no 30s: the name that is over is live, or the TTL of 0 is over;
 - the latest of several taken as the name: 127.0.0.63 reads resolved;
 - a cut answer not said: its 90th address reads unresolved;

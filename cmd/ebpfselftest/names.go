@@ -70,7 +70,7 @@ func namesReply(name string, qtype uint16, tcp bool) dnsReply {
 	}
 	addr, ok := map[string]string{"old": "127.0.0.61", "one": "127.0.0.62", "first": "127.0.0.63", "second": "127.0.0.63",
 		"alias": "127.0.0.64", "after": "127.0.0.65", "short": "127.0.0.67", "mapped": "127.0.0.68", "zero": "127.0.0.69",
-		"down": "127.0.0.70", "kid": "127.0.0.72", "six": "::1"}[host]
+		"down": "127.0.0.70", "kid": "127.0.0.72", "again": "127.0.0.73", "six": "::1"}[host]
 	if !ok || strings.Contains(addr, ":") != (qtype == 28) {
 		return dnsReply{rcode: 3}
 	}
@@ -208,6 +208,7 @@ func namesRound(g *grader, how, bin, dir string, cg *os.File, path string) {
 			"lookup 4 down.names.test", fmt.Sprintf("refused 127.0.0.70 %d", closed),
 			fmt.Sprintf("refused 127.0.0.71 %d", closed),
 			"forked 4 kid.names.test", conn(4, "127.0.0.72"),
+			"lookup 4 again.names.test", conn(4, "127.0.0.73"), "lookup 4 again.names.test",
 			"lookup 4 short.names.test",
 		}
 		for i := range namesQueries {
@@ -242,7 +243,8 @@ func namesRound(g *grader, how, bin, dir string, cg *os.File, path string) {
 		"127.0.0.67":                        "expired short",
 		"127.0.0.68":                        "resolved mapped",
 		"127.0.0.69":                        "resolved zero",
-		"127.0.0.72":                        "unresolved", // resolved by another process
+		"127.0.0.72":                        "unresolved",     // resolved by another process
+		"127.0.0.73":                        "resolved again", // and resolved once more after it
 		"::1":                               "resolved six",
 		"127.1.0.1":                         "resolved big",
 		fmt.Sprintf("127.1.0.%d", namesBig): "unspecified", // past what was read of the answer

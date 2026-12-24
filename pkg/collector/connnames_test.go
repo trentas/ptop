@@ -68,6 +68,27 @@ func TestConnNames(t *testing.T) {
 	}
 }
 
+// A program that resolves before each connect: every connection keeps the name
+// it was opened with, whatever is resolved before anybody asks.
+func TestConnNamesResolvedAgain(t *testing.T) {
+	ip := netip.MustParseAddr("192.0.2.1")
+	n := newConnNames()
+	n.begin(1)
+	n.resolved(1, "a.test", 10*dnsSec, at("192.0.2.1", 60))
+	n.resolved(1, "a.test", 20*dnsSec, at("192.0.2.1", 60))
+	n.resolved(1, "a.test", 200*dnsSec, at("192.0.2.1", 60))
+	n.advance(300 * dnsSec)
+	for ns, want := range map[uint64]string{9: ConnNameUnresolved, 11: ConnNameResolved, 21: ConnNameResolved, 75: ConnNameResolved, 100: ConnNameExpired, 201: ConnNameResolved, 290: ConnNameExpired} {
+		names, s := n.of(1, ip, ns*dnsSec)
+		if s != want || len(names) > 1 {
+			t.Errorf("connected at %ds: %q %v, want %q", ns, s, names, want)
+		}
+	}
+	if n.entries != 2 {
+		t.Errorf("%d entries, want 2", n.entries)
+	}
+}
+
 func TestConnNamesAreBounded(t *testing.T) {
 	n := newConnNames()
 	n.begin(1)
