@@ -823,6 +823,11 @@ The selftest's `unwindlanes` case plants, in C++ without frame pointers, two
 callers through one primitive in each lane, and grades each one's counts,
 bytes, time and stack. Then 200,000 allocations flat out with one in ten
 thousand kept. `docs/unwinding.md` lists the numbers each rule undone reads.
+Last, offcpu again with its stack map, then its row table, cut to one entry
+that another sleep holds: every sleep must keep its site, where without copies
+all 48 are lost. Each rule undone loses them too: no copy of a refused stack,
+no end recorded for a wait with no row, or its copies credited to a row that is
+not there.
 - **The fixture must not run at the budget's edge.** Waits of 4ms are ~25 a
   window, and one run in four copied 28 of 30.
 - **`cmd.Start` can return before the exec is through** (#226). The child's
@@ -2900,9 +2905,16 @@ sleep, fault, other.
     Adding the two would count each wait twice;
   - a stop.
 - **A stack map has no chaining.** A stack whose bucket holds another is
-  refused, its wait is counted lost, and the reading is `partial`. It is never
-  given the other stack's id. The map is sized like heap's and cpuprof's
-  (16384 entries) so the few dozen stacks a process waits in rarely collide.
+  refused, and never given the other stack's id. The map is sized like heap's
+  and cpuprof's (16384 entries) so the few dozen stacks a process waits in
+  rarely collide.
+  - A program that keeps no frame pointer can walk to another stack at every
+    sleep. On x86-64 the `unwindlanes` fixture's 48 sleeps gave ~49. So a
+    refusal is not rare there, and a long capture fills the map.
+  - The stack's copy (#221) is taken all the same, and names the wait. The
+    waits with no stack of the kernel's, and those `offcpu_sites` had no room
+    for, are divided by their copies as a row is. Only what no copy accounts
+    for is counted lost, and makes the reading `partial`.
 - **Open waits count up to the reading,** as #150's open intervals do. A
   reading takes the ended waits first, then the open ones: a wait that ends in
   between is in neither and shows up in the next reading. Never in both, so a
@@ -2952,7 +2964,7 @@ times in 12 rounds. So the counted calls read the rusage raw, with no stack
 check between the readings (`//go:nosplit`).
 The time lies between the delays asked for and the thread's own clock. A
 second tracer reads `classes ≤ closed asleep ≤ classes` twice, exactly. A
-two-entry stack map must make a reading partial. Each rule undone fails its
+two-entry stack map, with no copies, must make a reading partial. Each rule undone fails its
 own check:
 - no charge at the wakeup: every planted site, and the sums (0 against 6s);
 - preemption classified and charged: the burners read 696 faults, every site

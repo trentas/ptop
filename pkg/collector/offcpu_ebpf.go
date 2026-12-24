@@ -200,16 +200,16 @@ func (c *OffCPUEBPFCollector) drainCopies() {
 }
 
 // chargeCopies credits the copied waits that ended to the stacks they showed.
-func (c *OffCPUEBPFCollector) chargeCopies(ended map[uint64]uint64) {
-	ids := make([]uint64, 0, len(ended))
-	for id, ns := range ended {
+func (c *OffCPUEBPFCollector) chargeCopies(r bpf.OffCPUReading) {
+	ids := make([]uint64, 0, len(r.Copies))
+	for id, ns := range r.Copies {
 		ids = append(ids, id)
 		w, ok := c.waits[id]
 		if !ok {
 			continue
 		}
 		delete(c.waits, id)
-		c.shares.add(w.row, w.stack, 1, w.weight, [shareMetrics]float64{1, float64(ns)})
+		c.shares.add(offCPURow(w.row, r), w.stack, 1, w.weight, [shareMetrics]float64{1, float64(ns)})
 	}
 	c.tracer.ForgetOffCPUCopies(ids)
 }
@@ -229,7 +229,7 @@ func (c *OffCPUEBPFCollector) read() (OffCPU, error) {
 	// Every wait in the reading was copied before it, so its copy is in the
 	// ring by now.
 	c.drainCopies()
-	c.chargeCopies(r.Copies)
+	c.chargeCopies(r)
 	taskDir := fmt.Sprintf("/proc/%d/task", c.pid)
 	entries, err := os.ReadDir(taskDir)
 	if err != nil {

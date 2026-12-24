@@ -25,6 +25,16 @@ func ShrinkOffCPUStacksForSelftest(n int) (restore func()) {
 	return func() { offcpuStacksForSelftest.Store(prev) }
 }
 
+// offcpuSitesForSelftest is the same for the (class, stack) rows.
+var offcpuSitesForSelftest atomic.Int64
+
+// ShrinkOffCPUSitesForSelftest makes every threads tracer loaded from now on
+// keep at most n (class, stack) rows, until restore is called.
+func ShrinkOffCPUSitesForSelftest(n int) (restore func()) {
+	prev := offcpuSitesForSelftest.Swap(int64(n))
+	return func() { offcpuSitesForSelftest.Store(prev) }
+}
+
 // loadOffCPU loads the classifier with the threads object's tid_state and
 // offcpu_pending, puts it in the slot the sched_switch program tail-calls,
 // and turns the accounting on. It runs before the tracepoints attach.

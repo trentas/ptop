@@ -173,6 +173,12 @@ int main(int argc, char **argv) {
     pthread_t t[8];
     int n = 0;
     for (int i = 1; i < argc; i++) {
+        // A sleep of this thread's, through a stack no plant has: the one that
+        // takes the room in a table of one entry.
+        if (!strcmp(argv[i], "first")) {
+            nap(5000000);
+            continue;
+        }
         void *(*fn)(void *) = !strcmp(argv[i], "heap")     ? heap_paced
                               : !strcmp(argv[i], "burst")    ? heap_burst
                               : !strcmp(argv[i], "futex")    ? futex_thread

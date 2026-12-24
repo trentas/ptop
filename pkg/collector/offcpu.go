@@ -202,6 +202,23 @@ func fdClassOfLink(link string, mode uint32) uint32 {
 	}
 }
 
+// offCPURowOverflow stands for the row of the waits offcpu_sites had no room
+// for, as bpf.OffCPUStackLost does for those with no stack of the kernel's.
+const offCPURowOverflow int32 = -3
+
+// offCPURow is the row that counted a copied wait. offcpu_sites never gives a
+// row back, so a wait whose class overflowed and whose row is not there was
+// counted in the overflow.
+func offCPURow(row shareRow, r bpf.OffCPUReading) shareRow {
+	class := bpf.OffCPUClass(row.scope)
+	if row.stack >= 0 && r.Classes[class].OverflowCount > 0 {
+		if _, ok := r.Sites[bpf.OffCPUSiteKey{Class: class, Stack: row.stack}]; !ok {
+			row.stack = offCPURowOverflow
+		}
+	}
+	return row
+}
+
 // offCPUFold is what foldOffCPU needs from the collector.
 type offCPUFold struct {
 	table []string // syscall names, by GOARCH
@@ -261,10 +278,6 @@ func foldOffCPU(r bpf.OffCPUReading, f offCPUFold) OffCPU {
 				rs.Buckets[i] += n
 			}
 		}
-		out.StackLostCount += st.LostCount
-		out.StackLostNs += st.LostNs
-		out.SiteOverflowCount += st.OverflowCount
-		out.SiteOverflowNs += st.OverflowNs
 	}
 
 	type acc struct {
@@ -299,6 +312,35 @@ func foldOffCPU(r bpf.OffCPUReading, f offCPUFold) OffCPU {
 			a.bestNs, a.bestStack = ns, stack
 		}
 	}
+	// The waits with no row: their copies can name them all the same (#221),
+	// and what no copy accounts for is lost.
+	for _, c := range classes {
+		st := r.Classes[c]
+		for _, x := range []struct {
+			row       int32
+			s         bpf.OffCPUSiteStat
+			count, ns *uint64
+		}{
+			{bpf.OffCPUStackLost, bpf.OffCPUSiteStat{Count: st.LostCount, SumNs: st.LostNs}, &out.StackLostCount, &out.StackLostNs},
+			{offCPURowOverflow, bpf.OffCPUSiteStat{Count: st.OverflowCount, SumNs: st.OverflowNs}, &out.SiteOverflowCount, &out.SiteOverflowNs},
+		} {
+			if x.s.Count == 0 {
+				continue
+			}
+			parts := []sharePart{{stack: x.row, v: [shareMetrics]uint64{x.s.Count, x.s.SumNs}}}
+			if f.split != nil {
+				parts = f.split(bpf.OffCPUSiteKey{Class: c, Stack: x.row}, x.s)
+			}
+			for _, p := range parts {
+				if p.stack < 0 {
+					*x.count += p.v[0]
+					*x.ns += p.v[1]
+					continue
+				}
+				add(c, p.stack, p.v[0], p.v[1], p.copies)
+			}
+		}
+	}
 	keys := make([]bpf.OffCPUSiteKey, 0, len(r.Sites))
 	for k := range r.Sites {
 		keys = append(keys, k)
@@ -323,14 +365,16 @@ func foldOffCPU(r bpf.OffCPUReading, f offCPUFold) OffCPU {
 	for _, o := range r.Open {
 		reason, _ := classReason(o.Class, f.table)
 		reasons[reason].SumNs += o.Ns
-		if o.Class&bpf.OffCPUClassified != 0 && o.Stack >= 0 {
+		if o.Class&bpf.OffCPUClassified != 0 {
 			stack, copies := o.Stack, uint64(0)
 			if f.opened != nil && o.Copy != 0 {
 				if full, ok := f.opened(o.Copy); ok {
 					stack, copies = full, 1
 				}
 			}
-			add(o.Class, stack, 0, o.Ns, copies)
+			if stack >= 0 {
+				add(o.Class, stack, 0, o.Ns, copies)
+			}
 		}
 	}
 	for i := range reasons {
