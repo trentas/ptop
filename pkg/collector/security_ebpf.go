@@ -29,6 +29,9 @@ type SecurityEBPFCollector struct {
 	// gaps are the tracer's, taken at start: Stop clears the tracer.
 	gaps []string
 
+	// onFileExec, if set, is told of each mmap that maps a file executable.
+	onFileExec func(at time.Time, addr uint64)
+
 	mu        sync.Mutex
 	siteCache map[int32]secSite // stack_id → resolved app call site
 }
@@ -50,6 +53,10 @@ func NewSecurityEBPFCollector(syms *symbol.Debuginfod) *SecurityEBPFCollector {
 		siteCache: make(map[int32]secSite),
 	}
 }
+
+// OnFileExec has fn called with each mmap that maps a file executable, stamped
+// as its event is. Set it before Start.
+func (c *SecurityEBPFCollector) OnFileExec(fn func(at time.Time, addr uint64)) { c.onFileExec = fn }
 
 func (c *SecurityEBPFCollector) Start(pid int) error { return c.start(bpf.TargetPID(pid), pid) }
 
@@ -111,6 +118,9 @@ func (c *SecurityEBPFCollector) readLoop(tracer *bpf.SecurityTracer) {
 			continue
 		}
 		ev := c.decode(time.Now(), rec)
+		if c.onFileExec != nil && ev.Kind == "exec-map" && ev.Op == "mmap" && !ev.Anon {
+			c.onFileExec(ev.Timestamp, ev.Addr)
+		}
 		publish(c.ch, ev)
 	}
 }

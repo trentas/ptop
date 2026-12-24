@@ -3,11 +3,9 @@
 package symbol
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -225,30 +223,10 @@ func parseMaps(pid int) ([]segment, error) {
 	defer f.Close()
 
 	var segs []segment
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 6 {
-			continue
+	err = scanMaps(f, func(m mapping) {
+		if m.exec && strings.HasPrefix(m.path, "/") { // not [vdso], [stack] or anonymous
+			segs = append(segs, segment{start: m.start, end: m.end, fileOff: m.off, path: m.path})
 		}
-		if !strings.Contains(fields[1], "x") {
-			continue // executable segments only
-		}
-		path := strings.Join(fields[5:], " ")
-		if !strings.HasPrefix(path, "/") {
-			continue // skip [vdso]/[stack]/anon
-		}
-		dash := strings.IndexByte(fields[0], '-')
-		if dash < 0 {
-			continue
-		}
-		start, e1 := strconv.ParseUint(fields[0][:dash], 16, 64)
-		end, e2 := strconv.ParseUint(fields[0][dash+1:], 16, 64)
-		fileOff, e3 := strconv.ParseUint(fields[2], 16, 64)
-		if e1 != nil || e2 != nil || e3 != nil {
-			continue
-		}
-		segs = append(segs, segment{start: start, end: end, fileOff: fileOff, path: path})
-	}
-	return segs, sc.Err()
+	})
+	return segs, err
 }

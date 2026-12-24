@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -148,6 +149,7 @@ type Sources struct {
 	Context   string
 	Lifecycle string
 	Security  string
+	Modules   string
 }
 
 // Set owns the live collectors for a single target PID, chosen by the
@@ -185,6 +187,7 @@ type Set struct {
 	// FilterCheck grades the target filter against /proc while the capture
 	// runs (#199). Context, like Cost: it has no --disable name.
 	FilterCheck *FilterCheckCollector
+	Modules     *ModulesCollector // the files mapped executable (#290)
 
 	Sources Sources
 
@@ -248,6 +251,21 @@ func NewSet(cfg SetConfig) *Set {
 			if !cfg.NoEBPF {
 				fmt.Fprintf(os.Stderr, "warning: FD collector unavailable\n")
 			}
+		}
+	}
+
+	// The files the target has mapped executable (#290), from /proc. Started
+	// early: its first reading runs beside the eBPF loads below.
+	if s.enabled(cfg, SubsystemModules) {
+		if c := NewModulesCollector(); runtime.GOOS != "linux" {
+			s.probes.unsupported(SubsystemModules, c.Start(cfg.PID).Error())
+		} else if err := c.Start(cfg.PID); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: modules collector unavailable: %v\n", err)
+			s.probes.failed(SubsystemModules, err, true)
+		} else {
+			s.Modules = c
+			s.Sources.Modules = SourceProc
+			s.probes.active(SubsystemModules, SourceProc)
 		}
 	}
 
@@ -517,6 +535,9 @@ func NewSet(cfg SetConfig) *Set {
 		// Security: runtime PROT_EXEC mappings + best-effort SELinux LSM
 		// denials (#59).
 		c9 := NewSecurityEBPFCollector(syms)
+		if s.Modules != nil {
+			c9.OnFileExec(s.Modules.NoteFileExec)
+		}
 		startEBPF(SubsystemSecurity, c9, func() {
 			s.SecurityEBPF = c9
 			s.Sources.Security = "eBPF"
@@ -1017,6 +1038,9 @@ func (s *Set) Stop() {
 	if s.SecurityEBPF != nil {
 		s.SecurityEBPF.Stop()
 	}
+	if s.Modules != nil {
+		s.Modules.Stop()
+	}
 	s.forgetShed()
 }
 
@@ -1067,6 +1091,7 @@ func (s *Set) Collectors() []Collector {
 	add(s.Host, s.Host != nil)
 	add(s.Cost, s.Cost != nil)
 	add(s.FilterCheck, s.FilterCheck != nil)
+	add(s.Modules, s.Modules != nil)
 	add(s.ProcLifecycleEBPF, s.ProcLifecycleEBPF != nil)
 	held(s.SecurityEBPF, s.SecurityEBPF != nil)
 	return cs
@@ -1112,6 +1137,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemTLS, s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)
 	add(SubsystemLifecycle, s.ProcLifecycleEBPF, s.ProcLifecycleEBPF != nil)
 	add(SubsystemSecurity, s.SecurityEBPF, s.SecurityEBPF != nil)
+	add(SubsystemModules, s.Modules, s.Modules != nil)
 	add("context", s.ProcContext, s.ProcContext != nil)
 	add("host", s.Host, s.Host != nil)
 	add("cost", s.Cost, s.Cost != nil)

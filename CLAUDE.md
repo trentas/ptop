@@ -263,6 +263,10 @@ ptop/
 │       ├── network_ebpf.go        connections + RTT + bytes
 │       ├── syscalls_ebpf.go       per-syscall counts + latency
 │       ├── futex_ebpf.go          lock graph from futex tracking (#89 call site)
+│       ├── modules.go             the inventory of mapped files across readings: when each came and went (build-tag-free, #290)
+│       ├── modules_linux.go       LoadedModules: read on the security probe's exec-map calls and every 10s
+│       ├── pkgdb.go               dpkg, distroless and apk databases: the owner of a path, or none (build-tag-free, #290)
+│       ├── pkgdb_linux.go         the target's databases, opened inside its root (openat2 RESOLVE_IN_ROOT)
 │       ├── proccontext_linux.go   /proc ns + cgroup + uid/gid context (#60)
 │       ├── proccontext.go         container-id / cgroup / ns-inode parsers (build-tag-free)
 │       ├── host.go                host context types + cpuinfo/steal parsers (#153, build-tag-free)
@@ -298,6 +302,8 @@ ptop/
 │       ├── cfi.go                 .eh_frame → the frame rule at an address: a frameless function's return address (#244), the frame pointer's column (#221)
 │       ├── unwind.go              a copied stack unwound: CFI where a module has it, the frame pointer where it has none; how it ended (#221)
 │       ├── unwind_linux.go        the Unwinder over a live process's mappings, its rules cached by address
+│       ├── mapped.go              the files mapped executable, and a build-id read from the image in memory (build-tag-free, #290)
+│       ├── mapped_linux.go        the same for a live pid; the file itself where its memory is refused
 │       ├── gopath.go              build-machine source path → import path (#107)
 │       ├── perfmap.go             JIT /tmp/perf-<pid>.map frames
 │       ├── proc_linux.go          live-pid Symbolizer via /proc/<pid>/maps
@@ -2003,6 +2009,73 @@ On the arm64 dev host (7.3), 28 of 28 ten runs in a row, the interval
 - the watch reading a key's content: its atime moves, 2.6s and 3.0s;
 - the record's read time as the clock pair: the open after the rename
   stamped before it, 3 runs in 10.
+
+### What a target has mapped, sampled or not (#290)
+
+A stack frame names a module only when a sample landed in it. "Does this
+process have the vulnerable libssl loaded" needs the ones no sample touched.
+`LoadedModules` is every file the target has executable mappings of, from
+`/proc/<pid>/maps`, in pid mode and with no eBPF.
+
+- **The build-id is read from the target's memory** (`MappedFile.BuildID`): the
+  ELF header, the program headers and the note, through `/proc/<pid>/mem`. An
+  upgrade renames a new file over the old one, and the target runs the old one
+  until it restarts. The file at that path would then give the wrong build.
+  Where the memory is refused (Yama), the file is read, if its inode is still
+  the mapped one's. Empty is a file with no build-id; absent is one not read.
+- **A deleted file has no package, unless it was resolved before.** The
+  database already lists what replaced it. A file live in the table keeps the
+  package its first reading gave it.
+- **New files are looked at twice.** The build-id and the package are read
+  after the mappings, and an address can change hands in between. The mappings
+  are read again after both: a file no longer there keeps neither, and one
+  replaced meanwhile gets no package.
+- **The package databases are the target's own**, opened inside its root with
+  `RESOLVE_IN_ROOT`: an absolute link in a container's root would otherwise
+  lead ptop to a file of the host. dpkg, a distroless image's `status.d` and
+  apk are read. rpm's is found and reported as not read. A path two packages
+  list, or one dpkg diverts, has none, and a database not read whole answers
+  for nothing. `/lib` is `/usr/lib` only where the root links them.
+- **When it was mapped** is the exec-map call's time, matched by address: the
+  security probe calls `NoteFileExec`, which also asks for a reading, 50ms
+  later and at most once a second. Without that probe it is the interval
+  between two polls, 10s apart. The handshake's files say `at_attach`.
+- **The list is whole each time**, on a change and every minute. A delta a full
+  queue shed would leave a consumer wrong for the rest of the capture. 4,096
+  files are kept, unloaded ones dropped first, and counted.
+- **Absent, never empty.** With no reading `TargetInfo.modules` is unset, and
+  the probe set says why. The report moves it to its own section, uncut by
+  `--top`: an absence can only be read from a whole list.
+- **What it cannot say:**
+  - A library mapped and unmapped between two readings is not listed.
+  - A file overwritten in place is not told from the one mapped.
+  - The package is the database's word for the path: a file copied over a
+    package's own reads as the package's.
+  - A library linked statically is in no mapping of its own.
+
+The selftest's `modules` case runs a C program linked with libssl, which it
+never calls, in a mount namespace whose `/var/lib` holds a planted dpkg
+database. Each expected build-id is read from the file by `debug/elf`. It
+grades:
+- libssl, a stripped library and one with no build-id;
+- a `dlopen`, at one instant inside the program's own clock around it, and the
+  `dlclose` after it;
+- a library replaced mid-window, which keeps the old build-id and version, and
+  one replaced before the attach, which has no package;
+- with no eBPF, a dlopen inside a polling interval; with no database, no
+  package and none claimed; with the probe off, no list and `disabled`.
+
+On the arm64 dev host (7.3), 12 of 12. Each rule undone fails its own check:
+- a package given to a deleted file: `earlier.so` reads its replacement's;
+- the build-id read from the path: `earlier.so` reads its replacement's;
+- no exec-map call: both dlopens read an interval a second wide;
+- unloaded files forgotten: the closed library is not listed;
+- an empty list for no reading: present with the probe `disabled`.
+
+Against a stock Ubuntu 24.04 and a stock Alpine container, every mapped file got
+the package `dpkg -S` and `apk info -W` name. The cost is ptop's: ~7-12ms of CPU
+for the first reading with dpkg's database, ~0.3-1.7ms with apk's, and ~16ms
+a reading for a target of 30,000 mappings.
 
 ### A total charged when an interval ends reads a long one as zero (#150)
 
