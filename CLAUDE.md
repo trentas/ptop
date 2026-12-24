@@ -41,6 +41,20 @@ If something here drifts from reality, the code wins. Update this file.
 > On those kernels the kernel's BTF failed to load, so every CO-RE program
 > (syscalls, io, network) failed with it (#208). `TestBTFHeaderParses`
 > guards it.
+>
+> Since 7.4 it has to be newer than v0.22.0: `go.mod` pins a commit of its
+> main branch (f09cbc10) until a release carries it. 7.4 puts the BTF of
+> inlined call sites in `/sys/kernel/btf/vmlinux.extra`, v0.22.0 takes that
+> for a module and refuses its name, and every CO-RE program fails to load:
+> syscalls, io, network, offcpu, waits, lifecycle and tls. Move to the release
+> when there is one.
+>
+> Compile the programs with `-mcpu=v2`, which the Makefile pins, and add with
+> `ATOMIC_ADD` when the value can be a negation or a constant. Before 5.12 an
+> atomic that returns the old value fails its whole object, and clang emits
+> one by default from LLVM 20, and at any level for a subtraction or an OR it
+> made out of an addition. `TestObjectsUseNoFetchingAtomics` reads the
+> bytecode for it.
 
 ---
 
@@ -142,6 +156,7 @@ ptop/
 │   │   ├── testdata/depsurf/      the DepSurf dataset's records of what ptop hooks, 8 kernels; the checks' verdicts on each (#210)
 │   │   ├── helperguard.go         which helpers each compiled program calls; user reads behind the filter (#211)
 │   │   ├── helpers.allow          the helpers each program may call: CI's list, published per release
+│   │   ├── kernelold.go           offcpu and waits are unsupported, not failed, without bpf_task_pt_regs (5.15)
 │   │   ├── uprobe_caps.go         uprobe attach errors that name the capability
 │   │   ├── uprobe_attach.go       every uprobe: the multi link first, the perf path behind it (#218)
 │   │   ├── uprobe_mode.go         the path a tracer's uprobes took, as ProbeStatus.Attach (build-tag-free)

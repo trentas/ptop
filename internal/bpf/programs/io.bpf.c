@@ -344,7 +344,7 @@ static __always_inline void account_io(const struct io_inflight *inf, __u64 end,
         __sync_fetch_and_add(&s->reads, 1);
     else
         __sync_fetch_and_add(&s->writes, 1);
-    __sync_fetch_and_add(&s->bytes, bytes);
+    ATOMIC_ADD(&s->bytes, bytes); // 0 on a failed call
     __sync_fetch_and_add(&s->lat_ns, lat);
 }
 

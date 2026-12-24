@@ -119,12 +119,17 @@ CLANG  ?= clang
 # `-O2 -g`: optimization + dwarf info (BPF verifier uses the DWARF)
 # `-D__TARGET_ARCH_*`: define used by bpf_tracing.h for pt_regs offsets
 # `-I/usr/include/$GNU_TRIPLE`: required to find `asm/types.h` etc.
+# `-mcpu=v2`: the instruction set, which clang otherwise picks by its own
+#            version: v3 from LLVM 20. v3 turns __sync_fetch_and_add into
+#            atomic_fetch_add, which no kernel before 5.12 takes ("BPF_STX uses
+#            reserved fields"), so what ptop ran on depended on who built it.
+#            The kernel matrix's 5.10 found it (#219).
 # Every object depends on the shared headers too: a header changed on its own
 # (target.bpf.h, restart.bpf.h) must rebuild the programs that include it, or
 # the embedded objects keep the old code.
 BPF_HEADERS := $(wildcard internal/bpf/programs/*.bpf.h)
 $(BPF_OBJ_DIR)/%.bpf.o: internal/bpf/programs/%.bpf.c $(BPF_HEADERS) | $(BPF_OBJ_DIR)
-	$(CLANG) -O2 -g -target bpf \
+	$(CLANG) -O2 -g -target bpf -mcpu=v2 \
 		-D__TARGET_ARCH_$(BPF_ARCH) \
 		-I/usr/include \
 		$(if $(GNU_TRIPLE),-I/usr/include/$(GNU_TRIPLE),) \
