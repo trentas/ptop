@@ -85,6 +85,7 @@ func suite() []selfCase {
 		{"cpuprof", "the published profile splits a planted 60/30/10 burn within its binomial interval (#125)", checkCPUProfile},
 		{"cpukernel", "the profile declares user frames only, and counts the samples that caught the CPU in the kernel (#152)", checkCPUKernel},
 		{"unwind", "stacks without frame pointers, unwound from a copy of the stack: whole chains, through libc, cut ones said to be cut, stripped ones by build-id (#221)", checkUnwind},
+		{"unwindlanes", "the locks', sleeps', allocations' and mappings' stacks without frame pointers: two callers through one primitive told apart, from every event and from a sample (#221)", checkUnwindLanes},
 		{"syscalls", "a known count is named and counted exactly, a known sleep is timed (#139)", checkSyscalls},
 		{"fdclass", "read and write split by the class of fd they hit, and the split adds up (#176)", checkFdClasses},
 		{"futex", "waits on a known word: counted, timed, named by the waiter (#89)", checkFutex},
@@ -121,9 +122,11 @@ func suite() []selfCase {
 		{"zerowindow", "which side stopped reading: each side's zero window, the unread and unsent bytes, and the time data waited on a peer's window, graded against the target's own TCP_INFO and queues; a wait before the capture is not counted (#229)", checkZeroWindow},
 		{"peerhealth", "each peer's connections: a delayed peer's handshakes and round trips read the delay; a connection per request and a keep-alive one are told apart by their opens, requests, bytes and lives; a connection older than the capture has round trips alone; callers are no peer, and are counted on their port (#229)", checkPeerHealth},
 		{"tlsclassify", "an OpenSSL program's plaintext, planted by SSL_write, the _ex calls, a socket BIO, a memory BIO, connections older than the capture (#297), an SSL inside another, a non-blocking write made again, a call past the cap, a caller on its listener and a freed SSL's successor: each value counted by class at its destination, decoys not, nothing lost, and no planted value in the report or on the bus (#216)", checkTLSClassify},
+		{"modules", "a program's mapped files, sampled or not: libssl's build-id and package, a dlopen timed by its call, a library replaced on disk and one unloaded, a stripped one and one with no build-id; no package without a database, and no list at all without a reading (#290)", checkModules},
 		{"blind", "a probe switched off says disabled, one that cannot attach says failed (#112)", checkBlind},
 		{"unmatched", "a target filter that matches nothing fails every probe behind it, with both numbers; an idle target and a real filter fail nothing (#199)", checkUnmatched},
 		{"tree", "ptop -- <command>: a script four levels deep, its plants and leaves each living milliseconds, counted exactly by path, by exit and by syscall, nothing from outside the tree; its exit code, stdout and stderr passed through; a SIGTERM passed on and a SIGINT left to the terminal; a SIGKILL death reported as one; what outlived it said (#226)", checkTree},
+		{"node", "ptop --node: two pods' execs, connects, accepts and credential changes, exact in a dumped window and attributed by name, a pod already gone included; a program written after its pod started told from one that was there; what the kernel's ring lost, counted (#214)", checkNode},
 		{"report", "a --for window counts the calls made in it and not before, credits writes to their file, ends when its target exits (#156), and judges the fds open against the limit (#203)", checkReport},
 	}
 }

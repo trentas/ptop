@@ -64,6 +64,10 @@ func withoutRestart(sig unix.Signal, f func()) error {
 type interrupted struct {
 	calls, eintr int
 	wait         time.Duration
+	// released is the releasing thread's own time in its calls. They take
+	// microseconds on a quiet host. On a loaded one a FUTEX_WAKE is preempted
+	// by the thread it woke, and 20 of them measured 0.1 to 0.7ms each.
+	released time.Duration
 }
 
 // plantInterrupted runs restartCycles waits. A releasing thread calls release
@@ -118,7 +122,9 @@ func plantInterrupted(block func() (int, error), release func()) (interrupted, e
 			}
 			_ = unix.Tgkill(pid, tid, sig)
 			sleepUntil(c + uint64(restartPeriod))
+			t := time.Now()
 			release()
+			got.released += time.Since(t)
 		}
 	})
 	wg.Wait()
@@ -224,10 +230,9 @@ func checkRestart(g *grader, pid int) {
 			fmt.Sprintf("%d (%d EINTR among them count apart)", planted.calls, planted.eintr), fmt.Sprint(row.Reads))
 		// A re-run read split in two adds a call and no time, so the mean
 		// drops. The row is the pipe's, both ends (one inode), so its mean is
-		// over the writer's calls too; each takes microseconds, inside the
-		// tolerance. The program's clock brackets each read from outside, a
-		// few microseconds long per call.
-		mean := planted.wait / time.Duration(planted.calls+restartCycles)
+		// over the writer's calls too. The program's clock brackets each call
+		// from outside, a few microseconds long per call.
+		mean := (planted.wait + planted.released) / time.Duration(planted.calls+restartCycles)
 		got := time.Duration(row.LatencyMs * float64(time.Millisecond))
 		g.check("restart", fmt.Sprintf("io: the pipe's mean latency over its %d reads and %d writes is the program's own", planted.calls, restartCycles),
 			closeTo(got, mean), fmt.Sprintf("%v ±5%%", mean.Round(10*time.Microsecond)), got.Round(10*time.Microsecond).String())
@@ -288,12 +293,13 @@ func checkRestart(g *grader, pid int) {
 		}
 		g.check("restart", "futex: each wait the program made counts once (#164)", row.Waiters == uint64(planted.calls),
 			fmt.Sprintf("%d (%d EINTR among them count apart)", planted.calls, planted.eintr), fmt.Sprint(row.Waiters))
-		// The row's mean is over its waits and the releaser's wakes, which
-		// take microseconds each.
-		mean := planted.wait / time.Duration(planted.calls+restartCycles)
+		// The row's mean is over its waits and the releaser's wakes. The program's
+		// clock is outside each call, so on a loaded host it also holds the time
+		// a thread was preempted there, and the kernel's reads up to 5% under it.
+		mean := (planted.wait + planted.released) / time.Duration(planted.calls+restartCycles)
 		got := time.Duration(row.LatencyMs * float64(time.Millisecond))
 		g.check("restart", fmt.Sprintf("futex: the word's mean latency over its %d waits and %d wakes is the program's own", planted.calls, restartCycles),
-			closeTo(got, mean), fmt.Sprintf("%v ±5%%", mean.Round(10*time.Microsecond)), got.Round(10*time.Microsecond).String())
+			got >= mean*90/100 && got <= mean*105/100, fmt.Sprintf("%v -10%%/+5%%", mean.Round(10*time.Microsecond)), got.Round(10*time.Microsecond).String())
 	}
 }
 

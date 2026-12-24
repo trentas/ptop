@@ -18,9 +18,9 @@ import (
 // secStackDepth mirrors SEC_STACK_DEPTH in programs/security.bpf.c.
 const secStackDepth = 32
 
-// secRecordSize is the on-wire size of struct sec_event (56 bytes — a multiple
+// secRecordSize is the on-wire size of struct sec_event (64 bytes — a multiple
 // of 8, so this matches C's sizeof and the Go packed layout).
-const secRecordSize = 56
+const secRecordSize = 64
 
 // SecurityRecord is the 1:1 layout of struct sec_event in
 // programs/security.bpf.c. binary.LittleEndian parses it from the ring buffer.
@@ -36,6 +36,7 @@ type SecurityRecord struct {
 	LsmDenied    uint32
 	LsmAudited   uint32
 	StackID      int32
+	Copy         uint64 // the copy of that stack (#221), 0 for none
 }
 
 // SecurityTracer loads security.bpf.o, attaches the PROT_EXEC mmap/mprotect
@@ -47,6 +48,7 @@ type SecurityTracer struct {
 	links     []link.Link
 	rb        *ringbuf.Reader
 	stacksMap *ebpf.Map
+	copies    *StackCopies
 	// Gaps say what the probe does not see on this kernel, and why (#210).
 	Gaps []string
 }
@@ -69,6 +71,10 @@ func OpenSecurityTracer(target Target) (*SecurityTracer, error) {
 	if err != nil {
 		return nil, err
 	}
+	copies, err := prepareStackCopies(spec, target, false)
+	if err != nil {
+		return nil, fmt.Errorf("security: %w", err)
+	}
 	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load security collection: %w", err)
@@ -88,6 +94,10 @@ func OpenSecurityTracer(target Target) (*SecurityTracer, error) {
 	if err := writeTargetFilter(coll, tfMap, tf); err != nil {
 		t.Close()
 		return nil, fmt.Errorf("set sec_target_pid: %w", err)
+	}
+	if t.copies, err = openStackCopies(coll, copies); err != nil {
+		t.Close()
+		return nil, fmt.Errorf("security: %w", err)
 	}
 
 	attach := func(group, name, prog string) bool {
@@ -184,10 +194,20 @@ func (t *SecurityTracer) ResolveStack(stackID int32) ([]uint64, error) {
 	return frames[:n], nil
 }
 
+// Copies is the mappings' copied stacks (#221). A record's Copy names its own,
+// which is in the ring before the record is.
+func (t *SecurityTracer) Copies() *StackCopies {
+	if t == nil {
+		return nil
+	}
+	return t.copies
+}
+
 func (t *SecurityTracer) Close() error {
 	if t == nil {
 		return nil
 	}
+	t.copies.close()
 	if t.rb != nil {
 		_ = t.rb.Close()
 		t.rb = nil

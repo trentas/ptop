@@ -32,6 +32,8 @@
 #include <bpf/bpf_helpers.h>
 #include <asm/unistd.h>
 #include "target.bpf.h"
+#define STACKCOPY_TASK_REGS
+#include "stackcopy.bpf.h"
 
 char LICENSE[] SEC("license") = "GPL";
 
@@ -66,7 +68,7 @@ struct selinux_audited_args {
     __u32 audited;
 };
 
-// sec_event is published via the sec_events ring buffer. Fixed 56-byte layout
+// sec_event is published via the sec_events ring buffer. Fixed 64-byte layout
 // (multiple of 8 → Go-packed size == C sizeof) — keep in sync with SecurityRecord
 // in internal/bpf/security.go.
 struct sec_event {
@@ -81,6 +83,7 @@ struct sec_event {
     __u32 lsm_denied;    // lsm: denied perm mask
     __u32 lsm_audited;   // lsm: audited perm mask
     __s32 stack_id;      // exec-map user stack (<0 unknown); -1 for lsm
+    __u64 copy;          // the copy of that stack (stackcopy.bpf.h), 0 for none
 };
 
 struct {
@@ -112,6 +115,15 @@ static __always_inline int is_sec_target(void)
 static __always_inline void emit_exec_map(void *ctx, __u32 op, __u64 addr,
                                           __u64 len, __u32 prot, __u32 flags)
 {
+    __s32 stack_id = (__s32)bpf_get_stackid(ctx, &sec_stacks, BPF_F_USER_STACK);
+    // The copy first: when the event is read, the copy it names is in the ring.
+    __u64 copy = 0;
+    struct stackcopy_state *sc = stackcopy_begin();
+    if (sc) {
+        __u32 p = stackcopy_draw(sc, 0);
+        if (p)
+            copy = stackcopy_take(sc, ctx, p, addr, stack_id);
+    }
     struct sec_event *e = bpf_ringbuf_reserve(&sec_events, sizeof(*e), 0);
     if (!e)
         return;
@@ -123,7 +135,8 @@ static __always_inline void emit_exec_map(void *ctx, __u32 op, __u64 addr,
     e->len = len;
     e->prot = prot;
     e->flags = flags;
-    e->stack_id = bpf_get_stackid(ctx, &sec_stacks, BPF_F_USER_STACK);
+    e->stack_id = stack_id;
+    e->copy = copy;
     bpf_ringbuf_submit(e, 0);
 }
 

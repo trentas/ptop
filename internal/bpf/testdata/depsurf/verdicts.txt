@@ -2,8 +2,10 @@
 # Regenerate: go test -tags ebpf -run DepSurf ./internal/bpf -update
 
 == 5.8.0-25-generic-amd64
+kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -19,6 +21,7 @@ tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
@@ -29,15 +32,19 @@ tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
+dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 
 == 5.11.0-16-generic-amd64
+kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -53,6 +60,7 @@ tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
@@ -63,15 +71,19 @@ tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
+dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 
 == 5.13.0-19-generic-amd64
+kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -87,6 +99,7 @@ tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
@@ -97,15 +110,19 @@ tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
+dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 
 == 5.15.0-25-generic-amd64
+kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -121,6 +138,7 @@ tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
@@ -131,15 +149,19 @@ tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
+dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 
 == 5.19.0-21-generic-amd64
+kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -155,6 +177,7 @@ tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
@@ -165,15 +188,19 @@ tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
+dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 
 == 6.2.0-20-generic-amd64
+kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -189,6 +216,7 @@ tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
@@ -199,15 +227,19 @@ tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
+dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 
 == 6.5.0-9-generic-amd64
+kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -223,6 +255,7 @@ tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
@@ -233,15 +266,19 @@ tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:sock_recv_length       network    used   whole
 tracepoint sock:sock_send_length       network    used   whole
 network bytes on the tracepoints
+dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 
 == 6.8.0-31-generic-amd64
+kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -257,6 +294,7 @@ tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
+tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
@@ -267,8 +305,10 @@ tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
+tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:sock_recv_length       network    used   whole
 tracepoint sock:sock_send_length       network    used   whole
 network bytes on the tracepoints
+dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]

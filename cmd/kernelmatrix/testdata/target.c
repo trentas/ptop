@@ -1,0 +1,69 @@
+// The matrix's C target (#219): what the libc heap and TLS probes have to
+// see, over and over until stdin closes. Two threads speak TLS to each other
+// over loopback. The anonymous cipher needs no certificate.
+#include <arpa/inet.h>
+#include <openssl/ssl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static void *volatile kept[256];
+static int pair[2];
+
+static void die(const char *what)
+{
+    perror(what);
+    exit(1);
+}
+
+static SSL *ssl_on(int fd, int server)
+{
+    SSL_CTX *ctx = SSL_CTX_new(TLS_method());
+    SSL_CTX_set_max_proto_version(ctx, TLS1_2_VERSION);
+    if (SSL_CTX_set_cipher_list(ctx, "aNULL:@SECLEVEL=0") != 1)
+        die("cipher");
+    SSL_CTX_set_dh_auto(ctx, 1);
+    SSL *s = SSL_new(ctx);
+    SSL_set_fd(s, fd);
+    if ((server ? SSL_accept(s) : SSL_connect(s)) != 1)
+        die("handshake");
+    return s;
+}
+
+static void *serve(void *arg)
+{
+    SSL *s = ssl_on(pair[1], 1);
+    char b[256];
+    while (SSL_read(s, b, sizeof(b)) > 0)
+        ;
+    return 0;
+}
+
+int main(void)
+{
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t l = sizeof(a);
+    int ls = socket(AF_INET, SOCK_STREAM, 0);
+    pair[0] = socket(AF_INET, SOCK_STREAM, 0);
+    if (bind(ls, (void *)&a, l) || listen(ls, 1) || getsockname(ls, (void *)&a, &l) || connect(pair[0], (void *)&a, l))
+        die("loopback");
+    pair[1] = accept(ls, 0, 0);
+    pthread_t t;
+    pthread_create(&t, 0, serve, 0);
+    SSL *s = ssl_on(pair[0], 0);
+    puts("ready");
+    fflush(stdout);
+    struct pollfd in = {.fd = 0, .events = POLLIN};
+    for (unsigned i = 0; poll(&in, 1, 20) == 0; i++) {
+        for (int k = 0; k < 64; k++) {
+            free(kept[(i + k) % 256]);
+            kept[(i + k) % 256] = malloc(64 + k);
+        }
+        if (SSL_write(s, "to: someone@example.com\n", 24) != 24)
+            die("SSL_write");
+    }
+    return 0;
+}

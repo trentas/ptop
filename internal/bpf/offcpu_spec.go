@@ -105,6 +105,7 @@ type OffCPUOpen struct {
 	Class OffCPUClass
 	Stack int32
 	Ns    uint64
+	Copy  uint64 // the copy of its stack (#221), 0 for none
 }
 
 // OffCPUReading is the probe's maps at one moment: the ended waits by class
@@ -113,6 +114,9 @@ type OffCPUReading struct {
 	Classes map[OffCPUClass]OffCPUClassStat
 	Sites   map[OffCPUSiteKey]OffCPUSiteStat
 	Open    []OffCPUOpen
+	// Copies is the waits that ended whose stack was copied (#221): how long
+	// each lasted, by the copy's id. ForgetOffCPUCopies drops them.
+	Copies map[uint64]uint64
 	// Known is every tid the threads program has an entry for: a thread
 	// switched out at least once since the attach.
 	Known map[uint32]bool

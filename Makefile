@@ -83,6 +83,7 @@ BPF_OBJ_DIR := internal/bpf/programs/obj/$(GOARCH)
 
 # List of eBPF programs to compile. Add new .bpf.c files here.
 BPF_SRCS := \
+	internal/bpf/programs/node.bpf.c \
 	internal/bpf/programs/syscalls.bpf.c \
 	internal/bpf/programs/gopause.bpf.c \
 	internal/bpf/programs/jvmpause.bpf.c \
@@ -119,12 +120,17 @@ CLANG  ?= clang
 # `-O2 -g`: optimization + dwarf info (BPF verifier uses the DWARF)
 # `-D__TARGET_ARCH_*`: define used by bpf_tracing.h for pt_regs offsets
 # `-I/usr/include/$GNU_TRIPLE`: required to find `asm/types.h` etc.
+# `-mcpu=v2`: the instruction set, which clang otherwise picks by its own
+#            version: v3 from LLVM 20. v3 turns __sync_fetch_and_add into
+#            atomic_fetch_add, which no kernel before 5.12 takes ("BPF_STX uses
+#            reserved fields"), so what ptop ran on depended on who built it.
+#            The kernel matrix's 5.10 found it (#219).
 # Every object depends on the shared headers too: a header changed on its own
 # (target.bpf.h, restart.bpf.h) must rebuild the programs that include it, or
 # the embedded objects keep the old code.
 BPF_HEADERS := $(wildcard internal/bpf/programs/*.bpf.h)
 $(BPF_OBJ_DIR)/%.bpf.o: internal/bpf/programs/%.bpf.c $(BPF_HEADERS) | $(BPF_OBJ_DIR)
-	$(CLANG) -O2 -g -target bpf \
+	$(CLANG) -O2 -g -target bpf -mcpu=v2 \
 		-D__TARGET_ARCH_$(BPF_ARCH) \
 		-I/usr/include \
 		$(if $(GNU_TRIPLE),-I/usr/include/$(GNU_TRIPLE),) \
@@ -272,6 +278,12 @@ dev: build
 ebpf-selftest: gen alpine-musl
 	$(GO) build -tags=ebpf -o bin/ebpf-selftest ./cmd/ebpfselftest
 	@echo "built bin/ebpf-selftest — run as root: sudo ./bin/ebpf-selftest"
+
+# The kernel matrix's tool (#219): cmd/kernelmatrix/run.sh boots the pinned
+# kernels with it as their init. Static, since the guest has nothing else yet.
+.PHONY: kernelmatrix
+kernelmatrix: gen
+	CGO_ENABLED=0 $(GO) build -tags=ebpf -o bin/kernelmatrix ./cmd/kernelmatrix
 
 # Alpine's musl, for the selftest's waitsmusl case (#244): the loader of a
 # pinned Alpine release, the libc most musl containers run. It lands beside

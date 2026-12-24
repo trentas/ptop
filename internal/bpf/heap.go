@@ -56,6 +56,7 @@ type allocInfo struct {
 	TsNs    uint64
 	StackID int32
 	_       uint32
+	Copy    uint64
 }
 
 // HeapCallSiteRaw mirrors struct callsite_stat — the kernel-maintained
@@ -75,6 +76,7 @@ type HeapLeak struct {
 	Size    uint64
 	StackID int32
 	AgeNs   uint64
+	Copy    uint64 // its stack's copy (#221), 0 for none
 }
 
 // maxLeakScan bounds the per-pointer iteration so a pathological live set can't
@@ -92,6 +94,8 @@ type HeapTracer struct {
 	callsiteMap *ebpf.Map
 	stacksMap   *ebpf.Map
 	costMap     *ebpf.Map // probe_cost (#154)
+	copiesMap   *ebpf.Map // heap_copies (#221)
+	copies      *StackCopies
 	uprobes     *uprobeLinker
 
 	libcLo, libcHi uint64 // target VA range of the mapped libc
@@ -123,6 +127,10 @@ func OpenHeapTracer(pid int) (*HeapTracer, error) {
 	if err != nil {
 		return nil, err
 	}
+	copies, err := prepareStackCopies(spec, TargetPID(pid), true)
+	if err != nil {
+		return nil, fmt.Errorf("heap: %w", err)
+	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {
 		return nil, kprobeLoadError("load heap collection", err)
@@ -148,9 +156,14 @@ func OpenHeapTracer(pid int) (*HeapTracer, error) {
 	t.callsiteMap = coll.Maps["heap_callsite_live"]
 	t.stacksMap = coll.Maps["heap_stacks"]
 	t.costMap = coll.Maps["probe_cost"]
-	if t.allocsMap == nil || t.callsiteMap == nil || t.stacksMap == nil {
+	t.copiesMap = coll.Maps["heap_copies"]
+	if t.allocsMap == nil || t.callsiteMap == nil || t.stacksMap == nil || t.copiesMap == nil {
 		t.Close()
 		return nil, errors.New("heap maps missing")
+	}
+	if t.copies, err = openStackCopies(coll, copies); err != nil {
+		t.Close()
+		return nil, fmt.Errorf("heap: %w", err)
 	}
 
 	ex, err := link.OpenExecutable(libcPath)
@@ -281,10 +294,36 @@ func (t *HeapTracer) LeakScan(thresholdNs uint64) ([]HeapLeak, error) {
 		}
 		age := now - ai.TsNs
 		if age > thresholdNs {
-			leaks = append(leaks, HeapLeak{Size: ai.Size, StackID: ai.StackID, AgeNs: age})
+			leaks = append(leaks, HeapLeak{Size: ai.Size, StackID: ai.StackID, AgeNs: age, Copy: ai.Copy})
 		}
 	}
 	return leaks, iter.Err()
+}
+
+// Copies is the allocations' copied stacks (#221): Aux is the size asked for.
+func (t *HeapTracer) Copies() *StackCopies {
+	if t == nil {
+		return nil
+	}
+	return t.copies
+}
+
+// CopiedAllocs reads heap_copies: the copied allocations still live, and those
+// freed since the last ForgetCopied.
+func (t *HeapTracer) CopiedAllocs() (map[uint64]CopiedAlloc, error) {
+	if t == nil || t.copiesMap == nil {
+		return nil, errors.New("tracer not initialized")
+	}
+	return dumpMap[uint64, CopiedAlloc](t.copiesMap)
+}
+
+// ForgetCopied drops copied allocations from the kernel's set. The free of one
+// that was still live then stamps nothing.
+func (t *HeapTracer) ForgetCopied(ids []uint64) {
+	if t == nil || t.copiesMap == nil {
+		return
+	}
+	forgetKeys(t.copiesMap, ids)
 }
 
 // ResolveStack returns the user-stack frames captured for stackID (leaf first),
@@ -320,6 +359,7 @@ func (t *HeapTracer) Close() error {
 	if t == nil {
 		return nil
 	}
+	t.copies.close()
 	if t.rb != nil {
 		_ = t.rb.Close()
 		t.rb = nil

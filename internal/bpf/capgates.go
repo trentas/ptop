@@ -266,6 +266,9 @@ var ebpfCollectors = []struct {
 	// The tracepoint finds the socket of an SSL older than the capture
 	// (#297); the probe runs without it (tracepointGaps).
 	{"tls", attachUprobe | attachTracepoint, false},
+	// Node mode (#214): no target, and no --disable name. A kprobe on
+	// commit_creds and tp_btf on cgroup_mkdir beside its tracepoints.
+	{NodeProbe, attachTracepoint | attachKprobe | attachRawTP, false},
 }
 
 // tlsNoSocketGap is what the tls probe does not see without its tracepoint.
@@ -274,6 +277,9 @@ const tlsNoSocketGap = "no destination for a connection whose SSL_set_fd ran bef
 // tracepointGaps names the collectors that run without their tracepoints, and
 // what each then misses.
 var tracepointGaps = map[string]string{"tls": tlsNoSocketGap}
+
+// NodeProbe names node mode's probe in --caps and in a dump's coverage.
+const NodeProbe = "node"
 
 // CollectorOutlook is what one subsystem is expected to do with the privileges
 // this process actually holds — decided BEFORE anything attaches, which is the

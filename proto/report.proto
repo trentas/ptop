@@ -87,6 +87,11 @@ message CaptureReport {
   CommandRun command = 24;
   // #216: what --tls-classify counted in the window. Absent unless it ran.
   TlsClassifyReport tls_classify = 25;
+  // The files the target had mapped executable at the end of the window, and
+  // those it unmapped (#290). Absent when the modules probe has no reading.
+  // Not cut to window.top_n: it is an inventory, and a cut one could not show
+  // that a library was absent.
+  LoadedModules modules = 26;
 }
 
 // WindowEnd is how a capture window ended.
@@ -681,6 +686,10 @@ message LockSummary {
   // The dominant contention site at the last reading, as LockEntry has it.
   StackFrame call_site = 5;
   uint64 stack_id = 6;
+  // How that stack ended, and the copies behind the site since the attach, as
+  // LockEntry has them (#221).
+  StackEnd stack_end = 7;
+  uint64 stack_copies = 8;
 }
 
 // ─── Events ─────────────────────────────────────────────────────────────────
@@ -774,6 +783,8 @@ message SecurityCount {
   bool write_exec = 5;
   bool anon = 6;
   uint64 count = 7;
+  // How the stack call_site came from ended, at the first of them (#221).
+  StackEnd stack_end = 8;
 }
 
 // FdReport is the target's open file descriptors.

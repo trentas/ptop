@@ -284,6 +284,7 @@ type Model struct {
 	contextSource   string
 	lifecycleSource string
 	securitySource  string
+	modulesSource   string
 
 	// Stable caches to avoid visual reordering between ticks.
 	// topSyscallNames is recomputed every `topRefreshInterval`; between refreshes
@@ -381,6 +382,7 @@ func NewModel(cfg Config) Model {
 	m.contextSource = m.collectors.Sources.Context
 	m.lifecycleSource = m.collectors.Sources.Lifecycle
 	m.securitySource = m.collectors.Sources.Security
+	m.modulesSource = m.collectors.Sources.Modules
 
 	m.usingMockFDs = m.collectors.MockFDs()
 	m.usingMockCPU = m.collectors.MockCPU()

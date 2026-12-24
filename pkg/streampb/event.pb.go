@@ -185,9 +185,10 @@ const (
 	// No stack: the sample was counted, and the ring that carries stacks had no
 	// room for it.
 	StackEnd_STACK_END_NOT_CAPTURED StackEnd = 5
-	// The kernel's frame-pointer walk, on a kernel without bpf_task_pt_regs
-	// (before 5.15), for a sample taken in kernel mode. Where it ended is not
-	// known.
+	// The kernel's frame-pointer walk. Where it ended is not known. In the CPU
+	// profile, a sample taken in kernel mode before 5.15, which has no
+	// bpf_task_pt_regs. In a lock, a wait, an allocation or a mapping, an event
+	// whose stack was not copied: every one in cgroup and tree mode.
 	StackEnd_STACK_END_FRAME_POINTERS StackEnd = 6
 )
 
@@ -1285,6 +1286,59 @@ func (ConfigFact) EnumDescriptor() ([]byte, []int) {
 	return file_event_proto_rawDescGZIP(), []int{18}
 }
 
+// PackageType is the kind of a package and of its database.
+type PackageType int32
+
+const (
+	PackageType_PACKAGE_TYPE_UNSPECIFIED PackageType = 0
+	PackageType_PACKAGE_TYPE_DEB         PackageType = 1 // dpkg, a distroless image's status.d included
+	PackageType_PACKAGE_TYPE_APK         PackageType = 2
+	PackageType_PACKAGE_TYPE_RPM         PackageType = 3 // found and not read
+)
+
+// Enum value maps for PackageType.
+var (
+	PackageType_name = map[int32]string{
+		0: "PACKAGE_TYPE_UNSPECIFIED",
+		1: "PACKAGE_TYPE_DEB",
+		2: "PACKAGE_TYPE_APK",
+		3: "PACKAGE_TYPE_RPM",
+	}
+	PackageType_value = map[string]int32{
+		"PACKAGE_TYPE_UNSPECIFIED": 0,
+		"PACKAGE_TYPE_DEB":         1,
+		"PACKAGE_TYPE_APK":         2,
+		"PACKAGE_TYPE_RPM":         3,
+	}
+)
+
+func (x PackageType) Enum() *PackageType {
+	p := new(PackageType)
+	*p = x
+	return p
+}
+
+func (x PackageType) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PackageType) Descriptor() protoreflect.EnumDescriptor {
+	return file_event_proto_enumTypes[19].Descriptor()
+}
+
+func (PackageType) Type() protoreflect.EnumType {
+	return &file_event_proto_enumTypes[19]
+}
+
+func (x PackageType) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PackageType.Descriptor instead.
+func (PackageType) EnumDescriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{19}
+}
+
 // StackRef references a stack captured at event time and resolved out-of-band
 // (#54 — stack symbolization). stack_id is the kernel stack-map id; build_id is
 // the target executable's GNU build-id, a stable per-process cache key (the
@@ -1660,6 +1714,7 @@ type Event struct {
 	//	*Event_ConfigReads
 	//	*Event_LifecycleLost
 	//	*Event_TlsClassification
+	//	*Event_LoadedModules
 	Payload       isEvent_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2073,6 +2128,15 @@ func (x *Event) GetTlsClassification() *TlsClassification {
 	return nil
 }
 
+func (x *Event) GetLoadedModules() *LoadedModules {
+	if x != nil {
+		if x, ok := x.Payload.(*Event_LoadedModules); ok {
+			return x.LoadedModules
+		}
+	}
+	return nil
+}
+
 type isEvent_Payload interface {
 	isEvent_Payload()
 }
@@ -2229,6 +2293,10 @@ type Event_TlsClassification struct {
 	TlsClassification *TlsClassification `protobuf:"bytes,44,opt,name=tls_classification,json=tlsClassification,proto3,oneof"` // #216 — what --tls-classify counted in the TLS plaintext, by class and destination; never the text
 }
 
+type Event_LoadedModules struct {
+	LoadedModules *LoadedModules `protobuf:"bytes,45,opt,name=loaded_modules,json=loadedModules,proto3,oneof"` // #290 — the files the target has mapped executable, on change and every minute
+}
+
 func (*Event_Cpu) isEvent_Payload() {}
 
 func (*Event_Syscalls) isEvent_Payload() {}
@@ -2298,6 +2366,8 @@ func (*Event_ConfigReads) isEvent_Payload() {}
 func (*Event_LifecycleLost) isEvent_Payload() {}
 
 func (*Event_TlsClassification) isEvent_Payload() {}
+
+func (*Event_LoadedModules) isEvent_Payload() {}
 
 // ─── CPU ──────────────────────────────────────────────────────────────────
 type CpuSample struct {
@@ -4730,7 +4800,18 @@ type HeapCallSite struct {
 	// grows, so it is comparable across a capture window regardless of what the
 	// GC or free() did in between — and it is the ranking signal on the Go lane,
 	// where live_bytes is not measured at all.
-	AllocBytes    uint64 `protobuf:"varint,13,opt,name=alloc_bytes,json=allocBytes,proto3" json:"alloc_bytes,omitempty"`
+	AllocBytes uint64 `protobuf:"varint,13,opt,name=alloc_bytes,json=allocBytes,proto3" json:"alloc_bytes,omitempty"`
+	// How the stack behind stack_id ended (#221). FRAME_POINTERS is the kernel's
+	// walk, which past a frame that keeps no frame pointer skips or loses the
+	// callers. Unspecified when there is no stack.
+	StackEnd StackEnd `protobuf:"varint,14,opt,name=stack_end,json=stackEnd,proto3,enum=ptop.v1.StackEnd" json:"stack_end,omitempty"`
+	// How many allocations of this site had their stack copied and unwound. The
+	// kernel counts every allocation by its frame-pointer stack, and each such
+	// count is divided among the full stacks its copies showed, in proportion.
+	// Equal to alloc_count, the site's figures are exact; below it, they are an
+	// estimate from this many samples, and the snapshot's totals are exact all
+	// the same. 0: the site is the kernel's walk alone. Always 0 on the go lane.
+	StackCopies   uint64 `protobuf:"varint,15,opt,name=stack_copies,json=stackCopies,proto3" json:"stack_copies,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4852,6 +4933,20 @@ func (x *HeapCallSite) GetStackId() uint64 {
 func (x *HeapCallSite) GetAllocBytes() uint64 {
 	if x != nil {
 		return x.AllocBytes
+	}
+	return 0
+}
+
+func (x *HeapCallSite) GetStackEnd() StackEnd {
+	if x != nil {
+		return x.StackEnd
+	}
+	return StackEnd_STACK_END_UNSPECIFIED
+}
+
+func (x *HeapCallSite) GetStackCopies() uint64 {
+	if x != nil {
+		return x.StackCopies
 	}
 	return 0
 }
@@ -5668,8 +5763,13 @@ type OffCpuSite struct {
 	StackId uint64 `protobuf:"varint,5,opt,name=stack_id,json=stackId,proto3" json:"stack_id,omitempty"`
 	// Waits that ended here, and their time with the open ones up to the
 	// reading.
-	Count         uint64 `protobuf:"varint,6,opt,name=count,proto3" json:"count,omitempty"`
-	SumNs         uint64 `protobuf:"varint,7,opt,name=sum_ns,json=sumNs,proto3" json:"sum_ns,omitempty"`
+	Count uint64 `protobuf:"varint,6,opt,name=count,proto3" json:"count,omitempty"`
+	SumNs uint64 `protobuf:"varint,7,opt,name=sum_ns,json=sumNs,proto3" json:"sum_ns,omitempty"`
+	// How the stack behind stack_id ended, and how many of the site's waits had
+	// their stack copied and unwound (#221), as in HeapCallSite. The class and
+	// the reasons' totals never depend on a copy.
+	StackEnd      StackEnd `protobuf:"varint,8,opt,name=stack_end,json=stackEnd,proto3,enum=ptop.v1.StackEnd" json:"stack_end,omitempty"`
+	StackCopies   uint64   `protobuf:"varint,9,opt,name=stack_copies,json=stackCopies,proto3" json:"stack_copies,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5749,6 +5849,20 @@ func (x *OffCpuSite) GetCount() uint64 {
 func (x *OffCpuSite) GetSumNs() uint64 {
 	if x != nil {
 		return x.SumNs
+	}
+	return 0
+}
+
+func (x *OffCpuSite) GetStackEnd() StackEnd {
+	if x != nil {
+		return x.StackEnd
+	}
+	return StackEnd_STACK_END_UNSPECIFIED
+}
+
+func (x *OffCpuSite) GetStackCopies() uint64 {
+	if x != nil {
+		return x.StackCopies
 	}
 	return 0
 }
@@ -9222,16 +9336,19 @@ func (x *OomCgroupMemory) GetShmemBytes() uint64 {
 // Category on the envelope is SECURITY; the event time lives on the envelope.
 // eBPF-only — never simulated.
 type SecurityEvent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // "exec-map" | "lsm-decision"
-	Op            string                 `protobuf:"bytes,2,opt,name=op,proto3" json:"op,omitempty"`     // "mmap" | "mprotect" (exec-map); "" for lsm
-	Addr          uint64                 `protobuf:"varint,3,opt,name=addr,proto3" json:"addr,omitempty"`
-	Len           uint64                 `protobuf:"varint,4,opt,name=len,proto3" json:"len,omitempty"`
-	Prot          uint32                 `protobuf:"varint,5,opt,name=prot,proto3" json:"prot,omitempty"`                            // PROT_* bitmask (exec-map)
-	WriteExec     bool                   `protobuf:"varint,6,opt,name=write_exec,json=writeExec,proto3" json:"write_exec,omitempty"` // PROT_WRITE & PROT_EXEC (W^X)
-	Anon          bool                   `protobuf:"varint,7,opt,name=anon,proto3" json:"anon,omitempty"`                            // non-file-backed mapping (mmap only)
-	Detail        string                 `protobuf:"bytes,8,opt,name=detail,proto3" json:"detail,omitempty"`                         // lsm summary, or extra exec-map context
-	CallSite      *StackFrame            `protobuf:"bytes,9,opt,name=call_site,json=callSite,proto3" json:"call_site,omitempty"`     // exec-map originating frame (symbolized, #54)
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Kind      string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // "exec-map" | "lsm-decision"
+	Op        string                 `protobuf:"bytes,2,opt,name=op,proto3" json:"op,omitempty"`     // "mmap" | "mprotect" (exec-map); "" for lsm
+	Addr      uint64                 `protobuf:"varint,3,opt,name=addr,proto3" json:"addr,omitempty"`
+	Len       uint64                 `protobuf:"varint,4,opt,name=len,proto3" json:"len,omitempty"`
+	Prot      uint32                 `protobuf:"varint,5,opt,name=prot,proto3" json:"prot,omitempty"`                            // PROT_* bitmask (exec-map)
+	WriteExec bool                   `protobuf:"varint,6,opt,name=write_exec,json=writeExec,proto3" json:"write_exec,omitempty"` // PROT_WRITE & PROT_EXEC (W^X)
+	Anon      bool                   `protobuf:"varint,7,opt,name=anon,proto3" json:"anon,omitempty"`                            // non-file-backed mapping (mmap only)
+	Detail    string                 `protobuf:"bytes,8,opt,name=detail,proto3" json:"detail,omitempty"`                         // lsm summary, or extra exec-map context
+	CallSite  *StackFrame            `protobuf:"bytes,9,opt,name=call_site,json=callSite,proto3" json:"call_site,omitempty"`     // exec-map originating frame (symbolized, #54)
+	// How the stack call_site came from ended (#221). FRAME_POINTERS is the
+	// kernel's walk. Unspecified when there is no stack.
+	StackEnd      StackEnd `protobuf:"varint,10,opt,name=stack_end,json=stackEnd,proto3,enum=ptop.v1.StackEnd" json:"stack_end,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9327,6 +9444,13 @@ func (x *SecurityEvent) GetCallSite() *StackFrame {
 		return x.CallSite
 	}
 	return nil
+}
+
+func (x *SecurityEvent) GetStackEnd() StackEnd {
+	if x != nil {
+		return x.StackEnd
+	}
+	return StackEnd_STACK_END_UNSPECIFIED
 }
 
 // ─── File descriptors ───────────────────────────────────────────────────────
@@ -9566,7 +9690,12 @@ type LockEntry struct {
 	// EventStreamService.ResolveStack (the full leaf-first stack). Namespaced per
 	// tracer — the high 32 bits select the source map, the low 32 the kernel id —
 	// so pass the value back verbatim. 0 means no stack.
-	StackId       uint64 `protobuf:"varint,9,opt,name=stack_id,json=stackId,proto3" json:"stack_id,omitempty"`
+	StackId uint64 `protobuf:"varint,9,opt,name=stack_id,json=stackId,proto3" json:"stack_id,omitempty"`
+	// How that stack ended, and how many of the waits at call_site had their
+	// stack copied and unwound (#221), as in HeapCallSite. The lock's counts
+	// never depend on a copy; which site is the dominant one does.
+	StackEnd      StackEnd `protobuf:"varint,10,opt,name=stack_end,json=stackEnd,proto3,enum=ptop.v1.StackEnd" json:"stack_end,omitempty"`
+	StackCopies   uint64   `protobuf:"varint,11,opt,name=stack_copies,json=stackCopies,proto3" json:"stack_copies,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9660,6 +9789,20 @@ func (x *LockEntry) GetCallSite() *StackFrame {
 func (x *LockEntry) GetStackId() uint64 {
 	if x != nil {
 		return x.StackId
+	}
+	return 0
+}
+
+func (x *LockEntry) GetStackEnd() StackEnd {
+	if x != nil {
+		return x.StackEnd
+	}
+	return StackEnd_STACK_END_UNSPECIFIED
+}
+
+func (x *LockEntry) GetStackCopies() uint64 {
+	if x != nil {
+		return x.StackCopies
 	}
 	return 0
 }
@@ -9992,6 +10135,408 @@ func (x *ConfigFile) GetRemoved() bool {
 	return false
 }
 
+// LoadedModules is every file the target has executable mappings of: its
+// executable, its libraries, whatever it dlopened, sampled or not. Each one
+// carries the build-id of the image in memory, which joins it to a
+// StackFrame's, to a scanner's and to debuginfod's.
+//
+// The whole inventory each time, never a delta. The handshake carries it as it
+// was at subscribe (TargetInfo.modules), and an event follows each change, and
+// every minute without one: a consumer keeps the last. From
+// /proc/<pid>/maps in pid mode, with no eBPF. The mappings are read after each
+// file the security probe sees mapped executable, at most once a second, and
+// every 10 seconds. A library mapped and unmapped between two readings is not
+// here. Category PROCESS.
+//
+// Anonymous executable memory has no file to name: SecurityEvent reports it.
+// Nothing here is read from a file's contents but its build-id.
+type LoadedModules struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The mapped ones by path, then the unmapped ones by path.
+	Modules []*LoadedModule `protobuf:"bytes,1,rep,name=modules,proto3" json:"modules,omitempty"`
+	// Modules the inventory had no room for (4,096), unmapped ones first.
+	Omitted uint32 `protobuf:"varint,2,opt,name=omitted,proto3" json:"omitted,omitempty"`
+	// What the packages were read from.
+	Packages      *PackageSources `protobuf:"bytes,3,opt,name=packages,proto3" json:"packages,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LoadedModules) Reset() {
+	*x = LoadedModules{}
+	mi := &file_event_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LoadedModules) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LoadedModules) ProtoMessage() {}
+
+func (x *LoadedModules) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LoadedModules.ProtoReflect.Descriptor instead.
+func (*LoadedModules) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *LoadedModules) GetModules() []*LoadedModule {
+	if x != nil {
+		return x.Modules
+	}
+	return nil
+}
+
+func (x *LoadedModules) GetOmitted() uint32 {
+	if x != nil {
+		return x.Omitted
+	}
+	return 0
+}
+
+func (x *LoadedModules) GetPackages() *PackageSources {
+	if x != nil {
+		return x.Packages
+	}
+	return nil
+}
+
+// LoadedModule is one file mapped executable.
+type LoadedModule struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// From the root of the target's mount namespace. "/memfd:<name>" is code
+	// loaded from memory that never had a file.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// The GNU build-id, hex. Empty when the file has none (many Go binaries, a
+	// file that is not ELF). Absent when it could not be read.
+	BuildId *string `protobuf:"bytes,2,opt,name=build_id,json=buildId,proto3,oneof" json:"build_id,omitempty"`
+	// No name leads to the mapped file any more: it was removed, or an upgrade
+	// renamed another over it. The target still runs the old one, until it
+	// restarts. A file overwritten in place is not told apart.
+	Deleted bool `protobuf:"varint,3,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	// Mapped when ptop first looked; the two times below are then absent.
+	AtAttach bool `protobuf:"varint,4,opt,name=at_attach,json=atAttach,proto3" json:"at_attach,omitempty"`
+	// Otherwise the target mapped it after the first and by the second. The two
+	// are equal where the security probe saw the call that mapped it, and are
+	// its exec-map event's time.
+	MappedAfterUnixNano *int64 `protobuf:"varint,5,opt,name=mapped_after_unix_nano,json=mappedAfterUnixNano,proto3,oneof" json:"mapped_after_unix_nano,omitempty"`
+	MappedByUnixNano    *int64 `protobuf:"varint,6,opt,name=mapped_by_unix_nano,json=mappedByUnixNano,proto3,oneof" json:"mapped_by_unix_nano,omitempty"`
+	// When a reading first found it unmapped (dlclose, exec). Absent while it is
+	// mapped.
+	UnmappedByUnixNano *int64 `protobuf:"varint,7,opt,name=unmapped_by_unix_nano,json=unmappedByUnixNano,proto3,oneof" json:"unmapped_by_unix_nano,omitempty"`
+	// The installed package that owns the file. Absent when no database that was
+	// read lists the path, when two packages list it, and when the file was
+	// already deleted at ptop's first sight of it, since the database then
+	// describes the file that replaced it. Never guessed from the name. It is
+	// what the database says of the path: a file copied over a package's own
+	// still reads as the package's.
+	Package       *ModulePackage `protobuf:"bytes,8,opt,name=package,proto3" json:"package,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LoadedModule) Reset() {
+	*x = LoadedModule{}
+	mi := &file_event_proto_msgTypes[84]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LoadedModule) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LoadedModule) ProtoMessage() {}
+
+func (x *LoadedModule) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[84]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LoadedModule.ProtoReflect.Descriptor instead.
+func (*LoadedModule) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{84}
+}
+
+func (x *LoadedModule) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *LoadedModule) GetBuildId() string {
+	if x != nil && x.BuildId != nil {
+		return *x.BuildId
+	}
+	return ""
+}
+
+func (x *LoadedModule) GetDeleted() bool {
+	if x != nil {
+		return x.Deleted
+	}
+	return false
+}
+
+func (x *LoadedModule) GetAtAttach() bool {
+	if x != nil {
+		return x.AtAttach
+	}
+	return false
+}
+
+func (x *LoadedModule) GetMappedAfterUnixNano() int64 {
+	if x != nil && x.MappedAfterUnixNano != nil {
+		return *x.MappedAfterUnixNano
+	}
+	return 0
+}
+
+func (x *LoadedModule) GetMappedByUnixNano() int64 {
+	if x != nil && x.MappedByUnixNano != nil {
+		return *x.MappedByUnixNano
+	}
+	return 0
+}
+
+func (x *LoadedModule) GetUnmappedByUnixNano() int64 {
+	if x != nil && x.UnmappedByUnixNano != nil {
+		return *x.UnmappedByUnixNano
+	}
+	return 0
+}
+
+func (x *LoadedModule) GetPackage() *ModulePackage {
+	if x != nil {
+		return x.Package
+	}
+	return nil
+}
+
+// ModulePackage is an installed package as its database names it. With the
+// distribution's ID it makes a purl: pkg:deb/debian/libssl3@3.0.15-1.
+type ModulePackage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Type          PackageType            `protobuf:"varint,1,opt,name=type,proto3,enum=ptop.v1.PackageType" json:"type,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Version       string                 `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	Arch          string                 `protobuf:"bytes,4,opt,name=arch,proto3" json:"arch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModulePackage) Reset() {
+	*x = ModulePackage{}
+	mi := &file_event_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModulePackage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModulePackage) ProtoMessage() {}
+
+func (x *ModulePackage) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModulePackage.ProtoReflect.Descriptor instead.
+func (*ModulePackage) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *ModulePackage) GetType() PackageType {
+	if x != nil {
+		return x.Type
+	}
+	return PackageType_PACKAGE_TYPE_UNSPECIFIED
+}
+
+func (x *ModulePackage) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ModulePackage) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *ModulePackage) GetArch() string {
+	if x != nil {
+		return x.Arch
+	}
+	return ""
+}
+
+// PackageSources is what the packages were read from. With no database read,
+// an absent package says nothing about the module.
+type PackageSources struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The databases found in the target's root.
+	Databases []*PackageDatabase `protobuf:"bytes,1,rep,name=databases,proto3" json:"databases,omitempty"`
+	// ID and VERSION_ID of the root's os-release.
+	DistroId      string `protobuf:"bytes,2,opt,name=distro_id,json=distroId,proto3" json:"distro_id,omitempty"`
+	DistroVersion string `protobuf:"bytes,3,opt,name=distro_version,json=distroVersion,proto3" json:"distro_version,omitempty"`
+	// Why the target's root could not be opened.
+	Error         string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PackageSources) Reset() {
+	*x = PackageSources{}
+	mi := &file_event_proto_msgTypes[86]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PackageSources) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PackageSources) ProtoMessage() {}
+
+func (x *PackageSources) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[86]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PackageSources.ProtoReflect.Descriptor instead.
+func (*PackageSources) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{86}
+}
+
+func (x *PackageSources) GetDatabases() []*PackageDatabase {
+	if x != nil {
+		return x.Databases
+	}
+	return nil
+}
+
+func (x *PackageSources) GetDistroId() string {
+	if x != nil {
+		return x.DistroId
+	}
+	return ""
+}
+
+func (x *PackageSources) GetDistroVersion() string {
+	if x != nil {
+		return x.DistroVersion
+	}
+	return ""
+}
+
+func (x *PackageSources) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// PackageDatabase is one package database, and whether it was read whole.
+type PackageDatabase struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Type          PackageType            `protobuf:"varint,1,opt,name=type,proto3,enum=ptop.v1.PackageType" json:"type,omitempty"`
+	Read          bool                   `protobuf:"varint,2,opt,name=read,proto3" json:"read,omitempty"`
+	Error         string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PackageDatabase) Reset() {
+	*x = PackageDatabase{}
+	mi := &file_event_proto_msgTypes[87]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PackageDatabase) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PackageDatabase) ProtoMessage() {}
+
+func (x *PackageDatabase) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[87]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PackageDatabase.ProtoReflect.Descriptor instead.
+func (*PackageDatabase) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{87}
+}
+
+func (x *PackageDatabase) GetType() PackageType {
+	if x != nil {
+		return x.Type
+	}
+	return PackageType_PACKAGE_TYPE_UNSPECIFIED
+}
+
+func (x *PackageDatabase) GetRead() bool {
+	if x != nil {
+		return x.Read
+	}
+	return false
+}
+
+func (x *PackageDatabase) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
 // ─── Timeline ───────────────────────────────────────────────────────────────
 // TimelineEvent's category and timestamp live on the Event envelope.
 type TimelineEvent struct {
@@ -10003,7 +10548,7 @@ type TimelineEvent struct {
 
 func (x *TimelineEvent) Reset() {
 	*x = TimelineEvent{}
-	mi := &file_event_proto_msgTypes[83]
+	mi := &file_event_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10015,7 +10560,7 @@ func (x *TimelineEvent) String() string {
 func (*TimelineEvent) ProtoMessage() {}
 
 func (x *TimelineEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[83]
+	mi := &file_event_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10028,7 +10573,7 @@ func (x *TimelineEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimelineEvent.ProtoReflect.Descriptor instead.
 func (*TimelineEvent) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{83}
+	return file_event_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *TimelineEvent) GetMessage() string {
@@ -10070,7 +10615,7 @@ const file_event_proto_rawDesc = "" +
 	"\x04copy\x18\x03 \x01(\x04R\x04copy\x12\x12\n" +
 	"\x04lost\x18\x04 \x01(\x04R\x04lost\x12!\n" +
 	"\fnot_captured\x18\x05 \x01(\x04R\vnotCaptured\x12%\n" +
-	"\x0eframe_pointers\x18\x06 \x01(\x04R\rframePointers\"\xb1\x10\n" +
+	"\x0eframe_pointers\x18\x06 \x01(\x04R\rframePointers\"\xf2\x10\n" +
 	"\x05Event\x12 \n" +
 	"\fts_unix_nano\x18\x01 \x01(\x03R\n" +
 	"tsUnixNano\x12\x10\n" +
@@ -10119,7 +10664,8 @@ const file_event_proto_rawDesc = "" +
 	"\x05waits\x18) \x01(\v2\x0e.ptop.v1.WaitsH\x00R\x05waits\x129\n" +
 	"\fconfig_reads\x18* \x01(\v2\x14.ptop.v1.ConfigReadsH\x00R\vconfigReads\x12?\n" +
 	"\x0elifecycle_lost\x18+ \x01(\v2\x16.ptop.v1.LifecycleLostH\x00R\rlifecycleLost\x12K\n" +
-	"\x12tls_classification\x18, \x01(\v2\x1a.ptop.v1.TlsClassificationH\x00R\x11tlsClassificationB\t\n" +
+	"\x12tls_classification\x18, \x01(\v2\x1a.ptop.v1.TlsClassificationH\x00R\x11tlsClassification\x12?\n" +
+	"\x0eloaded_modules\x18- \x01(\v2\x16.ptop.v1.LoadedModulesH\x00R\rloadedModulesB\t\n" +
 	"\apayload\"(\n" +
 	"\tCpuSample\x12\x1b\n" +
 	"\tusage_pct\x18\x01 \x01(\x01R\busagePct\"\xce\x03\n" +
@@ -10360,7 +10906,7 @@ const file_event_proto_rawDesc = "" +
 	"\tcall_site\x18\x05 \x01(\x04R\bcallSite\x12\x14\n" +
 	"\x05large\x18\x06 \x01(\bR\x05large\x12!\n" +
 	"\fweight_count\x18\a \x01(\x04R\vweightCount\x12!\n" +
-	"\fweight_bytes\x18\b \x01(\x04R\vweightBytes\"\xf4\x02\n" +
+	"\fweight_bytes\x18\b \x01(\x04R\vweightBytes\"\xc7\x03\n" +
 	"\fHeapCallSite\x12\x1b\n" +
 	"\tcall_site\x18\x01 \x01(\x04R\bcallSite\x12\x19\n" +
 	"\baddr_hex\x18\x02 \x01(\tR\aaddrHex\x12\x1d\n" +
@@ -10378,7 +10924,9 @@ const file_event_proto_rawDesc = "" +
 	"\x06offset\x18\v \x01(\x04R\x06offset\x12\x19\n" +
 	"\bstack_id\x18\f \x01(\x04R\astackId\x12\x1f\n" +
 	"\valloc_bytes\x18\r \x01(\x04R\n" +
-	"allocBytes\"\x82\x04\n" +
+	"allocBytes\x12.\n" +
+	"\tstack_end\x18\x0e \x01(\x0e2\x11.ptop.v1.StackEndR\bstackEnd\x12!\n" +
+	"\fstack_copies\x18\x0f \x01(\x04R\vstackCopies\"\x82\x04\n" +
 	"\fHeapSnapshot\x12&\n" +
 	"\x0flive_heap_bytes\x18\x01 \x01(\x04R\rliveHeapBytes\x12\x1d\n" +
 	"\n" +
@@ -10440,7 +10988,7 @@ const file_event_proto_rawDesc = "" +
 	"\x05count\x18\x02 \x01(\x04R\x05count\x12\x15\n" +
 	"\x06sum_ns\x18\x03 \x01(\x04R\x05sumNs\x12\x18\n" +
 	"\abuckets\x18\x04 \x03(\x04R\abuckets\x12&\n" +
-	"\x0fsince_attach_ns\x18\x05 \x01(\x04R\rsinceAttachNs\"\xea\x01\n" +
+	"\x0fsince_attach_ns\x18\x05 \x01(\x04R\rsinceAttachNs\"\xbd\x02\n" +
 	"\n" +
 	"OffCpuSite\x12-\n" +
 	"\x06reason\x18\x01 \x01(\x0e2\x15.ptop.v1.OffCpuReasonR\x06reason\x12\x18\n" +
@@ -10449,7 +10997,9 @@ const file_event_proto_rawDesc = "" +
 	"\tcall_site\x18\x04 \x01(\v2\x13.ptop.v1.StackFrameR\bcallSite\x12\x19\n" +
 	"\bstack_id\x18\x05 \x01(\x04R\astackId\x12\x14\n" +
 	"\x05count\x18\x06 \x01(\x04R\x05count\x12\x15\n" +
-	"\x06sum_ns\x18\a \x01(\x04R\x05sumNs\"\xc9\x03\n" +
+	"\x06sum_ns\x18\a \x01(\x04R\x05sumNs\x12.\n" +
+	"\tstack_end\x18\b \x01(\x0e2\x11.ptop.v1.StackEndR\bstackEnd\x12!\n" +
+	"\fstack_copies\x18\t \x01(\x04R\vstackCopies\"\xc9\x03\n" +
 	"\x05Waits\x12!\n" +
 	"\fthreshold_ns\x18\x01 \x01(\x04R\vthresholdNs\x12\x18\n" +
 	"\athreads\x18\x02 \x01(\rR\athreads\x120\n" +
@@ -10751,7 +11301,7 @@ const file_event_proto_rawDesc = "" +
 	"\n" +
 	"file_bytes\x18\x03 \x01(\x04R\tfileBytes\x12\x1f\n" +
 	"\vshmem_bytes\x18\x04 \x01(\x04R\n" +
-	"shmemBytes\"\xea\x01\n" +
+	"shmemBytes\"\x9a\x02\n" +
 	"\rSecurityEvent\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x0e\n" +
 	"\x02op\x18\x02 \x01(\tR\x02op\x12\x12\n" +
@@ -10762,7 +11312,9 @@ const file_event_proto_rawDesc = "" +
 	"write_exec\x18\x06 \x01(\bR\twriteExec\x12\x12\n" +
 	"\x04anon\x18\a \x01(\bR\x04anon\x12\x16\n" +
 	"\x06detail\x18\b \x01(\tR\x06detail\x120\n" +
-	"\tcall_site\x18\t \x01(\v2\x13.ptop.v1.StackFrameR\bcallSite\"\x9c\x01\n" +
+	"\tcall_site\x18\t \x01(\v2\x13.ptop.v1.StackFrameR\bcallSite\x12.\n" +
+	"\tstack_end\x18\n" +
+	" \x01(\x0e2\x11.ptop.v1.StackEndR\bstackEnd\"\x9c\x01\n" +
 	"\aFdEntry\x12\x0e\n" +
 	"\x02fd\x18\x01 \x01(\x05R\x02fd\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x12\n" +
@@ -10781,7 +11333,7 @@ const file_event_proto_rawDesc = "" +
 	"\v_limit_softB\r\n" +
 	"\v_limit_hard\"#\n" +
 	"\aFdEvent\x12\x18\n" +
-	"\amessage\x18\x01 \x01(\tR\amessage\"\xa6\x02\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\"\xf9\x02\n" +
 	"\tLockEntry\x12\x14\n" +
 	"\x05uaddr\x18\x01 \x01(\x04R\x05uaddr\x12\x18\n" +
 	"\awaiters\x18\x02 \x01(\x04R\awaiters\x12\x16\n" +
@@ -10793,7 +11345,10 @@ const file_event_proto_rawDesc = "" +
 	"\rlast_wait_tid\x18\x06 \x01(\x05R\vlastWaitTid\x12\"\n" +
 	"\rlast_wake_tid\x18\a \x01(\x05R\vlastWakeTid\x120\n" +
 	"\tcall_site\x18\b \x01(\v2\x13.ptop.v1.StackFrameR\bcallSite\x12\x19\n" +
-	"\bstack_id\x18\t \x01(\x04R\astackId\"8\n" +
+	"\bstack_id\x18\t \x01(\x04R\astackId\x12.\n" +
+	"\tstack_end\x18\n" +
+	" \x01(\x0e2\x11.ptop.v1.StackEndR\bstackEnd\x12!\n" +
+	"\fstack_copies\x18\v \x01(\x04R\vstackCopies\"8\n" +
 	"\fLockSnapshot\x12(\n" +
 	"\x05locks\x18\x01 \x03(\v2\x12.ptop.v1.LockEntryR\x05locks\">\n" +
 	"\vConfigReads\x12/\n" +
@@ -10825,7 +11380,38 @@ const file_event_proto_rawDesc = "" +
 	"\x04fact\x18\x05 \x01(\x0e2\x13.ptop.v1.ConfigFactR\x04fact\x12\x18\n" +
 	"\aremoved\x18\x06 \x01(\bR\aremovedB\x17\n" +
 	"\x15_first_open_unix_nanoB\x16\n" +
-	"\x14_last_open_unix_nano\")\n" +
+	"\x14_last_open_unix_nano\"\x8f\x01\n" +
+	"\rLoadedModules\x12/\n" +
+	"\amodules\x18\x01 \x03(\v2\x15.ptop.v1.LoadedModuleR\amodules\x12\x18\n" +
+	"\aomitted\x18\x02 \x01(\rR\aomitted\x123\n" +
+	"\bpackages\x18\x03 \x01(\v2\x17.ptop.v1.PackageSourcesR\bpackages\"\xab\x03\n" +
+	"\fLoadedModule\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1e\n" +
+	"\bbuild_id\x18\x02 \x01(\tH\x00R\abuildId\x88\x01\x01\x12\x18\n" +
+	"\adeleted\x18\x03 \x01(\bR\adeleted\x12\x1b\n" +
+	"\tat_attach\x18\x04 \x01(\bR\batAttach\x128\n" +
+	"\x16mapped_after_unix_nano\x18\x05 \x01(\x03H\x01R\x13mappedAfterUnixNano\x88\x01\x01\x122\n" +
+	"\x13mapped_by_unix_nano\x18\x06 \x01(\x03H\x02R\x10mappedByUnixNano\x88\x01\x01\x126\n" +
+	"\x15unmapped_by_unix_nano\x18\a \x01(\x03H\x03R\x12unmappedByUnixNano\x88\x01\x01\x120\n" +
+	"\apackage\x18\b \x01(\v2\x16.ptop.v1.ModulePackageR\apackageB\v\n" +
+	"\t_build_idB\x19\n" +
+	"\x17_mapped_after_unix_nanoB\x16\n" +
+	"\x14_mapped_by_unix_nanoB\x18\n" +
+	"\x16_unmapped_by_unix_nano\"{\n" +
+	"\rModulePackage\x12(\n" +
+	"\x04type\x18\x01 \x01(\x0e2\x14.ptop.v1.PackageTypeR\x04type\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\tR\aversion\x12\x12\n" +
+	"\x04arch\x18\x04 \x01(\tR\x04arch\"\xa2\x01\n" +
+	"\x0ePackageSources\x126\n" +
+	"\tdatabases\x18\x01 \x03(\v2\x18.ptop.v1.PackageDatabaseR\tdatabases\x12\x1b\n" +
+	"\tdistro_id\x18\x02 \x01(\tR\bdistroId\x12%\n" +
+	"\x0edistro_version\x18\x03 \x01(\tR\rdistroVersion\x12\x14\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\"e\n" +
+	"\x0fPackageDatabase\x12(\n" +
+	"\x04type\x18\x01 \x01(\x0e2\x14.ptop.v1.PackageTypeR\x04type\x12\x12\n" +
+	"\x04read\x18\x02 \x01(\bR\x04read\x12\x14\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\")\n" +
 	"\rTimelineEvent\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage*\x9a\x02\n" +
 	"\bCategory\x12\x18\n" +
@@ -10975,7 +11561,12 @@ const file_event_proto_rawDesc = "" +
 	"\x16CONFIG_FACT_NOT_REREAD\x10\x02\x12\x1c\n" +
 	"\x18CONFIG_FACT_NEVER_OPENED\x10\x03\x12 \n" +
 	"\x1cCONFIG_FACT_NOT_OPENED_SINCE\x10\x04\x12'\n" +
-	"#CONFIG_FACT_NO_REPLACEMENT_OBSERVED\x10\x05B\x85\x01\n" +
+	"#CONFIG_FACT_NO_REPLACEMENT_OBSERVED\x10\x05*m\n" +
+	"\vPackageType\x12\x1c\n" +
+	"\x18PACKAGE_TYPE_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10PACKAGE_TYPE_DEB\x10\x01\x12\x14\n" +
+	"\x10PACKAGE_TYPE_APK\x10\x02\x12\x14\n" +
+	"\x10PACKAGE_TYPE_RPM\x10\x03B\x85\x01\n" +
 	"\vcom.ptop.v1B\n" +
 	"EventProtoP\x01Z-github.com/trentas/ptop/pkg/streampb;streampb\xa2\x02\x03PXX\xaa\x02\aPtop.V1\xca\x02\aPtop\\V1\xe2\x02\x13Ptop\\V1\\GPBMetadata\xea\x02\bPtop::V1b\x06proto3"
 
@@ -10991,8 +11582,8 @@ func file_event_proto_rawDescGZIP() []byte {
 	return file_event_proto_rawDescData
 }
 
-var file_event_proto_enumTypes = make([]protoimpl.EnumInfo, 19)
-var file_event_proto_msgTypes = make([]protoimpl.MessageInfo, 85)
+var file_event_proto_enumTypes = make([]protoimpl.EnumInfo, 20)
+var file_event_proto_msgTypes = make([]protoimpl.MessageInfo, 90)
 var file_event_proto_goTypes = []any{
 	(Category)(0),               // 0: ptop.v1.Category
 	(SymbolState)(0),            // 1: ptop.v1.SymbolState
@@ -11013,217 +11604,234 @@ var file_event_proto_goTypes = []any{
 	(OomScope)(0),               // 16: ptop.v1.OomScope
 	(ConfigKind)(0),             // 17: ptop.v1.ConfigKind
 	(ConfigFact)(0),             // 18: ptop.v1.ConfigFact
-	(*StackRef)(nil),            // 19: ptop.v1.StackRef
-	(*StackFrame)(nil),          // 20: ptop.v1.StackFrame
-	(*SymbolStateCounts)(nil),   // 21: ptop.v1.SymbolStateCounts
-	(*StackEndCounts)(nil),      // 22: ptop.v1.StackEndCounts
-	(*Event)(nil),               // 23: ptop.v1.Event
-	(*CpuSample)(nil),           // 24: ptop.v1.CpuSample
-	(*CpuSite)(nil),             // 25: ptop.v1.CpuSite
-	(*CpuProfile)(nil),          // 26: ptop.v1.CpuProfile
-	(*SyscallStat)(nil),         // 27: ptop.v1.SyscallStat
-	(*FdClassStat)(nil),         // 28: ptop.v1.FdClassStat
-	(*SyscallSnapshot)(nil),     // 29: ptop.v1.SyscallSnapshot
-	(*SyscallErrorStat)(nil),    // 30: ptop.v1.SyscallErrorStat
-	(*NetConn)(nil),             // 31: ptop.v1.NetConn
-	(*NetworkSnapshot)(nil),     // 32: ptop.v1.NetworkSnapshot
-	(*NetThroughputSample)(nil), // 33: ptop.v1.NetThroughputSample
-	(*PeerHealth)(nil),          // 34: ptop.v1.PeerHealth
-	(*AcceptPort)(nil),          // 35: ptop.v1.AcceptPort
-	(*PeerIdleHistogram)(nil),   // 36: ptop.v1.PeerIdleHistogram
-	(*NetErrorEvent)(nil),       // 37: ptop.v1.NetErrorEvent
-	(*TLSPayloadEvent)(nil),     // 38: ptop.v1.TLSPayloadEvent
-	(*TlsClassification)(nil),   // 39: ptop.v1.TlsClassification
-	(*TlsDestination)(nil),      // 40: ptop.v1.TlsDestination
-	(*DataClassCount)(nil),      // 41: ptop.v1.DataClassCount
-	(*MemStats)(nil),            // 42: ptop.v1.MemStats
-	(*HeapEvent)(nil),           // 43: ptop.v1.HeapEvent
-	(*HeapCallSite)(nil),        // 44: ptop.v1.HeapCallSite
-	(*HeapSnapshot)(nil),        // 45: ptop.v1.HeapSnapshot
-	(*ThreadInfo)(nil),          // 46: ptop.v1.ThreadInfo
-	(*ThreadSnapshot)(nil),      // 47: ptop.v1.ThreadSnapshot
-	(*GoPauses)(nil),            // 48: ptop.v1.GoPauses
-	(*JvmPauses)(nil),           // 49: ptop.v1.JvmPauses
-	(*PauseHistogram)(nil),      // 50: ptop.v1.PauseHistogram
-	(*OffCpu)(nil),              // 51: ptop.v1.OffCpu
-	(*OffCpuReasonStat)(nil),    // 52: ptop.v1.OffCpuReasonStat
-	(*OffCpuSite)(nil),          // 53: ptop.v1.OffCpuSite
-	(*Waits)(nil),               // 54: ptop.v1.Waits
-	(*BlockedThread)(nil),       // 55: ptop.v1.BlockedThread
-	(*WaitSocket)(nil),          // 56: ptop.v1.WaitSocket
-	(*PendingConnection)(nil),   // 57: ptop.v1.PendingConnection
-	(*WaitLock)(nil),            // 58: ptop.v1.WaitLock
-	(*WaitCycle)(nil),           // 59: ptop.v1.WaitCycle
-	(*WaitEdge)(nil),            // 60: ptop.v1.WaitEdge
-	(*RootWait)(nil),            // 61: ptop.v1.RootWait
-	(*WaitsCoverage)(nil),       // 62: ptop.v1.WaitsCoverage
-	(*RunqLatency)(nil),         // 63: ptop.v1.RunqLatency
-	(*IoWaitSample)(nil),        // 64: ptop.v1.IoWaitSample
-	(*IoThroughputSample)(nil),  // 65: ptop.v1.IoThroughputSample
-	(*IoFileStats)(nil),         // 66: ptop.v1.IoFileStats
-	(*LatencyBucket)(nil),       // 67: ptop.v1.LatencyBucket
-	(*IoSnapshot)(nil),          // 68: ptop.v1.IoSnapshot
-	(*IoRingLost)(nil),          // 69: ptop.v1.IoRingLost
-	(*FSEvent)(nil),             // 70: ptop.v1.FSEvent
-	(*SignalEvent)(nil),         // 71: ptop.v1.SignalEvent
-	(*ProcContext)(nil),         // 72: ptop.v1.ProcContext
-	(*HostSample)(nil),          // 73: ptop.v1.HostSample
-	(*HostPace)(nil),            // 74: ptop.v1.HostPace
-	(*CpuThrottling)(nil),       // 75: ptop.v1.CpuThrottling
-	(*CgroupPressure)(nil),      // 76: ptop.v1.CgroupPressure
-	(*Pressure)(nil),            // 77: ptop.v1.Pressure
-	(*PressureStall)(nil),       // 78: ptop.v1.PressureStall
-	(*CollectorShed)(nil),       // 79: ptop.v1.CollectorShed
-	(*ProbeInfo)(nil),           // 80: ptop.v1.ProbeInfo
-	(*CaptureCost)(nil),         // 81: ptop.v1.CaptureCost
-	(*ProbeCost)(nil),           // 82: ptop.v1.ProbeCost
-	(*CgroupLimits)(nil),        // 83: ptop.v1.CgroupLimits
-	(*ProcLifecycleEvent)(nil),  // 84: ptop.v1.ProcLifecycleEvent
-	(*LifecycleLost)(nil),       // 85: ptop.v1.LifecycleLost
-	(*ExitStatus)(nil),          // 86: ptop.v1.ExitStatus
-	(*GraceWaits)(nil),          // 87: ptop.v1.GraceWaits
-	(*GraceReason)(nil),         // 88: ptop.v1.GraceReason
-	(*GraceUnseen)(nil),         // 89: ptop.v1.GraceUnseen
-	(*OomKillEvent)(nil),        // 90: ptop.v1.OomKillEvent
-	(*OomVictimMemory)(nil),     // 91: ptop.v1.OomVictimMemory
-	(*OomCgroupMemory)(nil),     // 92: ptop.v1.OomCgroupMemory
-	(*SecurityEvent)(nil),       // 93: ptop.v1.SecurityEvent
-	(*FdEntry)(nil),             // 94: ptop.v1.FdEntry
-	(*FdSnapshot)(nil),          // 95: ptop.v1.FdSnapshot
-	(*FdEvent)(nil),             // 96: ptop.v1.FdEvent
-	(*LockEntry)(nil),           // 97: ptop.v1.LockEntry
-	(*LockSnapshot)(nil),        // 98: ptop.v1.LockSnapshot
-	(*ConfigReads)(nil),         // 99: ptop.v1.ConfigReads
-	(*ConfigVolume)(nil),        // 100: ptop.v1.ConfigVolume
-	(*ConfigFile)(nil),          // 101: ptop.v1.ConfigFile
-	(*TimelineEvent)(nil),       // 102: ptop.v1.TimelineEvent
-	nil,                         // 103: ptop.v1.NetThroughputSample.SkippedRunsEntry
+	(PackageType)(0),            // 19: ptop.v1.PackageType
+	(*StackRef)(nil),            // 20: ptop.v1.StackRef
+	(*StackFrame)(nil),          // 21: ptop.v1.StackFrame
+	(*SymbolStateCounts)(nil),   // 22: ptop.v1.SymbolStateCounts
+	(*StackEndCounts)(nil),      // 23: ptop.v1.StackEndCounts
+	(*Event)(nil),               // 24: ptop.v1.Event
+	(*CpuSample)(nil),           // 25: ptop.v1.CpuSample
+	(*CpuSite)(nil),             // 26: ptop.v1.CpuSite
+	(*CpuProfile)(nil),          // 27: ptop.v1.CpuProfile
+	(*SyscallStat)(nil),         // 28: ptop.v1.SyscallStat
+	(*FdClassStat)(nil),         // 29: ptop.v1.FdClassStat
+	(*SyscallSnapshot)(nil),     // 30: ptop.v1.SyscallSnapshot
+	(*SyscallErrorStat)(nil),    // 31: ptop.v1.SyscallErrorStat
+	(*NetConn)(nil),             // 32: ptop.v1.NetConn
+	(*NetworkSnapshot)(nil),     // 33: ptop.v1.NetworkSnapshot
+	(*NetThroughputSample)(nil), // 34: ptop.v1.NetThroughputSample
+	(*PeerHealth)(nil),          // 35: ptop.v1.PeerHealth
+	(*AcceptPort)(nil),          // 36: ptop.v1.AcceptPort
+	(*PeerIdleHistogram)(nil),   // 37: ptop.v1.PeerIdleHistogram
+	(*NetErrorEvent)(nil),       // 38: ptop.v1.NetErrorEvent
+	(*TLSPayloadEvent)(nil),     // 39: ptop.v1.TLSPayloadEvent
+	(*TlsClassification)(nil),   // 40: ptop.v1.TlsClassification
+	(*TlsDestination)(nil),      // 41: ptop.v1.TlsDestination
+	(*DataClassCount)(nil),      // 42: ptop.v1.DataClassCount
+	(*MemStats)(nil),            // 43: ptop.v1.MemStats
+	(*HeapEvent)(nil),           // 44: ptop.v1.HeapEvent
+	(*HeapCallSite)(nil),        // 45: ptop.v1.HeapCallSite
+	(*HeapSnapshot)(nil),        // 46: ptop.v1.HeapSnapshot
+	(*ThreadInfo)(nil),          // 47: ptop.v1.ThreadInfo
+	(*ThreadSnapshot)(nil),      // 48: ptop.v1.ThreadSnapshot
+	(*GoPauses)(nil),            // 49: ptop.v1.GoPauses
+	(*JvmPauses)(nil),           // 50: ptop.v1.JvmPauses
+	(*PauseHistogram)(nil),      // 51: ptop.v1.PauseHistogram
+	(*OffCpu)(nil),              // 52: ptop.v1.OffCpu
+	(*OffCpuReasonStat)(nil),    // 53: ptop.v1.OffCpuReasonStat
+	(*OffCpuSite)(nil),          // 54: ptop.v1.OffCpuSite
+	(*Waits)(nil),               // 55: ptop.v1.Waits
+	(*BlockedThread)(nil),       // 56: ptop.v1.BlockedThread
+	(*WaitSocket)(nil),          // 57: ptop.v1.WaitSocket
+	(*PendingConnection)(nil),   // 58: ptop.v1.PendingConnection
+	(*WaitLock)(nil),            // 59: ptop.v1.WaitLock
+	(*WaitCycle)(nil),           // 60: ptop.v1.WaitCycle
+	(*WaitEdge)(nil),            // 61: ptop.v1.WaitEdge
+	(*RootWait)(nil),            // 62: ptop.v1.RootWait
+	(*WaitsCoverage)(nil),       // 63: ptop.v1.WaitsCoverage
+	(*RunqLatency)(nil),         // 64: ptop.v1.RunqLatency
+	(*IoWaitSample)(nil),        // 65: ptop.v1.IoWaitSample
+	(*IoThroughputSample)(nil),  // 66: ptop.v1.IoThroughputSample
+	(*IoFileStats)(nil),         // 67: ptop.v1.IoFileStats
+	(*LatencyBucket)(nil),       // 68: ptop.v1.LatencyBucket
+	(*IoSnapshot)(nil),          // 69: ptop.v1.IoSnapshot
+	(*IoRingLost)(nil),          // 70: ptop.v1.IoRingLost
+	(*FSEvent)(nil),             // 71: ptop.v1.FSEvent
+	(*SignalEvent)(nil),         // 72: ptop.v1.SignalEvent
+	(*ProcContext)(nil),         // 73: ptop.v1.ProcContext
+	(*HostSample)(nil),          // 74: ptop.v1.HostSample
+	(*HostPace)(nil),            // 75: ptop.v1.HostPace
+	(*CpuThrottling)(nil),       // 76: ptop.v1.CpuThrottling
+	(*CgroupPressure)(nil),      // 77: ptop.v1.CgroupPressure
+	(*Pressure)(nil),            // 78: ptop.v1.Pressure
+	(*PressureStall)(nil),       // 79: ptop.v1.PressureStall
+	(*CollectorShed)(nil),       // 80: ptop.v1.CollectorShed
+	(*ProbeInfo)(nil),           // 81: ptop.v1.ProbeInfo
+	(*CaptureCost)(nil),         // 82: ptop.v1.CaptureCost
+	(*ProbeCost)(nil),           // 83: ptop.v1.ProbeCost
+	(*CgroupLimits)(nil),        // 84: ptop.v1.CgroupLimits
+	(*ProcLifecycleEvent)(nil),  // 85: ptop.v1.ProcLifecycleEvent
+	(*LifecycleLost)(nil),       // 86: ptop.v1.LifecycleLost
+	(*ExitStatus)(nil),          // 87: ptop.v1.ExitStatus
+	(*GraceWaits)(nil),          // 88: ptop.v1.GraceWaits
+	(*GraceReason)(nil),         // 89: ptop.v1.GraceReason
+	(*GraceUnseen)(nil),         // 90: ptop.v1.GraceUnseen
+	(*OomKillEvent)(nil),        // 91: ptop.v1.OomKillEvent
+	(*OomVictimMemory)(nil),     // 92: ptop.v1.OomVictimMemory
+	(*OomCgroupMemory)(nil),     // 93: ptop.v1.OomCgroupMemory
+	(*SecurityEvent)(nil),       // 94: ptop.v1.SecurityEvent
+	(*FdEntry)(nil),             // 95: ptop.v1.FdEntry
+	(*FdSnapshot)(nil),          // 96: ptop.v1.FdSnapshot
+	(*FdEvent)(nil),             // 97: ptop.v1.FdEvent
+	(*LockEntry)(nil),           // 98: ptop.v1.LockEntry
+	(*LockSnapshot)(nil),        // 99: ptop.v1.LockSnapshot
+	(*ConfigReads)(nil),         // 100: ptop.v1.ConfigReads
+	(*ConfigVolume)(nil),        // 101: ptop.v1.ConfigVolume
+	(*ConfigFile)(nil),          // 102: ptop.v1.ConfigFile
+	(*LoadedModules)(nil),       // 103: ptop.v1.LoadedModules
+	(*LoadedModule)(nil),        // 104: ptop.v1.LoadedModule
+	(*ModulePackage)(nil),       // 105: ptop.v1.ModulePackage
+	(*PackageSources)(nil),      // 106: ptop.v1.PackageSources
+	(*PackageDatabase)(nil),     // 107: ptop.v1.PackageDatabase
+	(*TimelineEvent)(nil),       // 108: ptop.v1.TimelineEvent
+	nil,                         // 109: ptop.v1.NetThroughputSample.SkippedRunsEntry
 }
 var file_event_proto_depIdxs = []int32{
 	1,   // 0: ptop.v1.StackFrame.state:type_name -> ptop.v1.SymbolState
 	0,   // 1: ptop.v1.Event.category:type_name -> ptop.v1.Category
-	19,  // 2: ptop.v1.Event.stack:type_name -> ptop.v1.StackRef
-	24,  // 3: ptop.v1.Event.cpu:type_name -> ptop.v1.CpuSample
-	29,  // 4: ptop.v1.Event.syscalls:type_name -> ptop.v1.SyscallSnapshot
-	32,  // 5: ptop.v1.Event.network:type_name -> ptop.v1.NetworkSnapshot
-	42,  // 6: ptop.v1.Event.memory:type_name -> ptop.v1.MemStats
-	47,  // 7: ptop.v1.Event.threads:type_name -> ptop.v1.ThreadSnapshot
-	64,  // 8: ptop.v1.Event.io_wait:type_name -> ptop.v1.IoWaitSample
-	65,  // 9: ptop.v1.Event.io_throughput:type_name -> ptop.v1.IoThroughputSample
-	68,  // 10: ptop.v1.Event.io:type_name -> ptop.v1.IoSnapshot
-	95,  // 11: ptop.v1.Event.fds:type_name -> ptop.v1.FdSnapshot
-	96,  // 12: ptop.v1.Event.fd_event:type_name -> ptop.v1.FdEvent
-	98,  // 13: ptop.v1.Event.locks:type_name -> ptop.v1.LockSnapshot
-	102, // 14: ptop.v1.Event.timeline:type_name -> ptop.v1.TimelineEvent
-	45,  // 15: ptop.v1.Event.heap:type_name -> ptop.v1.HeapSnapshot
-	43,  // 16: ptop.v1.Event.heap_event:type_name -> ptop.v1.HeapEvent
-	37,  // 17: ptop.v1.Event.net_error:type_name -> ptop.v1.NetErrorEvent
-	70,  // 18: ptop.v1.Event.fs_event:type_name -> ptop.v1.FSEvent
-	71,  // 19: ptop.v1.Event.signal:type_name -> ptop.v1.SignalEvent
-	38,  // 20: ptop.v1.Event.tls:type_name -> ptop.v1.TLSPayloadEvent
-	72,  // 21: ptop.v1.Event.proc_context:type_name -> ptop.v1.ProcContext
-	84,  // 22: ptop.v1.Event.proc_lifecycle:type_name -> ptop.v1.ProcLifecycleEvent
-	93,  // 23: ptop.v1.Event.security:type_name -> ptop.v1.SecurityEvent
-	26,  // 24: ptop.v1.Event.cpu_profile:type_name -> ptop.v1.CpuProfile
-	33,  // 25: ptop.v1.Event.net_throughput:type_name -> ptop.v1.NetThroughputSample
-	73,  // 26: ptop.v1.Event.host:type_name -> ptop.v1.HostSample
-	63,  // 27: ptop.v1.Event.runq_latency:type_name -> ptop.v1.RunqLatency
-	81,  // 28: ptop.v1.Event.capture_cost:type_name -> ptop.v1.CaptureCost
-	80,  // 29: ptop.v1.Event.probe_change:type_name -> ptop.v1.ProbeInfo
-	48,  // 30: ptop.v1.Event.go_pauses:type_name -> ptop.v1.GoPauses
-	49,  // 31: ptop.v1.Event.jvm_pauses:type_name -> ptop.v1.JvmPauses
-	90,  // 32: ptop.v1.Event.oom_kill:type_name -> ptop.v1.OomKillEvent
-	51,  // 33: ptop.v1.Event.off_cpu:type_name -> ptop.v1.OffCpu
-	54,  // 34: ptop.v1.Event.waits:type_name -> ptop.v1.Waits
-	99,  // 35: ptop.v1.Event.config_reads:type_name -> ptop.v1.ConfigReads
-	85,  // 36: ptop.v1.Event.lifecycle_lost:type_name -> ptop.v1.LifecycleLost
-	39,  // 37: ptop.v1.Event.tls_classification:type_name -> ptop.v1.TlsClassification
-	1,   // 38: ptop.v1.CpuSite.state:type_name -> ptop.v1.SymbolState
-	20,  // 39: ptop.v1.CpuSite.stack:type_name -> ptop.v1.StackFrame
-	2,   // 40: ptop.v1.CpuSite.stack_end:type_name -> ptop.v1.StackEnd
-	25,  // 41: ptop.v1.CpuProfile.sites:type_name -> ptop.v1.CpuSite
-	3,   // 42: ptop.v1.CpuProfile.stack_scope:type_name -> ptop.v1.StackScope
-	21,  // 43: ptop.v1.CpuProfile.leaf_states:type_name -> ptop.v1.SymbolStateCounts
-	22,  // 44: ptop.v1.CpuProfile.stack_ends:type_name -> ptop.v1.StackEndCounts
-	28,  // 45: ptop.v1.SyscallStat.fd_classes:type_name -> ptop.v1.FdClassStat
-	30,  // 46: ptop.v1.SyscallStat.failures:type_name -> ptop.v1.SyscallErrorStat
-	27,  // 47: ptop.v1.SyscallSnapshot.stats:type_name -> ptop.v1.SyscallStat
-	4,   // 48: ptop.v1.SyscallErrorStat.verdict:type_name -> ptop.v1.ErrorExpectation
-	5,   // 49: ptop.v1.NetConn.origin:type_name -> ptop.v1.ConnOrigin
-	31,  // 50: ptop.v1.NetworkSnapshot.conns:type_name -> ptop.v1.NetConn
-	36,  // 51: ptop.v1.NetThroughputSample.peer_idle:type_name -> ptop.v1.PeerIdleHistogram
-	103, // 52: ptop.v1.NetThroughputSample.skipped_runs:type_name -> ptop.v1.NetThroughputSample.SkippedRunsEntry
-	34,  // 53: ptop.v1.NetThroughputSample.peer_health:type_name -> ptop.v1.PeerHealth
-	35,  // 54: ptop.v1.NetThroughputSample.accept_ports:type_name -> ptop.v1.AcceptPort
-	5,   // 55: ptop.v1.PeerHealth.origin:type_name -> ptop.v1.ConnOrigin
-	40,  // 56: ptop.v1.TlsClassification.destinations:type_name -> ptop.v1.TlsDestination
-	6,   // 57: ptop.v1.TlsDestination.kind:type_name -> ptop.v1.TlsDestinationKind
-	7,   // 58: ptop.v1.TlsDestination.direction:type_name -> ptop.v1.TlsDirection
-	41,  // 59: ptop.v1.TlsDestination.counts:type_name -> ptop.v1.DataClassCount
-	8,   // 60: ptop.v1.DataClassCount.data_class:type_name -> ptop.v1.DataClass
-	44,  // 61: ptop.v1.HeapSnapshot.top_call_sites:type_name -> ptop.v1.HeapCallSite
-	46,  // 62: ptop.v1.ThreadSnapshot.threads:type_name -> ptop.v1.ThreadInfo
-	50,  // 63: ptop.v1.JvmPauses.safepoints:type_name -> ptop.v1.PauseHistogram
-	50,  // 64: ptop.v1.JvmPauses.gc:type_name -> ptop.v1.PauseHistogram
-	52,  // 65: ptop.v1.OffCpu.reasons:type_name -> ptop.v1.OffCpuReasonStat
-	53,  // 66: ptop.v1.OffCpu.sites:type_name -> ptop.v1.OffCpuSite
-	9,   // 67: ptop.v1.OffCpuReasonStat.reason:type_name -> ptop.v1.OffCpuReason
-	9,   // 68: ptop.v1.OffCpuSite.reason:type_name -> ptop.v1.OffCpuReason
-	20,  // 69: ptop.v1.OffCpuSite.call_site:type_name -> ptop.v1.StackFrame
-	55,  // 70: ptop.v1.Waits.blocked:type_name -> ptop.v1.BlockedThread
-	58,  // 71: ptop.v1.Waits.locks:type_name -> ptop.v1.WaitLock
-	59,  // 72: ptop.v1.Waits.cycles:type_name -> ptop.v1.WaitCycle
-	61,  // 73: ptop.v1.Waits.roots:type_name -> ptop.v1.RootWait
-	62,  // 74: ptop.v1.Waits.coverage:type_name -> ptop.v1.WaitsCoverage
-	57,  // 75: ptop.v1.Waits.pending:type_name -> ptop.v1.PendingConnection
-	10,  // 76: ptop.v1.BlockedThread.kind:type_name -> ptop.v1.WaitKind
-	20,  // 77: ptop.v1.BlockedThread.stack:type_name -> ptop.v1.StackFrame
-	56,  // 78: ptop.v1.BlockedThread.socket:type_name -> ptop.v1.WaitSocket
-	5,   // 79: ptop.v1.WaitSocket.origin:type_name -> ptop.v1.ConnOrigin
-	11,  // 80: ptop.v1.PendingConnection.kind:type_name -> ptop.v1.PendingKind
-	56,  // 81: ptop.v1.PendingConnection.socket:type_name -> ptop.v1.WaitSocket
-	12,  // 82: ptop.v1.WaitLock.flavor:type_name -> ptop.v1.LockFlavor
-	13,  // 83: ptop.v1.WaitLock.owner_unknown:type_name -> ptop.v1.OwnerUnknown
-	60,  // 84: ptop.v1.WaitCycle.edges:type_name -> ptop.v1.WaitEdge
-	10,  // 85: ptop.v1.RootWait.kind:type_name -> ptop.v1.WaitKind
-	20,  // 86: ptop.v1.RootWait.stack:type_name -> ptop.v1.StackFrame
-	66,  // 87: ptop.v1.IoSnapshot.top_files:type_name -> ptop.v1.IoFileStats
-	67,  // 88: ptop.v1.IoSnapshot.latency_buckets:type_name -> ptop.v1.LatencyBucket
-	69,  // 89: ptop.v1.IoSnapshot.ring_lost:type_name -> ptop.v1.IoRingLost
-	14,  // 90: ptop.v1.SignalEvent.sender:type_name -> ptop.v1.SignalSender
-	83,  // 91: ptop.v1.HostSample.limits:type_name -> ptop.v1.CgroupLimits
-	75,  // 92: ptop.v1.HostSample.throttling:type_name -> ptop.v1.CpuThrottling
-	76,  // 93: ptop.v1.HostSample.pressure:type_name -> ptop.v1.CgroupPressure
-	74,  // 94: ptop.v1.HostSample.pace:type_name -> ptop.v1.HostPace
-	77,  // 95: ptop.v1.CgroupPressure.cpu:type_name -> ptop.v1.Pressure
-	77,  // 96: ptop.v1.CgroupPressure.memory:type_name -> ptop.v1.Pressure
-	77,  // 97: ptop.v1.CgroupPressure.io:type_name -> ptop.v1.Pressure
-	78,  // 98: ptop.v1.Pressure.some:type_name -> ptop.v1.PressureStall
-	78,  // 99: ptop.v1.Pressure.full:type_name -> ptop.v1.PressureStall
-	15,  // 100: ptop.v1.ProbeInfo.state:type_name -> ptop.v1.ProbeState
-	82,  // 101: ptop.v1.CaptureCost.probes:type_name -> ptop.v1.ProbeCost
-	86,  // 102: ptop.v1.ProcLifecycleEvent.exit:type_name -> ptop.v1.ExitStatus
-	87,  // 103: ptop.v1.ExitStatus.grace_waits:type_name -> ptop.v1.GraceWaits
-	88,  // 104: ptop.v1.GraceWaits.reasons:type_name -> ptop.v1.GraceReason
-	89,  // 105: ptop.v1.GraceWaits.unseen:type_name -> ptop.v1.GraceUnseen
-	9,   // 106: ptop.v1.GraceReason.reason:type_name -> ptop.v1.OffCpuReason
-	9,   // 107: ptop.v1.GraceUnseen.reason:type_name -> ptop.v1.OffCpuReason
-	16,  // 108: ptop.v1.OomKillEvent.scope:type_name -> ptop.v1.OomScope
-	91,  // 109: ptop.v1.OomKillEvent.victim:type_name -> ptop.v1.OomVictimMemory
-	92,  // 110: ptop.v1.OomKillEvent.cgroup:type_name -> ptop.v1.OomCgroupMemory
-	20,  // 111: ptop.v1.SecurityEvent.call_site:type_name -> ptop.v1.StackFrame
-	94,  // 112: ptop.v1.FdSnapshot.fds:type_name -> ptop.v1.FdEntry
-	20,  // 113: ptop.v1.LockEntry.call_site:type_name -> ptop.v1.StackFrame
-	97,  // 114: ptop.v1.LockSnapshot.locks:type_name -> ptop.v1.LockEntry
-	100, // 115: ptop.v1.ConfigReads.volumes:type_name -> ptop.v1.ConfigVolume
-	17,  // 116: ptop.v1.ConfigVolume.kind:type_name -> ptop.v1.ConfigKind
-	101, // 117: ptop.v1.ConfigVolume.files:type_name -> ptop.v1.ConfigFile
-	18,  // 118: ptop.v1.ConfigFile.fact:type_name -> ptop.v1.ConfigFact
-	119, // [119:119] is the sub-list for method output_type
-	119, // [119:119] is the sub-list for method input_type
-	119, // [119:119] is the sub-list for extension type_name
-	119, // [119:119] is the sub-list for extension extendee
-	0,   // [0:119] is the sub-list for field type_name
+	20,  // 2: ptop.v1.Event.stack:type_name -> ptop.v1.StackRef
+	25,  // 3: ptop.v1.Event.cpu:type_name -> ptop.v1.CpuSample
+	30,  // 4: ptop.v1.Event.syscalls:type_name -> ptop.v1.SyscallSnapshot
+	33,  // 5: ptop.v1.Event.network:type_name -> ptop.v1.NetworkSnapshot
+	43,  // 6: ptop.v1.Event.memory:type_name -> ptop.v1.MemStats
+	48,  // 7: ptop.v1.Event.threads:type_name -> ptop.v1.ThreadSnapshot
+	65,  // 8: ptop.v1.Event.io_wait:type_name -> ptop.v1.IoWaitSample
+	66,  // 9: ptop.v1.Event.io_throughput:type_name -> ptop.v1.IoThroughputSample
+	69,  // 10: ptop.v1.Event.io:type_name -> ptop.v1.IoSnapshot
+	96,  // 11: ptop.v1.Event.fds:type_name -> ptop.v1.FdSnapshot
+	97,  // 12: ptop.v1.Event.fd_event:type_name -> ptop.v1.FdEvent
+	99,  // 13: ptop.v1.Event.locks:type_name -> ptop.v1.LockSnapshot
+	108, // 14: ptop.v1.Event.timeline:type_name -> ptop.v1.TimelineEvent
+	46,  // 15: ptop.v1.Event.heap:type_name -> ptop.v1.HeapSnapshot
+	44,  // 16: ptop.v1.Event.heap_event:type_name -> ptop.v1.HeapEvent
+	38,  // 17: ptop.v1.Event.net_error:type_name -> ptop.v1.NetErrorEvent
+	71,  // 18: ptop.v1.Event.fs_event:type_name -> ptop.v1.FSEvent
+	72,  // 19: ptop.v1.Event.signal:type_name -> ptop.v1.SignalEvent
+	39,  // 20: ptop.v1.Event.tls:type_name -> ptop.v1.TLSPayloadEvent
+	73,  // 21: ptop.v1.Event.proc_context:type_name -> ptop.v1.ProcContext
+	85,  // 22: ptop.v1.Event.proc_lifecycle:type_name -> ptop.v1.ProcLifecycleEvent
+	94,  // 23: ptop.v1.Event.security:type_name -> ptop.v1.SecurityEvent
+	27,  // 24: ptop.v1.Event.cpu_profile:type_name -> ptop.v1.CpuProfile
+	34,  // 25: ptop.v1.Event.net_throughput:type_name -> ptop.v1.NetThroughputSample
+	74,  // 26: ptop.v1.Event.host:type_name -> ptop.v1.HostSample
+	64,  // 27: ptop.v1.Event.runq_latency:type_name -> ptop.v1.RunqLatency
+	82,  // 28: ptop.v1.Event.capture_cost:type_name -> ptop.v1.CaptureCost
+	81,  // 29: ptop.v1.Event.probe_change:type_name -> ptop.v1.ProbeInfo
+	49,  // 30: ptop.v1.Event.go_pauses:type_name -> ptop.v1.GoPauses
+	50,  // 31: ptop.v1.Event.jvm_pauses:type_name -> ptop.v1.JvmPauses
+	91,  // 32: ptop.v1.Event.oom_kill:type_name -> ptop.v1.OomKillEvent
+	52,  // 33: ptop.v1.Event.off_cpu:type_name -> ptop.v1.OffCpu
+	55,  // 34: ptop.v1.Event.waits:type_name -> ptop.v1.Waits
+	100, // 35: ptop.v1.Event.config_reads:type_name -> ptop.v1.ConfigReads
+	86,  // 36: ptop.v1.Event.lifecycle_lost:type_name -> ptop.v1.LifecycleLost
+	40,  // 37: ptop.v1.Event.tls_classification:type_name -> ptop.v1.TlsClassification
+	103, // 38: ptop.v1.Event.loaded_modules:type_name -> ptop.v1.LoadedModules
+	1,   // 39: ptop.v1.CpuSite.state:type_name -> ptop.v1.SymbolState
+	21,  // 40: ptop.v1.CpuSite.stack:type_name -> ptop.v1.StackFrame
+	2,   // 41: ptop.v1.CpuSite.stack_end:type_name -> ptop.v1.StackEnd
+	26,  // 42: ptop.v1.CpuProfile.sites:type_name -> ptop.v1.CpuSite
+	3,   // 43: ptop.v1.CpuProfile.stack_scope:type_name -> ptop.v1.StackScope
+	22,  // 44: ptop.v1.CpuProfile.leaf_states:type_name -> ptop.v1.SymbolStateCounts
+	23,  // 45: ptop.v1.CpuProfile.stack_ends:type_name -> ptop.v1.StackEndCounts
+	29,  // 46: ptop.v1.SyscallStat.fd_classes:type_name -> ptop.v1.FdClassStat
+	31,  // 47: ptop.v1.SyscallStat.failures:type_name -> ptop.v1.SyscallErrorStat
+	28,  // 48: ptop.v1.SyscallSnapshot.stats:type_name -> ptop.v1.SyscallStat
+	4,   // 49: ptop.v1.SyscallErrorStat.verdict:type_name -> ptop.v1.ErrorExpectation
+	5,   // 50: ptop.v1.NetConn.origin:type_name -> ptop.v1.ConnOrigin
+	32,  // 51: ptop.v1.NetworkSnapshot.conns:type_name -> ptop.v1.NetConn
+	37,  // 52: ptop.v1.NetThroughputSample.peer_idle:type_name -> ptop.v1.PeerIdleHistogram
+	109, // 53: ptop.v1.NetThroughputSample.skipped_runs:type_name -> ptop.v1.NetThroughputSample.SkippedRunsEntry
+	35,  // 54: ptop.v1.NetThroughputSample.peer_health:type_name -> ptop.v1.PeerHealth
+	36,  // 55: ptop.v1.NetThroughputSample.accept_ports:type_name -> ptop.v1.AcceptPort
+	5,   // 56: ptop.v1.PeerHealth.origin:type_name -> ptop.v1.ConnOrigin
+	41,  // 57: ptop.v1.TlsClassification.destinations:type_name -> ptop.v1.TlsDestination
+	6,   // 58: ptop.v1.TlsDestination.kind:type_name -> ptop.v1.TlsDestinationKind
+	7,   // 59: ptop.v1.TlsDestination.direction:type_name -> ptop.v1.TlsDirection
+	42,  // 60: ptop.v1.TlsDestination.counts:type_name -> ptop.v1.DataClassCount
+	8,   // 61: ptop.v1.DataClassCount.data_class:type_name -> ptop.v1.DataClass
+	2,   // 62: ptop.v1.HeapCallSite.stack_end:type_name -> ptop.v1.StackEnd
+	45,  // 63: ptop.v1.HeapSnapshot.top_call_sites:type_name -> ptop.v1.HeapCallSite
+	47,  // 64: ptop.v1.ThreadSnapshot.threads:type_name -> ptop.v1.ThreadInfo
+	51,  // 65: ptop.v1.JvmPauses.safepoints:type_name -> ptop.v1.PauseHistogram
+	51,  // 66: ptop.v1.JvmPauses.gc:type_name -> ptop.v1.PauseHistogram
+	53,  // 67: ptop.v1.OffCpu.reasons:type_name -> ptop.v1.OffCpuReasonStat
+	54,  // 68: ptop.v1.OffCpu.sites:type_name -> ptop.v1.OffCpuSite
+	9,   // 69: ptop.v1.OffCpuReasonStat.reason:type_name -> ptop.v1.OffCpuReason
+	9,   // 70: ptop.v1.OffCpuSite.reason:type_name -> ptop.v1.OffCpuReason
+	21,  // 71: ptop.v1.OffCpuSite.call_site:type_name -> ptop.v1.StackFrame
+	2,   // 72: ptop.v1.OffCpuSite.stack_end:type_name -> ptop.v1.StackEnd
+	56,  // 73: ptop.v1.Waits.blocked:type_name -> ptop.v1.BlockedThread
+	59,  // 74: ptop.v1.Waits.locks:type_name -> ptop.v1.WaitLock
+	60,  // 75: ptop.v1.Waits.cycles:type_name -> ptop.v1.WaitCycle
+	62,  // 76: ptop.v1.Waits.roots:type_name -> ptop.v1.RootWait
+	63,  // 77: ptop.v1.Waits.coverage:type_name -> ptop.v1.WaitsCoverage
+	58,  // 78: ptop.v1.Waits.pending:type_name -> ptop.v1.PendingConnection
+	10,  // 79: ptop.v1.BlockedThread.kind:type_name -> ptop.v1.WaitKind
+	21,  // 80: ptop.v1.BlockedThread.stack:type_name -> ptop.v1.StackFrame
+	57,  // 81: ptop.v1.BlockedThread.socket:type_name -> ptop.v1.WaitSocket
+	5,   // 82: ptop.v1.WaitSocket.origin:type_name -> ptop.v1.ConnOrigin
+	11,  // 83: ptop.v1.PendingConnection.kind:type_name -> ptop.v1.PendingKind
+	57,  // 84: ptop.v1.PendingConnection.socket:type_name -> ptop.v1.WaitSocket
+	12,  // 85: ptop.v1.WaitLock.flavor:type_name -> ptop.v1.LockFlavor
+	13,  // 86: ptop.v1.WaitLock.owner_unknown:type_name -> ptop.v1.OwnerUnknown
+	61,  // 87: ptop.v1.WaitCycle.edges:type_name -> ptop.v1.WaitEdge
+	10,  // 88: ptop.v1.RootWait.kind:type_name -> ptop.v1.WaitKind
+	21,  // 89: ptop.v1.RootWait.stack:type_name -> ptop.v1.StackFrame
+	67,  // 90: ptop.v1.IoSnapshot.top_files:type_name -> ptop.v1.IoFileStats
+	68,  // 91: ptop.v1.IoSnapshot.latency_buckets:type_name -> ptop.v1.LatencyBucket
+	70,  // 92: ptop.v1.IoSnapshot.ring_lost:type_name -> ptop.v1.IoRingLost
+	14,  // 93: ptop.v1.SignalEvent.sender:type_name -> ptop.v1.SignalSender
+	84,  // 94: ptop.v1.HostSample.limits:type_name -> ptop.v1.CgroupLimits
+	76,  // 95: ptop.v1.HostSample.throttling:type_name -> ptop.v1.CpuThrottling
+	77,  // 96: ptop.v1.HostSample.pressure:type_name -> ptop.v1.CgroupPressure
+	75,  // 97: ptop.v1.HostSample.pace:type_name -> ptop.v1.HostPace
+	78,  // 98: ptop.v1.CgroupPressure.cpu:type_name -> ptop.v1.Pressure
+	78,  // 99: ptop.v1.CgroupPressure.memory:type_name -> ptop.v1.Pressure
+	78,  // 100: ptop.v1.CgroupPressure.io:type_name -> ptop.v1.Pressure
+	79,  // 101: ptop.v1.Pressure.some:type_name -> ptop.v1.PressureStall
+	79,  // 102: ptop.v1.Pressure.full:type_name -> ptop.v1.PressureStall
+	15,  // 103: ptop.v1.ProbeInfo.state:type_name -> ptop.v1.ProbeState
+	83,  // 104: ptop.v1.CaptureCost.probes:type_name -> ptop.v1.ProbeCost
+	87,  // 105: ptop.v1.ProcLifecycleEvent.exit:type_name -> ptop.v1.ExitStatus
+	88,  // 106: ptop.v1.ExitStatus.grace_waits:type_name -> ptop.v1.GraceWaits
+	89,  // 107: ptop.v1.GraceWaits.reasons:type_name -> ptop.v1.GraceReason
+	90,  // 108: ptop.v1.GraceWaits.unseen:type_name -> ptop.v1.GraceUnseen
+	9,   // 109: ptop.v1.GraceReason.reason:type_name -> ptop.v1.OffCpuReason
+	9,   // 110: ptop.v1.GraceUnseen.reason:type_name -> ptop.v1.OffCpuReason
+	16,  // 111: ptop.v1.OomKillEvent.scope:type_name -> ptop.v1.OomScope
+	92,  // 112: ptop.v1.OomKillEvent.victim:type_name -> ptop.v1.OomVictimMemory
+	93,  // 113: ptop.v1.OomKillEvent.cgroup:type_name -> ptop.v1.OomCgroupMemory
+	21,  // 114: ptop.v1.SecurityEvent.call_site:type_name -> ptop.v1.StackFrame
+	2,   // 115: ptop.v1.SecurityEvent.stack_end:type_name -> ptop.v1.StackEnd
+	95,  // 116: ptop.v1.FdSnapshot.fds:type_name -> ptop.v1.FdEntry
+	21,  // 117: ptop.v1.LockEntry.call_site:type_name -> ptop.v1.StackFrame
+	2,   // 118: ptop.v1.LockEntry.stack_end:type_name -> ptop.v1.StackEnd
+	98,  // 119: ptop.v1.LockSnapshot.locks:type_name -> ptop.v1.LockEntry
+	101, // 120: ptop.v1.ConfigReads.volumes:type_name -> ptop.v1.ConfigVolume
+	17,  // 121: ptop.v1.ConfigVolume.kind:type_name -> ptop.v1.ConfigKind
+	102, // 122: ptop.v1.ConfigVolume.files:type_name -> ptop.v1.ConfigFile
+	18,  // 123: ptop.v1.ConfigFile.fact:type_name -> ptop.v1.ConfigFact
+	104, // 124: ptop.v1.LoadedModules.modules:type_name -> ptop.v1.LoadedModule
+	106, // 125: ptop.v1.LoadedModules.packages:type_name -> ptop.v1.PackageSources
+	105, // 126: ptop.v1.LoadedModule.package:type_name -> ptop.v1.ModulePackage
+	19,  // 127: ptop.v1.ModulePackage.type:type_name -> ptop.v1.PackageType
+	107, // 128: ptop.v1.PackageSources.databases:type_name -> ptop.v1.PackageDatabase
+	19,  // 129: ptop.v1.PackageDatabase.type:type_name -> ptop.v1.PackageType
+	130, // [130:130] is the sub-list for method output_type
+	130, // [130:130] is the sub-list for method input_type
+	130, // [130:130] is the sub-list for extension type_name
+	130, // [130:130] is the sub-list for extension extendee
+	0,   // [0:130] is the sub-list for field type_name
 }
 
 func init() { file_event_proto_init() }
@@ -11267,6 +11875,7 @@ func file_event_proto_init() {
 		(*Event_ConfigReads)(nil),
 		(*Event_LifecycleLost)(nil),
 		(*Event_TlsClassification)(nil),
+		(*Event_LoadedModules)(nil),
 	}
 	file_event_proto_msgTypes[8].OneofWrappers = []any{}
 	file_event_proto_msgTypes[12].OneofWrappers = []any{}
@@ -11284,13 +11893,14 @@ func file_event_proto_init() {
 	file_event_proto_msgTypes[76].OneofWrappers = []any{}
 	file_event_proto_msgTypes[81].OneofWrappers = []any{}
 	file_event_proto_msgTypes[82].OneofWrappers = []any{}
+	file_event_proto_msgTypes[84].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_event_proto_rawDesc), len(file_event_proto_rawDesc)),
-			NumEnums:      19,
-			NumMessages:   85,
+			NumEnums:      20,
+			NumMessages:   90,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

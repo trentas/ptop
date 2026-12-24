@@ -48,12 +48,29 @@ type OffCPUEBPFCollector struct {
 	readMu   sync.Mutex
 	released bool
 
+	// Under readMu too (#221): the waits' stacks, what their copies say of
+	// each row, and the copied waits that have not been charged yet.
+	stacks *copiedStacks
+	shares *stackShares
+	waits  map[uint64]copiedWait
+
 	mu          sync.Mutex
 	siteCache   map[int32]lockSite
 	stackCache  map[int32][]symbol.Frame
 	sinceAttach [offCPUReasons]uint64
 	lastAt      uint64 // CLOCK_MONOTONIC of the last reading, or of the start
 }
+
+// copiedWait is a wait whose stack was copied, until the kernel charges it.
+type copiedWait struct {
+	row    shareRow // its class and frame-pointer stack: the row that counts it
+	stack  int32    // the stack its copy showed
+	weight float64
+}
+
+// copiedWaitCap bounds the waits held. There is one per sleeping thread, and
+// the threads that died asleep, whose wait is never charged.
+const copiedWaitCap = 65536
 
 // NewOffCPUEBPFCollector builds one on its own tracer.
 func NewOffCPUEBPFCollector(syms *symbol.Debuginfod) *OffCPUEBPFCollector {
@@ -71,6 +88,8 @@ func newOffCPUEBPFCollector(share *threadsShare, syms *symbol.Debuginfod) *OffCP
 		done:       make(chan struct{}),
 		siteCache:  map[int32]lockSite{},
 		stackCache: map[int32][]symbol.Frame{},
+		shares:     newStackShares(),
+		waits:      map[uint64]copiedWait{},
 	}
 }
 
@@ -110,6 +129,7 @@ func (c *OffCPUEBPFCollector) Start(pid int) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "offcpu: call-site symbolization unavailable for pid %d: %v\n", pid, err)
 	}
+	c.stacks = newCopiedStacks(t.OffCPUCopies(), c.sym, t.ResolveOffCPUStack)
 	go c.loop()
 	return nil
 }
@@ -143,10 +163,16 @@ func (c *OffCPUEBPFCollector) loop() {
 	defer close(c.done)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	poll := time.NewTicker(stackCopyPoll)
+	defer poll.Stop()
 	for {
 		select {
 		case <-c.stop:
 			return
+		case <-poll.C:
+			c.readMu.Lock()
+			c.drainCopies()
+			c.readMu.Unlock()
 		case <-tick.C:
 			c.readMu.Lock()
 			v, err := c.read()
@@ -156,6 +182,36 @@ func (c *OffCPUEBPFCollector) loop() {
 			}
 		}
 	}
+}
+
+// drainCopies unwinds the stacks the classifier copied since the last call
+// (#221). Each waits here for its wait to end.
+func (c *OffCPUEBPFCollector) drainCopies() {
+	c.stacks.drain(func(cp *bpf.StackCopy, stack int32) bool {
+		if len(c.waits) >= copiedWaitCap {
+			clear(c.waits)
+		}
+		c.waits[cp.ID] = copiedWait{
+			row:   shareRow{scope: cp.Aux, stack: cp.FPStack},
+			stack: stack, weight: cp.Weight,
+		}
+		return true
+	})
+}
+
+// chargeCopies credits the copied waits that ended to the stacks they showed.
+func (c *OffCPUEBPFCollector) chargeCopies(ended map[uint64]uint64) {
+	ids := make([]uint64, 0, len(ended))
+	for id, ns := range ended {
+		ids = append(ids, id)
+		w, ok := c.waits[id]
+		if !ok {
+			continue
+		}
+		delete(c.waits, id)
+		c.shares.add(w.row, w.stack, 1, w.weight, [shareMetrics]float64{1, float64(ns)})
+	}
+	c.tracer.ForgetOffCPUCopies(ids)
 }
 
 // read takes one reading: the kernel's maps, then /proc for the threads the
@@ -170,6 +226,10 @@ func (c *OffCPUEBPFCollector) read() (OffCPU, error) {
 		return OffCPU{}, err
 	}
 	at := time.Now()
+	// Every wait in the reading was copied before it, so its copy is in the
+	// ring by now.
+	c.drainCopies()
+	c.chargeCopies(r.Copies)
 	taskDir := fmt.Sprintf("/proc/%d/task", c.pid)
 	entries, err := os.ReadDir(taskDir)
 	if err != nil {
@@ -205,8 +265,20 @@ func (c *OffCPUEBPFCollector) read() (OffCPU, error) {
 	}
 
 	v := foldOffCPU(r, offCPUFold{
-		table:       c.table,
-		site:        c.site,
+		table: c.table,
+		site:  c.site,
+		split: func(k bpf.OffCPUSiteKey, s bpf.OffCPUSiteStat) []sharePart {
+			return c.shares.split(shareRow{scope: uint64(k.Class), stack: k.Stack},
+				[shareMetrics]uint64{s.Count, s.SumNs})
+		},
+		opened: func(copy uint64) (int32, bool) {
+			w, ok := c.waits[copy]
+			return w.stack, ok
+		},
+		end: func(stack int32) symbol.StackEnd {
+			_, end := c.stacks.stack(stack)
+			return end
+		},
 		listCap:     c.listCap,
 		sinceAttach: c.sinceAttach,
 		threads:     threads,
@@ -332,8 +404,8 @@ func (c *OffCPUEBPFCollector) site(stack int32) lockSite {
 	if c.sym == nil {
 		return lockSite{}
 	}
-	frames, err := c.tracer.ResolveOffCPUStack(stack)
-	if err != nil || len(frames) == 0 {
+	frames, _ := c.stacks.siteFrames(stack, c.sym.Symbolize)
+	if len(frames) == 0 {
 		return lockSite{}
 	}
 	s := pickOffCPUSite(frames, c.sym.Symbolize)
@@ -356,8 +428,8 @@ func (c *OffCPUEBPFCollector) ResolveStack(stackID uint64) ([]symbol.Frame, bool
 	if c.sym == nil {
 		return nil, false
 	}
-	addrs, err := c.tracer.ResolveOffCPUStack(sid)
-	if err != nil || len(addrs) == 0 {
+	addrs, _ := c.stacks.stack(sid)
+	if len(addrs) == 0 {
 		return nil, false
 	}
 	frames := make([]symbol.Frame, 0, len(addrs))

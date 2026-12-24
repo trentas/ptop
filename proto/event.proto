@@ -83,9 +83,10 @@ enum StackEnd {
   // No stack: the sample was counted, and the ring that carries stacks had no
   // room for it.
   STACK_END_NOT_CAPTURED = 5;
-  // The kernel's frame-pointer walk, on a kernel without bpf_task_pt_regs
-  // (before 5.15), for a sample taken in kernel mode. Where it ended is not
-  // known.
+  // The kernel's frame-pointer walk. Where it ended is not known. In the CPU
+  // profile, a sample taken in kernel mode before 5.15, which has no
+  // bpf_task_pt_regs. In a lock, a wait, an allocation or a mapping, an event
+  // whose stack was not copied: every one in cgroup and tree mode.
   STACK_END_FRAME_POINTERS = 6;
 }
 
@@ -184,6 +185,7 @@ message Event {
     ConfigReads config_reads = 42; // #245 — what the target opened in its kubelet volumes, against their replacements
     LifecycleLost lifecycle_lost = 43; // #226 — what the lifecycle probe could not record, cumulative, every second
     TlsClassification tls_classification = 44; // #216 — what --tls-classify counted in the TLS plaintext, by class and destination; never the text
+    LoadedModules loaded_modules = 45; // #290 — the files the target has mapped executable, on change and every minute
   }
 }
 
@@ -984,6 +986,17 @@ message HeapCallSite {
   // GC or free() did in between — and it is the ranking signal on the Go lane,
   // where live_bytes is not measured at all.
   uint64 alloc_bytes = 13;
+  // How the stack behind stack_id ended (#221). FRAME_POINTERS is the kernel's
+  // walk, which past a frame that keeps no frame pointer skips or loses the
+  // callers. Unspecified when there is no stack.
+  StackEnd stack_end = 14;
+  // How many allocations of this site had their stack copied and unwound. The
+  // kernel counts every allocation by its frame-pointer stack, and each such
+  // count is divided among the full stacks its copies showed, in proportion.
+  // Equal to alloc_count, the site's figures are exact; below it, they are an
+  // estimate from this many samples, and the snapshot's totals are exact all
+  // the same. 0: the site is the kernel's walk alone. Always 0 on the go lane.
+  uint64 stack_copies = 15;
 }
 
 // HeapSnapshot is the periodic heap aggregate. live_heap_bytes and
@@ -1233,6 +1246,11 @@ message OffCpuSite {
   // reading.
   uint64 count = 6;
   uint64 sum_ns = 7;
+  // How the stack behind stack_id ended, and how many of the site's waits had
+  // their stack copied and unwound (#221), as in HeapCallSite. The class and
+  // the reasons' totals never depend on a copy.
+  StackEnd stack_end = 8;
+  uint64 stack_copies = 9;
 }
 
 // ─── Waits (#244) ───────────────────────────────────────────────────────────
@@ -2017,6 +2035,9 @@ message SecurityEvent {
   bool anon = 7; // non-file-backed mapping (mmap only)
   string detail = 8; // lsm summary, or extra exec-map context
   StackFrame call_site = 9; // exec-map originating frame (symbolized, #54)
+  // How the stack call_site came from ended (#221). FRAME_POINTERS is the
+  // kernel's walk. Unspecified when there is no stack.
+  StackEnd stack_end = 10;
 }
 
 // ─── File descriptors ───────────────────────────────────────────────────────
@@ -2079,6 +2100,11 @@ message LockEntry {
   // tracer — the high 32 bits select the source map, the low 32 the kernel id —
   // so pass the value back verbatim. 0 means no stack.
   uint64 stack_id = 9;
+  // How that stack ended, and how many of the waits at call_site had their
+  // stack copied and unwound (#221), as in HeapCallSite. The lock's counts
+  // never depend on a copy; which site is the dominant one does.
+  StackEnd stack_end = 10;
+  uint64 stack_copies = 11;
 }
 message LockSnapshot {
   repeated LockEntry locks = 1;
@@ -2162,6 +2188,99 @@ message ConfigFile {
   ConfigFact fact = 5;
   // Opened, and no longer in the volume.
   bool removed = 6;
+}
+
+// ─── Loaded modules (#290) ──────────────────────────────────────────────────
+
+// LoadedModules is every file the target has executable mappings of: its
+// executable, its libraries, whatever it dlopened, sampled or not. Each one
+// carries the build-id of the image in memory, which joins it to a
+// StackFrame's, to a scanner's and to debuginfod's.
+//
+// The whole inventory each time, never a delta. The handshake carries it as it
+// was at subscribe (TargetInfo.modules), and an event follows each change, and
+// every minute without one: a consumer keeps the last. From
+// /proc/<pid>/maps in pid mode, with no eBPF. The mappings are read after each
+// file the security probe sees mapped executable, at most once a second, and
+// every 10 seconds. A library mapped and unmapped between two readings is not
+// here. Category PROCESS.
+//
+// Anonymous executable memory has no file to name: SecurityEvent reports it.
+// Nothing here is read from a file's contents but its build-id.
+message LoadedModules {
+  // The mapped ones by path, then the unmapped ones by path.
+  repeated LoadedModule modules = 1;
+  // Modules the inventory had no room for (4,096), unmapped ones first.
+  uint32 omitted = 2;
+  // What the packages were read from.
+  PackageSources packages = 3;
+}
+
+// LoadedModule is one file mapped executable.
+message LoadedModule {
+  // From the root of the target's mount namespace. "/memfd:<name>" is code
+  // loaded from memory that never had a file.
+  string path = 1;
+  // The GNU build-id, hex. Empty when the file has none (many Go binaries, a
+  // file that is not ELF). Absent when it could not be read.
+  optional string build_id = 2;
+  // No name leads to the mapped file any more: it was removed, or an upgrade
+  // renamed another over it. The target still runs the old one, until it
+  // restarts. A file overwritten in place is not told apart.
+  bool deleted = 3;
+  // Mapped when ptop first looked; the two times below are then absent.
+  bool at_attach = 4;
+  // Otherwise the target mapped it after the first and by the second. The two
+  // are equal where the security probe saw the call that mapped it, and are
+  // its exec-map event's time.
+  optional int64 mapped_after_unix_nano = 5;
+  optional int64 mapped_by_unix_nano = 6;
+  // When a reading first found it unmapped (dlclose, exec). Absent while it is
+  // mapped.
+  optional int64 unmapped_by_unix_nano = 7;
+  // The installed package that owns the file. Absent when no database that was
+  // read lists the path, when two packages list it, and when the file was
+  // already deleted at ptop's first sight of it, since the database then
+  // describes the file that replaced it. Never guessed from the name. It is
+  // what the database says of the path: a file copied over a package's own
+  // still reads as the package's.
+  ModulePackage package = 8;
+}
+
+// PackageType is the kind of a package and of its database.
+enum PackageType {
+  PACKAGE_TYPE_UNSPECIFIED = 0;
+  PACKAGE_TYPE_DEB = 1; // dpkg, a distroless image's status.d included
+  PACKAGE_TYPE_APK = 2;
+  PACKAGE_TYPE_RPM = 3; // found and not read
+}
+
+// ModulePackage is an installed package as its database names it. With the
+// distribution's ID it makes a purl: pkg:deb/debian/libssl3@3.0.15-1.
+message ModulePackage {
+  PackageType type = 1;
+  string name = 2;
+  string version = 3;
+  string arch = 4;
+}
+
+// PackageSources is what the packages were read from. With no database read,
+// an absent package says nothing about the module.
+message PackageSources {
+  // The databases found in the target's root.
+  repeated PackageDatabase databases = 1;
+  // ID and VERSION_ID of the root's os-release.
+  string distro_id = 2;
+  string distro_version = 3;
+  // Why the target's root could not be opened.
+  string error = 4;
+}
+
+// PackageDatabase is one package database, and whether it was read whole.
+message PackageDatabase {
+  PackageType type = 1;
+  bool read = 2;
+  string error = 3;
 }
 
 // ─── Timeline ───────────────────────────────────────────────────────────────

@@ -57,6 +57,7 @@
 #include <bpf/bpf_tracing.h>
 #include "target.bpf.h"
 #include "probecost.bpf.h"
+#include "stackcopy.bpf.h"
 
 char LICENSE[] SEC("license") = "GPL";
 
@@ -87,13 +88,21 @@ struct inflight {
     __u32 _pad;
 };
 
-// Per-pointer live allocation record. 24 bytes — mirrored by allocInfo in
+// Per-pointer live allocation record. 32 bytes — mirrored by allocInfo in
 // internal/bpf/heap.go for the leak scan.
 struct alloc_info {
     __u64 size;
     __u64 ts_ns;
     __s32 stack_id;
     __u32 _pad;
+    __u64 copy; // the copy of the alloc site's stack (stackcopy.bpf.h), 0 for none
+};
+
+// One allocation whose stack was copied (#221): what it asked for, and how long
+// it lived once it is freed. Created with the copy and deleted by ptop.
+struct copied_alloc {
+    __u64 size;
+    __u64 lifetime_ns; // 0 while it is live
 };
 
 // Per-call-site running aggregate. Mirrored by HeapCallSiteRaw in heap.go.
@@ -162,6 +171,15 @@ struct {
     __uint(max_entries, 1 << 20); // 1MB
 } heap_events SEC(".maps");
 
+// The copied allocations, by their copy's id. Full, an allocation is not
+// copied, and counts as ever; ptop thins the live ones before that.
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, __u64);
+    __type(value, struct copied_alloc);
+    __uint(max_entries, 4096);
+} heap_copies SEC(".maps");
+
 static __always_inline int is_heap_target(void)
 {
     return pid_is_target(&heap_target_pid);
@@ -195,14 +213,36 @@ static __always_inline void emit(__u64 ts, __u64 size, __u64 addr,
     bpf_ringbuf_submit(e, 0);
 }
 
+// copy_alloc copies the allocating stack of some allocations, and returns the
+// copy's id. ctx is the uretprobe's, so the registers are the caller's.
+static __always_inline __u64 copy_alloc(void *ctx, __u64 size, __s32 sid)
+{
+    struct stackcopy_state *sc = stackcopy_begin();
+    if (!sc)
+        return 0;
+    __u32 p = stackcopy_draw(sc, size);
+    if (!p)
+        return 0;
+    __u64 id = stackcopy_take(sc, ctx, p, size, sid);
+    if (!id)
+        return 0;
+    struct copied_alloc ca = {.size = size};
+    // No room: ptop finds no row for the copy and leaves it out of the live
+    // set, and the free has nothing to stamp.
+    if (bpf_map_update_elem(&heap_copies, &id, &ca, BPF_NOEXIST))
+        return 0;
+    return id;
+}
+
 static __always_inline void do_alloc(__u64 ptr, __u64 size, __s32 sid,
-                                     __u32 op, __u32 tgid)
+                                     __u32 op, __u32 tgid, __u64 copy)
 {
     __u64 now = bpf_ktime_get_ns();
     struct alloc_info ai = {
         .size     = size,
         .ts_ns    = now,
         .stack_id = sid,
+        .copy     = copy,
     };
     bpf_map_update_elem(&heap_allocs, &ptr, &ai, BPF_ANY);
 
@@ -235,10 +275,17 @@ static __always_inline void do_free(__u64 ptr, __u32 tgid)
     // Attribute the freed bytes back to the ALLOC site, not the free site.
     struct callsite_stat *cs = bpf_map_lookup_elem(&heap_callsite_live, &sid);
     if (cs) {
-        __sync_fetch_and_add(&cs->live_bytes, -(__s64)size);
+        ATOMIC_ADD(&cs->live_bytes, -(__s64)size);
         __sync_fetch_and_add(&cs->live_count, -1);
         __sync_fetch_and_add(&cs->lifetime_sum_ns, lifetime);
         __sync_fetch_and_add(&cs->lifetime_count, 1);
+    }
+
+    __u64 copy = ai->copy;
+    if (copy) {
+        struct copied_alloc *ca = bpf_map_lookup_elem(&heap_copies, &copy);
+        if (ca)
+            ca->lifetime_ns = lifetime ? lifetime : 1;
     }
 
     __u32 flags = (size >= HEAP_LARGE_THRESHOLD) ? HEAP_FLAG_LARGE : 0;
@@ -282,7 +329,12 @@ static __always_inline void exit_alloc(void *ctx, __u64 ret)
     __u32 tgid    = (__u32)(pt >> 32);
     bpf_map_delete_elem(&heap_inflight, &pt);
     // Only a block that exists needs a site: an OOM records nothing.
-    __s32 sid = ret != 0 ? (__s32)bpf_get_stackid(ctx, &heap_stacks, BPF_F_USER_STACK) : -1;
+    __s32 sid = -1;
+    __u64 copy = 0;
+    if (ret != 0) {
+        sid = (__s32)bpf_get_stackid(ctx, &heap_stacks, BPF_F_USER_STACK);
+        copy = copy_alloc(ctx, size, sid);
+    }
 
     if (op == OP_REALLOC) {
         // realloc(p, n): the old block is released iff realloc returned a
@@ -291,13 +343,13 @@ static __always_inline void exit_alloc(void *ctx, __u64 ret)
         if (old_ptr != 0 && (ret != 0 || size == 0))
             do_free(old_ptr, tgid);
         if (ret != 0)
-            do_alloc(ret, size, sid, OP_REALLOC, tgid);
+            do_alloc(ret, size, sid, OP_REALLOC, tgid, copy);
         return;
     }
 
     // malloc / calloc — ret==0 is OOM, emit nothing.
     if (ret != 0)
-        do_alloc(ret, size, sid, op, tgid);
+        do_alloc(ret, size, sid, op, tgid, copy);
 }
 
 SEC("uprobe/malloc")

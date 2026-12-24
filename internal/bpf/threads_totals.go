@@ -14,6 +14,7 @@ type ThreadState struct {
 	OffKind       uint64 // offAsleep, offRunnable or offExited
 	OffClass      uint32 // the open asleep interval's OffCPUClass; 0 unclassified
 	OffStack      int32  // its user stack id, or OffCPUStackNone / OffCPUStackLost
+	OffCopy       uint64 // the copy of that stack (#221), 0 for none
 }
 
 // openAsleep is how long the thread's open asleep interval has lasted at at,

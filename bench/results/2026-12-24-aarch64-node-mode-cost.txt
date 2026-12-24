@@ -1,0 +1,90 @@
+What node mode costs the machine it records (#214)
+==================================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM)
+kernel        7.3.8-26-omarchy
+ptop          feat/214-node-mode, eBPF build (-tags=ebpf), default ring (64 MiB)
+workload      bench/nodeload/nodeload.c, cc -O2 -static, one thread:
+                exec  30,000 posix_spawn + wait of itself, which exits at once
+                conn  400,000 TCP connects to a listener of its own on loopback,
+                      each accepted, then closed by a reset. Each is two
+                      records: a connect and an accept
+procedure     sudo bench/nodeload/run.sh <ptop> <probecost>: five rounds, with
+              and without ptop --node, in alternating order
+
+"cpu ns/op" is the workload's own CPU time, children included: the programs run
+on its thread. "ptop % core" is ptop's on-CPU time over the run (schedstat).
+"ns/run" is the kernel's own run time of each program (probecost).
+
+1. The final design: a record wakes the reader only past a quarter of the
+   kernel's 4 MiB ring, at most once a millisecond; otherwise the reader reads
+   every 100ms. The ring in ptop is packed segments, GOGC 20.
+
+load      arm     cpu ns/op     ops/s  ptop % core   ptop RSS
+exec  r1  none        90336     11471                        
+exec  r1  node        92110     11212         2.5%     37 MiB
+exec  r2  node        91882     11239         2.7%     37 MiB
+exec  r2  none        90177     11502                        
+exec  r3  none        89230     11630                        
+exec  r3  node        91936     11242         2.6%     37 MiB
+exec  r4  node        90819     11383         2.6%     37 MiB
+exec  r4  none        89609     11583                        
+exec  r5  none        89518     11555                        
+exec  r5  node        85058     12196         3.0%     37 MiB
+conn  r1  none         8383    117816                        
+conn  r1  node         9222    106901        27.5%    112 MiB
+conn  r2  node         9111    108132        25.9%    111 MiB
+conn  r2  none         8651    115324                        
+conn  r3  none         8474    116564                        
+conn  r3  node         9016    109460        25.5%    110 MiB
+conn  r4  node         8939    110443        25.9%    110 MiB
+conn  r4  none         8461    116817                        
+conn  r5  none         8565    115223                        
+conn  r5  node         9329    105575        26.9%    110 MiB
+
+programs, under exec:
+program              type             runs/s    ns/run   % of a core
+handle_node_exec     TracePoint        11322       360        0.408%
+handle_node_cred     Kprobe            11322        92        0.105%
+
+programs, under conn:
+program              type             runs/s    ns/run   % of a core
+handle_node_tcp      TracePoint       641703        46        2.928%
+handle_node_exec     TracePoint            2       778        0.000%
+handle_node_cred     Kprobe                2       333        0.000%
+
+   A program start pays under 3 us (r5 read less with ptop than without: the
+   host's noise). A connection pays 0.5 to 0.8 us, two records and six state
+   transitions. The ring was full in every conn run.
+
+2. The first design: every record wakes the reader, an allocation per event,
+   GOGC 100.
+
+load      arm     cpu ns/op     ops/s  ptop % core   ptop RSS
+exec  r1  none        90669     11447
+exec  r1  node        99576     10405        11.7%     40 MiB
+exec  r2  node       103543      9891        11.8%     40 MiB
+exec  r2  none        92011     11244
+exec  r3  none        89249     11603
+exec  r3  node       100547     10295        12.0%     43 MiB
+exec  r4  node        99735     10359        10.9%     42 MiB
+exec  r4  none        89765     11514
+exec  r5  none        88944     11583
+exec  r5  node        99982     10368        12.1%     42 MiB
+conn  r1  none         8376    117953
+conn  r1  node        19859     49949        35.7%    212 MiB
+conn  r2  node        19897     49884        34.8%    214 MiB
+conn  r2  none         8389    117760
+conn  r3  none         8677    115012
+conn  r3  node        22812     43532        35.8%    199 MiB
+conn  r4  node        28204     35035        36.5%    198 MiB
+conn  r4  none        11836     83238
+conn  r5  none        10194     96813
+conn  r5  node        23578     42113        35.2%    200 MiB
+
+program              type             runs/s    ns/run   % of a core
+handle_node_exec     TracePoint        10535      7176        7.560%   (exec)
+handle_node_cred     Kprobe            10534        90        0.095%   (exec)
+handle_node_tcp      TracePoint       322880      1342       43.324%   (conn)

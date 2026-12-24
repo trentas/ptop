@@ -63,7 +63,7 @@ func TestOutlookFullSetRunsEverything(t *testing.T) {
 func TestOutlookReadmeSetcapDropsTheVersionStampedCollectors(t *testing.T) {
 	got := blockedCollectors(readmeSetcap(), true)
 	sort.Strings(got)
-	want := []string{"gopause", "heap", "jvmpause", "network", "tls"}
+	want := []string{"gopause", "heap", "jvmpause", "network", "node", "tls"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
@@ -93,7 +93,7 @@ func TestOutlookSysAdminAloneRecoversNothing(t *testing.T) {
 	s.HasSysAdmin = true
 	got := blockedCollectors(s, true)
 	sort.Strings(got)
-	if want := "gopause,heap,jvmpause,network,tls"; strings.Join(got, ",") != want {
+	if want := "gopause,heap,jvmpause,network,node,tls"; strings.Join(got, ",") != want {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
 }
@@ -294,7 +294,7 @@ func TestStartupAdvisorySkipsWhatWasNotAskedFor(t *testing.T) {
 	}
 
 	adv = startupAdvisory(readmeSetcap(), true,
-		map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true, "network": true})
+		map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true, "network": true, "node": true})
 	if adv != "" {
 		t.Errorf("nothing requested is blocked; advisory should be empty:\n%s", adv)
 	}
@@ -388,7 +388,7 @@ var programToCollector = map[string]string{
 	"futex.bpf.c": "futex", "security.bpf.c": "security", "proc.bpf.c": "lifecycle",
 	"signal.bpf.c": "signals", "heap.bpf.c": "heap", "goalloc.bpf.c": "heap",
 	"tls.bpf.c": "tls", "gopause.bpf.c": "gopause", "jvmpause.bpf.c": "jvmpause",
-	"waits.bpf.c": "waits",
+	"waits.bpf.c": "waits", "node.bpf.c": "node",
 	// The heap probe's trap cost, calibrated on a ptop function (#154).
 	"calib.bpf.c": "heap",
 }

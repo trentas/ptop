@@ -11,8 +11,9 @@
 #
 # bpf_probe_read_user and bpf_probe_read_user_str read a process's memory.
 # They are listed for io (the paths a call passed), syscalls (a failed path
-# call's path, #242), tls (the plaintext) and cpuprof (the top of the stack,
-# which ptop unwinds and never sends on, #221) only. TestUserReadsAreFiltered
+# call's path, #242), tls (the plaintext), and cpuprof, futex, heap, offcpu
+# and security (the top of the stack, which ptop unwinds and never sends on,
+# #221) only. TestUserReadsAreFiltered
 # proves every such call is reached through the target filter, and pins the
 # programs that make one.
 #
@@ -44,12 +45,19 @@ cpuprof.bpf.o   bpf_task_pt_regs
 
 futex.bpf.o     bpf_current_task_under_cgroup
 futex.bpf.o     bpf_get_current_pid_tgid
+futex.bpf.o     bpf_get_current_task_btf
 futex.bpf.o     bpf_get_ns_current_pid_tgid
+futex.bpf.o     bpf_get_prandom_u32
 futex.bpf.o     bpf_get_stackid
 futex.bpf.o     bpf_ktime_get_ns
 futex.bpf.o     bpf_map_delete_elem
 futex.bpf.o     bpf_map_lookup_elem
 futex.bpf.o     bpf_map_update_elem
+futex.bpf.o     bpf_probe_read_kernel
+futex.bpf.o     bpf_probe_read_user
+futex.bpf.o     bpf_ringbuf_reserve
+futex.bpf.o     bpf_ringbuf_submit
+futex.bpf.o     bpf_task_pt_regs
 
 goalloc.bpf.o   bpf_current_task_under_cgroup
 goalloc.bpf.o   bpf_get_current_pid_tgid
@@ -73,11 +81,13 @@ gopause.bpf.o   bpf_map_update_elem
 heap.bpf.o      bpf_current_task_under_cgroup
 heap.bpf.o      bpf_get_current_pid_tgid
 heap.bpf.o      bpf_get_ns_current_pid_tgid
+heap.bpf.o      bpf_get_prandom_u32
 heap.bpf.o      bpf_get_stackid
 heap.bpf.o      bpf_ktime_get_ns
 heap.bpf.o      bpf_map_delete_elem
 heap.bpf.o      bpf_map_lookup_elem
 heap.bpf.o      bpf_map_update_elem
+heap.bpf.o      bpf_probe_read_user
 heap.bpf.o      bpf_ringbuf_reserve
 heap.bpf.o      bpf_ringbuf_submit
 
@@ -137,12 +147,17 @@ proc.bpf.o      bpf_seq_write
 
 security.bpf.o  bpf_current_task_under_cgroup
 security.bpf.o  bpf_get_current_pid_tgid
+security.bpf.o  bpf_get_current_task_btf
 security.bpf.o  bpf_get_ns_current_pid_tgid
+security.bpf.o  bpf_get_prandom_u32
 security.bpf.o  bpf_get_stackid
 security.bpf.o  bpf_ktime_get_ns
 security.bpf.o  bpf_map_lookup_elem
+security.bpf.o  bpf_probe_read_kernel
+security.bpf.o  bpf_probe_read_user
 security.bpf.o  bpf_ringbuf_reserve
 security.bpf.o  bpf_ringbuf_submit
+security.bpf.o  bpf_task_pt_regs
 
 signal.bpf.o    bpf_get_current_cgroup_id
 signal.bpf.o    bpf_get_current_comm
@@ -163,11 +178,33 @@ syscalls.bpf.o  bpf_map_update_elem
 syscalls.bpf.o  bpf_probe_read_kernel
 syscalls.bpf.o  bpf_probe_read_user_str
 
+node.bpf.o      bpf_get_current_cgroup_id
+node.bpf.o      bpf_get_current_comm
+node.bpf.o      bpf_get_current_pid_tgid
+node.bpf.o      bpf_get_current_task
+node.bpf.o      bpf_get_current_uid_gid
+node.bpf.o      bpf_ktime_get_boot_ns
+node.bpf.o      bpf_ktime_get_ns
+node.bpf.o      bpf_map_lookup_elem
+node.bpf.o      bpf_probe_read_kernel
+node.bpf.o      bpf_probe_read_kernel_str
+node.bpf.o      bpf_ringbuf_query
+node.bpf.o      bpf_ringbuf_reserve
+node.bpf.o      bpf_ringbuf_submit
+
+offcpu.bpf.o    bpf_current_task_under_cgroup
+offcpu.bpf.o    bpf_get_current_pid_tgid
 offcpu.bpf.o    bpf_get_current_task
 offcpu.bpf.o    bpf_get_current_task_btf
+offcpu.bpf.o    bpf_get_ns_current_pid_tgid
+offcpu.bpf.o    bpf_get_prandom_u32
 offcpu.bpf.o    bpf_get_stackid
+offcpu.bpf.o    bpf_ktime_get_ns
 offcpu.bpf.o    bpf_map_lookup_elem
 offcpu.bpf.o    bpf_probe_read_kernel
+offcpu.bpf.o    bpf_probe_read_user
+offcpu.bpf.o    bpf_ringbuf_reserve
+offcpu.bpf.o    bpf_ringbuf_submit
 offcpu.bpf.o    bpf_task_pt_regs
 
 threads.bpf.o   bpf_current_task_under_cgroup

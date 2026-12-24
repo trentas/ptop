@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
 	"github.com/trentas/ptop/pkg/symbol"
@@ -693,6 +695,37 @@ func TestToEventWaits(t *testing.T) {
 	}
 	if w.GetCycles()[0].GetEdges()[0].GetOwnerTid() != 12 || w.GetRoots()[0].GetKind() != pb.WaitKind_WAIT_KIND_SOCKET {
 		t.Errorf("cycles %v roots %v", w.GetCycles(), w.GetRoots())
+	}
+}
+
+// Unknown and none are different build-ids, a time that was not measured is
+// absent, and a path that is not UTF-8 does not fail the message (#290).
+func TestToEventLoadedModules(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	ev := toEvent(1, "", collector.LoadedModules{Timestamp: t0, Omitted: 2,
+		Packages: collector.PackageSources{DistroID: "debian", DBs: []collector.PackageDB{{Type: collector.PackageRPM, Err: "no"}}},
+		Modules: []collector.LoadedModule{
+			{Path: "/lib/a\xff.so", AtAttach: true, BuildIDKnown: true},
+			{Path: "/lib/b.so", MappedAfter: t0, MappedBy: t0.Add(1), UnmappedBy: t0.Add(2), Deleted: true,
+				Package: &collector.ModulePackage{Type: collector.PackageDeb, Name: "b", Version: "1", Arch: "amd64"}},
+		}})
+	if ev.GetCategory() != pb.Category_CATEGORY_PROCESS || ev.GetTsUnixNano() != t0.UnixNano() {
+		t.Errorf("envelope %v", ev)
+	}
+	if _, err := proto.Marshal(ev); err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	m := ev.GetLoadedModules()
+	a, b := m.GetModules()[0], m.GetModules()[1]
+	if a.BuildId == nil || *a.BuildId != "" || a.MappedAfterUnixNano != nil || a.MappedByUnixNano != nil || a.UnmappedByUnixNano != nil || a.Package != nil {
+		t.Errorf("a file with no build-id, mapped at attach: %v", a)
+	}
+	if b.BuildId != nil || b.GetMappedByUnixNano() != t0.UnixNano()+1 || b.GetUnmappedByUnixNano() != t0.UnixNano()+2 || !b.GetDeleted() ||
+		b.GetPackage().GetType() != pb.PackageType_PACKAGE_TYPE_DEB {
+		t.Errorf("a file whose build-id could not be read: %v", b)
+	}
+	if db := m.GetPackages().GetDatabases()[0]; db.GetType() != pb.PackageType_PACKAGE_TYPE_RPM || db.GetRead() || m.GetOmitted() != 2 {
+		t.Errorf("sources %v omitted %d", m.GetPackages(), m.GetOmitted())
 	}
 }
 
