@@ -1,0 +1,71 @@
+What finding an SSL's socket in its syscalls costs (#297)
+=========================================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work;
+              load average 4-7 during the runs)
+kernel        7.3.8
+openssl       4.1.1
+ptop          feat/297-tls-fd-from-socket-call against main, eBPF builds
+              (-tags=ebpf), both with --tls-classify and every other probe off
+target        bench/tlsload/tlsload.c: one connection made before the attach, so
+              main has no destination for it and the branch checks its socket at
+              every call. 500,000 SSL_writes of 64 bytes, 150,000 of 4 KiB.
+command       sudo env PATH="$PATH" bench/tlsload/fd.sh <ptop-main> <ptop-branch>
+
+"cpu ns/call" is the target thread's CPU time per SSL_write. "getppid" and
+"write" are the thread CPU time per call of ANOTHER process (syscalls.c, fastest
+of 15 rounds): what the host pays. The host's speed moves with its load (#273):
+compare arms within a round.
+
+1. The target's call, and the host's syscalls with the tls probe alone
+
+ size round arm     cpu ns/call   calls/s  getppid ns  write ns
+   64    r1 none           1435    544383         169       237
+   64    r1 main           6061    137537         231       294
+   64    r1 branch         7871    102936         233       314
+   64    r2 main           6143    116172         182       205
+   64    r2 branch         8457     83115         252       301
+   64    r2 none           1390    633423         171       220
+   64    r3 branch         6094    157986         269       330
+   64    r3 none           1282    720813         172       208
+   64    r3 main           3914    254891         163       217
+ 4096    r1 none           8815    102909         195       220
+ 4096    r1 main           7943    103288         158       198
+ 4096    r1 branch         7812    121932         238       298
+ 4096    r2 main           6019    156933         163       205
+ 4096    r2 branch         7667    125159         227       277
+ 4096    r2 none           5045    190027         161       200
+ 4096    r3 branch         8978    104158         225       300
+ 4096    r3 none           4771    198194         170       203
+ 4096    r3 main           6946    137686         186       237
+
+2. The host's syscalls beside syscalls, io and futex, on raw_syscalls already
+
+round arm                       getppid ns  write ns
+   r1 3 probes, with tls               370       463
+   r1 3 probes, without tls            384       420
+   r2 3 probes, without tls            347       518
+   r2 3 probes, with tls               402       523
+   r3 3 probes, with tls               426       517
+   r3 3 probes, without tls            453       603
+   r4 3 probes, without tls            509       598
+   r4 3 probes, with tls               537       693
+   r5 3 probes, with tls               435       577
+   r5 3 probes, without tls            508       696
+
+Reading
+-------
+
+The target: a 64-byte SSL_write costs +1.8 to +2.3us over main. Main timed a
+write by its entry alone; the branch counts it at its return, which is a second
+trap, and looks at the socket. At 4 KiB the difference is -0.1 to +2.0us.
+
+The host, tls alone: +39 to +106ns on a syscall the probe does not match and +63
+to +113ns on one it does, leaving out the first round, where main read as high
+as the branch. Most of it is raw_syscalls being on at all: 0.7% of a core at
+100,000 syscalls a second.
+
+The host, beside the default probes: -73 to +55ns, within the noise. What tls
+adds there is one more program on an event that is already traced.

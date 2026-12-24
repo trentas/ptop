@@ -263,11 +263,20 @@ var ebpfCollectors = []struct {
 	{"heap", attachUprobe, false},
 	{"gopause", attachUprobe, false},
 	{"jvmpause", attachUprobe, false},
-	{"tls", attachUprobe, false},
+	// The tracepoint finds the socket of an SSL older than the capture
+	// (#297); the probe runs without it (tracepointGaps).
+	{"tls", attachUprobe | attachTracepoint, false},
 	// Node mode (#214): no target, and no --disable name. A kprobe on
 	// commit_creds and tp_btf on cgroup_mkdir beside its tracepoints.
 	{NodeProbe, attachTracepoint | attachKprobe | attachRawTP, false},
 }
+
+// tlsNoSocketGap is what the tls probe does not see without its tracepoint.
+const tlsNoSocketGap = "no destination for a connection whose SSL_set_fd ran before the attach, or whose socket is behind a BIO"
+
+// tracepointGaps names the collectors that run without their tracepoints, and
+// what each then misses.
+var tracepointGaps = map[string]string{"tls": tlsNoSocketGap}
 
 // NodeProbe names node mode's probe in --caps and in a dump's coverage.
 const NodeProbe = "node"
@@ -326,7 +335,7 @@ func outlook(s CapStatus, ebpfEmbedded bool) []CollectorOutlook {
 			o.WillRun, o.Blocker = false, "/proc/self/mem unreadable — CAP_DAC_READ_SEARCH (kprobe- and uprobe-type programs are loaded with the kernel version read from it)"
 		case c.how&attachUprobe != 0 && !s.IsRoot && !s.HasSysAdmin && !s.UprobeMulti:
 			o.WillRun, o.Blocker = false, "CAP_SYS_ADMIN (uprobe PMU in perf_event_open; the uprobe multi link did not attach without it"+uprobeMultiWhy(s)+")"
-		case c.how&attachTracepoint != 0 && !s.TracefsReadable:
+		case c.how&attachTracepoint != 0 && !s.TracefsReadable && tracepointGaps[c.name] == "":
 			o.WillRun, o.Blocker = false, tracefsBlocker(s)
 		}
 		if o.WillRun {
@@ -334,6 +343,9 @@ func outlook(s CapStatus, ebpfEmbedded bool) []CollectorOutlook {
 				o.WillRun, o.Blocker = false, blocker
 			} else {
 				o.Partial = gaps
+			}
+			if gap := tracepointGaps[c.name]; gap != "" && !s.TracefsReadable {
+				o.Partial = append(slices.Clone(o.Partial), gap+": "+tracefsBlocker(s))
 			}
 		}
 		o.Degraded = !o.WillRun && c.procFallback

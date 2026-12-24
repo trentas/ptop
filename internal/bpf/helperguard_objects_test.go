@@ -48,8 +48,8 @@ var userReadPrograms = map[string][]string{
 	"offcpu.bpf.o":   {"offcpu_classify"},
 	"security.bpf.o": {"handle_sec_sys_enter"},
 	"syscalls.bpf.o": {"handle_sys_exit"}, // a failed path call's path (#242)
-	"tls.bpf.o": {"uprobe_ssl_write", "uretprobe_ssl_read",
-		"uretprobe_ssl_read_ex", "uretprobe_ssl_write_ex"}, // the count through its pointer, and the plaintext (#216)
+	"tls.bpf.o": {"uretprobe_ssl_read", "uretprobe_ssl_read_ex",
+		"uretprobe_ssl_write", "uretprobe_ssl_write_ex"}, // the count through its pointer, and the plaintext (#216)
 }
 
 func loadCompiled(t *testing.T) map[string]*ebpf.CollectionSpec {

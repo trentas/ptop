@@ -23,6 +23,7 @@ import (
 type TLSClassifyCollector struct {
 	tracer *bpf.TLSTracer
 	attach string
+	gaps   []string
 	ch     chan interface{}
 	stop   chan struct{}
 	wg     sync.WaitGroup
@@ -54,7 +55,7 @@ func (c *TLSClassifyCollector) Start(pid int) error {
 		return fmt.Errorf("tls eBPF: %w", err)
 	}
 	c.tracer = tracer
-	c.attach = tracer.AttachMode()
+	c.attach, c.gaps = tracer.AttachMode(), tracer.CoverageGaps()
 	c.listeners = &tlsListeners{
 		read:   func() []netEndpoint { return readListeners(pid) },
 		now:    monotonicNs,
@@ -88,6 +89,9 @@ func (c *TLSClassifyCollector) Subscribe() <-chan interface{} { return c.ch }
 
 // UprobeAttach is the path the probe's uprobes took (#218), read at Start.
 func (c *TLSClassifyCollector) UprobeAttach() string { return c.attach }
+
+// CoverageGaps is what the probe attached without, read at Start.
+func (c *TLSClassifyCollector) CoverageGaps() []string { return c.gaps }
 
 // readLoop counts each record into the aggregate. One record buffer is
 // reused, and consume zeroes it after each record.

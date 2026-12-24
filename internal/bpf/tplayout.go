@@ -412,6 +412,8 @@ var tracepointRoles = map[string]struct {
 	"lifecycle/handle_oom":    {optional: true},
 	// SELinux's event, absent on a kernel without it.
 	"security/tp_selinux_audited": {optional: true},
+	// The socket of an SSL whose SSL_set_fd was not seen (#297).
+	"tls/handle_enter_tls": {optional: true},
 	// Node mode runs on whichever of its hooks attached (#214).
 	"node/handle_node_exec": {optional: true},
 	"node/handle_node_tcp":  {optional: true},

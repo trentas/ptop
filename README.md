@@ -319,8 +319,9 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > 97, a key's prefix), and the classifiers are versioned. The text is zeroed
 > once classified, and nothing on the wire can carry it. It runs on the
 > stream, the export and `--for`, not beside `--tls`, and `--mcp` refuses it.
-> An SSL whose socket was set before ptop attached reads `no_fd`, as does one
-> given a BIO of its own; a value split across two calls or compressed is not
+> A connection opened before ptop attached has its destination too, from the
+> socket its first call uses (#297). An SSL on a memory BIO (Node, some curl
+> builds) touches no socket and reads `no_fd`; a value split across two calls or compressed is not
 > seen. Calls the ring had no room for are counted, never dropped silently.
 
 ### Keys
@@ -553,7 +554,7 @@ stream's probe set reports it `disabled`.
 - `proc.bpf.c` — `sched_process_{fork,exec,exit}` → exec-lineage subtree
 - `node.bpf.c` — node mode's hooks (`--node`, #214): every exec, TCP connect and accept, and credential change on the machine, each with its cgroup's id; and each cgroup's creation, so a container that has ended still has a name. No target filter, and nothing on the path of a syscall, a packet or a context switch. Needs the kernel's BTF
 - `security.bpf.c` — PROT_EXEC `mmap`/`mprotect` + SELinux AVC denials
-- `tls.bpf.c` — libssl `SSL_write`/`SSL_read` (and `_ex`) uprobes → plaintext (opt-in `--tls`), or counts by data class and destination (`--tls-classify`, #216). Reads each call's socket endpoints through the kernel's BTF
+- `tls.bpf.c` — libssl `SSL_write`/`SSL_read` (and `_ex`) uprobes → plaintext (opt-in `--tls`), or counts by data class and destination (`--tls-classify`, #216). Reads each call's socket endpoints through the kernel's BTF, and finds the socket of an SSL whose fd it never saw set on `raw_syscalls/sys_enter` (#297)
 
 ### What it costs the process it watches
 

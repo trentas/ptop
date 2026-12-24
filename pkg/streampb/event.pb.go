@@ -435,8 +435,10 @@ const (
 	// Accepted on one of the target's listeners: the listener's port. A
 	// caller's address is personal data too, and is not kept.
 	TlsDestinationKind_TLS_DESTINATION_KIND_ACCEPTED TlsDestinationKind = 2
-	// The library was given no fd (a BIO of its own: curl, Node): the socket
-	// is not known.
+	// The call touched no socket and the SSL has none ptop knows: a memory BIO
+	// (Node, some curl builds), or an SSL inside another. A connection older
+	// than the capture has its destination from its first call (#297), unless
+	// that call was served from data already read.
 	TlsDestinationKind_TLS_DESTINATION_KIND_NO_FD TlsDestinationKind = 3
 	// The fd is no inet socket, or could not be read.
 	TlsDestinationKind_TLS_DESTINATION_KIND_NOT_INET TlsDestinationKind = 4
