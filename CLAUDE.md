@@ -1686,6 +1686,14 @@ renders to.
   rlimit package reads `/proc` in its `init()`, and keeps the error.
 - **A new collector needs a row** (`probeCases`), or a reason not to have one:
   `TestEveryCollectorHasARow`.
+- **A row that missed its event is measured twice** (`secondLook`), on a new
+  target and with a new attach.
+  - On the emulated arm64 machines about one attach in a hundred leaves
+    `raw_syscalls` silent for the whole machine: a new process is not seen
+    either, while the same filter matches at `sched_switch`. It lasts until
+    every probe on the tracepoint detaches.
+  - It failed the gate on one row, on 5.10 and on 6.18, in two runs that
+    changed nothing there. A probe that is blind on a kernel misses twice.
 - **The VM's init is told it is one** (`KERNELMATRIX_INIT` on the kernel's
   command line), and refuses where `/proc` is a mount already. Being pid 1 was
   the first test. The node row starts its container as pid 1 of a pid
