@@ -264,7 +264,13 @@ var ebpfCollectors = []struct {
 	{"gopause", attachUprobe, false},
 	{"jvmpause", attachUprobe, false},
 	{"tls", attachUprobe, false},
+	// Node mode (#214): no target, and no --disable name. A kprobe on
+	// commit_creds and tp_btf on cgroup_mkdir beside its tracepoints.
+	{NodeProbe, attachTracepoint | attachKprobe | attachRawTP, false},
 }
+
+// NodeProbe names node mode's probe in --caps and in a dump's coverage.
+const NodeProbe = "node"
 
 // CollectorOutlook is what one subsystem is expected to do with the privileges
 // this process actually holds — decided BEFORE anything attaches, which is the

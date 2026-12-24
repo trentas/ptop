@@ -1,0 +1,108 @@
+//go:build linux && ebpf
+
+package main
+
+import (
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"runtime"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+)
+
+// The Go target: every behaviour a collector is asked to see, over and over
+// until stdin closes. One is enough for an event, and repeating them means no
+// collector has to be attached at a given instant.
+
+// matrixBurn is the function the CPU profile has to name.
+//
+//go:noinline
+func matrixBurn(until time.Time) (n uint64) {
+	for time.Now().Before(until) {
+		for i := range uint64(2000) {
+			n = n*31 + i
+		}
+	}
+	return n
+}
+
+var (
+	sink      any
+	futexWord uint32
+	hangWord  uint32
+)
+
+const (
+	dataFile         = "/ptop-matrix.data" // below os.TempDir()
+	futexWaitPrivate = 128                 // FUTEX_WAIT | FUTEX_PRIVATE_FLAG
+)
+
+func runTarget(peer string) {
+	// Blocked for good: what waits reports.
+	go func() {
+		runtime.LockOSThread()
+		for {
+			_, _, _ = unix.Syscall6(unix.SYS_FUTEX, uintptr(unsafe.Pointer(&hangWord)), futexWaitPrivate, 0, 0, 0, 0)
+		}
+	}()
+	// Contended futex waits, and sleeps for offcpu.
+	go func() {
+		runtime.LockOSThread()
+		ts := unix.NsecToTimespec(int64(5 * time.Millisecond))
+		for {
+			_, _, _ = unix.Syscall6(unix.SYS_FUTEX, uintptr(unsafe.Pointer(&futexWord)), futexWaitPrivate, 0, uintptr(unsafe.Pointer(&ts)), 0, 0)
+			_ = unix.Nanosleep(&ts, nil)
+		}
+	}()
+	go func() {
+		runtime.LockOSThread()
+		for {
+			sink = matrixBurn(time.Now().Add(20 * time.Millisecond))
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	// A connection long enough for a reading to hold it.
+	go func() {
+		for {
+			if c, err := net.Dial("tcp4", peer); err == nil {
+				_, _ = c.Write(make([]byte, 1000))
+				_, _ = io.ReadFull(c, make([]byte, 1000))
+				time.Sleep(3 * time.Second)
+				_ = c.Close()
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	go func() {
+		for i := 0; ; i++ {
+			for range 50 {
+				unix.Getppid()
+			}
+			if f, err := os.Create(os.TempDir() + dataFile); err == nil {
+				_, _ = f.Write(make([]byte, 4096))
+				_ = f.Close()
+			}
+			for _, prot := range []int{unix.PROT_READ | unix.PROT_WRITE, unix.PROT_READ | unix.PROT_EXEC} {
+				if b, err := unix.Mmap(-1, 0, 4096, prot, unix.MAP_PRIVATE|unix.MAP_ANON); err == nil {
+					_ = unix.Munmap(b)
+				}
+			}
+			for range 32 {
+				sink = make([]byte, 256<<10)
+			}
+			runtime.GC()
+			_ = unix.Kill(os.Getpid(), unix.SIGURG)
+			if i%10 == 0 {
+				_ = exec.Command("/proc/self/exe", "-noop").Run()
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	fmt.Println("ready")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}

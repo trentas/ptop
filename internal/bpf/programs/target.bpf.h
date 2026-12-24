@@ -50,6 +50,23 @@
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 
+/*
+ * ATOMIC_ADD — __sync_fetch_and_add for a value the compiler can see through.
+ *
+ * LLVM rewrites the addition it understands: adding a negation becomes a
+ * subtraction, and adding a constant zero an OR. BPF has neither without a
+ * fetch, and no kernel before 5.12 takes an atomic with one ("BPF_STX uses
+ * reserved fields"), so the whole object fails to load there. Hiding where the
+ * value came from keeps it an addition. TestObjectsUseNoFetchingAtomics fails
+ * on one that got through.
+ */
+#define ATOMIC_ADD(p, v)                  \
+    do {                                  \
+        __u64 __v = (__u64)(v);           \
+        asm volatile("" : "+r"(__v));     \
+        __sync_fetch_and_add((p), __v);   \
+    } while (0)
+
 #define PTOP_TARGET_PID    0
 #define PTOP_TARGET_CGROUP 1
 #define PTOP_TARGET_TREE   2

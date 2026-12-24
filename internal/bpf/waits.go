@@ -72,7 +72,7 @@ func OpenWaitsTracer(pid int) (*WaitsTracer, error) {
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {
-		return nil, fmt.Errorf("load waits iterator: %w", err)
+		return nil, fmt.Errorf("load waits iterator: %w", needsTaskPtRegs(err))
 	}
 	cfg := struct{ NsInum, Tgid uint32 }{uint32(f.Ino), f.Pid}
 	if err := coll.Maps["waits_cfg"].Put(uint32(0), cfg); err != nil {

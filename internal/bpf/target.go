@@ -139,7 +139,7 @@ func ResolveCgroupSpec(spec string) (path string, id uint64, err error) {
 	if err != nil {
 		return "", 0, fmt.Errorf("read mountinfo: %w", err)
 	}
-	root, err := cgroup2Root(string(mi))
+	root, err := Cgroup2Mount(string(mi))
 	if err != nil {
 		return "", 0, err
 	}
@@ -233,7 +233,7 @@ func CgroupOfPID(pid int) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read mountinfo: %w", err)
 	}
-	root, err := cgroup2Root(string(mi))
+	root, err := Cgroup2Mount(string(mi))
 	if err != nil {
 		return "", err
 	}

@@ -79,14 +79,14 @@ func (t Target) validate() error {
 	return nil
 }
 
-// cgroup2Root returns the mount point of the unified (v2) hierarchy, given the
+// Cgroup2Mount returns the mount point of the unified (v2) hierarchy, given the
 // contents of /proc/self/mountinfo.
 //
 // v2 is required: the cgroup id the BPF helpers report is the one from the
 // default hierarchy, so on a cgroup v1-only host there is nothing meaningful
 // to target. On a hybrid host the first cgroup2 mount is the unified one
 // (customarily /sys/fs/cgroup/unified).
-func cgroup2Root(mountinfo string) (string, error) {
+func Cgroup2Mount(mountinfo string) (string, error) {
 	for _, line := range strings.Split(mountinfo, "\n") {
 		// mountinfo separates the variable-length optional fields from the
 		// fstype with a literal " - ".

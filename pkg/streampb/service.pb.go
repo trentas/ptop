@@ -371,7 +371,13 @@ type TargetInfo struct {
 	Limits *CgroupLimits `protobuf:"bytes,9,opt,name=limits,proto3" json:"limits,omitempty"`
 	// TREE mode (#226): how the tree was followed, and what command it is.
 	// Absent in the other modes.
-	Tree          *TreeScope `protobuf:"bytes,10,opt,name=tree,proto3" json:"tree,omitempty"`
+	Tree *TreeScope `protobuf:"bytes,10,opt,name=tree,proto3" json:"tree,omitempty"`
+	// The files the target has mapped executable when this subscriber
+	// subscribed (#290), with their build-ids and packages. Pid mode only.
+	// Absent when there is no reading, never an empty list: the "modules" entry
+	// of probes says why. Later changes are LoadedModules events. A
+	// CaptureReport carries it in its own modules section, not here.
+	Modules       *LoadedModules `protobuf:"bytes,11,opt,name=modules,proto3" json:"modules,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -472,6 +478,13 @@ func (x *TargetInfo) GetLimits() *CgroupLimits {
 func (x *TargetInfo) GetTree() *TreeScope {
 	if x != nil {
 		return x.Tree
+	}
+	return nil
+}
+
+func (x *TargetInfo) GetModules() *LoadedModules {
+	if x != nil {
+		return x.Modules
 	}
 	return nil
 }
@@ -1458,7 +1471,7 @@ const file_service_proto_rawDesc = "" +
 	"\n" +
 	"membership\x18\x01 \x01(\x0e2\x17.ptop.v1.TreeMembershipR\n" +
 	"membership\x12\x18\n" +
-	"\acommand\x18\x02 \x01(\tR\acommand\"\x90\x03\n" +
+	"\acommand\x18\x02 \x01(\tR\acommand\"\xc2\x03\n" +
 	"\n" +
 	"TargetInfo\x12'\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\x13.ptop.v1.TargetModeR\x04mode\x12\x10\n" +
@@ -1472,7 +1485,8 @@ const file_service_proto_rawDesc = "" +
 	"\x04host\x18\b \x01(\v2\x11.ptop.v1.HostInfoR\x04host\x12-\n" +
 	"\x06limits\x18\t \x01(\v2\x15.ptop.v1.CgroupLimitsR\x06limits\x12&\n" +
 	"\x04tree\x18\n" +
-	" \x01(\v2\x12.ptop.v1.TreeScopeR\x04tree\"\xaa\x02\n" +
+	" \x01(\v2\x12.ptop.v1.TreeScopeR\x04tree\x120\n" +
+	"\amodules\x18\v \x01(\v2\x16.ptop.v1.LoadedModulesR\amodules\"\xaa\x02\n" +
 	"\bHostInfo\x12%\n" +
 	"\x0ekernel_release\x18\x01 \x01(\tR\rkernelRelease\x12\x18\n" +
 	"\amachine\x18\x02 \x01(\tR\amachine\x12\"\n" +
@@ -1604,9 +1618,10 @@ var file_service_proto_goTypes = []any{
 	(Category)(0),                // 19: ptop.v1.Category
 	(*ProbeInfo)(nil),            // 20: ptop.v1.ProbeInfo
 	(*CgroupLimits)(nil),         // 21: ptop.v1.CgroupLimits
-	(*CollectorShed)(nil),        // 22: ptop.v1.CollectorShed
-	(*Event)(nil),                // 23: ptop.v1.Event
-	(*StackFrame)(nil),           // 24: ptop.v1.StackFrame
+	(*LoadedModules)(nil),        // 22: ptop.v1.LoadedModules
+	(*CollectorShed)(nil),        // 23: ptop.v1.CollectorShed
+	(*Event)(nil),                // 24: ptop.v1.Event
+	(*StackFrame)(nil),           // 25: ptop.v1.StackFrame
 }
 var file_service_proto_depIdxs = []int32{
 	19, // 0: ptop.v1.SubscribeRequest.categories:type_name -> ptop.v1.Category
@@ -1618,29 +1633,30 @@ var file_service_proto_depIdxs = []int32{
 	6,  // 6: ptop.v1.TargetInfo.host:type_name -> ptop.v1.HostInfo
 	21, // 7: ptop.v1.TargetInfo.limits:type_name -> ptop.v1.CgroupLimits
 	4,  // 8: ptop.v1.TargetInfo.tree:type_name -> ptop.v1.TreeScope
-	8,  // 9: ptop.v1.HostInfo.cpu:type_name -> ptop.v1.HostCpu
-	10, // 10: ptop.v1.HostInfo.virtualization:type_name -> ptop.v1.Virtualization
-	7,  // 11: ptop.v1.HostInfo.pace_method:type_name -> ptop.v1.HostPaceMethod
-	9,  // 12: ptop.v1.HostCpu.core_types:type_name -> ptop.v1.CoreType
-	2,  // 13: ptop.v1.Virtualization.state:type_name -> ptop.v1.Virtualization.State
-	12, // 14: ptop.v1.TargetBuild.main:type_name -> ptop.v1.GoModule
-	12, // 15: ptop.v1.TargetBuild.deps:type_name -> ptop.v1.GoModule
-	13, // 16: ptop.v1.TargetBuild.vcs:type_name -> ptop.v1.BuildSetting
-	12, // 17: ptop.v1.GoModule.replace:type_name -> ptop.v1.GoModule
-	5,  // 18: ptop.v1.StreamMeta.target:type_name -> ptop.v1.TargetInfo
-	22, // 19: ptop.v1.StreamMeta.shed:type_name -> ptop.v1.CollectorShed
-	23, // 20: ptop.v1.SubscribeResponse.event:type_name -> ptop.v1.Event
-	15, // 21: ptop.v1.SubscribeResponse.meta:type_name -> ptop.v1.StreamMeta
-	24, // 22: ptop.v1.ResolveStackResponse.frames:type_name -> ptop.v1.StackFrame
-	3,  // 23: ptop.v1.EventStreamService.Subscribe:input_type -> ptop.v1.SubscribeRequest
-	17, // 24: ptop.v1.EventStreamService.ResolveStack:input_type -> ptop.v1.ResolveStackRequest
-	16, // 25: ptop.v1.EventStreamService.Subscribe:output_type -> ptop.v1.SubscribeResponse
-	18, // 26: ptop.v1.EventStreamService.ResolveStack:output_type -> ptop.v1.ResolveStackResponse
-	25, // [25:27] is the sub-list for method output_type
-	23, // [23:25] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	22, // 9: ptop.v1.TargetInfo.modules:type_name -> ptop.v1.LoadedModules
+	8,  // 10: ptop.v1.HostInfo.cpu:type_name -> ptop.v1.HostCpu
+	10, // 11: ptop.v1.HostInfo.virtualization:type_name -> ptop.v1.Virtualization
+	7,  // 12: ptop.v1.HostInfo.pace_method:type_name -> ptop.v1.HostPaceMethod
+	9,  // 13: ptop.v1.HostCpu.core_types:type_name -> ptop.v1.CoreType
+	2,  // 14: ptop.v1.Virtualization.state:type_name -> ptop.v1.Virtualization.State
+	12, // 15: ptop.v1.TargetBuild.main:type_name -> ptop.v1.GoModule
+	12, // 16: ptop.v1.TargetBuild.deps:type_name -> ptop.v1.GoModule
+	13, // 17: ptop.v1.TargetBuild.vcs:type_name -> ptop.v1.BuildSetting
+	12, // 18: ptop.v1.GoModule.replace:type_name -> ptop.v1.GoModule
+	5,  // 19: ptop.v1.StreamMeta.target:type_name -> ptop.v1.TargetInfo
+	23, // 20: ptop.v1.StreamMeta.shed:type_name -> ptop.v1.CollectorShed
+	24, // 21: ptop.v1.SubscribeResponse.event:type_name -> ptop.v1.Event
+	15, // 22: ptop.v1.SubscribeResponse.meta:type_name -> ptop.v1.StreamMeta
+	25, // 23: ptop.v1.ResolveStackResponse.frames:type_name -> ptop.v1.StackFrame
+	3,  // 24: ptop.v1.EventStreamService.Subscribe:input_type -> ptop.v1.SubscribeRequest
+	17, // 25: ptop.v1.EventStreamService.ResolveStack:input_type -> ptop.v1.ResolveStackRequest
+	16, // 26: ptop.v1.EventStreamService.Subscribe:output_type -> ptop.v1.SubscribeResponse
+	18, // 27: ptop.v1.EventStreamService.ResolveStack:output_type -> ptop.v1.ResolveStackResponse
+	26, // [26:28] is the sub-list for method output_type
+	24, // [24:26] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_service_proto_init() }

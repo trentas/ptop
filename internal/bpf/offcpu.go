@@ -54,7 +54,7 @@ func (t *ThreadsTracer) loadOffCPU() error {
 	}
 	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{MapReplacements: repl})
 	if err != nil {
-		return fmt.Errorf("load offcpu classifier: %w", err)
+		return fmt.Errorf("load offcpu classifier: %w", needsTaskPtRegs(err))
 	}
 	if t.offcpuCopies, err = openStackCopies(coll, copies); err != nil {
 		coll.Close()

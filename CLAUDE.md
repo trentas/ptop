@@ -41,6 +41,20 @@ If something here drifts from reality, the code wins. Update this file.
 > On those kernels the kernel's BTF failed to load, so every CO-RE program
 > (syscalls, io, network) failed with it (#208). `TestBTFHeaderParses`
 > guards it.
+>
+> Since 7.4 it has to be newer than v0.22.0: `go.mod` pins a commit of its
+> main branch (f09cbc10) until a release carries it. 7.4 puts the BTF of
+> inlined call sites in `/sys/kernel/btf/vmlinux.extra`, v0.22.0 takes that
+> for a module and refuses its name, and every CO-RE program fails to load:
+> syscalls, io, network, offcpu, waits, lifecycle and tls. Move to the release
+> when there is one.
+>
+> Compile the programs with `-mcpu=v2`, which the Makefile pins, and add with
+> `ATOMIC_ADD` when the value can be a negation or a constant. Before 5.12 an
+> atomic that returns the old value fails its whole object, and clang emits
+> one by default from LLVM 20, and at any level for a subtraction or an OR it
+> made out of an addition. `TestObjectsUseNoFetchingAtomics` reads the
+> bytecode for it.
 
 ---
 
@@ -89,11 +103,16 @@ ptop/
 ├── proto/                         event stream schema (pkg ptop.v1)
 │   ├── event.proto                unified Event + payloads
 │   ├── service.proto              EventStream gRPC service
-│   └── report.proto               CaptureReport: one window, digested (#156)
+│   ├── report.proto               CaptureReport: one window, digested (#156)
+│   └── node.proto                 NodeRecorderService: node mode's dumps (#214)
 ├── cmd/ptop/main.go               entrypoint: parse flags, start model
 ├── cmd/ptop/exitlike_linux.go     `-- <command>`: ptop exits as the command did, by its code or its signal (#226)
+├── cmd/ptop/node.go               --node: its flags, checked, and its run (#214)
 ├── cmd/ebpfselftest/              root-only planted-behaviour suite: each axis graded against a known workload, in CI (#155)
+├── cmd/kernelmatrix/              every collector on every pinned kernel, booted in QEMU, in CI (#219)
+├── docs/kernel-matrix.{json,md}   what it measured, committed: generated, never edited
 ├── internal/
+│   ├── kernelmatrix/              the pins (kernels.json), the table, the diff the gate fails on (#219)
 │   ├── bpf/                       eBPF programs + loader (build tag `ebpf`)
 │   │   ├── objects_amd64.go       per-arch embeds of the compiled objects (#123)
 │   │   ├── objects_arm64.go       same set, arm64-built — see "Build tags"
@@ -124,6 +143,7 @@ ptop/
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
+│   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
 │   │   ├── available.go           runtime feature flag (build-tag based)
 │   │   ├── target.go              target resolver: pid-namespace + cgroup (shared)
@@ -143,6 +163,7 @@ ptop/
 │   │   ├── testdata/depsurf/      the DepSurf dataset's records of what ptop hooks, 8 kernels; the checks' verdicts on each (#210)
 │   │   ├── helperguard.go         which helpers each compiled program calls; user reads behind the filter (#211)
 │   │   ├── helpers.allow          the helpers each program may call: CI's list, published per release
+│   │   ├── kernelold.go           offcpu and waits are unsupported, not failed, without bpf_task_pt_regs (5.15)
 │   │   ├── uprobe_caps.go         uprobe attach errors that name the capability
 │   │   ├── uprobe_attach.go       every uprobe: the multi link first, the perf path behind it (#218)
 │   │   ├── uprobe_mode.go         the path a tracer's uprobes took, as ProbeStatus.Attach (build-tag-free)
@@ -170,7 +191,14 @@ ptop/
 │   │   ├── signal.go              signal_generate loader (#58)
 │   │   ├── proc.go                sched fork/exec/exit loader → exec lineage (#60)
 │   │   ├── security.go            PROT_EXEC + SELinux AVC loader + stack (#59)
+│   │   ├── node.go                node mode's loader: a hook that does not attach is a gap (#214)
+│   │   ├── node_spec.go           its record, parsed (build-tag-free)
 │   │   └── *_stub.go              stubs for non-Linux / no-ebpf builds
+│   ├── node/                      node mode (#214)
+│   │   ├── owner.go               a cgroup id → host, container or pod: the kernel's mkdir records, and a walk for the older ones
+│   │   ├── ring.go                the events held, by bytes and by age, and since when all of them are
+│   │   ├── recorder.go            the read loop, the losses placed in time, a window's dump
+│   │   └── event.go               a kernel record → streampb.NodeEvent
 │   ├── report/                    stream events → bounded CaptureReport (#156)
 │   ├── mcp/                       ptop --mcp: the capture as an MCP tool over stdio (#187)
 │   │   ├── server.go              capture + caps tools; --for's defaults; one at a time
@@ -182,6 +210,7 @@ ptop/
 │   │   ├── capture.go             --for: one window through the hub into a report; WatchPID (#156); the readings a window waits for (#226)
 │   │   ├── command.go             `-- <command>`: options, the run, the errors that become exit codes (#226)
 │   │   ├── command_linux.go       RunCommand: a cgroup of its own or the kernel's tree, the probes, the baselines, the command started in it, its exit
+│   │   ├── node.go                NodeRecorderService over the same endpoint rules (#214)
 │   │   ├── tls.go                 transport security: TLS/mTLS policy + hot reload (#95)
 │   │   ├── hub.go                 fan-in collectors → fan-out to sinks; probe set in the handshake (#112)
 │   │   ├── targetbuild.go         the target's Go build in the handshake, vcs.* settings only (#157)
@@ -225,6 +254,7 @@ ptop/
 │   │   ├── service.pb.go          Subscribe messages (generated)
 │   │   ├── service_grpc.pb.go     EventStream service (generated)
 │   │   ├── report.pb.go           CaptureReport (generated)
+│   │   ├── node.pb.go, node_grpc.pb.go  node mode's messages and service (generated)
 │   │   └── doc.go                 package doc
 │   ├── collector/                 /proc + eBPF collectors + shared types
 │       ├── types.go               public type contracts (see below)
@@ -269,6 +299,10 @@ ptop/
 │       ├── network_ebpf.go        connections + RTT + bytes
 │       ├── syscalls_ebpf.go       per-syscall counts + latency
 │       ├── futex_ebpf.go          lock graph from futex tracking (#89 call site)
+│       ├── modules.go             the inventory of mapped files across readings: when each came and went (build-tag-free, #290)
+│       ├── modules_linux.go       LoadedModules: read on the security probe's exec-map calls and every 10s
+│       ├── pkgdb.go               dpkg, distroless and apk databases: the owner of a path, or none (build-tag-free, #290)
+│       ├── pkgdb_linux.go         the target's databases, opened inside its root (openat2 RESOLVE_IN_ROOT)
 │       ├── proccontext_linux.go   /proc ns + cgroup + uid/gid context (#60)
 │       ├── proccontext.go         container-id / cgroup / ns-inode parsers (build-tag-free)
 │       ├── host.go                host context types + cpuinfo/steal parsers (#153, build-tag-free)
@@ -304,6 +338,8 @@ ptop/
 │       ├── cfi.go                 .eh_frame → the frame rule at an address: a frameless function's return address (#244), the frame pointer's column (#221)
 │       ├── unwind.go              a copied stack unwound: CFI where a module has it, the frame pointer where it has none; how it ended (#221)
 │       ├── unwind_linux.go        the Unwinder over a live process's mappings, its rules cached by address
+│       ├── mapped.go              the files mapped executable, and a build-id read from the image in memory (build-tag-free, #290)
+│       ├── mapped_linux.go        the same for a live pid; the file itself where its memory is refused
 │       ├── gopath.go              build-machine source path → import path (#107)
 │       ├── perfmap.go             JIT /tmp/perf-<pid>.map frames
 │       ├── proc_linux.go          live-pid Symbolizer via /proc/<pid>/maps
@@ -1575,6 +1611,51 @@ DWARF whether a function was inlined at any call site.
 - **What it cannot say:** the dataset ends at 6.8 and has no arm64 build
   past 5.4, and its records are Ubuntu's configuration.
 
+### Every collector, on kernels that are booted (#219)
+
+DepSurf's records say what a kernel looked like. They cannot say that a program
+loads on it. `cmd/kernelmatrix` boots each pinned kernel (5.10 to 7.4, amd64
+and arm64), attaches each collector alone, and waits for one event its target
+plants. The result is committed: `docs/kernel-matrix.json`, and the page it
+renders to.
+
+- **A row is what a consumer would get:** the state, source, attach path and
+  detail of the probe set, then whether the planted event was read. `active`
+  with no event is its own verdict. A load that failed and an attach that
+  failed are both `failed`, and the detail says which.
+- **The gate is a byte comparison** (`-merge … -check`). A cell that changed is
+  a diff in a pull request, for better or worse. When the change is meant,
+  commit the `kernel-matrix` artifact the failed job uploaded. Nobody can
+  generate it alone: it needs both architectures.
+- **A kernel that did not boot fails the merge.** It never leaves the table.
+- **The kernels are cilium/ebpf's own CI images** (`ghcr.io/cilium/ci-kernels`),
+  pinned by digest in `kernels.json`. Moving a pin moves the matrix in the same
+  commit. `mainline` is a tag that moves: it runs as a canary, never blocks, and
+  is not in the committed file.
+- **Plain QEMU, with the host's root over 9p,** and the tool as pid 1. vimto and
+  vmtest want KVM or an image of their own, and GitHub's arm64 runners have no
+  `/dev/kvm`. There the kernels run emulated, on arm64, in about 90s a pair.
+  The host's root is what gives the C, TLS and JVM targets their libraries.
+- **The cell runs in a process pid 1 starts after the mounts.** cilium/ebpf's
+  rlimit package reads `/proc` in its `init()`, and keeps the error.
+- **A new collector needs a row** (`probeCases`), or a reason not to have one:
+  `TestEveryCollectorHasARow`.
+- **The VM's init is told it is one** (`KERNELMATRIX_INIT` on the kernel's
+  command line), and refuses where `/proc` is a mount already. Being pid 1 was
+  the first test. The node row starts its container as pid 1 of a pid
+  namespace, and on a host that process mounted a proc over the host's.
+- **What it cannot say:** these are upstream builds, not a distribution's.
+  `sudo bin/kernelmatrix -cell out.json -only <row>` measures the kernel it
+  runs on, and no GKE, EKS, Bottlerocket or Ubuntu node has been recorded yet.
+  One event is not accuracy: that is the selftest's, on the runners' kernels.
+
+What it found the day it first ran, each on a kernel no host here ran:
+- 7.4 loaded no CO-RE program, and 5.10 neither heap (libc) nor io (see the
+  notes on cilium/ebpf and `-mcpu` at the top);
+- offcpu and waits said `failed` before 5.15, where they are `unsupported`;
+- before 5.14, arm64's frame-pointer walk refuses Go's frames, which are 8-byte
+  aligned. futex and the Go heap lane name no call site there.
+
 ### The observer's cost is charged to the target
 
 A uprobe runs on the thread that tripped it, so its cost lands in the TARGET's
@@ -2071,6 +2152,73 @@ On the arm64 dev host (7.3), 28 of 28 ten runs in a row, the interval
 - the watch reading a key's content: its atime moves, 2.6s and 3.0s;
 - the record's read time as the clock pair: the open after the rename
   stamped before it, 3 runs in 10.
+
+### What a target has mapped, sampled or not (#290)
+
+A stack frame names a module only when a sample landed in it. "Does this
+process have the vulnerable libssl loaded" needs the ones no sample touched.
+`LoadedModules` is every file the target has executable mappings of, from
+`/proc/<pid>/maps`, in pid mode and with no eBPF.
+
+- **The build-id is read from the target's memory** (`MappedFile.BuildID`): the
+  ELF header, the program headers and the note, through `/proc/<pid>/mem`. An
+  upgrade renames a new file over the old one, and the target runs the old one
+  until it restarts. The file at that path would then give the wrong build.
+  Where the memory is refused (Yama), the file is read, if its inode is still
+  the mapped one's. Empty is a file with no build-id; absent is one not read.
+- **A deleted file has no package, unless it was resolved before.** The
+  database already lists what replaced it. A file live in the table keeps the
+  package its first reading gave it.
+- **New files are looked at twice.** The build-id and the package are read
+  after the mappings, and an address can change hands in between. The mappings
+  are read again after both: a file no longer there keeps neither, and one
+  replaced meanwhile gets no package.
+- **The package databases are the target's own**, opened inside its root with
+  `RESOLVE_IN_ROOT`: an absolute link in a container's root would otherwise
+  lead ptop to a file of the host. dpkg, a distroless image's `status.d` and
+  apk are read. rpm's is found and reported as not read. A path two packages
+  list, or one dpkg diverts, has none, and a database not read whole answers
+  for nothing. `/lib` is `/usr/lib` only where the root links them.
+- **When it was mapped** is the exec-map call's time, matched by address: the
+  security probe calls `NoteFileExec`, which also asks for a reading, 50ms
+  later and at most once a second. Without that probe it is the interval
+  between two polls, 10s apart. The handshake's files say `at_attach`.
+- **The list is whole each time**, on a change and every minute. A delta a full
+  queue shed would leave a consumer wrong for the rest of the capture. 4,096
+  files are kept, unloaded ones dropped first, and counted.
+- **Absent, never empty.** With no reading `TargetInfo.modules` is unset, and
+  the probe set says why. The report moves it to its own section, uncut by
+  `--top`: an absence can only be read from a whole list.
+- **What it cannot say:**
+  - A library mapped and unmapped between two readings is not listed.
+  - A file overwritten in place is not told from the one mapped.
+  - The package is the database's word for the path: a file copied over a
+    package's own reads as the package's.
+  - A library linked statically is in no mapping of its own.
+
+The selftest's `modules` case runs a C program linked with libssl, which it
+never calls, in a mount namespace whose `/var/lib` holds a planted dpkg
+database. Each expected build-id is read from the file by `debug/elf`. It
+grades:
+- libssl, a stripped library and one with no build-id;
+- a `dlopen`, at one instant inside the program's own clock around it, and the
+  `dlclose` after it;
+- a library replaced mid-window, which keeps the old build-id and version, and
+  one replaced before the attach, which has no package;
+- with no eBPF, a dlopen inside a polling interval; with no database, no
+  package and none claimed; with the probe off, no list and `disabled`.
+
+On the arm64 dev host (7.3), 12 of 12. Each rule undone fails its own check:
+- a package given to a deleted file: `earlier.so` reads its replacement's;
+- the build-id read from the path: `earlier.so` reads its replacement's;
+- no exec-map call: both dlopens read an interval a second wide;
+- unloaded files forgotten: the closed library is not listed;
+- an empty list for no reading: present with the probe `disabled`.
+
+Against a stock Ubuntu 24.04 and a stock Alpine container, every mapped file got
+the package `dpkg -S` and `apk info -W` name. The cost is ptop's: ~7-12ms of CPU
+for the first reading with dpkg's database, ~0.3-1.7ms with apk's, and ~16ms
+a reading for a target of 30,000 mappings.
 
 ### A total charged when an interval ends reads a long one as zero (#150)
 
@@ -3243,6 +3391,92 @@ fails its own check:
 - no `old_pid` removal: one member left after the tree is gone;
 - the start not waited for: the kernel takes no command in, 3 runs of 3.
 
+### Node mode: a recorder with no target (#214)
+
+`ptop --node --serve <addr>` records what every process on the machine does in
+a ring in memory, and sends a window of it when a client asks. Nothing else
+leaves ptop. It is not a collector: it has no pid, no `Set`, no bus, and a
+gRPC service of its own (`NodeRecorderService`). A client that expects
+`EventStream` gets Unimplemented, not an empty stream.
+
+- **Four hooks that fire rarely** (`node.bpf.c`): `sched_process_exec`,
+  `inet_sock_set_state`, a kprobe on `commit_creds` and `cgroup_mkdir`. None is
+  on the path of a syscall, a packet or a context switch. There is no target
+  filter to lean on, so a hook that runs often has no place here.
+- **Facts, not verdicts.** An interactive shell in a container is an exec with
+  a `tty` and a `pid_in_namespace` other than 1. A dropped binary is
+  `file_changed_after_start`: its file's ctime against the start of its pid
+  namespace's init. ptop says neither "shell" nor "malware".
+  - Since 6.13 the ctime's nanoseconds carry a flag of the kernel's in bit 31.
+    Left in, it moved an image's own program 2.1s on, past the start of a young
+    container: 3 runs of 3 read it as dropped.
+  - The arguments are never read. They hold passwords.
+- **Whose it is comes from the cgroup** (`owners`), as an id in the kernel and
+  a path in ptop.
+  - A cgroup made after the attach is learned from its `cgroup_mkdir` record,
+    which the ring delivers before anything that ran in it. That is what names
+    a container that is gone before anybody looks.
+  - One older than the recorder is found by a walk, through `/proc/1/root`: in
+    a container with the host's pid namespace, ptop's own mounts are the
+    container's. A hierarchy whose root is not inode 1 is a cgroup namespace's,
+    whose paths name other cgroups, and is refused.
+  - A pod's name is the kubelet's log directory's, `<namespace>_<name>_<uid>`.
+    No API server and no CRI socket.
+  - **An id with no path is `UNRESOLVED`, never the host's.** On a cgroup v1
+    host the unified id says nothing of the container, so a path that names no
+    container is unresolved there too.
+- **An accept has no process.** The handshake completes in softirq, where
+  current is anybody (#135). The socket's cgroup, inherited from the listener,
+  is what is known, and it is all the event says.
+- **A dump says what it covers** (`DumpHeader`). An absence is only readable
+  beside:
+  - `covered_from`: everything recorded since is held;
+  - `complete`: no part of the window is outside that, or lost;
+  - `losses`: what the kernel's ring had no room for, by kind, placed between
+    two readings of the counters a second apart;
+  - `unresolved`: events of the window that may be the pod's asked for.
+
+  A cgroup's creation lost leaves its events there and unresolved, so it does
+  not make a window incomplete.
+- **A dump reads the kernel's ring to its end first** (`Flush`). A client asks
+  because of what has just happened.
+- **No wakeup per record.** The reader polls every 100ms, and a record wakes it
+  only past a quarter of the 4 MiB ring, once a millisecond at most (#216's
+  rule). Woken per record, it cost the caller +10µs an exec and +12µs a
+  connection, against under 3 and ~0.6.
+- **The ring is packed bytes**, in segments with no pointers in them. An
+  allocation per event, and the GC's headroom over it, made 64 MiB of events
+  200 MiB of memory. With segments and GOGC at 20 it is 110.
+- **A hook that does not attach is a gap**, and the probe `partial`. Every
+  kprobe is one (#210), so node mode is always `partial` for `commit_creds`.
+- **The cost:** `bench/nodeload/run.sh`,
+  `bench/results/2026-12-24-aarch64-node-mode-cost.txt`.
+- **What it cannot say:**
+  - whether a connect was answered, and its local port, which the kernel picks
+    after the event;
+  - a capability exercised rather than gained, and an executable mapping: both
+    hook a path that runs often;
+  - DNS (#217, #237), credential files read (#225), failures (#234). Budget
+    shedding (#220) and triggers (#235) are not there yet either.
+
+The selftest's `node` case makes two pods out of cgroups named as the kubelet
+names them. One is older than the recorder. The other is made after it and is
+gone before the dump, with its cgroup. It plants execs (an old program, one
+written after the pod began, with a terminal, as nobody), a setuid, connects
+and accepts, and runs the same program outside. It grades the pod's window
+exactly, kind by kind. A tracer on a one-page ring then grades the losses:
+connects read plus connects lost cover the 300 planted.
+
+On the arm64 dev host (7.3), 17 of 17. Each rule undone fails its own check:
+- no `cgroup_mkdir`: the pod that is gone has no name;
+- no walk: every event of the older pod is unresolved (10 checks);
+- the ctime flag left in: the image's programs read as dropped (4);
+- an accept given to the current task: a client on the host is the pod's (3);
+- losses not counted: 25 read and 0 lost, of 300;
+- every `commit_creds` recorded: 12 changes that changed nothing.
+
+No flush passes there by luck, and fails `internal/node`'s tests every run.
+
 ---
 
 ## TUI conventions
@@ -3530,6 +3764,8 @@ ptop --pid <PID> --pprof localhost:6060   dev: serve net/http/pprof to profile p
 ptop --pid <PID> --for 10s  one fixed window, then a JSON CaptureReport on stdout and exit (#156)
 ptop --pid <PID> --for 30s --probes cpu,syscalls,io --top 20   only those probes; up to 20 rows per list
 ptop --report out.json -- make test   run a command under observation, everything it starts included; exit as it did (#226)
+ptop --node --serve unix:///run/ptop.sock   record every process on the machine in memory; send a window when a client asks (#214)
+ptop --node ... --events security-core --node-ring-bytes N --node-ring-age 15m   its event class (the one there is) and its bounds
 ptop --mcp --mcp-allow-uid 1000      the --for capture as an MCP tool over stdio, for processes of uid 1000 (#187)
 ptop --mcp --mcp-allow-cgroup <path>  … for a cgroup subtree; --mcp-allow-any for every process (opt-in)
 ptop --caps                 which capabilities this binary holds, which collectors they run, which only in part here (#210)

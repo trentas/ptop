@@ -1,0 +1,133 @@
+name: kernel matrix
+
+# What each collector does on each kernel (#219): load, attach, and one planted
+# event read, on real kernels booted in QEMU. The result is committed
+# (docs/kernel-matrix.{json,md}) and the gate fails when a run disagrees with
+# it, so a probe that stops loading on an old kernel, or on tonight's stable,
+# is a diff somebody reviews and not a consumer's surprise.
+#
+# amd64 runs under KVM. GitHub's arm64 runners have no /dev/kvm, so there the
+# kernels run emulated, on arm64 all the same: slower, not another program.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
+  pull_request:
+    paths:
+      - internal/bpf/**
+      - internal/kernelmatrix/**
+      - cmd/kernelmatrix/**
+      - pkg/collector/**
+      - docs/kernel-matrix.*
+      - go.mod
+      - Makefile
+      - .github/workflows/kernel-matrix.yml
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.goarch }} · ${{ matrix.kernels }}
+    runs-on: ${{ matrix.goarch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    # The next release's kernel, by a tag that moves. It warns; it never blocks.
+    continue-on-error: ${{ matrix.kernels == 'mainline' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goarch: amd64, kernels: '5.10 5.15 6.1 6.6 6.12 6.18 7.4' }
+          - { goarch: arm64, kernels: '5.10 5.15' }
+          - { goarch: arm64, kernels: '6.1 6.6' }
+          - { goarch: arm64, kernels: '6.12 6.18' }
+          - { goarch: arm64, kernels: '7.4' }
+          - { goarch: amd64, kernels: 'mainline' }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: install QEMU and the eBPF toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libbpf-dev libssl-dev \
+            ${{ matrix.goarch == 'arm64' && 'qemu-system-arm' || 'qemu-system-x86' }}
+
+      - name: make kernelmatrix
+        run: make kernelmatrix
+
+      # As root: the guest reads this machine's files through QEMU, and
+      # /dev/kvm is root's.
+      - name: boot and measure
+        env:
+          KERNELS: ${{ matrix.kernels }}
+        run: |
+          ls -l /dev/kvm || echo "no /dev/kvm: emulated"
+          sudo env JAVA_HOME="$JAVA_HOME" KM_JOBS=2 cmd/kernelmatrix/run.sh out $KERNELS
+          sudo chown -R "$USER" out
+
+      - name: consoles
+        if: always()
+        run: grep -h "kernelmatrix:" out/*/console.log || true
+
+      - name: artifact name
+        if: always()
+        id: name
+        run: echo "name=cells-${{ matrix.goarch }}-$(echo '${{ matrix.kernels }}' | tr ' ' _)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: |
+            out/*/cell.json
+            out/*/console.log
+
+  gate:
+    name: the committed matrix is what the kernels do
+    needs: measure
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: one directory per cell
+        run: |
+          rm -rf artifacts/*-mainline
+          mkdir cells
+          for f in artifacts/*/*/cell.json; do
+            arch=$(basename "$(dirname "$(dirname "$f")")" | cut -d- -f2)
+            mkdir -p "cells/$arch-$(basename "$(dirname "$f")")"
+            cp "$f" "cells/$arch-$(basename "$(dirname "$f")")/"
+          done
+
+      - name: check
+        run: go run ./cmd/kernelmatrix -merge cells -check
+
+      - name: the matrix this run measured
+        if: failure()
+        run: go run ./cmd/kernelmatrix -merge cells
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: kernel-matrix
+          path: docs/kernel-matrix.*

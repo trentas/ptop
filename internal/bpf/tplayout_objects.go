@@ -28,6 +28,7 @@ func tracepointObjects() []tpObject {
 		{"security", securityBPFObj},
 		{"lifecycle", procBPFObj},
 		{"signals", signalBPFObj},
+		{"node", nodeBPFObj},
 	}
 }
 

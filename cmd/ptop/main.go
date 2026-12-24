@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net/http"
 	_ "net/http/pprof" // registers /debug/pprof handlers on http.DefaultServeMux
 	"os"
 	"os/signal"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/trentas/ptop/internal/bpf"
 	"github.com/trentas/ptop/internal/mcp"
+	"github.com/trentas/ptop/internal/node"
 	"github.com/trentas/ptop/internal/report"
 	"github.com/trentas/ptop/internal/serve"
 	"github.com/trentas/ptop/internal/tui"
@@ -63,6 +63,10 @@ func main() {
 	mcpAllowCgroup := flag.String("mcp-allow-cgroup", "", "With --mcp: capture processes and cgroups under these cgroup paths or container ids, comma-separated")
 	mcpAllowAny := flag.Bool("mcp-allow-any", false, "With --mcp: let the agent capture any process on the host — deliberate opt-in")
 	reportPath := flag.String("report", "", "With -- <command>: write the JSON capture report of the command's tree here when the command exits (#226)")
+	nodeMode := flag.Bool("node", false, "Node mode: record every process on the machine into a ring in memory, and send a window of it only when a client of --serve asks (#214)")
+	nodeEvents := flag.String("events", node.ClassSecurityCore, "With --node: the event classes to record, comma-separated. Known: "+node.KnownClasses())
+	nodeRingBytes := flag.Int("node-ring-bytes", node.DefaultRingBytes, "With --node: the most memory the ring holds, in bytes")
+	nodeRingAge := flag.Duration("node-ring-age", node.DefaultRingAge, "With --node: the oldest an event in the ring gets")
 	flag.Parse()
 
 	// Which flags were given at all: a default and an explicit value can mean
@@ -138,6 +142,19 @@ func main() {
 		os.Exit(0)
 	}
 
+	if err := checkNodeFlags(*nodeMode, *serveAddr, *nodeEvents, *nodeRingBytes, *nodeRingAge, given); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(2)
+	}
+	if *nodeMode {
+		startPprof(*pprofAddr)
+		runNode(*serveAddr, node.Options{RingBytes: *nodeRingBytes, RingAge: *nodeRingAge},
+			serve.Options{Build: buildIdentity(), TLS: serve.TLSOptions{
+				CertFile: *serveTLSCert, KeyFile: *serveTLSKey, ClientCAFile: *serveTLSClientCA, AllowInsecure: *serveInsecure,
+			}})
+		return
+	}
+
 	// Rejected here, before anything attaches: a typo in --disable must not
 	// leave the subsystem running while the operator believes it is off.
 	if *overheadBudget < 0 {
@@ -206,6 +223,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "       ptop --pid <PID> --serve tcp://<ip>:50051 --serve-tls-cert <crt> --serve-tls-key <key>")
 		fmt.Fprintln(os.Stderr, "       ptop --cgroup <path|container-id> --serve tcp://127.0.0.1:50051")
 		fmt.Fprintln(os.Stderr, "       ptop --serve unix:///run/ptop.sock          (no --pid: subscribers pick the target)")
+		fmt.Fprintln(os.Stderr, "       ptop --node --serve unix:///run/ptop.sock   (record every process; clients ask for a window)")
 		fmt.Fprintln(os.Stderr, "       ptop --mcp --mcp-allow-uid <uids>           (the --for capture as an MCP tool, over stdio)")
 		fmt.Fprintln(os.Stderr, "       ptop --caps                                 (which collectors these privileges run)")
 		fmt.Fprintln(os.Stderr, "       ptop --version")
@@ -221,19 +239,7 @@ func main() {
 		}
 	}
 
-	// Profiling endpoint (dev tool, opt-in). Serves /debug/pprof for inspecting
-	// ptop's own CPU/heap/goroutines — dogfood with `ptop --pid $(pgrep ptop)`.
-	// It exposes process internals, so prefer a loopback addr.
-	if *pprofAddr != "" {
-		addr := *pprofAddr
-		fmt.Fprintf(os.Stderr, "[ptop] pprof listening on http://%s/debug/pprof/\n", addr)
-		go func() {
-			srv := &http.Server{Addr: addr, ReadHeaderTimeout: 5 * time.Second}
-			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				fmt.Fprintf(os.Stderr, "[ptop] pprof server error: %v\n", err)
-			}
-		}()
-	}
+	startPprof(*pprofAddr)
 
 	// caps stays zero unless the eBPF lane is actually in play; the advisory
 	// below reads it and prints nothing for a zero value.
@@ -307,6 +313,7 @@ func main() {
 	if !tlsEnabled && !*tlsClassify {
 		notAsked[collector.SubsystemTLS] = true
 	}
+	notAsked[bpf.NodeProbe] = true
 	if adv := caps.StartupAdvisory(notAsked); adv != "" {
 		fmt.Fprint(os.Stderr, adv)
 	}

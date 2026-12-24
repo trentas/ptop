@@ -47,10 +47,15 @@ over the compiled bytecode, not a reading of the source (#211):
   A committed object that calls `bpf_probe_write_user` is the guard's own
   test, so a scan that found nothing cannot pass by vacuity.
 - **What ptop reads from a process's memory.** `bpf_probe_read_user[_str]`
-  is allowed in two programs:
+  is allowed in four programs:
   - `io` reads the path an `open`, `unlink` or `rename` passed;
-  - `tls`, only with `--tls`, reads the plaintext of `SSL_write`/`SSL_read`.
-    Only with `--tls-bytes` does that plaintext leave the kernel.
+  - `syscalls` reads the path of a call that failed, to class its directory.
+    The path stays in the kernel;
+  - `cpuprof` copies the target's stack, to unwind it in ptop. Only addresses
+    leave ptop;
+  - `tls`, only with `--tls` or `--tls-classify`, reads the plaintext of
+    `SSL_write`/`SSL_read`. Only with `--tls-bytes` does it leave ptop, and
+    with `--tls-classify` counts do.
 
   For every such call, a test proves from the bytecode that each path to it
   consults the target filter first, either directly or through an entry that
@@ -60,6 +65,15 @@ over the compiled bytecode, not a reading of the source (#211):
 - **The release publishes the allowlist** beside the binaries
   (`helpers-<version>.allow`, covered by `SHA256SUMS`). The set for a pinned
   version can be checked without the source.
+
+- **Node mode (`--node`, #214) has no filter to prove.** Its programs watch
+  every process on the machine, and read no process's memory: what they record
+  comes from the kernel's own structures. That is an exec's path (never its
+  arguments), a connection's addresses, and credentials before and after. It
+  stays in ptop's memory until a client of `--serve` asks for a window, so
+  whoever can reach that endpoint can read what every container did. The
+  endpoint's rules are `--serve`'s: a unix socket only its owner opens, and TCP
+  only with TLS or an explicit `--serve-insecure`.
 
 ### What the guard does not cover
 

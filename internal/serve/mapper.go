@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -330,6 +331,11 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.Category = pb.Category_CATEGORY_IO
 		ev.Payload = &pb.Event_ConfigReads{ConfigReads: toConfigReads(x)}
 
+	case collector.LoadedModules:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_PROCESS
+		ev.Payload = &pb.Event_LoadedModules{LoadedModules: toLoadedModules(x)}
+
 	case collector.JVMPauses:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_THREAD
@@ -608,6 +614,49 @@ func toConfigReads(x collector.ConfigReads) *pb.ConfigReads {
 			})
 		}
 		out.Volumes = append(out.Volumes, pv)
+	}
+	return out
+}
+
+var packageTypes = map[collector.PackageDBType]pb.PackageType{
+	collector.PackageDeb: pb.PackageType_PACKAGE_TYPE_DEB,
+	collector.PackageAPK: pb.PackageType_PACKAGE_TYPE_APK,
+	collector.PackageRPM: pb.PackageType_PACKAGE_TYPE_RPM,
+}
+
+// toLoadedModules maps the inventory of mapped files (#290). Its strings come
+// from the target: a path or a package field that is not UTF-8 would fail the
+// whole message, and the stream with it.
+func toLoadedModules(x collector.LoadedModules) *pb.LoadedModules {
+	utf8 := func(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
+	out := &pb.LoadedModules{
+		Omitted: x.Omitted,
+		Packages: &pb.PackageSources{
+			DistroId:      utf8(x.Packages.DistroID),
+			DistroVersion: utf8(x.Packages.DistroVersion),
+			Error:         utf8(x.Packages.Err),
+		},
+	}
+	for _, db := range x.Packages.DBs {
+		out.Packages.Databases = append(out.Packages.Databases,
+			&pb.PackageDatabase{Type: packageTypes[db.Type], Read: db.Read, Error: utf8(db.Err)})
+	}
+	for _, m := range x.Modules {
+		pm := &pb.LoadedModule{Path: utf8(m.Path), Deleted: m.Deleted, AtAttach: m.AtAttach}
+		if m.BuildIDKnown {
+			pm.BuildId = proto.String(m.BuildID)
+		}
+		if !m.AtAttach {
+			pm.MappedAfterUnixNano = proto.Int64(m.MappedAfter.UnixNano())
+			pm.MappedByUnixNano = proto.Int64(m.MappedBy.UnixNano())
+		}
+		if !m.UnmappedBy.IsZero() {
+			pm.UnmappedByUnixNano = proto.Int64(m.UnmappedBy.UnixNano())
+		}
+		if p := m.Package; p != nil {
+			pm.Package = &pb.ModulePackage{Type: packageTypes[p.Type], Name: utf8(p.Name), Version: utf8(p.Version), Arch: utf8(p.Arch)}
+		}
+		out.Modules = append(out.Modules, pm)
 	}
 	return out
 }

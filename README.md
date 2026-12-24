@@ -65,6 +65,9 @@ replace this section soon.
 ## Requirements
 
 - Linux, kernel **5.8+** (BTF + ring buffer + `CAP_BPF`)
+  - `offcpu` and `waits` need **5.15+**, and are reported `unsupported` before it
+  - What each collector does on each kernel, measured in CI:
+    [docs/kernel-matrix.md](docs/kernel-matrix.md)
 - `amd64` or `arm64`
 - For full mode: root, or the binary with the capabilities below. On a kernel
   that takes the uprobe multi link without it (6.6+; measured on 7.0 and 7.3),
@@ -142,6 +145,9 @@ sudo ./bin/ptop --pid <PID> --serve tcp://10.1.2.3:50051 \
 # Target a whole container/pod by cgroup instead of a PID (headless only)
 sudo ./bin/ptop --cgroup /kubepods.slice/.../cri-containerd-<id>.scope --serve unix:///run/ptop.sock
 sudo ./bin/ptop --cgroup <container-id> --serve unix:///run/ptop.sock
+
+# Record every process on the machine, in memory, and send a window only when asked
+sudo ./bin/ptop --node --serve unix:///run/ptop.sock
 
 # Capture TLS plaintext around libssl (OFF by default; sensitive — see below)
 sudo ./bin/ptop --pid <PID> --tls-bytes 256 --serve unix:///run/ptop.sock --export
@@ -545,6 +551,7 @@ simulates, as it does for any subsystem with no collector behind it, and the
 stream's probe set reports it `disabled`.
 - `signal.bpf.c` — `signal:signal_generate` → signals delivered, with sender
 - `proc.bpf.c` — `sched_process_{fork,exec,exit}` → exec-lineage subtree
+- `node.bpf.c` — node mode's hooks (`--node`, #214): every exec, TCP connect and accept, and credential change on the machine, each with its cgroup's id; and each cgroup's creation, so a container that has ended still has a name. No target filter, and nothing on the path of a syscall, a packet or a context switch. Needs the kernel's BTF
 - `security.bpf.c` — PROT_EXEC `mmap`/`mprotect` + SELinux AVC denials
 - `tls.bpf.c` — libssl `SSL_write`/`SSL_read` (and `_ex`) uprobes → plaintext (opt-in `--tls`), or counts by data class and destination (`--tls-classify`, #216). Reads each call's socket endpoints through the kernel's BTF
 
@@ -994,6 +1001,28 @@ The field is absent for a target with no Go build info (C, Rust, JVM), for an
 executable ptop cannot read, and in cgroup mode, where one process's build would
 not be the subtree's. Absent means unknown.
 
+And in pid mode it carries **what the target has loaded**, `modules` (#290):
+every file it has mapped executable, sampled or not, so a consumer can answer
+"does this process have the vulnerable library mapped" for a library no stack
+ever passed through.
+- Each file has its path in the target's root and its GNU build-id, read from
+  the target's memory: the build that is running, stripped or not, even when an
+  upgrade has replaced the file on disk. That one is flagged `deleted`.
+- Where the target's root has a dpkg or apk database, each file also has its
+  package, name and version as installed. `packages` lists the databases found
+  and whether each was read: rpm's is found and not read. A file already
+  replaced when ptop first saw it has no package, since the database then
+  describes its replacement.
+- A `LoadedModules` event follows each change. A file loaded during the capture
+  carries when: the time of the call that mapped it with the security probe on,
+  an interval of up to ten seconds without.
+
+It needs no eBPF, so it is there under `--no-ebpf`. The field is absent, never
+an empty list, when there is no reading (cgroup mode, `--disable modules`,
+another user's process without `cap_sys_ptrace`), and the `modules` entry of
+the probe set says why. A `--for` report carries it as its own `modules`
+section.
+
 It also carries **the machine and the limits** the target runs under (#153).
 - `host` is read once from `/proc` and `/sys`:
   - the kernel release and `uname -m`;
@@ -1069,6 +1098,7 @@ envelope):
 | `THREAD` | `RunqLatency` | every wait for a CPU the target's threads finished, by length (log2 µs histogram, cumulative) (#151) |
 | `THREAD` | `Waits` | the threads blocked right now, at least 5s long: what each waits on (lock, condition, socket, poll, disk, sleep, fault), how long (exact, or since the attach and flagged), its stack; the locks they wait on and who holds each, or why that is unknown; deadlocks; and where each chain of owners ends, with the threads behind it. A thread blocked on a TCP socket carries its peer and how long since each side last spoke; the connections waiting on an answer are listed, sent without reply (acknowledged by the peer's kernel or not) or received without reply, longest first, whether or not a thread waits on them (a snapshot, every second) (#244) |
 | `THREAD` | `OffCpu` | where the threads' asleep time went: by reason (lock, disk, net, poll, sleep, fault, other) with a histogram each, and by call site; the reasons add up to the threads' asleep time, a futex wait's site is the lock probe's, `partial` when a stack was lost (cumulative) (#228) |
+| `PROCESS` | `LoadedModules` | every file the target has mapped executable, with its build-id, its package, whether it was replaced on disk, and when it was loaded or unloaded (the whole list on each change and every minute, pid mode, no eBPF) (#290) |
 | `PROCESS` | `CaptureCost` | the heap probe's estimated cost to the target and ptop's own CPU, every second, with the estimate's basis (#154) |
 | `PROCESS` | `HostSample` | host steal per second; the target cgroup's limits re-read (#153), its CPU throttling and its PSI for cpu, memory and io (#151); the host's pace (#273) |
 | `PROCESS` | `ProcLifecycleEvent` | exec lineage: fork/exec/exit across the descendant subtree |
@@ -1093,6 +1123,50 @@ The schema lives in [`proto/event.proto`](proto/event.proto); collectors and
 their source-priority selection are shared verbatim between the TUI and the
 server, so both see identical data.
 
+### Node mode: a flight recorder
+
+`ptop --node --serve <addr>` has no target. It records what every process on
+the machine does, keeps it in memory, and **sends nothing until a client asks
+for a window** (#214). The question it answers comes after the fact: an alert
+names a pod and a minute, and what ran there is still held.
+
+| Recorded | With |
+|---|---|
+| every program start | the path (never the arguments), whether it has a terminal, whether its file was deleted, its pid in the container, and whether its file changed after the container started |
+| every TCP `connect()` | who made it, and the address |
+| every TCP connection accepted | the listener's container and port, and the caller |
+| every change of uid, euid or effective capabilities | before and after |
+
+Each event says whose it is: a pod (namespace, name and uid), a container, or
+the host, from the cgroup it ran in. Where that cannot be told it says
+`UNRESOLVED`, never a guess, and the dump's header counts those.
+
+```bash
+sudo ./bin/ptop --node --serve unix:///run/ptop.sock --node-ring-bytes 67108864 --node-ring-age 15m
+```
+
+The ring is bounded by memory (64 MiB) and by age (15 minutes), whichever comes
+first. `NodeRecorderService.Dump` ([`proto/node.proto`](proto/node.proto))
+takes a window, pods, containers and kinds, and answers with a header and then
+the events. The header is what makes an absence readable: how far back the ring
+goes, whether the window is whole, and how many records were lost in it and
+when.
+
+What it costs, measured
+([raw data](bench/results/2026-12-24-aarch64-node-mode-cost.txt)): under 3µs a
+program start and about 0.6µs a TCP connection, on the thread that makes them.
+ptop itself takes ~2.6% of a core at 11,000 program starts a second, and
+~110 MiB with a full 64 MiB ring.
+
+It takes the capabilities of the default grant (`ptop --caps` has its row), and
+in a container the host's pid namespace too: cgroup paths and pod names are read
+through pid 1's root. Without it, what is older than ptop stays unresolved.
+
+Not there yet: DNS names (#217, #237), credential-file reads (#225), failures
+(#234), triggers (#235) and a budget that sheds load by itself (#220). There is
+no dump command in the CLI either: a client speaks gRPC. On a host whose
+containers are in cgroup v1 most events stay unresolved, and the probe says so.
+
 ## Architecture
 
 ```
@@ -1101,6 +1175,7 @@ ptop/
 ├── proto/                    event-stream schema (package ptop.v1)
 ├── internal/
 │   ├── bpf/                  eBPF programs + loader (build tag `ebpf`)
+│   ├── node/                 node mode's recorder: owners, ring, dumps (ptop --node)
 │   ├── serve/                headless gRPC server (ptop --serve)
 │   └── tui/                  Bubbletea + Lipgloss views
 ├── pkg/                      importable API surface

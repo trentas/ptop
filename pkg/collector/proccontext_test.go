@@ -116,6 +116,11 @@ func TestDeriveContainer(t *testing.T) {
 			want: "lxc:web01",
 		},
 		{
+			name: "lxc name longer than a short id",
+			in:   "/lxc.payload.billing-worker-01",
+			want: "lxc:billing-worker-01",
+		},
+		{
 			name: "bare hex leaf",
 			in:   "/" + cid,
 			want: "container:ab12cd34ef56",

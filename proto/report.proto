@@ -87,6 +87,11 @@ message CaptureReport {
   CommandRun command = 24;
   // #216: what --tls-classify counted in the window. Absent unless it ran.
   TlsClassifyReport tls_classify = 25;
+  // The files the target had mapped executable at the end of the window, and
+  // those it unmapped (#290). Absent when the modules probe has no reading.
+  // Not cut to window.top_n: it is an inventory, and a cut one could not show
+  // that a library was absent.
+  LoadedModules modules = 26;
 }
 
 // WindowEnd is how a capture window ended.
