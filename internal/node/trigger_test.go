@@ -535,3 +535,28 @@ func TestCloseEndsACapture(t *testing.T) {
 		t.Errorf("Close took %v", d)
 	}
 }
+
+// What a capture takes is its own: rusage gives a child its parent's peak, and
+// a recorder with full rings would then find no room for a second one.
+func TestACapturesMemoryIsItsOwn(t *testing.T) {
+	big := make([]byte, 200<<20)
+	for i := 0; i < len(big); i += 4096 {
+		big[i] = 1
+	}
+	budget := noLimit
+	budget.Every = 20 * time.Millisecond
+	r, f := podRecorder(t, Options{Budget: budget, CaptureCommand: captureScript(t, `sleep 0.5; echo '{}'`)})
+	arm(t, r, podTrigger(tConnect, func(t *pb.NodeTrigger) {
+		t.ConnectFailure, t.Capture = pb.NodeConnectFailureKind_NODE_CONNECT_FAILURE_KIND_ANY, &pb.NodeTriggerCapture{}
+	}))
+	now := time.Since(bootWall())
+	f.mu.Lock()
+	f.aggs = []bpf.NodeAggregate{failed(bpf.NodeConnectFailure, 9, 1, now, now)}
+	f.mu.Unlock()
+	ready(t, r, 1)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.captureRSS == 0 || r.captureRSS > 50<<20 {
+		t.Errorf("a shell took %d MiB, with %d MiB of the recorder's", r.captureRSS>>20, len(big)>>20)
+	}
+}

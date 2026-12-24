@@ -39,7 +39,8 @@ type capture struct {
 	overrun  bool // stopped for the budget
 	programs time.Duration
 	cpu      time.Duration
-	rss      uint64
+	rss      uint64 // at the last reading
+	peak     uint64 // of the readings
 	began    time.Time
 }
 
@@ -195,10 +196,9 @@ func (r *Recorder) runCapture(ctx context.Context, c *capture, args []string) (*
 		if ran := time.Since(c.began); ran > 5*time.Second {
 			r.captureShare = 100 * float64(max(0, c.cpu-captureStart)+c.programs) / float64(ran)
 		}
-		if ru, ok := s.SysUsage().(*syscall.Rusage); ok {
-			r.captureRSS = uint64(ru.Maxrss) << 10
-		}
 	}
+	// Not rusage's peak: the kernel starts a child's at its parent's.
+	r.captureRSS = max(r.captureRSS, c.peak)
 	r.captured.cpu += c.cpu
 	r.captured.programs += c.programs
 	r.mu.Unlock()
@@ -231,7 +231,7 @@ func (r *Recorder) captureSpent() captured {
 	}
 	if c.pid != 0 {
 		if cpu, rss, ok := processCost(c.pid); ok {
-			c.cpu, c.rss = max(c.cpu, cpu), rss
+			c.cpu, c.rss, c.peak = max(c.cpu, cpu), rss, max(c.peak, rss)
 		}
 		c.programs = max(c.programs, bpf.ProgramTime(c.pid))
 		s.cpu, s.programs, s.rss = s.cpu+c.cpu, s.programs+c.programs, c.rss

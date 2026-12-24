@@ -3747,6 +3747,8 @@ conditions are evaluated on the events node mode reads anyway.
     and 75 MiB over 30s.
   - Its programs' run time is the kernel's own (`BPF_ENABLE_STATS`), on only
     while a capture runs, and read from the child's fdinfo.
+  - Its memory is read from its `/proc` while it runs. `rusage`'s peak starts at
+    the parent's: a `/bin/true` started by a 200 MiB process reads 202 MiB.
   - It is of the event's process, checked against its start time, in the host's
     pid namespace. A counted failure names none, and the capture is of its
     cgroup. After an exit or an OOM kill it is skipped.
