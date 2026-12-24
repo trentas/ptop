@@ -58,6 +58,7 @@ type laneRun struct {
 	last            any
 	events          []collector.SecurityEvent
 	shortNs, longNs uint64 // the sleeping thread's own clock
+	shorts, longs   uint64 // its sleeps, by its voluntary switches
 	stacks          map[int32][]symbol.Frame
 	err             error
 }
@@ -181,8 +182,8 @@ func checkUnwindLanes(g *grader, _ int) {
 			}
 		}
 		g.check("unwindlanes", "offcpu, no task registers: every sleep counted, on the kernel's walk",
-			n == laneNapsShort+laneNapsLong && len(ends) == 1 && ends["frame_pointers"],
-			fmt.Sprintf("%d, frame_pointers", laneNapsShort+laneNapsLong), fmt.Sprintf("%d, %v", n, ends))
+			n == r.shorts+r.longs && len(ends) == 1 && ends["frame_pointers"],
+			fmt.Sprintf("%d, frame_pointers", r.shorts+r.longs), fmt.Sprintf("%d, %v", n, ends))
 	}
 }
 
@@ -234,10 +235,18 @@ func gradeLaneBurst(g *grader, r laneRun) {
 		fmt.Sprintf("%d, within a factor of 2", laneBurstKeeps), fmt.Sprint(keep.AllocCount))
 	drop, ok := heapSiteOf(st, "new_drops")
 	if g.check("unwindlanes", "flat out: a site for the caller that frees", ok, "new_drops", heapSites(st)) {
-		g.check("unwindlanes", "flat out: its allocations, from a sample of them",
-			withinPct(drop.AllocCount, laneBurstDrops, 0.02) && drop.StackCopies < laneBurstDrops/10,
-			fmt.Sprintf("%d ±2%%, under %d copies", laneBurstDrops, laneBurstDrops/10),
-			fmt.Sprintf("%d, %d copies", drop.AllocCount, drop.StackCopies))
+		// What a reading's copies fall short of by more than a quarter stays on
+		// the kernel's stack, which says so. Few enough copies do by chance.
+		var walk uint64
+		for _, s := range st.TopCallSites {
+			if s.StackEnd == symbol.StackFramePointers {
+				walk += s.AllocCount
+			}
+		}
+		g.check("unwindlanes", "flat out: its allocations, from a sample of them, and any it left on the kernel's walk",
+			withinPct(drop.AllocCount+walk, laneBurstDrops, 0.02) && walk < laneBurstDrops/4 && drop.StackCopies < laneBurstDrops/10,
+			fmt.Sprintf("%d ±2%%, under a quarter left, under %d copies", laneBurstDrops, laneBurstDrops/10),
+			fmt.Sprintf("%d + %d left, %d copies", drop.AllocCount, walk, drop.StackCopies))
 		g.check("unwindlanes", "flat out: almost nothing of it live", drop.LiveBytes < want/100,
 			fmt.Sprintf("< %d bytes", want/100), fmt.Sprint(drop.LiveBytes))
 	}
@@ -277,8 +286,8 @@ func gradeLaneOffCPU(g *grader, r laneRun) {
 		n, floor uint64
 		clock    uint64
 	}{
-		{"naps_short", laneNapsShort, laneNapsShort * laneShortNs, r.shortNs},
-		{"naps_long", laneNapsLong, laneNapsLong * laneLongNs, r.longNs},
+		{"naps_short", r.shorts, r.shorts * laneShortNs, r.shortNs},
+		{"naps_long", r.longs, r.longs * laneLongNs, r.longNs},
 	} {
 		s, ok := sites[p.fn]
 		if !g.check("unwindlanes", "offcpu: a site for "+p.fn, ok, p.fn, strings.Join(names, ", ")) {
@@ -287,13 +296,32 @@ func gradeLaneOffCPU(g *grader, r laneRun) {
 		g.check("unwindlanes", "offcpu: "+p.fn+"'s sleeps, and their time by the thread's own clock",
 			s.Count == p.n && s.SumNs >= p.floor && s.SumNs <= p.clock,
 			fmt.Sprintf("%d, %.1f to %.1fms", p.n, float64(p.floor)/1e6, float64(p.clock)/1e6),
-			fmt.Sprintf("%d, %.1fms", s.Count, float64(s.SumNs)/1e6))
+			fmt.Sprintf("%d, %.1fms (every sleep: %s)", s.Count, float64(s.SumNs)/1e6, laneSleeps(r)))
 		fs := r.frames(s.StackID)
 		at := slices.Index(fs, p.fn)
 		g.check("unwindlanes", "offcpu: "+p.fn+"'s stack to the thread's start",
 			at >= 1 && hasPrefix(fs[at:], []string{p.fn, "offcpu_thread"}) && s.StackEnd == symbol.StackComplete,
 			"libc… < "+p.fn+" < offcpu_thread…, complete", fmt.Sprintf("%s, %s", strings.Join(fs, " < "), s.StackEnd))
 	}
+}
+
+// laneSleeps is the kernel's own count of the sleeps, by log2(µs). Seen once: a
+// count one short beside the whole time. Two sleeps taken for one would be here,
+// a bucket up.
+func laneSleeps(r laneRun) string {
+	for _, x := range r.last.(collector.OffCPU).Reasons {
+		if x.Reason != collector.OffCPUSleep {
+			continue
+		}
+		var out []string
+		for b, n := range x.Buckets {
+			if n > 0 {
+				out = append(out, fmt.Sprintf("%d of %d-%dµs", n, 1<<b, 2<<b))
+			}
+		}
+		return fmt.Sprintf("%d, %s", x.Count, strings.Join(out, ", "))
+	}
+	return "none"
 }
 
 func gradeLaneSecurity(g *grader, r laneRun) {
@@ -424,7 +452,7 @@ func runLane(bin string, p lanePlant) (out laneRun) {
 	go func() {
 		line, err := bufio.NewReader(stdout).ReadString('\n')
 		if err == nil {
-			_, err = fmt.Sscanf(line, "done %d %d", &out.shortNs, &out.longNs)
+			_, err = fmt.Sscanf(line, "done %d %d %d %d", &out.shortNs, &out.longNs, &out.shorts, &out.longs)
 		}
 		done <- err
 	}()

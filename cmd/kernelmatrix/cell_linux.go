@@ -133,6 +133,15 @@ func any1[T any](s []T, f func(T) bool) bool {
 // targets is where the programs this binary is not were built.
 type targets struct{ c, java, classes string }
 
+// secondLook: a row that missed its event is measured again, on a new target
+// and with a new attach, for this fraction of the wait. On the emulated arm64
+// machines about one attach in a hundred to raw_syscalls leaves the tracepoint silent
+// for every process there is, whoever attaches next, until all of them detach.
+// The same filter at sched_switch still matches. It was seen on 5.10 and 6.18,
+// and on no machine that is not emulated. A probe that is blind on a kernel
+// misses both times.
+const secondLook = 3
+
 // runCell measures every collector on the running kernel. Each is attached
 // alone, so one collector's failure is its own row and nobody else's.
 func runCell(kernel string, t targets, wait time.Duration, only string) (kernelmatrix.Cell, error) {
@@ -162,6 +171,10 @@ func runCell(kernel string, t targets, wait time.Duration, only string) (kernelm
 			argv = []string{t.java, "-XX:+UseSerialGC", "-Xmx64m", "-cp", t.classes, "Gc"}
 		}
 		row, err := runCase(c, argv, wait)
+		if err == nil && row.Event == kernelmatrix.EventMissed {
+			fmt.Fprintf(os.Stderr, "kernelmatrix: %s: missed, attaching again\n", c.name)
+			row, err = runCase(c, argv, wait/secondLook)
+		}
 		if err != nil {
 			return cell, fmt.Errorf("%s: %w", c.name, err)
 		}

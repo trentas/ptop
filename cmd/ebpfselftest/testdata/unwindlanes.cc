@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -105,7 +106,16 @@ THREAD void *futex_thread(void *) {
 
 // ─── offcpu: many short sleeps and a few long ones ──────────────────────────
 
-uint64_t short_ns, long_ns; // by this thread's own clock
+uint64_t short_ns, long_ns;     // by this thread's own clock
+long short_sleeps, long_sleeps; // by its count of voluntary switches
+
+// A nanosleep whose timer fires before the thread is off its CPU (a vCPU the
+// host took away) returns without a sleep.
+static long switches(void) {
+    struct rusage r;
+    getrusage(RUSAGE_THREAD, &r);
+    return r.ru_nvcsw;
+}
 
 KEEP void naps_short(void) {
     struct timespec t = {0, SHORT_NS};
@@ -121,15 +131,18 @@ KEEP void naps_long(void) {
 
 THREAD void *offcpu_thread(void *) {
     for (int i = 0; i < NAPS_LONG; i++) {
+        long s0 = switches();
         uint64_t t0 = now_ns();
         naps_long();
-        uint64_t t1 = now_ns();
-        long_ns += t1 - t0;
+        long_ns += now_ns() - t0;
+        long s1 = switches();
+        long_sleeps += s1 - s0;
         for (int j = 0; j < NAPS_SHORT / NAPS_LONG; j++) {
             t0 = now_ns();
             naps_short();
             short_ns += now_ns() - t0;
         }
+        short_sleeps += switches() - s1;
     }
     return nullptr;
 }
@@ -171,7 +184,7 @@ int main(int argc, char **argv) {
     }
     for (int i = 0; i < n; i++)
         pthread_join(t[i], nullptr);
-    printf("done %llu %llu\n", (unsigned long long)short_ns, (unsigned long long)long_ns);
+    printf("done %llu %llu %ld %ld\n", (unsigned long long)short_ns, (unsigned long long)long_ns, short_sleeps, long_sleeps);
     while (fgets(line, sizeof line, stdin))
         ;
     return 0;
