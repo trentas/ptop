@@ -59,6 +59,8 @@
 #include <asm/unistd.h>
 #include "target.bpf.h"
 #include "restart.bpf.h"
+#define STACKCOPY_TASK_REGS
+#include "stackcopy.bpf.h"
 
 char LICENSE[] SEC("license") = "GPL";
 
@@ -259,9 +261,19 @@ int handle_enter_futex(struct sys_enter_args *ctx)
     } else {
         // Only a WAIT names a lock (the caller is blocking ON it); a WAKE is
         // the release path and would only add noise plus a stack walk.
-        inf.stack_id = is_wait_op(base_op)
-                           ? (__s32)bpf_get_stackid(ctx, &futex_stacks, BPF_F_USER_STACK)
-                           : -1;
+        inf.stack_id = -1;
+        if (is_wait_op(base_op)) {
+            inf.stack_id = (__s32)bpf_get_stackid(ctx, &futex_stacks, BPF_F_USER_STACK);
+            // Beside it, for some, a copy that names the site past a frame
+            // with no frame pointer (#221). It says who waits on this word
+            // through this stack; the count stays with the row.
+            struct stackcopy_state *sc = stackcopy_begin();
+            if (sc) {
+                __u32 p = stackcopy_draw(sc, 0);
+                if (p)
+                    stackcopy_take(sc, ctx, p, inf.uaddr, inf.stack_id);
+            }
+        }
     }
     bpf_map_update_elem(&futex_inflight, &pid_tgid, &inf, BPF_ANY);
     return 0;

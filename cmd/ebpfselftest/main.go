@@ -85,6 +85,7 @@ func suite() []selfCase {
 		{"cpuprof", "the published profile splits a planted 60/30/10 burn within its binomial interval (#125)", checkCPUProfile},
 		{"cpukernel", "the profile declares user frames only, and counts the samples that caught the CPU in the kernel (#152)", checkCPUKernel},
 		{"unwind", "stacks without frame pointers, unwound from a copy of the stack: whole chains, through libc, cut ones said to be cut, stripped ones by build-id (#221)", checkUnwind},
+		{"unwindlanes", "the locks', sleeps', allocations' and mappings' stacks without frame pointers: two callers through one primitive told apart, from every event and from a sample (#221)", checkUnwindLanes},
 		{"syscalls", "a known count is named and counted exactly, a known sleep is timed (#139)", checkSyscalls},
 		{"fdclass", "read and write split by the class of fd they hit, and the split adds up (#176)", checkFdClasses},
 		{"futex", "waits on a known word: counted, timed, named by the waiter (#89)", checkFutex},

@@ -38,8 +38,14 @@ func (t *ThreadsTracer) loadOffCPU() error {
 			ms.MaxEntries = uint32(n)
 		}
 	}
+	copies, err := prepareStackCopies(spec, t.target, false)
+	if err != nil {
+		return err
+	}
 	repl := map[string]*ebpf.Map{}
-	for _, name := range []string{"tid_state", "offcpu_pending"} {
+	// The threads program's own state, and its filter: the classifier asks it
+	// before it reads the target's memory.
+	for _, name := range []string{"tid_state", "offcpu_pending", "threads_target_pid", targetCgroupMap, treeMap} {
 		m := t.coll.Maps[name]
 		if m == nil {
 			return fmt.Errorf("threads object has no %s map", name)
@@ -50,22 +56,30 @@ func (t *ThreadsTracer) loadOffCPU() error {
 	if err != nil {
 		return fmt.Errorf("load offcpu classifier: %w", needsTaskPtRegs(err))
 	}
+	if t.offcpuCopies, err = openStackCopies(coll, copies); err != nil {
+		coll.Close()
+		return err
+	}
 	prog := coll.Programs["offcpu_classify"]
 	progs, cfg, classes := t.coll.Maps["offcpu_progs"], t.coll.Maps["offcpu_cfg"], t.coll.Maps["offcpu_classes"]
 	if prog == nil || progs == nil || cfg == nil || classes == nil {
+		t.offcpuCopies.close()
 		coll.Close()
 		return errors.New("offcpu program or maps missing")
 	}
 	if err := progs.Put(uint32(0), prog); err != nil {
+		t.offcpuCopies.close()
 		coll.Close()
 		return fmt.Errorf("install offcpu classifier: %w", err)
 	}
 	// The entry a wait falls back to when the class table is full.
 	if err := classes.Update(OffCPUClassFull, OffCPUClassStat{}, ebpf.UpdateNoExist); err != nil {
+		t.offcpuCopies.close()
 		coll.Close()
 		return fmt.Errorf("offcpu_classes: %w", err)
 	}
 	if err := cfg.Put(uint32(0), uint32(1)); err != nil {
+		t.offcpuCopies.close()
 		coll.Close()
 		return fmt.Errorf("enable offcpu: %w", err)
 	}
@@ -119,6 +133,13 @@ func (t *ThreadsTracer) OffCPU() (OffCPUReading, error) {
 		return r, err
 	}
 
+	// The copies after the rows: every copied wait in the rows is in them.
+	copies, err := dumpMap[uint64, uint64](t.coll.Maps["offcpu_copies"])
+	if err != nil {
+		return r, err
+	}
+	r.Copies = copies
+
 	at, err := monotonicNanos()
 	if err != nil {
 		return r, err
@@ -129,7 +150,7 @@ func (t *ThreadsTracer) OffCPU() (OffCPUReading, error) {
 	for iter.Next(&tid, &st) {
 		r.Known[tid] = true
 		if ns, ok := st.openAsleep(at); ok {
-			r.Open = append(r.Open, OffCPUOpen{TID: tid, Class: OffCPUClass(st.OffClass), Stack: st.OffStack, Ns: ns})
+			r.Open = append(r.Open, OffCPUOpen{TID: tid, Class: OffCPUClass(st.OffClass), Stack: st.OffStack, Ns: ns, Copy: st.OffCopy})
 		}
 	}
 	if err := iter.Err(); err != nil {
@@ -137,6 +158,22 @@ func (t *ThreadsTracer) OffCPU() (OffCPUReading, error) {
 	}
 	r.At = at
 	return r, nil
+}
+
+// OffCPUCopies is the waits' copied stacks (#221): Aux is the OffCPUClass.
+func (t *ThreadsTracer) OffCPUCopies() *StackCopies {
+	if t == nil {
+		return nil
+	}
+	return t.offcpuCopies
+}
+
+// ForgetOffCPUCopies drops ended waits from OffCPUReading.Copies.
+func (t *ThreadsTracer) ForgetOffCPUCopies(ids []uint64) {
+	if t == nil || t.coll == nil {
+		return
+	}
+	forgetKeys(t.coll.Maps["offcpu_copies"], ids)
 }
 
 // ResolveOffCPUStack returns the leaf-first user stack the classifier took,

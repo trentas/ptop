@@ -1,0 +1,79 @@
+What the sampled stack copies cost, in futex, heap, offcpu and security (#221)
+=============================================================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work:
+              load average 4.5 to 7.9 during the runs)
+kernel        7.3.8
+ptop          feat/221-stacks-beyond-cpuprof against main (8540124), eBPF build
+              (-tags=ebpf), --disable every other probe
+target        bench/stackcopy/target.c, cc -O2 -fomit-frame-pointer: a thread
+              per lane, each pinned to a CPU: malloc+free, a 20us nanosleep, a
+              FUTEX_WAIT that returns at once, an mprotect to PROT_EXEC
+procedure     sudo env PATH="$PATH" bench/stackcopy/run.sh <ptop-main> <ptop-branch>
+
+A call's time is the median of the target thread's own CPU clock around it. The
+kernel's run time of the uprobe programs was tried first and dropped: they are
+preemptible, and on this host their mean (938us a run) was time preempted.
+The host's speed moves with its load, up to 3x between two arms of one round
+(#273: round 3 at 100/s, every lane of main fast and every lane of branch slow).
+Compare the futex and security columns within rounds 1 and 2.
+
+1. bench/stackcopy/run.sh
+
+pace      round arm       heap ns (ev/s)        offcpu ns         futex ns      security ns     ptop
+100/s        r1 main     56457 (     91)  14750 (     94)  10250 (     92)  32542 (     89)    9.7%
+100/s        r1 branch   35833 (     96)   8834 (     96)  15666 (     96)  32042 (     97)    5.3%
+100/s        r1 none      1791 (     95)   8583 (     94)   2709 (     96)   5292 (     93)        
+100/s        r2 branch   37708 (     96)   9249 (     95)  16500 (     98)  32208 (     96)    4.9%
+100/s        r2 none      1333 (     94)   7041 (     92)   2208 (     95)   3334 (     93)        
+100/s        r2 main     38584 (     93)  11750 (     93)   7876 (     94)  25500 (     93)    5.6%
+100/s        r3 none      2125 (     90)  10750 (     89)   3375 (     89)   5666 (     90)        
+100/s        r3 main     19500 (     97)   5667 (     96)   3834 (     97)  12458 (     97)    2.8%
+100/s        r3 branch  113000 (     99)  19792 (    101)  35250 (    100)  63292 (     99)   15.1%
+flat out     r1 main      2288 ( 154789)  11880 (   6191)    657 ( 374234)   1040 ( 161488)   97.9%
+flat out     r1 branch    3996 ( 100340)  12359 (   8716)    974 ( 196728)   1101 ( 271629)  104.9%
+flat out     r1 none        11 (41767962)   9717 (  10269)    425 (2069322)    493 (1749635)        
+flat out     r2 branch    4198 ( 107205)   9372 (   8645)    954 ( 622175)   1283 ( 301170)  114.5%
+flat out     r2 none        14 (34333233)   7929 (  10210)    431 (1356481)    504 (1095191)        
+flat out     r2 main      4774 ( 100903)   9828 (  10161)    888 ( 464684)   1340 ( 290110)  112.4%
+flat out     r3 none        14 (52864020)   7293 (  10935)    451 (2036093)    520 (1626155)        
+flat out     r3 main      3932 ( 126036)   9749 (   9024)    876 ( 640220)   1171 ( 287156)  108.9%
+flat out     r3 branch    4681 ( 101960)   9818 (   8505)    909 ( 580374)   1402 ( 317626)  133.0%
+
+2. An earlier run of the same script, its sleep 1ns long (it returned without
+   sleeping, so that column says nothing)
+
+pace      round arm       heap ns (ev/s)        futex ns      security ns     ptop
+100/s        r1 main     50876 (     97)   7125 (     97)  18833 (     97)    4.5%
+100/s        r1 branch   56709 (     96)  14041 (     97)  29708 (     96)    5.8%
+100/s        r2 branch   65833 (     96)  17334 (     98)  32543 (     96)    6.4%
+100/s        r2 main     49583 (     94)   7667 (     96)  21208 (     96)    5.0%
+100/s        r3 main     65084 (     91)  11458 (     96)  30792 (     95)    7.7%
+100/s        r3 branch   88749 (     94)  29750 (     96)  44458 (     95)   11.2%
+
+3. offcpu, by hand: its programs run at sched_switch, after the thread's clock
+   has stopped, so the figure is the kernel's run time of handle_sched_switch
+   (a tracepoint program is not preempted). main and branch attached to one
+   target at once, in alternating order, 3s windows, 936 sleeps a second on
+   4 CPUs, every one copied.
+
+r1 first=main   main 2.36 ms/s  branch 2.96 ms/s  diff 0.60
+r2 first=branch main 3.12 ms/s  branch 8.03 ms/s  diff 4.91
+r3 first=main   main 3.36 ms/s  branch 4.10 ms/s  diff 0.75
+r4 first=branch main 2.72 ms/s  branch 6.73 ms/s  diff 4.00
+
+Reading
+-------
+
+- A copied event that comes 10ms after the last one pays the copy with cold
+  caches: +5 to +10us in the futex lane, at most +11 in security, the same in
+  heap within its noise. offcpu's is 2.7us a sleep on the mean of both orders:
+  the arm that runs first takes the cache misses.
+- The budget bounds it: 25 copies per CPU and 100ms on 4 CPUs, 250 a second, so
+  0.25% of a CPU in a lane at the budget, at 10us a copy.
+- Flat out, 250 copies a second are among 100,000 to 600,000 events, and no
+  lane separates from main beyond the host's noise.
+- ptop pays ~1.3 points of a core at ~800 copies a second (rounds 1 and 2 of
+  the earlier run), for the reading and the unwinding.

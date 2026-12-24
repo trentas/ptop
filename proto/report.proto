@@ -686,6 +686,10 @@ message LockSummary {
   // The dominant contention site at the last reading, as LockEntry has it.
   StackFrame call_site = 5;
   uint64 stack_id = 6;
+  // How that stack ended, and the copies behind the site since the attach, as
+  // LockEntry has them (#221).
+  StackEnd stack_end = 7;
+  uint64 stack_copies = 8;
 }
 
 // ─── Events ─────────────────────────────────────────────────────────────────
@@ -779,6 +783,8 @@ message SecurityCount {
   bool write_exec = 5;
   bool anon = 6;
   uint64 count = 7;
+  // How the stack call_site came from ended, at the first of them (#221).
+  StackEnd stack_end = 8;
 }
 
 // FdReport is the target's open file descriptors.

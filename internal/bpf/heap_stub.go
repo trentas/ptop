@@ -44,6 +44,7 @@ type HeapLeak struct {
 	Size    uint64
 	StackID int32
 	AgeNs   uint64
+	Copy    uint64
 }
 
 type HeapTracer struct{}

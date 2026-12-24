@@ -284,6 +284,14 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > knows how much of it is readable before reading any of it.
 > [`docs/unwinding.md`](docs/unwinding.md) records why it unwinds this way.
 >
+> The lock, off-CPU, libc heap and security sites get their callers the same
+> way, from a sample of their events: every event is still counted in the
+> kernel, exactly, and the sampled stacks say which caller each count belongs
+> to. A site says how many of its events were unwound (`stack_copies`). As many
+> as it has events, and its figures are exact; fewer, and they are an estimate
+> from that many samples; none, and the site is the kernel's frame-pointer walk
+> (`stack_end: frame_pointers`), as every site is under `--cgroup`.
+>
 > Its sites are user frames only, and the profile says so with `stack_scope:
 > USER` (#152). Time the target spends in the kernel, such as a syscall, a page
 > fault or an interrupt taken on its behalf, is credited to the user frame that

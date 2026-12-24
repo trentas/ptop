@@ -226,6 +226,16 @@ struct {
     __uint(max_entries, 1);
 } offcpu_zero SEC(".maps");
 
+// offcpu_copies is how long each wait whose stack was copied lasted (#221),
+// by the copy's id: written once, when the wait ends, and deleted by ptop when
+// it has read it. The rows above count these waits as they count the rest.
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, __u64);
+    __type(value, __u64);
+    __uint(max_entries, 16384);
+} offcpu_copies SEC(".maps");
+
 static __always_inline int offcpu_on(void)
 {
     __u32 key = 0;
@@ -343,6 +353,11 @@ static __always_inline void charge_wait(struct thread_state *s, __u64 ns)
     }
     __sync_fetch_and_add(&site->count, 1);
     __sync_fetch_and_add(&site->sum_ns, ns);
+    // After the row: a reader that reads the rows first then has the copies of
+    // every wait in them.
+    __u64 copy = s->off_copy;
+    if (copy)
+        bpf_map_update_elem(&offcpu_copies, &copy, &ns, BPF_ANY);
 }
 
 SEC("tracepoint/sched/sched_switch")
@@ -391,6 +406,7 @@ int handle_sched_switch(struct sched_switch_args *ctx)
             if (offcpu) {
                 s->off_class = 0;
                 s->off_stack = OFFCPU_STACK_NONE;
+                s->off_copy = 0;
                 if (kind == OFF_ASLEEP)
                     classify = ns_tid;
             }

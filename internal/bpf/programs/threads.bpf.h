@@ -36,6 +36,7 @@ struct thread_state {
     __u64 off_kind;            // OFF_* for the interval that began at last_off_cpu_ns
     __u32 off_class;           // OFFCPU_* class of the asleep interval; 0 unclassified
     __s32 off_stack;           // its user stack id, or OFFCPU_STACK_*
+    __u64 off_copy;            // the copy of that stack (stackcopy.bpf.h), 0 for none
 };
 
 // ─── The class of a wait (#228) ─────────────────────────────────────────────
