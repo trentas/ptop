@@ -21,22 +21,10 @@ const (
 // govern measures what node mode costs, and sheds what the budget does not
 // cover (#220).
 func (r *Recorder) govern() {
-	units := []shedUnit{}
-	hard := 0
-	for _, u := range shedOrder {
-		// One that is not on is a gap, or not wanted, and costs nothing.
-		u.hooks = slices.DeleteFunc(slices.Clone(u.hooks), func(h bpf.NodeHook) bool { return !r.src.Attached(h) })
-		if len(u.hooks) == 0 {
-			continue
-		}
-		u.kinds = kindsOfHooks(u.hooks...)
-		units = append(units, u)
-		if u.name != shedOrder[len(shedOrder)-1].name {
-			hard = len(units)
-		}
-	}
+	units, hard := r.shedUnits()
 	b := r.opts.Budget
 	g := newGovernor(b, len(units), hard, time.Now())
+	g.spare = r.spareForCapture
 	t := time.NewTicker(b.Every)
 	defer t.Stop()
 	maps := r.src.MapBytes() // allocated whole at the load
@@ -55,6 +43,7 @@ func (r *Recorder) govern() {
 			programs: 100 * (now.programs - prev.programs) / float64(dt),
 			ptop:     100 * float64(now.ptop-prev.ptop) / float64(dt),
 			memory:   now.rss + maps, known: true,
+			capture: 100 * float64(now.capture-prev.capture) / float64(dt),
 		}
 		r.fitMemory(u.memory)
 		if skip {
@@ -75,11 +64,20 @@ func (r *Recorder) govern() {
 		}
 		r.dumped = false
 		r.usage = u
+		if u.memory+now.captureRSS > b.MaxMemoryBytes {
+			r.spareForCapture()
+		}
+		if r.reunit && g.level == 0 {
+			units, hard = r.shedUnits()
+			g.units, g.hard, r.reunit = len(units), hard, false
+		}
+		was := g.level
+		level, why := g.observe(now.at, u.programs+u.ptop+u.capture, dt)
+		r.room = room{level: level, known: true}
+		r.room.free, r.room.pct = g.free()
 		r.mu.Unlock()
 		prev = now
 
-		was := g.level
-		level, why := g.observe(now.at, u.programs+u.ptop, dt)
 		switch {
 		case level > was:
 			for _, unit := range units[was:level] {
@@ -94,6 +92,24 @@ func (r *Recorder) govern() {
 	}
 }
 
+// shedUnits are the units of what is watched, and how many of them a hard stop
+// takes: all but the execs.
+func (r *Recorder) shedUnits() (units []shedUnit, hard int) {
+	for _, u := range shedOrder {
+		// One that is not on is a gap, or not wanted, and costs nothing.
+		u.hooks = slices.DeleteFunc(slices.Clone(u.hooks), func(h bpf.NodeHook) bool { return !r.src.Attached(h) })
+		if len(u.hooks) == 0 {
+			continue
+		}
+		u.kinds = kindsOfHooks(u.hooks...)
+		units = append(units, u)
+		if u.name != shedOrder[len(shedOrder)-1].name {
+			hard = len(units)
+		}
+	}
+	return units, hard
+}
+
 type spent struct {
 	at       time.Time
 	programs float64 // ns
@@ -101,6 +117,9 @@ type spent struct {
 	rss      uint64
 	records  uint64
 	failed   bool
+
+	capture    time.Duration // the triggers' captures, and their programs
+	captureRSS uint64
 }
 
 func (r *Recorder) spent() spent {
@@ -108,6 +127,8 @@ func (r *Recorder) spent() spent {
 	r.mu.Lock() // not beside Close, which unloads the maps
 	c, err := r.src.Cost()
 	s.records = r.records
+	cap := r.captureSpent()
+	s.capture, s.captureRSS = cap.cpu+cap.programs, cap.rss
 	r.mu.Unlock()
 	cpu, rss, ok := r.opts.self()
 	s.programs, s.ptop, s.rss, s.failed = c.Ns, cpu, rss, err != nil || !ok
@@ -128,6 +149,13 @@ func (r *Recorder) shed(u shedUnit, why pb.NodeShedReason, use usage) {
 }
 
 func (r *Recorder) restore(u shedUnit) error {
+	r.mu.Lock()
+	i, _ := kindOf(u.kinds[0])
+	gone := r.rings[i.class] == nil // its class was on for a trigger that is no more
+	r.mu.Unlock()
+	if gone {
+		u.hooks = nil
+	}
 	for _, h := range u.hooks {
 		if err := r.src.Attach(h); err != nil {
 			for _, h := range u.hooks {
@@ -176,6 +204,11 @@ func (r *Recorder) forget() {
 	for _, g := range r.rings {
 		if since.IsZero() || g.since.Before(since) {
 			since = g.since
+		}
+	}
+	for _, f := range r.fires { // a window being kept
+		if f.open && f.from.Before(since) {
+			since = f.from
 		}
 	}
 	for len(r.losses) > 0 && r.losses[0].before.Before(since) {

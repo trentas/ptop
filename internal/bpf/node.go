@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -53,6 +54,7 @@ type NodeTracer struct {
 	// Gaps is what did not attach, or may be missed: the probe is partial.
 	Gaps    []string
 	missing map[NodeHook]string // the hooks that did not attach, and why
+	refused map[NodeHook]string // the hooks this kernel does not take, wanted or not
 }
 
 type nodeHook struct {
@@ -108,8 +110,11 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("node mode reads tasks, files and sockets through the kernel's BTF: %w", err)
 	}
-	t := &NodeTracer{opts: opts, links: map[NodeHook]link.Link{}, on: map[NodeHook]bool{}, missing: map[NodeHook]string{}}
+	t := &NodeTracer{opts: opts, links: map[NodeHook]link.Link{}, on: map[NodeHook]bool{}, missing: map[NodeHook]string{}, refused: map[NodeHook]string{}}
 	gap := func(h nodeHook, what, why string) {
+		for _, k := range h.hooks() {
+			t.refused[k] = fmt.Sprintf("%s not attached (%s)", what, why)
+		}
 		wanted := slices.DeleteFunc(h.hooks(), func(k NodeHook) bool { return !opts.wanted(k) })
 		if len(wanted) == 0 {
 			return
@@ -305,6 +310,38 @@ func (t *NodeTracer) Attached(hook NodeHook) bool {
 	return t.on[hook]
 }
 
+// WatchFailures turns the failure class on or off while the tracer runs
+// (#235). Off, its hooks cost nothing. What does not attach is in Missing.
+func (t *NodeTracer) WatchFailures(on bool) {
+	t.mu.Lock()
+	t.opts.Failures = on
+	t.missing = maps.Clone(t.missing)
+	t.mu.Unlock()
+	for _, h := range nodeHooks {
+		for _, k := range h.hooks() {
+			if (NodeOptions{Core: true}).wanted(k) {
+				continue
+			}
+			if !on {
+				t.Detach(k)
+				continue
+			}
+			why := t.refused[k]
+			if why == "" {
+				if err := t.Attach(k); err != nil {
+					why = fmt.Sprintf("%s not attached (%v)", h.point(), err)
+				}
+			}
+			t.mu.Lock()
+			delete(t.missing, k)
+			if why != "" {
+				t.missing[k] = why
+			}
+			t.mu.Unlock()
+		}
+	}
+}
+
 // Aggregates reads the failures counted, by interval. done takes the intervals
 // that ended before it (their rows are removed); the others are read and stay.
 func (t *NodeTracer) Aggregates(done time.Duration) (ended, open []NodeAggregate, err error) {
@@ -344,6 +381,9 @@ func (t *NodeTracer) AggInterval() time.Duration { return t.opts.AggInterval }
 // (#236). The hooks that skipped none are left out.
 func (t *NodeTracer) Skipped() map[NodeHook]uint64 {
 	out := map[NodeHook]uint64{}
+	t.mu.Lock()
+	opts := t.opts
+	t.mu.Unlock()
 	for _, h := range nodeHooks {
 		p := t.coll.Programs[h.prog]
 		if p == nil {
@@ -351,7 +391,7 @@ func (t *NodeTracer) Skipped() map[NodeHook]uint64 {
 		}
 		if s, err := p.Stats(); err == nil && s.RecursionMisses > 0 {
 			for _, k := range h.hooks() {
-				if t.opts.wanted(k) {
+				if opts.wanted(k) {
 					out[k] = s.RecursionMisses
 				}
 			}
@@ -403,7 +443,11 @@ func (h nodeHook) hooks() []NodeHook {
 }
 
 // Missing is the hooks asked for that did not attach, and why.
-func (t *NodeTracer) Missing() map[NodeHook]string { return t.missing }
+func (t *NodeTracer) Missing() map[NodeHook]string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return maps.Clone(t.missing)
+}
 
 // Next blocks until the next record: io.EOF once closed, ErrNodeFlushed once
 // what a Flush found in the ring has been delivered. Any other error is of one

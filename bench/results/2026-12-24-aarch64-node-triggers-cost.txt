@@ -1,0 +1,53 @@
+What triggers cost in node mode (#235)
+2026-12-24, aarch64 VM, 4 CPUs, kernel 7.3.8, Go 1.27.5
+
+1. Sixteen armed triggers
+   sudo bench/nodeload/triggers.sh bin/ptop trigcli 4
+
+Each failure is held against every trigger: all 16 are on the cgroup the load
+runs in, for a condition it never meets. The CPU budget is lifted
+(--node-max-cpu 1000), so that nothing is shed. "ptop ns/op" is ptop's own CPU
+time, all of its threads, per operation of the load. The programs in the kernel
+are the same in both arms: a trigger adds no hook.
+
+load         triggers     ptop ns/op  ptop % core
+fail     r1         0           6150         5.9%
+fail     r1        16           7049         6.5%
+fail     r2        16           6777         6.3%
+fail     r2         0           6281         6.0%
+fail     r3         0           6146         5.8%
+fail     r3        16           6692         6.3%
+fail     r4        16           6735         6.4%
+fail     r4         0           6327         5.9%
+refused  r1         0           2240        37.8%
+refused  r1        16           2349        40.0%
+refused  r2        16           2372        40.4%
+refused  r2         0           2187        37.0%
+refused  r3         0           2183        37.1%
+refused  r3        16           2279        39.0%
+refused  r4        16           2315        39.7%
+refused  r4         0           2162        37.1%
+signal   r1         0            887        92.5%
+signal   r1        16            866        91.7%
+signal   r2        16            899        95.0%
+signal   r2         0            884        92.6%
+signal   r3         0            872        92.3%
+signal   r3        16            885        92.1%
+signal   r4        16            912        94.0%
+signal   r4         0            903        92.8%
+
+means, ptop ns/op      none      16
+  fail                 6226    6813    +0.6us a failed exit, a record each
+  refused              2193    2329    +0.14us a refused connect, counted by interval
+  signal                887     891    not told from the noise: counted, one row
+
+2. A capture
+   ptop --pid <a process at 50% of a CPU> --for 30s, by /proc and rusage
+
+  probes                                        CPU     of a core   peak RSS
+  cpu,threads,offcpu,waits,network,signals      0.83s     2.8%       75 MiB
+  the same, and cpuprof,syscalls                1.28s     4.3%       82 MiB
+  syscalls,network                              0.44s     1.5%       66 MiB
+  every probe                                   1.50s     5.0%      109 MiB
+
+The first row is a trigger's default. A capture of 1 to 3s takes 0.15 to 0.45s.

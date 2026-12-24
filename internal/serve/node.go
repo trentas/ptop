@@ -2,9 +2,11 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -59,7 +61,52 @@ func (s *nodeRecorderService) Dump(req *pb.DumpRequest, stream pb.NodeRecorderSe
 	if err := node.CheckRequest(req); err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
-	return s.rec.Dump(stream.Context(), req, stream.Send)
+	return refusal(s.rec.Dump(stream.Context(), req, stream.Send))
+}
+
+// refusal puts a node.Refusal on gRPC's terms: its reason in an ErrorInfo, for
+// a program to read.
+func refusal(err error) error {
+	var no *node.Refusal
+	if !errors.As(err, &no) {
+		return err
+	}
+	code := codes.InvalidArgument
+	switch no.Reason {
+	case "TOO_MANY_TRIGGERS", "BUDGET":
+		code = codes.ResourceExhausted
+	case "COLLECTOR_OFF", "UNSUPPORTED", "UNSUPPORTED_KERNEL", "NOT_READY":
+		code = codes.FailedPrecondition
+	case "NOT_FOUND":
+		code = codes.NotFound
+	}
+	st, err := status.New(code, no.Error()).WithDetails(&errdetails.ErrorInfo{Reason: no.Reason, Domain: "ptop"})
+	if err != nil {
+		return status.Error(code, no.Error())
+	}
+	return st.Err()
+}
+
+func (s *nodeRecorderService) Arm(_ context.Context, req *pb.ArmRequest) (*pb.ArmResponse, error) {
+	id, err := s.rec.Arm(req)
+	if err != nil {
+		return nil, refusal(err)
+	}
+	return &pb.ArmResponse{TriggerId: id}, nil
+}
+
+func (s *nodeRecorderService) Disarm(_ context.Context, req *pb.DisarmRequest) (*pb.DisarmResponse, error) {
+	return &pb.DisarmResponse{Found: s.rec.Disarm(req.TriggerId)}, nil
+}
+
+func (s *nodeRecorderService) ListTriggers(context.Context, *pb.ListTriggersRequest) (*pb.ListTriggersResponse, error) {
+	return s.rec.ListTriggers(), nil
+}
+
+func (s *nodeRecorderService) WatchFires(req *pb.WatchFiresRequest, stream pb.NodeRecorderService_WatchFiresServer) error {
+	return s.rec.WatchFires(stream.Context(), req.AfterFireId, func(f *pb.NodeTriggerFire) error {
+		return stream.Send(&pb.WatchFiresResponse{Fire: f})
+	})
 }
 
 func (s *nodeRecorderService) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb.SummarizeResponse, error) {

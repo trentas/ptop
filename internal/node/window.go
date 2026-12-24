@@ -46,8 +46,10 @@ func (r *Recorder) answering() (done func()) {
 }
 
 // window reads what the kernel has recorded so far, and takes the time from
-// from to to of the classes asked for. No from: as far back as both cover.
-func (r *Recorder) window(ctx context.Context, from, to *timestamppb.Timestamp, sec, fail bool) (*window, error) {
+// from to to of the classes asked for. No from: as far back as both cover. With
+// taken, the events stay where they are: it is called at the instant the window
+// is taken, with the counts of the intervals that have not ended.
+func (r *Recorder) window(ctx context.Context, from, to *timestamppb.Timestamp, sec, fail bool, taken func(open []event1)) (*window, error) {
 	v := &window{
 		asked: time.Now(), since: map[pb.NodeEventClass]time.Time{}, rings: map[pb.NodeEventClass]*pb.NodeRing{},
 		missing: r.src.Missing(),
@@ -65,7 +67,7 @@ func (r *Recorder) window(ctx context.Context, from, to *timestamppb.Timestamp, 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	rest := r.takeCounted(ended, open)
+	rest := r.takeCounted(ended, open, true)
 	for class, g := range r.rings {
 		g.expire(v.asked)
 		v.since[class] = g.since
@@ -92,6 +94,10 @@ func (r *Recorder) window(ctx context.Context, from, to *timestamppb.Timestamp, 
 		}
 	}
 	v.budget = r.budget()
+	if taken != nil {
+		taken(rest)
+		return v, nil
+	}
 	if g := r.rings[core]; sec && g != nil {
 		for at, msg := range g.between(v.from, v.to) {
 			if !at.Before(v.from) && !at.After(v.to) {

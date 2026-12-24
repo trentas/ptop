@@ -24,6 +24,7 @@ func (*NodeTracer) Flush() error                 { return nil }
 func (*NodeTracer) Lost() map[NodeKind]uint64    { return nil }
 func (*NodeTracer) Attach(NodeHook) error        { return nil }
 func (*NodeTracer) Detach(NodeHook)              {}
+func (*NodeTracer) WatchFailures(bool)           {}
 func (*NodeTracer) Attached(NodeHook) bool       { return false }
 func (*NodeTracer) Cost() (NodeCost, error)      { return NodeCost{}, nil }
 func (*NodeTracer) MapBytes() uint64             { return 0 }

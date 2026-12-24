@@ -231,6 +231,13 @@ func (o *owners) oomKill(id uint64, at time.Duration, k *pb.OomKillEvent) *pb.No
 	return o.describe(0, v.LimitCgroup)
 }
 
+// refresh looks for the cgroups that are not known yet.
+func (o *owners) refresh() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.walk()
+}
+
 // find returns an owner known now that ok accepts.
 func (o *owners) find(ok func(*pb.NodeOwner) bool) *pb.NodeOwner {
 	o.mu.Lock()

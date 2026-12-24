@@ -1,0 +1,451 @@
+package node
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/trentas/ptop/pkg/collector"
+	pb "github.com/trentas/ptop/pkg/streampb"
+)
+
+// Triggers (#235): a condition from a closed set, armed for one pod or cgroup.
+// When it happens, the window around it is kept from eviction and the workload
+// captured. They are evaluated on the events node mode records anyway.
+
+const (
+	DefaultMaxTriggers = 16
+
+	maxTTL             = 14 * 24 * time.Hour
+	maxFires           = 100
+	maxPre             = 15 * time.Minute
+	maxPost            = 5 * time.Minute
+	maxCaptureSeconds  = 300
+	defaultFires       = 3
+	defaultFireGap     = 60
+	defaultPre         = 60
+	defaultPost        = 10
+	defaultCaptureSecs = 30
+)
+
+// Refusal is why a trigger was not armed. Reason is one of ArmResponse's.
+type Refusal struct{ Reason, Detail string }
+
+func (r *Refusal) Error() string { return r.Reason + ": " + r.Detail }
+
+func refuse(reason, format string, args ...any) *Refusal {
+	return &Refusal{reason, fmt.Sprintf(format, args...)}
+}
+
+// supportedTriggers are the kinds evaluated.
+var supportedTriggers = []pb.NodeTriggerKind{
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_SIGNAL_RECEIVED,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_OOM_KILL,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_CONNECT_FAILURE,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED,
+}
+
+func unsupportedTriggers() (out []pb.NodeTriggerKind) {
+	for n := range pb.NodeTriggerKind_name {
+		if k := pb.NodeTriggerKind(n); n != 0 && !slices.Contains(supportedTriggers, k) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func triggerName(k pb.NodeTriggerKind) string {
+	return strings.ToLower(strings.TrimPrefix(k.String(), "NODE_TRIGGER_KIND_"))
+}
+
+// recordedSignals are the ones node.bpf.c records.
+var recordedSignals = []string{
+	"SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE",
+	"SIGKILL", "SIGSEGV", "SIGPIPE", "SIGTERM", "SIGSTOP", "SIGXCPU", "SIGXFSZ", "SIGSYS",
+}
+
+// defaultCaptureProbes are cheap on a target that is busy: none of them runs
+// on every syscall, allocation or packet.
+var defaultCaptureProbes = []string{
+	collector.SubsystemCPU, collector.SubsystemThreads, collector.SubsystemOffCPU,
+	collector.SubsystemWaits, collector.SubsystemNetwork, collector.SubsystemSignals,
+}
+
+// armed is a trigger that is waiting, or has fired as often as it may.
+type armed struct {
+	id          uint64
+	t           *pb.NodeTrigger
+	at, expires time.Time
+	next        time.Time     // the cool-down's end
+	counted     time.Duration // the last failure counted that fired it, on the kernel's clock
+	fires       uint32
+	kinds       []pb.NodeEventKind
+	owner       *pb.NodeOwner
+	mine        func(*pb.NodeOwner) bool
+	cond        func(*pb.NodeEvent) bool
+}
+
+func (a *armed) exhausted() bool { return a.fires >= a.t.MaxFires }
+
+// waits reports whether an event of a time can fire it. Of failures counted
+// together, which are read again and again, last is when the last one was.
+func (a *armed) waits(at time.Time, last time.Duration) bool {
+	return !a.exhausted() && at.After(a.at) && !at.Before(a.next) && at.Before(a.expires) && (last == 0 || last > a.counted)
+}
+
+func (a *armed) matches(ev *pb.NodeEvent, at time.Time, last time.Duration) bool {
+	return a.waits(at, last) && slices.Contains(a.kinds, ev.Kind) && a.mine(ev.Owner) && a.cond(ev)
+}
+
+// unknownField names a field of m this ptop does not know. A client that sets
+// one asks for something it would not get.
+func unknownField(m proto.Message) (string, bool) {
+	r := m.ProtoReflect()
+	if b := r.GetUnknown(); len(b) > 0 {
+		n, _, _ := protowire.ConsumeTag(b)
+		return fmt.Sprintf("field %d of %s", n, r.Descriptor().Name()), true
+	}
+	return "", false
+}
+
+// CheckTrigger refuses what cannot be armed as asked, and fills in the
+// defaults.
+func CheckTrigger(req *pb.ArmRequest) (*pb.NodeTrigger, *Refusal) {
+	if req.GetTrigger() == nil {
+		return nil, refuse("UNKNOWN_KIND", "the request has no trigger")
+	}
+	t := proto.Clone(req.Trigger).(*pb.NodeTrigger)
+	// Unknown fields first: a newer client's parameter would otherwise read as
+	// a missing one.
+	for _, m := range []proto.Message{req, t, t.Capture} {
+		if m == nil || !m.ProtoReflect().IsValid() {
+			continue
+		}
+		if f, ok := unknownField(m); ok {
+			return nil, refuse("UNKNOWN_FIELD", "this ptop does not know %s", f)
+		}
+	}
+	if _, known := pb.NodeTriggerKind_name[int32(t.Kind)]; !known || t.Kind == 0 {
+		return nil, refuse("UNKNOWN_KIND", "no condition %d", int32(t.Kind))
+	}
+	if !slices.Contains(supportedTriggers, t.Kind) {
+		return nil, refuse("UNSUPPORTED", "this ptop does not evaluate %s", triggerName(t.Kind))
+	}
+	if r := checkParameters(t); r != nil {
+		return nil, r
+	}
+	switch s := t.Scope.(type) {
+	case nil:
+		return nil, refuse("MISSING_SCOPE", "a trigger is armed for one pod_uid or cgroup_id")
+	case *pb.NodeTrigger_CgroupId:
+		if s.CgroupId == 0 {
+			return nil, refuse("MISSING_SCOPE", "cgroup_id is 0")
+		}
+	case *pb.NodeTrigger_PodUid:
+		if s.PodUid == "" {
+			return nil, refuse("MISSING_SCOPE", "pod_uid is empty")
+		}
+	}
+	if t.TtlSeconds == 0 {
+		return nil, refuse("MISSING_TTL", "ttl_seconds is mandatory, %d at most", int(maxTTL.Seconds()))
+	}
+	if t.TtlSeconds > uint32(maxTTL.Seconds()) {
+		return nil, refuse("TTL_TOO_LONG", "ttl_seconds of %d is over the most, %d", t.TtlSeconds, int(maxTTL.Seconds()))
+	}
+	orDefault := func(p **uint32, d uint32) {
+		if *p == nil {
+			*p = &d
+		}
+	}
+	if t.MaxFires == 0 {
+		t.MaxFires = defaultFires
+	}
+	orDefault(&t.CooldownSeconds, defaultFireGap)
+	orDefault(&t.PreSeconds, defaultPre)
+	orDefault(&t.PostSeconds, defaultPost)
+	if t.Capture != nil && t.Capture.Seconds == 0 {
+		t.Capture.Seconds = defaultCaptureSecs
+	}
+	for _, l := range []struct {
+		name    string
+		is, max uint32
+	}{
+		{"max_fires", t.MaxFires, maxFires},
+		{"pre_seconds", *t.PreSeconds, uint32(maxPre.Seconds())},
+		{"post_seconds", *t.PostSeconds, uint32(maxPost.Seconds())},
+		{"cooldown_seconds", *t.CooldownSeconds, uint32(maxTTL.Seconds())},
+		{"capture.seconds", t.Capture.GetSeconds(), maxCaptureSeconds},
+	} {
+		if l.is > l.max {
+			return nil, refuse("INVALID_PARAMETER", "%s of %d is over the most, %d", l.name, l.is, l.max)
+		}
+	}
+	if t.Capture != nil {
+		if len(t.Capture.Probes) == 0 {
+			t.Capture.Probes = slices.Clone(defaultCaptureProbes)
+		}
+		for _, p := range t.Capture.Probes {
+			switch {
+			case !slices.Contains(collector.SubsystemNames(), p):
+				return nil, refuse("INVALID_PARAMETER", "no probe %q; there are %s", p, collector.KnownSubsystems())
+			case p == collector.SubsystemHeap || p == collector.SubsystemTLS:
+				return nil, refuse("INVALID_PARAMETER", "a trigger's capture does not run %s", p)
+			}
+		}
+	}
+	return t, nil
+}
+
+// checkParameters checks the condition's own: those of its kind there, and no
+// other's.
+func checkParameters(t *pb.NodeTrigger) *Refusal {
+	name := triggerName(t.Kind)
+	takes := map[pb.NodeTriggerKind][]string{
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT:            {"exit_cause"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_SIGNAL_RECEIVED: {"signal"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_CONNECT_FAILURE: {"connect_failure"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED:  {"reset_phase"},
+	}[t.Kind]
+	exitSignal := t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT && t.ExitCause == pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL
+	for _, p := range []struct {
+		name       string
+		set, known bool
+	}{
+		{"exit_cause", t.ExitCause != 0, pb.NodeExitCause_name[int32(t.ExitCause)] != ""},
+		{"signal", t.Signal != "", slices.Contains(recordedSignals, t.Signal)},
+		{"connect_failure", t.ConnectFailure != 0, pb.NodeConnectFailureKind_name[int32(t.ConnectFailure)] != ""},
+		{"reset_phase", t.ResetPhase != 0, pb.NodeResetPhase_name[int32(t.ResetPhase)] != ""},
+	} {
+		wanted := slices.Contains(takes, p.name)
+		switch {
+		case wanted && !p.set:
+			return refuse("MISSING_PARAMETER", "%s needs %s", name, p.name)
+		case p.set && !wanted && !(p.name == "signal" && exitSignal):
+			return refuse("UNEXPECTED_PARAMETER", "%s takes no %s", name, p.name)
+		case p.set && !p.known && p.name == "signal":
+			return refuse("INVALID_PARAMETER", "signal %q is not recorded; those that are: %s", t.Signal, strings.Join(recordedSignals, ", "))
+		case p.set && !p.known:
+			return refuse("INVALID_PARAMETER", "unknown value of %s", p.name)
+		}
+	}
+	if t.ResetPhase == pb.NodeResetPhase_NODE_RESET_PHASE_AFTER_IDLE {
+		return refuse("UNSUPPORTED", "node mode does not time a connection's silence, so after_idle is not told from established")
+	}
+	return nil
+}
+
+// condition is what of an event t waits for, and the kinds that carry it.
+func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeEvent) bool) {
+	switch t.Kind {
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT:
+		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_EXIT}, func(ev *pb.NodeEvent) bool {
+			x := ev.GetExit()
+			s := x.GetStatus()
+			signal, code := s.GetSignal() != "", s != nil && s.Status != nil && *s.Status != 0
+			switch t.ExitCause {
+			case pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL:
+				return signal && (t.Signal == "" || s.Signal == t.Signal)
+			case pb.NodeExitCause_NODE_EXIT_CAUSE_OOM:
+				return x.GetOomKilled()
+			case pb.NodeExitCause_NODE_EXIT_CAUSE_NONZERO:
+				return code
+			}
+			return signal || code || x.GetOomKilled()
+		}
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_SIGNAL_RECEIVED:
+		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_SIGNAL},
+			func(ev *pb.NodeEvent) bool { return ev.GetSignal().GetSignal() == t.Signal }
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_OOM_KILL:
+		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_OOM_KILL}, func(*pb.NodeEvent) bool { return true }
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_CONNECT_FAILURE:
+		reasons := map[pb.NodeConnectFailureKind][]string{
+			pb.NodeConnectFailureKind_NODE_CONNECT_FAILURE_KIND_ANY:         {"refused", "timeout", "unreachable", "reset"},
+			pb.NodeConnectFailureKind_NODE_CONNECT_FAILURE_KIND_REFUSED:     {"refused"},
+			pb.NodeConnectFailureKind_NODE_CONNECT_FAILURE_KIND_TIMEOUT:     {"timeout"},
+			pb.NodeConnectFailureKind_NODE_CONNECT_FAILURE_KIND_UNREACHABLE: {"unreachable"},
+			pb.NodeConnectFailureKind_NODE_CONNECT_FAILURE_KIND_RESET:       {"reset"},
+		}[t.ConnectFailure]
+		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE},
+			func(ev *pb.NodeEvent) bool { return slices.Contains(reasons, ev.GetConnectionFailure().GetReason()) }
+	}
+	// A reset: one that answered a SYN is a connect that failed.
+	kind := pb.NodeEventKind_NODE_EVENT_KIND_RESET
+	if t.ResetPhase == pb.NodeResetPhase_NODE_RESET_PHASE_HANDSHAKE {
+		kind = pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE
+	}
+	return []pb.NodeEventKind{kind}, func(ev *pb.NodeEvent) bool { return ev.GetConnectionFailure().GetReason() == "reset" }
+}
+
+// Arm starts waiting for a condition.
+func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
+	t, no := CheckTrigger(req)
+	if no != nil {
+		return 0, no
+	}
+	a := &armed{t: t}
+	a.kinds, a.cond = condition(t)
+	if no := r.scope(a); no != nil {
+		return 0, no
+	}
+	r.armMu.Lock()
+	defer r.armMu.Unlock()
+	r.dropExpired(time.Now())
+	r.mu.Lock()
+	n, off := len(r.armed), r.rings[failures] == nil
+	r.mu.Unlock()
+	if n >= r.opts.MaxTriggers {
+		return 0, refuse("TOO_MANY_TRIGGERS", "%d are armed, the most this ptop takes", n)
+	}
+	if off {
+		if !t.EnableCollectors {
+			return 0, refuse("COLLECTOR_OFF", "%s needs the %s class, which --events leaves out", triggerName(t.Kind), ClassFailure)
+		}
+		if no := r.watchFailures(); no != nil {
+			return 0, no
+		}
+	}
+	for _, k := range a.kinds {
+		i, _ := kindOf(k)
+		if why, gone := r.src.Missing()[i.hook]; gone {
+			r.unwatchFailures()
+			return 0, refuse("UNSUPPORTED_KERNEL", "%s", why)
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lastTrigger++
+	a.id, a.at = r.lastTrigger, time.Now()
+	a.expires = a.at.Add(time.Duration(t.TtlSeconds) * time.Second)
+	r.armed = append(r.armed, a)
+	return a.id, nil
+}
+
+// scope resolves whose events a trigger waits for. A workload that is not on
+// the node is refused: a mistyped one would wait in silence.
+func (r *Recorder) scope(a *armed) *Refusal {
+	resolved := func(o *pb.NodeOwner) bool {
+		return o.Attribution != pb.NodeAttribution_NODE_ATTRIBUTION_UNRESOLVED
+	}
+	if uid := a.t.GetPodUid(); uid != "" {
+		a.mine = func(o *pb.NodeOwner) bool { return o.PodUid == uid && resolved(o) }
+		o := r.owners.find(a.mine)
+		if o == nil {
+			r.owners.refresh()
+			o = r.owners.find(a.mine)
+		}
+		if o == nil {
+			return refuse("INVALID_PARAMETER", "no cgroup on this node is of a pod %s", uid)
+		}
+		a.owner = podOf(o)
+		return nil
+	}
+	id := a.t.GetCgroupId()
+	o := r.owners.of(id)
+	if o.CgroupPath == "" {
+		return refuse("INVALID_PARAMETER", "no cgroup on this node has the id %d", id)
+	}
+	below := strings.TrimSuffix(o.CgroupPath, "/") + "/"
+	a.owner = o
+	a.mine = func(o *pb.NodeOwner) bool { return o.CgroupId == id || strings.HasPrefix(o.CgroupPath, below) }
+	return nil
+}
+
+// Disarm removes a trigger. What it kept stays.
+func (r *Recorder) Disarm(id uint64) bool {
+	r.armMu.Lock()
+	defer r.armMu.Unlock()
+	return r.removeArmed(func(a *armed) bool { return a.id == id })
+}
+
+// dropExpired removes the triggers whose time is over. The caller holds armMu.
+func (r *Recorder) dropExpired(now time.Time) {
+	r.removeArmed(func(a *armed) bool { return !now.Before(a.expires) })
+}
+
+func (r *Recorder) removeArmed(gone func(*armed) bool) bool {
+	r.mu.Lock()
+	n := len(r.armed)
+	r.armed = slices.DeleteFunc(r.armed, gone)
+	removed := len(r.armed) < n
+	r.mu.Unlock()
+	if removed {
+		r.unwatchFailures()
+	}
+	return removed
+}
+
+// ListTriggers says what is armed.
+func (r *Recorder) ListTriggers() *pb.ListTriggersResponse {
+	r.armMu.Lock()
+	r.dropExpired(time.Now())
+	r.armMu.Unlock()
+	missing := r.src.Missing()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := &pb.ListTriggersResponse{
+		RecorderStarted: timestamppb.New(r.started), MaxTriggers: uint32(r.opts.MaxTriggers),
+		Supported: supportedTriggers, Unsupported: unsupportedTriggers(),
+	}
+	for _, a := range r.armed {
+		s := &pb.NodeTriggerStatus{
+			TriggerId: a.id, Trigger: a.t, ArmedAt: timestamppb.New(a.at), ExpiresAt: timestamppb.New(a.expires),
+			Fires: a.fires, Exhausted: a.exhausted(),
+		}
+		for _, k := range a.kinds {
+			i, _ := kindOf(k)
+			if why, gone := missing[i.hook]; gone {
+				s.NotWatched, s.NotWatchedDetail = unsupported, why
+			}
+			for _, h := range r.sheds {
+				if h.to.IsZero() && slices.Contains(h.unit.kinds, k) {
+					s.NotWatched, s.NotWatchedDetail = wasShed, "to stay within the budget"
+				}
+			}
+		}
+		out.Triggers = append(out.Triggers, s)
+	}
+	return out
+}
+
+// watchFailures turns the failure class on for a trigger, and unwatchFailures
+// off again once none is left. The caller of both holds armMu.
+func (r *Recorder) watchFailures() *Refusal {
+	r.mu.Lock()
+	level, bytes := r.room.level, r.opts.FailureRingBytes
+	if g := r.rings[core]; g != nil {
+		bytes += g.maxBytes
+	}
+	r.mu.Unlock()
+	if level > 0 {
+		return refuse("BUDGET", "node mode is over its CPU budget already, and has stopped watching some events")
+	}
+	if err := CheckMemory(bytes, r.opts.Budget.MaxMemoryBytes); err != nil {
+		return refuse("BUDGET", "with the %s class on, %v", ClassFailure, err)
+	}
+	r.owners.watchOOM()
+	r.src.WatchFailures(true)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rings[failures] = r.failureRing(time.Now())
+	r.borrowed, r.reunit = true, true
+	return nil
+}
+
+func (r *Recorder) unwatchFailures() {
+	r.mu.Lock()
+	if !r.borrowed || len(r.armed) > 0 {
+		r.mu.Unlock()
+		return
+	}
+	r.borrowed, r.reunit = false, true
+	delete(r.rings, failures)
+	r.mu.Unlock()
+	r.src.WatchFailures(false)
+}

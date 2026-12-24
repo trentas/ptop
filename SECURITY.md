@@ -74,6 +74,10 @@ over the compiled bytecode, not a reading of the source (#211):
   whoever can reach that endpoint can read what every container did. The
   endpoint's rules are `--serve`'s: a unix socket only its owner opens, and TCP
   only with TLS or an explicit `--serve-insecure`.
+- **A client of node mode can have a process captured** (#235). A trigger's
+  capture runs ptop's target-mode probes on a process or cgroup of the workload
+  the trigger names, for 5 minutes at most. It never runs `heap` or `tls`.
+  `--node-max-triggers 0` turns triggers off.
 
 ### What the guard does not cover
 

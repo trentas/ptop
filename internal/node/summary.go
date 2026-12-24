@@ -231,7 +231,7 @@ func (r *Recorder) named(req *pb.SummarizeRequest, events []*pb.NodeEvent) (out 
 func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb.SummarizeResponse, error) {
 	defer r.answering()()
 	wants := func(c pb.NodeEventClass) bool { return len(req.Classes) == 0 || slices.Contains(req.Classes, c) }
-	v, err := r.window(ctx, req.From, req.To, wants(core), wants(failures))
+	v, err := r.window(ctx, req.From, req.To, wants(core), wants(failures), nil)
 	if err != nil {
 		return nil, err
 	}

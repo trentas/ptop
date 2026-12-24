@@ -36,6 +36,8 @@ func TestCheckNodeFlags(t *testing.T) {
 		{"a ring of no age", with(func(n *nodeFlags) { n.ringAge = 0 }), "unix:///x", nil, false},
 		{"no budget", with(func(n *nodeFlags) { n.maxCPU = 0 }), "unix:///x", nil, false},
 		{"a ring past the memory budget", with(func(n *nodeFlags) { n.ringBytes = 128 << 20 }), "unix:///x", nil, false},
+		{"no triggers", with(func(n *nodeFlags) { n.maxTriggers = 0 }), "unix:///x", []string{"node-max-triggers"}, true},
+		{"fewer than none", with(func(n *nodeFlags) { n.maxTriggers = -1 }), "unix:///x", nil, false},
 		{"that ring with room for it", with(func(n *nodeFlags) { n.ringBytes, n.maxMemory = 128<<20, 256 }), "unix:///x", nil, true},
 	} {
 		given := map[string]bool{}
@@ -45,5 +47,9 @@ func TestCheckNodeFlags(t *testing.T) {
 		if err := checkNodeFlags(c.n, c.serve, given); (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+	// 0 is none, where the recorder's own zero is its default.
+	if n := with(func(n *nodeFlags) { n.maxTriggers = 0 }).options().MaxTriggers; n >= 0 {
+		t.Errorf("--node-max-triggers 0 gives the recorder %d", n)
 	}
 }

@@ -54,6 +54,7 @@ type source interface {
 	Attach(bpf.NodeHook) error
 	Detach(bpf.NodeHook)
 	Attached(bpf.NodeHook) bool
+	WatchFailures(on bool)
 	Cost() (bpf.NodeCost, error)
 	MapBytes() uint64
 	Close() error
@@ -66,7 +67,13 @@ type Options struct {
 	FailureRingBytes int
 	RingAge          time.Duration
 	Budget           Budget
-	Build            *pb.PtopBuild
+	// MaxTriggers is how many may be armed at once. 0: DefaultMaxTriggers;
+	// below it, none.
+	MaxTriggers int
+	// CaptureCommand is what runs a trigger's capture, and takes ptop's flags.
+	// Nil: this executable.
+	CaptureCommand []string
+	Build          *pb.PtopBuild
 
 	self func() (cpu time.Duration, rss uint64, ok bool) // tests: ptop's own cost
 }
@@ -98,6 +105,23 @@ type Recorder struct {
 	dumps    int    // being sent
 	dumped   bool   // one was, since the last reading
 	records  uint64 // read since the start
+
+	// Triggers (#235). armMu is before mu: arming and disarming, whole.
+	armMu        sync.Mutex
+	wg           sync.WaitGroup // what fires started
+	started      time.Time
+	armed        []*armed
+	lastTrigger  uint64
+	fires        []*fire
+	lastFire     uint64
+	news         chan struct{} // closed as a fire happens, or is ready
+	borrowed     bool          // the failure class is on for a trigger alone
+	reunit       bool          // what can be shed has changed
+	room         room
+	capturing    *capture
+	captured     captured // by the captures that have ended
+	captureShare float64  // % of a core the last one took
+	captureRSS   uint64
 }
 
 // shed is a time a unit was off. A zero to: it still is.
@@ -109,6 +133,7 @@ type shed struct {
 
 type usage struct {
 	programs, ptop float64 // % of one core
+	capture        float64 // a trigger's, and its programs
 	memory         uint64
 	known          bool
 }
@@ -175,6 +200,12 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 		opts.RingAge = DefaultRingAge
 	}
 	opts.Budget = opts.Budget.withDefaults()
+	if opts.MaxTriggers == 0 {
+		opts.MaxTriggers = DefaultMaxTriggers
+	}
+	if opts.CaptureCommand == nil {
+		opts.CaptureCommand = []string{"/proc/self/exe"}
+	}
 	if opts.self == nil {
 		opts.self = self
 	}
@@ -189,16 +220,13 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 		rings:    map[pb.NodeEventClass]*ring{},
 		lost:     map[bpf.NodeKind]uint64{},
 		skipped:  map[bpf.NodeHook]uint64{},
-		lostRead: now,
+		lostRead: now, started: now, news: make(chan struct{}),
 	}
 	if opts.Watch.Core {
 		r.rings[core] = &ring{maxBytes: opts.RingBytes, maxAge: opts.RingAge, since: now}
 	}
 	if opts.Watch.Failures {
-		// Counted failures are filed by their last one, once their interval is
-		// over.
-		r.rings[failures] = &ring{maxBytes: opts.FailureRingBytes, maxAge: opts.RingAge, since: now,
-			disorder: 2*src.AggInterval() + 2*countedSettle}
+		r.rings[failures] = r.failureRing(now)
 	}
 	if len(missed) > 0 {
 		r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
@@ -207,6 +235,13 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	go r.watchLosses()
 	go r.govern()
 	return r
+}
+
+func (r *Recorder) failureRing(since time.Time) *ring {
+	// Counted failures are filed by their last one, once their interval is
+	// over.
+	return &ring{maxBytes: r.opts.FailureRingBytes, maxAge: r.opts.RingAge, since: since,
+		disorder: 2*r.src.AggInterval() + 2*countedSettle}
 }
 
 // Probe is the probe's outcome, as a dump's header carries it.
@@ -247,36 +282,40 @@ func (r *Recorder) read() {
 		if err != nil {
 			continue // a string that is not UTF-8 was made valid already
 		}
-		i, _ := kindOf(ev.Kind)
+		at := ev.Time.AsTime()
 		r.mu.Lock()
 		r.records++
-		if g := r.rings[i.class]; g != nil {
-			g.add(ev.Time.AsTime(), msg)
-		}
+		r.file(ev, at, msg)
+		r.match(ev, at, 0)
 		r.mu.Unlock()
 	}
 }
 
 // takeCounted files the counted failures of the intervals that have ended, and
-// returns those of the ones that have not. The caller holds aggMu and mu.
-func (r *Recorder) takeCounted(ended, open []bpf.NodeAggregate) (rest []event1) {
+// returns those of the ones that have not, if they are wanted. Either can fire
+// a trigger. The caller holds aggMu and mu.
+func (r *Recorder) takeCounted(ended, open []bpf.NodeAggregate, wanted bool) (rest []event1) {
 	if r.rings[failures] == nil {
 		return nil
 	}
 	boot, every := bootWall(), r.src.AggInterval()
-	put := func(a bpf.NodeAggregate, to func(time.Time, []byte)) {
+	take := func(a bpf.NodeAggregate, to func(*pb.NodeEvent, time.Time, []byte)) {
 		if a.Count == 0 {
 			return
 		}
-		if msg, err := proto.Marshal(counted(a, every, r.owners, boot)); err == nil {
-			to(boot.Add(a.Last), msg)
+		ev, last := counted(a, every, r.owners, boot), boot.Add(a.Last)
+		if msg, err := proto.Marshal(ev); err == nil {
+			to(ev, last, msg)
+			r.match(ev, last, a.Last)
 		}
 	}
 	for _, a := range ended {
-		put(a, r.rings[failures].add)
+		take(a, r.file)
 	}
 	for _, a := range open {
-		put(a, func(at time.Time, msg []byte) { rest = append(rest, event1{at, msg}) })
+		if wanted || r.waiting(boot.Add(a.Last), a.Last) {
+			take(a, func(_ *pb.NodeEvent, at time.Time, msg []byte) { rest = append(rest, event1{at, msg}) })
+		}
 	}
 	return rest
 }
@@ -290,7 +329,9 @@ func (r *Recorder) readCounted() (ended, open []bpf.NodeAggregate) {
 	if err != nil {
 		r.aggErr.Do(func() { fmt.Fprintf(os.Stderr, "[ptop] node: reading the counted failures: %v\n", err) })
 	}
-	slices.SortFunc(ended, func(a, b bpf.NodeAggregate) int { return int(a.Last - b.Last) })
+	for _, rows := range [][]bpf.NodeAggregate{ended, open} {
+		slices.SortFunc(rows, func(a, b bpf.NodeAggregate) int { return int(a.Last - b.Last) })
+	}
 	return ended, open
 }
 
@@ -304,15 +345,18 @@ func (r *Recorder) watchLosses() {
 		case now := <-t.C:
 			r.readLosses()
 			r.aggMu.Lock()
-			ended, _ := r.readCounted()
+			ended, open := r.readCounted()
 			r.mu.Lock()
-			r.takeCounted(ended, nil)
+			r.takeCounted(ended, open, false)
 			r.aggMu.Unlock()
 			for _, g := range r.rings { // on a quiet machine no event does it
 				g.expire(now)
 			}
 			r.forget()
 			r.mu.Unlock()
+			r.armMu.Lock()
+			r.dropExpired(now)
+			r.armMu.Unlock()
 		}
 	}
 }
@@ -376,11 +420,33 @@ func (r *Recorder) sync(ctx context.Context) error {
 // Dump sends a window of the rings: a header, then its events.
 func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.DumpResponse) error) error {
 	defer r.answering()()
+	if req.FireId != 0 {
+		h, events, err := r.kept(req)
+		if err != nil {
+			return err
+		}
+		return sendDump(h, events, send)
+	}
 	fail := slices.ContainsFunc(req.Kinds, func(k pb.NodeEventKind) bool { i, _ := kindOf(k); return i.class == failures })
 	sec := len(req.Kinds) == 0 || slices.ContainsFunc(req.Kinds, func(k pb.NodeEventKind) bool { i, _ := kindOf(k); return i.class == core })
-	v, err := r.window(ctx, req.From, req.To, sec, fail)
+	v, err := r.window(ctx, req.From, req.To, sec, fail, nil)
 	if err != nil {
 		return err
+	}
+	h, picked, err := r.header(v, req)
+	if err != nil {
+		return err
+	}
+	return sendDump(h, picked, send)
+}
+
+// header is what a dump of v says it covers, and the events it sends.
+func (r *Recorder) header(v *window, req *pb.DumpRequest) (*pb.DumpHeader, []event1, error) {
+	var sec, fail bool
+	for _, i := range kinds {
+		if wantsKind(req, i.kind) {
+			sec, fail = sec || i.class == core, fail || i.class == failures
+		}
 	}
 	h := &pb.DumpHeader{
 		From: timestamppb.New(v.from), To: timestamppb.New(v.to), CoveredFrom: timestamppb.New(v.covered(sec, fail)),
@@ -400,7 +466,7 @@ func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.
 	for _, e := range v.events {
 		var ev pb.NodeEvent
 		if err := proto.Unmarshal(e.msg, &ev); err != nil {
-			return err
+			return nil, nil, err
 		}
 		if !wantsKind(req, ev.Kind) || !v.holds(&ev) {
 			continue
@@ -414,6 +480,10 @@ func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.
 		}
 	}
 	h.Events = uint64(len(picked))
+	return h, picked, nil
+}
+
+func sendDump(h *pb.DumpHeader, picked []event1, send func(*pb.DumpResponse) error) error {
 	if err := send(&pb.DumpResponse{Kind: &pb.DumpResponse_Header{Header: h}}); err != nil {
 		return err
 	}
@@ -459,6 +529,9 @@ const minContainerPrefix = 12
 // CheckRequest refuses a request that would be answered with something other
 // than what it asks for.
 func CheckRequest(req *pb.DumpRequest) error {
+	if req.FireId != 0 && (req.From != nil || req.To != nil || len(req.PodUids) > 0 || len(req.ContainerIds) > 0 || req.IncludeUnresolved) {
+		return errors.New("fire_id names a window already: only kinds goes with it")
+	}
 	for _, uid := range req.PodUids {
 		if uid == "" {
 			return errors.New("pod_uids has an empty uid")
@@ -494,8 +567,9 @@ func (r *Recorder) Close() error {
 	r.closing.Do(func() {
 		close(r.stop)
 		r.mu.Lock() // no reading of the counters meanwhile
-		defer r.mu.Unlock()
 		_ = r.src.Close()
+		r.mu.Unlock()
 	})
+	r.wg.Wait() // a capture ends within seconds of being told to
 	return nil
 }
