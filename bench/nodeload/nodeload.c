@@ -1,10 +1,18 @@
-// What node mode (#214) is paid by: a fixed number of program starts, or of
-// TCP connections opened to a listener of its own on loopback and closed. It
-// prints the wall time and its own CPU time per operation, children included.
+// What node mode (#214, #234) is paid by, a fixed number of times:
 //
-//   nodeload exec|conn <count>
+//   exec     a program start
+//   conn     a TCP connection to a listener of its own on loopback, closed
+//   fail     a program start that exits 1
+//   refused  a TCP connect to a port nobody listens on
+//   signal   a SIGTERM to a child that handles it
+//
+// It prints its own CPU time and the wall time per operation, children
+// included, and the operations a second.
+//
+//   nodeload <load> <count>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,8 +45,23 @@ static void die(const char *what)
 	exit(1);
 }
 
+static void handle(int sig) { (void)sig; }
+
+static pid_t sleeper(void)
+{
+	pid_t parent = getpid(), p = fork();
+	if (p)
+		return p;
+	signal(SIGTERM, handle);
+	while (getppid() == parent)
+		usleep(100000);
+	_exit(0);
+}
+
 int main(int argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], "fails"))
+		_exit(1);
 	if (argc == 2 && !strcmp(argv[1], "noop"))
 		_exit(0);
 	if (argc != 3)
@@ -50,24 +73,48 @@ int main(int argc, char **argv)
 	if ((ls = socket(AF_INET, SOCK_STREAM, 0)) < 0 || bind(ls, (void *)&a, len) || listen(ls, 128) ||
 	    getsockname(ls, (void *)&a, &len))
 		die("listen");
-	int exec = !strcmp(argv[1], "exec");
+	int fail = !strcmp(argv[1], "fail"), exec = fail || !strcmp(argv[1], "exec");
+	int refused = !strcmp(argv[1], "refused");
+	pid_t child = 0;
+	if (!strcmp(argv[1], "signal")) {
+		if ((child = sleeper()) < 0)
+			die("fork");
+		usleep(100000);
+	}
+	if (refused)
+		close(ls);
 	double w = wall(), c = cpu(RUSAGE_SELF) + cpu(RUSAGE_CHILDREN);
 	for (long i = 0; i < n; i++) {
 		if (exec) {
-			char *args[] = {argv[0], "noop", NULL};
+			char *args[] = {argv[0], fail ? "fails" : "noop", NULL};
 			pid_t p;
 			int st;
-			if (posix_spawn(&p, "/proc/self/exe", NULL, NULL, args, environ) || waitpid(p, &st, 0) != p || st)
+			if (posix_spawn(&p, "/proc/self/exe", NULL, NULL, args, environ) || waitpid(p, &st, 0) != p || WEXITSTATUS(st) != fail)
 				die("spawn");
 			continue;
 		}
+		if (child) {
+			if (kill(child, SIGTERM))
+				die("kill");
+			continue;
+		}
 		int s = socket(AF_INET, SOCK_STREAM, 0), peer;
+		if (refused) {
+			if (s < 0 || !connect(s, (void *)&a, sizeof a))
+				die("a refused connect");
+			close(s);
+			continue;
+		}
 		struct linger now = {1, 0}; // no TIME_WAIT: the ports would run out
 		if (s < 0 || connect(s, (void *)&a, sizeof a) || (peer = accept(ls, NULL, NULL)) < 0)
 			die("connect");
 		setsockopt(s, SOL_SOCKET, SO_LINGER, &now, sizeof now);
 		close(s);
 		close(peer);
+	}
+	if (child) {
+		kill(child, SIGKILL);
+		waitpid(child, NULL, 0);
 	}
 	w = wall() - w;
 	c = cpu(RUSAGE_SELF) + cpu(RUSAGE_CHILDREN) - c;

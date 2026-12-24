@@ -31,6 +31,10 @@ import (
 // its counts are zeros, and a zero is only given for a kind that was recorded
 // all through the window. What is short of that has to say so instead.
 
+// noBudget: the selftest is one process with the recorder, and what its plants
+// cost is not the recorder's.
+var noBudget = node.Budget{MaxCPUPct: 1e6, MaxMemoryBytes: 4 << 30}
+
 const (
 	nodeFailPeer = "nodefail:"
 	nodeFailAddr = "127.0.0.32" // refuses, but for the port that resets
@@ -108,7 +112,7 @@ func checkNodeFail(g *grader, _ int) {
 	}
 	defer stopFull()
 
-	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, AggInterval: failEvery}})
+	rec, err := node.Start(node.Options{Budget: noBudget, Watch: bpf.NodeOptions{Core: true, Failures: true, AggInterval: failEvery}})
 	if err != nil {
 		broken("start the recorder", err)
 		return
@@ -273,27 +277,16 @@ func checkNodeFail(g *grader, _ int) {
 // 6.16: every thread of one that exits together can look like the last.
 func checkDerivedExits(g *grader, axis string, cg *os.File) {
 	defer bpf.DeriveGroupDeadForSelftest()()
-	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Failures: true}})
+	rec, err := node.Start(node.Options{Budget: noBudget, Watch: bpf.NodeOptions{Failures: true}})
 	if err != nil {
 		g.broken(axis, "start a recorder on the path before 6.16", err)
 		return
 	}
 	defer rec.Close()
-	const planted = 24
-	var kids []*exitsChild
-	for range planted {
-		c, err := startExitsChild("exit3", cg)
-		if err != nil {
-			g.broken(axis, "a process with threads", err)
-			return
-		}
-		kids = append(kids, c)
-	}
-	for _, c := range kids {
-		c.release()
-	}
-	for _, c := range kids {
-		if _, err := c.wait(10 * time.Second); err != nil {
+	// About one process in 70 is told twice without the rule.
+	const batch, batches, planted = 24, 13, 24 * 13
+	for range batches {
+		if err := exitCrowds(batch, cg); err != nil {
 			g.broken(axis, "a process with threads", err)
 			return
 		}
@@ -309,10 +302,31 @@ func checkDerivedExits(g *grader, axis string, cg *os.File) {
 		want, failSay(c)+": "+failRows(c))
 }
 
+// exitCrowds has n processes with many threads exit at once.
+func exitCrowds(n int, cg *os.File) error {
+	var kids []*exitsChild
+	for range n {
+		c, err := startExitsChild("exit3crowd", cg)
+		if err != nil {
+			return err
+		}
+		kids = append(kids, c)
+	}
+	for _, c := range kids {
+		c.release()
+	}
+	for _, c := range kids {
+		if _, err := c.wait(10 * time.Second); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // checkFailuresOff: a class that is not wanted costs nothing, and its kinds are
 // not zeros.
 func checkFailuresOff(g *grader, axis string) {
-	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true}})
+	rec, err := node.Start(node.Options{Budget: noBudget, Watch: bpf.NodeOptions{Core: true}})
 	if err != nil {
 		g.broken(axis, "start a recorder without the failures", err)
 		return
@@ -472,6 +486,7 @@ func failRows(c *pb.NodeKindCount) string {
 // runNodeFail is the pod's entrypoint. It plants a round for each line it
 // reads, and answers with the time half of the refused connects were through.
 func runNodeFail(spec string) {
+	parkThreads(exitCrowd) // still ending when the end of their pid namespace kills all in it
 	resetPort, fullPort, _ := strings.Cut(spec, ",")
 	reset, _ := strconv.Atoi(resetPort)
 	full, _ := strconv.Atoi(fullPort)

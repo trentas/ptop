@@ -204,7 +204,9 @@ func TestDumpSaysWhatWasShedAndWhen(t *testing.T) {
 		t.Errorf("the execs alone, which were watched: complete %v, %v", h.Complete, h.Sheds)
 	}
 	f.load(0)
-	waitFor(t, func() bool { return f.Attached(bpf.NodeHookOOM) && f.Attached(bpf.NodeHookTCP) && f.Attached(bpf.NodeHookCred) })
+	waitFor(t, func() bool {
+		return f.Attached(bpf.NodeHookOOM) && f.Attached(bpf.NodeHookTCP) && f.Attached(bpf.NodeHookCred)
+	})
 	time.Sleep(5 * time.Millisecond)
 	after := time.Now()
 	h, _ = dump(t, r, &pb.DumpRequest{})

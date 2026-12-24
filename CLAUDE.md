@@ -3689,7 +3689,18 @@ summary must give those numbers, by fields, and 0 for a pod that did nothing.
 Then a window older than the ring, one that begins between the refused connects,
 the class off, and how a process's end is told before 6.16.
 
-@MUTANTS@
+On the arm64 dev host (7.3), 24 of 24. Each rule undone fails its own check:
+- the kernel's SIGKILL to a process already ending, kept: 5 signals for 4, and
+  the entrypoint's SIGKILL reads as the kernel's;
+- a socket its owner had closed, counted: 14 resets for 5;
+- the errno ignored: the refused connects read as resets;
+- the counts of a window older than the ring, or of the class off: a number
+  where there is none;
+- an interval cut by the window's edge not bounded: 56 for "around 31";
+- no baseline of `memory.events.local`: the OOM kill's scope is unspecified;
+- every workload answered, asked for or not: one too many;
+- before 6.16, two last threads not told apart: 313 to 315 exits for 312, in 3
+  runs of 4. It is a race, so the case has 312 processes of 64 threads exit.
 
 ---
 
