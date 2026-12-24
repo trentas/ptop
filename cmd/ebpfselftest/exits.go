@@ -89,7 +89,11 @@ func runExitsChild(mode string) {
 		}
 		fmt.Println("survived", len(keep))
 	}
-	select {}
+	// Not select{}: with no goroutine left that can run, the runtime calls it a
+	// deadlock and exits 2, before the SIGKILL the grace window ends with.
+	for {
+		time.Sleep(time.Hour)
+	}
 }
 
 // exitsChild is one planted death in progress.
@@ -225,6 +229,8 @@ func checkExits(g *grader, pid int) {
 	checkOOM(g, pid, true)
 	checkOOMOrder(g, pid, false)
 	checkOOMOrder(g, pid, true)
+	checkOOMPair(g, pid, false)
+	checkOOMPair(g, pid, true)
 }
 
 // oneExit grades that a child's process exit was recorded once, with the
@@ -667,4 +673,94 @@ func waitDead(pid int, d time.Duration) error {
 	case <-time.After(d):
 		return fmt.Errorf("pid %d did not die within %v", pid, d)
 	}
+}
+
+// checkOOMPair plants two OOM kills at one cgroup's limit, both before the
+// collector reads either's record: one process after the other, or both at
+// once by memory.oom.group. The first judgement's reading holds both, and the
+// second kill read "global".
+func checkOOMPair(g *grader, pid int, group bool) {
+	claim := "two OOM kills at one limit, read together"
+	if group {
+		claim = "one OOM that kills a whole cgroup (memory.oom.group)"
+	}
+	top, dir, cleanup, ok := oomCgroups(g, claim, false)
+	if !ok {
+		return
+	}
+	defer cleanup()
+	broken := func(err error) { g.broken("exits", claim, err) }
+	if group {
+		if err := os.WriteFile(filepath.Join("/sys/fs/cgroup", top, "memory.oom.group"), []byte("1"), 0); err != nil {
+			broken(err)
+			return
+		}
+	}
+	life, err := startGather(collector.NewProcLifecycleEBPFCollector(), pid)
+	if err != nil {
+		broken(err)
+		return
+	}
+	stopped := false
+	defer func() {
+		if !stopped {
+			life.stop()
+		}
+	}()
+	var kids [2]*exitsChild
+	pids := map[int]bool{}
+	for i := range kids {
+		c, err := startExitsChild("oom", dir)
+		if err != nil {
+			broken(err)
+			return
+		}
+		defer func() { _ = c.cmd.Process.Kill(); _, _ = c.wait(time.Second) }()
+		kids[i] = c
+		child := c.cmd.Process.Pid
+		pids[child] = true
+		if !life.waitFor(5*time.Second, func(v any) bool {
+			e, ok := v.(collector.ProcLifecycleEvent)
+			return ok && e.Kind == "exec" && int(e.PID) == child
+		}) {
+			broken(errors.New("a child's exec was not seen"))
+			return
+		}
+	}
+	release := collector.HoldLifecycleForSelftest()
+	// Dead and not reaped, so that /proc still names their cgroups: a chain
+	// read first-hand is what a verdict of global rests on.
+	kids[0].release()
+	err = waitDead(kids[0].cmd.Process.Pid, 30*time.Second)
+	if err == nil && !group {
+		kids[1].release()
+	}
+	if err == nil {
+		err = waitDead(kids[1].cmd.Process.Pid, 30*time.Second)
+	}
+	release()
+	if err != nil {
+		broken(fmt.Errorf("a child did not die: %w", err))
+		return
+	}
+	judged := map[int32]bool{}
+	life.waitFor(5*time.Second, func(v any) bool {
+		if k, ok := v.(collector.OOMKill); ok && pids[int(k.PID)] {
+			judged[k.PID] = true
+		}
+		return len(judged) == 2
+	})
+	vals := life.stop()
+	stopped = true
+	var got []string
+	right := 0
+	for _, v := range vals {
+		if k, ok := v.(collector.OOMKill); ok && pids[int(k.PID)] {
+			got = append(got, fmt.Sprintf("%q %s", k.Scope, k.LimitCgroup))
+			if k.Scope == collector.OOMScopeCgroup && k.LimitCgroup == top && k.GroupKill == group {
+				right++
+			}
+		}
+	}
+	g.check("exits", claim+": each names the limit", right == 2 && len(got) == 2, "2 of cgroup "+top, fmt.Sprint(got))
 }

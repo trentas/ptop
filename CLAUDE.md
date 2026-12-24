@@ -2562,6 +2562,19 @@ whichever task's allocation had run out. The target-mode half of #241:
     otherwise no rise from it reads unknown. The readings at `Start` vouch:
     only an OOM in flight at the attach could be in them.
 
+- **Kills come close together, and each needs its own evidence.** Two
+  processes past one limit, or a whole cgroup under `memory.oom.group`, die
+  before the collector reads the first record. The first judgement's reading
+  then holds every rise, and the second kill, with nothing risen, read
+  `global`.
+  - A reading carries when it was taken. A count that is not 0 clears its
+    cgroup only of a kill later than that.
+  - A rise is worth as many kills as it rose by, and only kills before it was
+    read. With `memory.oom.group` it is worth every one of them.
+  - A leader's exit no longer forgets the process's cgroup; the process's end
+    does. The OOM killer marks its victim after the SIGKILL, and the leader
+    can be gone by then.
+
 The selftest's `exits` case grades each death against what its own `wait()`
 reads:
 - `exit(3)` from a child with several threads, and `exit(4)` on the derived
@@ -2578,7 +2591,10 @@ reads:
   is read must name its own cgroup's limit. With the cgroup first read after
   the kill (the child waited for with `WNOWAIT`, so its /proc entry stays),
   the scope must be unknown. `main`'s judge read `global` for both, 3 runs of
-  3, the first with the very line of the full run that found it.
+  3, the first with the very line of the full run that found it;
+- two kills at one limit with the records held, one after the other and by
+  `memory.oom.group`, the dead not reaped. The judge before read `global` for
+  the second of each.
 
 Each fix undone fails its own check:
 - the sender named from the current task names the allocating task;
