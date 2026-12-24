@@ -72,6 +72,7 @@ func foldCallSites(raw []rawCallSite) []HeapCallSite {
 		a.site.AllocBytes += r.AllocBytes
 		a.site.AllocCount += r.AllocCount
 		a.site.Suspected = a.site.Suspected || r.Suspected
+		a.site.StackCopies += r.StackCopies
 		a.lifeSumNs += r.LifetimeSumNs
 		a.lifeCount += r.LifetimeCount
 		if outranks(r.HeapCallSite, a.dominant) {
@@ -81,7 +82,7 @@ func foldCallSites(raw []rawCallSite) []HeapCallSite {
 	out := make([]HeapCallSite, 0, len(order))
 	for _, addr := range order {
 		a := by[addr]
-		a.site.StackID = a.dominant.StackID
+		a.site.StackID, a.site.StackEnd = a.dominant.StackID, a.dominant.StackEnd
 		a.site.AvgLifetimeMs = 0
 		if a.lifeCount > 0 {
 			a.site.AvgLifetimeMs = float64(a.lifeSumNs) / float64(a.lifeCount) / 1e6

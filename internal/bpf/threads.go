@@ -26,6 +26,9 @@ type ThreadsTracer struct {
 	offcpu    *ebpf.Collection // the classifier; nil when the probe is off or failed
 	offcpuErr error            // why the classifier did not load, when it was asked for
 
+	target       Target
+	offcpuCopies *StackCopies // the classifier's copied stacks (#221); nil when off
+
 	// attachedAt is CLOCK_MONOTONIC once sched_switch was attached: a thread
 	// with no tid_state entry has not switched out since, so it has been
 	// asleep (or running) at least since then (#244). Taken after the attach,
@@ -63,7 +66,7 @@ func OpenThreadsTracerWith(target Target, opts ThreadsOptions) (*ThreadsTracer, 
 	if err != nil {
 		return nil, fmt.Errorf("load threads collection: %w", err)
 	}
-	t := &ThreadsTracer{coll: coll}
+	t := &ThreadsTracer{coll: coll, target: target}
 
 	targetMap := coll.Maps["threads_target_pid"]
 	if targetMap == nil {
@@ -293,6 +296,7 @@ func (t *ThreadsTracer) Close() error {
 		t.coll = nil
 		t.stateMap = nil
 	}
+	t.offcpuCopies.close()
 	if t.offcpu != nil {
 		t.offcpu.Close()
 		t.offcpu = nil

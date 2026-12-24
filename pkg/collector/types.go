@@ -671,6 +671,13 @@ type HeapCallSite struct {
 	AllocCount    uint64  // total allocations ever from this site
 	AvgLifetimeMs float64 // mean lifetime of freed allocations from this site (0 when unmeasured)
 	Suspected     bool    // has live allocations older than the leak threshold
+
+	// StackEnd is how that stack ended, and StackCopies how many copies of the
+	// target's stack showed it (#221). 0 copies: it is the kernel's
+	// frame-pointer walk, and past a frame that keeps none the callers are not
+	// to be trusted.
+	StackEnd    symbol.StackEnd
+	StackCopies uint64
 }
 
 // HeapStats is the periodic snapshot of heap behavior. LiveHeapBytes and
@@ -891,6 +898,13 @@ type OffCPUSite struct {
 	Offset  uint64
 	Count   uint64
 	SumNs   uint64
+
+	// StackEnd is how that stack ended, and StackCopies how many copies of the
+	// target's stack showed it (#221). 0 copies: it is the kernel's
+	// frame-pointer walk, and past a frame that keeps none the callers are not
+	// to be trusted.
+	StackEnd    symbol.StackEnd
+	StackCopies uint64
 }
 
 // ─── Waits (#244) ────────────────────────────────────────────────────────────
@@ -1195,7 +1209,14 @@ type LockEntry struct {
 	Line     int    // source line (0 if unknown)
 	Module   string // backing module basename ("" if unresolved)
 	Offset   uint64 // module-relative offset — comparable across runs/ASLR
-	StackID  int32  // kernel stack-map id (<0 unknown); resolves to full frames
+	StackID  int32  // the site's stack (<0 unknown); resolves to full frames
+
+	// StackEnd is how that stack ended, and StackCopies how many copies of the
+	// target's stack showed it (#221). 0 copies: it is the kernel's
+	// frame-pointer walk, and past a frame that keeps none the callers are not
+	// to be trusted.
+	StackEnd    symbol.StackEnd
+	StackCopies uint64
 }
 
 // ─── I/O ─────────────────────────────────────────────────────────────────────
@@ -1497,6 +1518,68 @@ type GraceUnseen struct {
 	Threads int
 }
 
+// LoadedModules is every file the target has executable mappings of, sampled
+// or not, and the ones it unmapped during the capture (#290). The whole
+// inventory each time: a consumer keeps the last.
+type LoadedModules struct {
+	Timestamp time.Time
+	// Modules are the mapped ones by path, then the unmapped ones by path.
+	Modules []LoadedModule
+	// Omitted is how many the inventory had no room for (maxModules), unmapped
+	// ones first.
+	Omitted  uint32
+	Packages PackageSources
+}
+
+// LoadedModule is one file mapped executable. Never its contents.
+type LoadedModule struct {
+	Path string // from the root of the target's mount namespace
+	// BuildID is the GNU build-id of the image in memory, empty when the file
+	// has none. Meaningless unless BuildIDKnown.
+	BuildID      string
+	BuildIDKnown bool
+	// Deleted: no name leads to the mapped file any more. It was removed, or
+	// replaced by a rename, and the target still runs the old one.
+	Deleted bool
+	// AtAttach: mapped when ptop first looked. Otherwise the target mapped it
+	// after MappedAfter and by MappedBy, which are equal where the security
+	// probe saw the call that did.
+	AtAttach    bool
+	MappedAfter time.Time
+	MappedBy    time.Time
+	// UnmappedBy is when a reading first found it gone; zero while mapped.
+	UnmappedBy time.Time
+	// Package owns the file, by the target's own database; nil when none says
+	// so, and for a file already deleted when ptop first saw it: the database
+	// then describes its replacement.
+	Package *ModulePackage
+}
+
+// ModulePackage is an installed package, as its database names it.
+type ModulePackage struct {
+	Type    PackageDBType
+	Name    string
+	Version string
+	Arch    string
+}
+
+// PackageSources is what the packages were read from, so a module without one
+// can be told from a database that was not read.
+type PackageSources struct {
+	DBs []PackageDB // the databases found in the target's root
+	// The distribution, from the root's os-release.
+	DistroID      string
+	DistroVersion string
+	Err           string // why the root could not be opened
+}
+
+// PackageDB is one package database and whether it was read.
+type PackageDB struct {
+	Type PackageDBType
+	Read bool
+	Err  string
+}
+
 // ConfigReads is what the target opened in the volumes the kubelet manages
 // for it (ConfigMap, Secret, projected), and whether it opened them again
 // after the kubelet replaced them (#245). A snapshot: each reading stands
@@ -1638,6 +1721,9 @@ type SecurityEvent struct {
 	Module   string
 	Offset   uint64
 	AddrHex  string
+	// StackEnd is how the call's stack ended (#221): FRAME_POINTERS where it is
+	// the kernel's walk and not an unwound copy.
+	StackEnd symbol.StackEnd
 }
 
 // ─── Timeline ────────────────────────────────────────────────────────────────

@@ -122,6 +122,7 @@ ptop/
 │   │   │   ├── target.bpf.h       shared target filter: pid namespace, cgroup subtree, or a command's tree the kernel follows (#94, #193, #226)
 │   │   │   ├── restart.bpf.h      a call the kernel re-runs after a signal is one call (#160)
 │   │   │   ├── probecost.bpf.h    heap probes count their hits and time their own body (#154)
+│   │   │   ├── stackcopy.bpf.h    a sampled copy of an event's user stack, beside the kernel's walk: futex, offcpu, heap, security (#221)
 │   │   │   ├── fdfile.bpf.h       the file behind an fd, through the task's fd table, and its class (#162, #176, #228)
 │   │   │   ├── calib.bpf.c        empty uprobe: the trap cost, calibrated at startup (#154); never a uretprobe on Go
 │   │   │   ├── syscalls.bpf.c     raw_syscalls/sys_{enter,exit}; failed calls by errno and class (#242)
@@ -140,7 +141,7 @@ ptop/
 │   │   │   ├── jvmpause.bpf.c     HotSpot safepoint uprobes + gc__begin/gc__end USDT → JVM pauses, two lanes (#189)
 │   │   │   ├── futex.bpf.c        futex wait/wake on raw_syscalls (#261) → lock graph + acquire site; signal_deliver settles a re-run (#164)
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
-│   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216)
+│   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216); the socket of an SSL whose fd was never seen set, from the syscalls inside its calls (#297)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
 │   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
@@ -177,6 +178,8 @@ ptop/
 │   │   ├── io.go                  VFS syscall tracker loader
 │   │   ├── memory.go              memory counter loader
 │   │   ├── heap.go                libc allocator uprobe loader (#53)
+│   │   ├── stackcopy.go           the copies' ring: budget, drain, what was lost (#221)
+│   │   ├── stackcopy_spec.go      the record's parser, each CPU's budget, the ring's size (build-tag-free)
 │   │   ├── tls.go                 libssl uprobe loader → TLS plaintext (#55); records read in place (#216)
 │   │   ├── tls_spec.go            the record's header and its parser, TLSClassifyBytes (build-tag-free, #216)
 │   │   ├── threads.go             sched_switch loader; Totals() adds the open interval
@@ -276,6 +279,9 @@ ptop/
 │       ├── mem_proc.go            statm + RssAnon + faults, each named for what it is (#205)
 │       ├── mem_ebpf.go            mmap/munmap/brk counts from raw_syscalls
 │       ├── heap_ebpf.go           libc malloc/free pairing, or the Go lane (#53)
+│       ├── stackshare.go          the kernel's rows divided among the full stacks their copies showed (build-tag-free, #221)
+│       ├── stackshare_ebpf.go     a lane's stacks: the kernel's, and the copies unwound (#221)
+│       ├── heap_copies.go         the copied allocations: lifetimes, live bytes by caller, suspects (#221)
 │       ├── heap_agg.go            call-site ranking + app-frame picking (build-tag-free)
 │       ├── futex_agg.go           lock folding + contention-site picking (#89/#107)
 │       ├── tls_ebpf.go            libssl uprobe → TLS payload (#55, opt-in --tls)
@@ -295,6 +301,10 @@ ptop/
 │       ├── network_ebpf.go        connections + RTT + bytes
 │       ├── syscalls_ebpf.go       per-syscall counts + latency
 │       ├── futex_ebpf.go          lock graph from futex tracking (#89 call site)
+│       ├── modules.go             the inventory of mapped files across readings: when each came and went (build-tag-free, #290)
+│       ├── modules_linux.go       LoadedModules: read on the security probe's exec-map calls and every 10s
+│       ├── pkgdb.go               dpkg, distroless and apk databases: the owner of a path, or none (build-tag-free, #290)
+│       ├── pkgdb_linux.go         the target's databases, opened inside its root (openat2 RESOLVE_IN_ROOT)
 │       ├── proccontext_linux.go   /proc ns + cgroup + uid/gid context (#60)
 │       ├── proccontext.go         container-id / cgroup / ns-inode parsers (build-tag-free)
 │       ├── host.go                host context types + cpuinfo/steal parsers (#153, build-tag-free)
@@ -330,6 +340,8 @@ ptop/
 │       ├── cfi.go                 .eh_frame → the frame rule at an address: a frameless function's return address (#244), the frame pointer's column (#221)
 │       ├── unwind.go              a copied stack unwound: CFI where a module has it, the frame pointer where it has none; how it ended (#221)
 │       ├── unwind_linux.go        the Unwinder over a live process's mappings, its rules cached by address
+│       ├── mapped.go              the files mapped executable, and a build-id read from the image in memory (build-tag-free, #290)
+│       ├── mapped_linux.go        the same for a live pid; the file itself where its memory is refused
 │       ├── gopath.go              build-machine source path → import path (#107)
 │       ├── perfmap.go             JIT /tmp/perf-<pid>.map frames
 │       ├── proc_linux.go          live-pid Symbolizer via /proc/<pid>/maps
@@ -739,6 +751,68 @@ On the arm64 dev host (7.3), 30 of 30. Each rule undone fails its own check:
   chain reads `cxx_level_b` straight into libc's thread start, a wrong stack;
 - `cpukernel`'s arithmetic burn read 6.4% kernel-mode with the reader woken
   per record, and 0.4% without.
+
+### The other lanes' stacks: exact counts, sampled evidence (#221)
+
+futex, offcpu, the libc heap lane and security key their kernel counters by
+`bpf_get_stackid`'s frame-pointer walk. Without frame pointers two callers share
+one key: every C++ allocation read as `operator new`. Their events come
+hundreds of thousands a second, so cpuprof's copy of every one is out.
+
+- **The counters do not change, and stay exact.** A sample of the events also
+  carries a stack copy (`stackcopy.bpf.h`, 12 KiB), which ptop unwinds.
+  `stackShares` divides each kernel row by what its copies showed.
+- **A budget per CPU and 100ms** (25 up to 4 CPUs, 100 across a larger host, 5
+  at least). Under it every event is copied, and the division is exact. Past
+  it an event is drawn at random with p = budget / the busier of the last window
+  and this one, and weighs 1/p.
+  - A burst out of nothing is paced by its own count, so its copies grow with
+    the logarithm of its length. The hard limit is 12 budgets a window. At 4 it
+    was reached ~500 events in, and the rest of the window had no evidence.
+  - An allocation is drawn half by count and half by bytes. By count alone one
+    large block among ten thousand small ones is never copied.
+- **A row is divided as it grows** (`shareLedger`). A reading divides what the
+  row gained since the last one, and what a stack was given stays given. The
+  first version divided the whole row at each reading: every site then moved by
+  the sample's noise over the row's history, and a report subtracts two
+  readings.
+- **What the copies do not cover stays on the frame-pointer stack,** when they
+  cover under 75% of the growth. A rare long sleep nobody copied must not be
+  charged to the busy caller that shares its row.
+- **Read the rows, then the copied events' map, then the ring.** The evidence
+  then holds every event the rows do. What is still owed after a reading is of
+  events not counted yet, and waits for the next one.
+- **Live bytes follow the blocks.** `heap_copies` keeps the copied allocations
+  still live, so a leak goes to the caller whose blocks stay.
+- **A C++ runtime's frames are stepped over on a full stack only**
+  (`withoutCxxRuntime`). On a frame-pointer stack the frame after libstdc++'s is
+  not its caller.
+- **On the wire** `stack_end` and `stack_copies` on `LockEntry`,
+  `HeapCallSite` and `OffCpuSite`, `stack_end` on `SecurityEvent`.
+  `stack_copies` equal to the count is a census, below it an estimate, 0 the
+  kernel's walk.
+- **Pid mode only.** futex, offcpu and security need `bpf_task_pt_regs`
+  (5.15+). The Go lane is unchanged.
+- **The cost** (`bench/results/2026-12-24-aarch64-lane-stack-copy-cost.txt`): 5
+  to 10µs for a copied event on a cold cache, at most 0.25% of a CPU per lane.
+  Flat out, no lane separates from main. ptop pays ~1.3 points of a core at ~800
+  copies a second. A uprobe program's kernel run time cannot measure it: it is
+  preemptible, and on a busy host the figure is time preempted.
+
+The selftest's `unwindlanes` case plants, in C++ without frame pointers, two
+callers through one primitive in each lane, and grades each one's counts,
+bytes, time and stack. Then 200,000 allocations flat out with one in ten
+thousand kept. `docs/unwinding.md` lists the numbers each rule undone reads.
+- **The fixture must not run at the budget's edge.** Waits of 4ms are ~25 a
+  window, and one run in four copied 28 of 30.
+- **`cmd.Start` can return before the exec is through** (#226). The child's
+  `/proc/<pid>/maps` is then the selftest's own, where a symbolizer has
+  `libc.so` mapped. `waitMapped` waits for `/proc/<pid>/exe` first.
+- **`restart` times the wakes too.** The futex mean is over waits and wakes,
+  and the case took a wake for microseconds. On a loaded host it is up to
+  0.7ms, preempted by the thread it woke. Against a target in another process
+  the kernel read 0.98 to 1.00 of the target's own clock, before this change
+  and after.
 
 ### Who owns a socket is decided by evidence, never by `current` (#135, #142)
 
@@ -1257,7 +1331,8 @@ It runs #55's libssl probe in another mode (`TLSClassifyCollector`), and
 - **The destination is the socket's, read in the program.**
   - `SSL_set_fd` maps the SSL to its fd (`tls_ssl_fd`), and `SSL_free`
     forgets it. A freed SSL's address is reused by the next one, which
-    would otherwise inherit its socket.
+    would otherwise inherit its socket. An SSL it was not seen for is found
+    by its syscalls (#297, below).
   - Each call reads the fd's socket through the task's fd table, and its
     4-tuple, through CO-RE. So the tls probe now needs the kernel's BTF.
   - The kinds:
@@ -1265,13 +1340,35 @@ It runs #55's libssl probe in another mode (`TLSClassifyCollector`), and
     - `accepted`: a connection on one of the target's listeners, keyed by
       the listener's port. A caller's address is never kept. The listeners
       are read from `/proc/<pid>/net/tcp{,6}` (`listensOn`, #195's rule).
-    - `no_fd`: an SSL whose fd ptop did not see set;
+    - `no_fd`: a call that touched no socket, on an SSL with none known;
     - `not_inet`: a unix socket or another family;
     - `overflow`: past 512 rows, one row per direction.
   - `server_name` waits for #215.
 - **The calls:** `SSL_write`, `SSL_read`, `SSL_write_ex` and `SSL_read_ex`.
   The `_ex` pair is what CPython 3.10+ calls. BoringSSL's `SSL_write_ex`
   calls `SSL_write`, which is skipped inside it, so a call counts once.
+  Each is counted at its return, by what it moved. A non-blocking
+  `SSL_write` that ended in WANT_WRITE used to count again at every retry.
+- **The socket of an SSL opened before the capture (#297).** A service's
+  pools are usually older than ptop, so most of its traffic read `no_fd`.
+  - `tls_threads` keeps the SSL calls open on each thread, from entry to
+    return. At `raw_syscalls/sys_enter`, the first stream socket the thread
+    reads or writes inside a call is that call's. So the first call has its
+    destination too.
+  - Outside a call nothing is learned. A program that sends a memory BIO's
+    ciphertext itself does it after `SSL_write` returned, and could be
+    sending anything.
+  - Only a stream socket counts: a callback can write a log file, or a
+    datagram to syslog or statsd, inside the call.
+  - `SSL_set_fd`'s fd is trusted over a syscall's. One learned is checked
+    again at every call, since `SSL_set_bio` can change it unseen.
+  - The calls nest, four deep: a connection through an HTTPS proxy is an SSL
+    inside another. A call is matched to its return by the caller's stack
+    pointer, and one whose return was missed is dropped when the stack passes
+    it. A fifth is counted lost.
+  - Without the tracepoint the probe runs `partial`, naming the gap
+    (`tracepointGaps`, which `--caps` predicts from). A 32-bit target is
+    refused, as io refuses one.
 - **The reader is not woken per call.**
   - A record wakes it only past a quarter of the 8 MiB ring
     (`wake_bytes`), at most once a millisecond (`tls_woken`). Otherwise the
@@ -1294,12 +1391,13 @@ It runs #55's libssl probe in another mode (`TLSClassifyCollector`), and
   TUI's `?` overlay and its `--export` snapshot. `--mcp` and `-- <command>`
   refuse it.
 - **What it cannot say:**
-  - An SSL whose fd was set before the capture is `no_fd` for its whole
-    life, so a connection pool opened before ptop attached has no
-    destination. Learning the fd from the socket call inside the SSL call
-    would need a probe on every host syscall.
-  - An application that hands OpenSSL a BIO of its own has no fd either.
-    Memory BIOs are Node's, and curl's in some builds.
+  - An SSL on a memory BIO has no destination: Node's, and curl's in some
+    builds. Nor has the inner SSL of two.
+  - An SSL older than the capture whose first call is served from data
+    already read is `no_fd` for that call.
+  - A stream socket a callback writes to first, inside the call of an SSL
+    whose fd was not seen set, is taken for the connection's.
+  - A socket driven by io_uring makes no read or write to learn from.
   - A value split across two calls is in neither. A compressed body, or
     headers HPACK-encoded, hide theirs.
   - Past 4,095 bytes a call is not read; its bytes are counted as skipped.
@@ -1311,6 +1409,11 @@ It runs #55's libssl probe in another mode (`TLSClassifyCollector`), and
     and the copy.
   - ptop costs 12% of a core at ~310k 64-byte calls a second, where main's
     `--tls` reader costs 120%.
+  - Since #297 a 64-byte `SSL_write` costs ~2µs more: a second trap, at its
+    return. With tls the only probe, every host syscall pays ~70ns, most of
+    it `raw_syscalls` being on at all. Beside the default probes, which have
+    it on, nothing above the noise
+    (`bench/results/2026-12-24-aarch64-tls-fd-from-syscalls-cost.txt`).
   - One reader classifies ~600 MB/s here. Past that, calls are lost, and
     counted: classified plus lost was the planted count at every size.
 
@@ -1322,7 +1425,16 @@ selftest, by each path:
   them (a CPF a check digit off, a millisecond timestamp, a card failing
   Luhn, a UUID);
 - `SSL_write_ex` out and `SSL_read_ex` back: JWTs out, AWS keys in;
-- a socket BIO the program made itself: cards, `no_fd`;
+- a socket BIO the program made itself: cards, at its remote. Then the same
+  SSL, cleared and given another socket: that one's row;
+- two connections opened before the attach, one written to and one read from.
+  Before each write a BIO callback writes a log file and a UDP socket;
+- a memory BIO whose ciphertext the program sends itself after each call:
+  `no_fd`, and no row for the socket;
+- an SSL inside another: the inner calls `no_fd`, the outer ones exact
+  against the program's own count;
+- one non-blocking `SSL_write` of 16 MiB, made again until it is through: one
+  call;
 - one call of 10,000 bytes: emails in the first 4,095, CPFs past them;
 - a caller from 127.0.0.25 on the program's listener: `accepted`, by port;
 - an SSL freed with its socket open, then a new one at the same address
@@ -1330,8 +1442,16 @@ selftest, by each path:
 
 It grades every row's calls, bytes and counts exactly, no other row, nothing
 lost, and no planted value (nor the caller's address) in the report or in
-any reading on the bus. On the arm64 dev host (7.3, OpenSSL 4.1.1), 14 of 14.
+any reading on the bus. On the arm64 dev host (7.3, OpenSSL 4.1.1), 23 of 23.
 Each rule undone fails its own check:
+- no socket learned: every connection without a seen `SSL_set_fd` reads
+  `no_fd`;
+- a call left open past its return: the memory BIO's calls get its socket;
+- any socket, or any fd, taken: the UDP socket or the log is the destination;
+- a learned fd never checked again: the second socket's emails on the first's
+  row;
+- no nesting: the inner calls are lost;
+- a write counted by what it was given: 6 calls for the one made again;
 - no `SSL_free` hook: the successor's 5 phones land on the freed SSL's row;
 - no `_ex` hooks: both of B's rows are missing;
 - no listener rule: the caller is a `remote` row, and its address is in
@@ -2080,6 +2200,73 @@ On the arm64 dev host (7.3), 28 of 28 ten runs in a row, the interval
 - the watch reading a key's content: its atime moves, 2.6s and 3.0s;
 - the record's read time as the clock pair: the open after the rename
   stamped before it, 3 runs in 10.
+
+### What a target has mapped, sampled or not (#290)
+
+A stack frame names a module only when a sample landed in it. "Does this
+process have the vulnerable libssl loaded" needs the ones no sample touched.
+`LoadedModules` is every file the target has executable mappings of, from
+`/proc/<pid>/maps`, in pid mode and with no eBPF.
+
+- **The build-id is read from the target's memory** (`MappedFile.BuildID`): the
+  ELF header, the program headers and the note, through `/proc/<pid>/mem`. An
+  upgrade renames a new file over the old one, and the target runs the old one
+  until it restarts. The file at that path would then give the wrong build.
+  Where the memory is refused (Yama), the file is read, if its inode is still
+  the mapped one's. Empty is a file with no build-id; absent is one not read.
+- **A deleted file has no package, unless it was resolved before.** The
+  database already lists what replaced it. A file live in the table keeps the
+  package its first reading gave it.
+- **New files are looked at twice.** The build-id and the package are read
+  after the mappings, and an address can change hands in between. The mappings
+  are read again after both: a file no longer there keeps neither, and one
+  replaced meanwhile gets no package.
+- **The package databases are the target's own**, opened inside its root with
+  `RESOLVE_IN_ROOT`: an absolute link in a container's root would otherwise
+  lead ptop to a file of the host. dpkg, a distroless image's `status.d` and
+  apk are read. rpm's is found and reported as not read. A path two packages
+  list, or one dpkg diverts, has none, and a database not read whole answers
+  for nothing. `/lib` is `/usr/lib` only where the root links them.
+- **When it was mapped** is the exec-map call's time, matched by address: the
+  security probe calls `NoteFileExec`, which also asks for a reading, 50ms
+  later and at most once a second. Without that probe it is the interval
+  between two polls, 10s apart. The handshake's files say `at_attach`.
+- **The list is whole each time**, on a change and every minute. A delta a full
+  queue shed would leave a consumer wrong for the rest of the capture. 4,096
+  files are kept, unloaded ones dropped first, and counted.
+- **Absent, never empty.** With no reading `TargetInfo.modules` is unset, and
+  the probe set says why. The report moves it to its own section, uncut by
+  `--top`: an absence can only be read from a whole list.
+- **What it cannot say:**
+  - A library mapped and unmapped between two readings is not listed.
+  - A file overwritten in place is not told from the one mapped.
+  - The package is the database's word for the path: a file copied over a
+    package's own reads as the package's.
+  - A library linked statically is in no mapping of its own.
+
+The selftest's `modules` case runs a C program linked with libssl, which it
+never calls, in a mount namespace whose `/var/lib` holds a planted dpkg
+database. Each expected build-id is read from the file by `debug/elf`. It
+grades:
+- libssl, a stripped library and one with no build-id;
+- a `dlopen`, at one instant inside the program's own clock around it, and the
+  `dlclose` after it;
+- a library replaced mid-window, which keeps the old build-id and version, and
+  one replaced before the attach, which has no package;
+- with no eBPF, a dlopen inside a polling interval; with no database, no
+  package and none claimed; with the probe off, no list and `disabled`.
+
+On the arm64 dev host (7.3), 12 of 12. Each rule undone fails its own check:
+- a package given to a deleted file: `earlier.so` reads its replacement's;
+- the build-id read from the path: `earlier.so` reads its replacement's;
+- no exec-map call: both dlopens read an interval a second wide;
+- unloaded files forgotten: the closed library is not listed;
+- an empty list for no reading: present with the probe `disabled`.
+
+Against a stock Ubuntu 24.04 and a stock Alpine container, every mapped file got
+the package `dpkg -S` and `apk info -W` name. The cost is ptop's: ~7-12ms of CPU
+for the first reading with dpkg's database, ~0.3-1.7ms with apk's, and ~16ms
+a reading for a target of 30,000 mappings.
 
 ### A total charged when an interval ends reads a long one as zero (#150)
 
@@ -4043,14 +4230,14 @@ hide a call from a grep:
   written by ONE `bpf_map_update_elem` that two paths reach with different
   maps in R1, so the map a call uses is followed back through every
   predecessor (`mapArgs`), and the call counts for each map it can be.
-- **The programs that read are pinned** (`userReadPrograms`): io's
+- **The programs that read are pinned** (`userReadPrograms`): the four lanes
+  that copy a sampled stack (futex, heap, offcpu, security, #221), io's
   `handle_sys_exit`, syscalls' `handle_sys_exit` (a failed path call's path,
-  #242), tls's `uprobe_ssl_write`, `uretprobe_ssl_read` and the `_ex`
-  pair's return probes (#216), and cpuprof's
+  #242), tls's four return probes (#216, #297), and cpuprof's
   `handle_cpu_sample` (the stack copy, #221).
 
 Removing `is_tls_target()` from `uprobe_ssl_write`, or `is_io_target()` from
-`fs_enter` (the writer of the stash the exit reads through), each fails
+`fs_enter` (each a writer of the stash the exit reads through), fails
 `TestUserReadsAreFiltered`. The proof says the filter runs before the read,
 not that its answer is obeyed; the selftest's filter cases grade that. A map
 the Go side writes is invisible to it, and a reading program with a

@@ -32,6 +32,9 @@
 #include <asm/unistd.h>
 #include "threads.bpf.h"
 #include "fdfile.bpf.h"
+#include "target.bpf.h"
+#define STACKCOPY_TASK_REGS
+#include "stackcopy.bpf.h"
 
 char LICENSE[] SEC("license") = "GPL";
 
@@ -145,6 +148,16 @@ static __always_inline int futex_family(long nr)
 // Layout of the sched:sched_switch tracepoint, up to the one field this
 // program reads. A member named with a leading _ is not read, so the layout
 // check (#210) does not compare it.
+// The threads program's own filter, shared by the loader. The task was matched
+// before the tail call; it is asked again only before its memory is read, so
+// the check of the bytecode (#211) holds for this object by itself.
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __type(key, __u32);
+    __type(value, struct target_filter);
+    __uint(max_entries, 1);
+} threads_target_pid SEC(".maps");
+
 struct offcpu_switch_args {
     unsigned long long _pad;     // common_type/flags/preempt_count/pid (8B)
     char _prev_comm[16];         // offset 8
@@ -194,7 +207,17 @@ int offcpu_classify(struct offcpu_switch_args *ctx)
         long id = bpf_get_stackid(ctx, &offcpu_stacks, BPF_F_USER_STACK);
         stack = id < 0 ? OFFCPU_STACK_LOST : (__s32)id;
     }
+    __u64 copy = 0;
+    if (stack >= 0) {
+        struct stackcopy_state *sc = stackcopy_begin();
+        if (sc) {
+            __u32 prob = stackcopy_draw(sc, 0);
+            if (prob && pid_is_target(&threads_target_pid))
+                copy = stackcopy_take(sc, ctx, prob, cls, stack);
+        }
+    }
     // The class last: a reader that sees it sees the stack it goes with.
+    s->off_copy = copy;
     s->off_stack = stack;
     s->off_class = cls;
     return 0;

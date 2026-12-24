@@ -201,7 +201,7 @@ func TestOutlookUnreadableTracefsTakesOutEveryTracepointCollector(t *testing.T) 
 	s.TracefsReadable = false // everything else in place, so tracefs is the only fault
 	m := outlookFor(t, s)
 	for _, c := range ebpfCollectors {
-		if c.how&attachTracepoint == 0 {
+		if c.how&attachTracepoint == 0 || tracepointGaps[c.name] != "" {
 			continue
 		}
 		if m[c.name].WillRun {
@@ -588,5 +588,24 @@ func TestCapJSON(t *testing.T) {
 	}
 	if p := got.AttachPoints[1]; p.Verdict != "partial" || !p.Used || len(p.Clones) != 1 {
 		t.Errorf("kprobe = %+v", p)
+	}
+}
+
+// The tls probe's tracepoint only finds the socket of a connection whose fd it
+// never saw set (#297): without tracefs the probe runs, and says what it misses.
+func TestOutlookTLSRunsWithoutTracefs(t *testing.T) {
+	s := readmeSetcap()
+	s.HasSysAdmin, s.ProcSelfMemReadable, s.TracefsReadable = true, true, false
+	for _, o := range outlook(s, true) {
+		switch o.Subsystem {
+		case "tls":
+			if !o.WillRun || len(o.Partial) != 1 || !strings.Contains(o.Partial[0], "SSL_set_fd") {
+				t.Errorf("tls without tracefs: %+v, want it running with the socket gap", o)
+			}
+		case "syscalls":
+			if o.WillRun {
+				t.Error("syscalls runs without tracefs")
+			}
+		}
 	}
 }

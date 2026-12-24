@@ -207,7 +207,13 @@ type offCPUFold struct {
 	table []string // syscall names, by GOARCH
 	// site resolves a stack id to its site. nil, or a site with no address,
 	// leaves the stack a site of its own.
-	site    func(stack int32) lockSite
+	site func(stack int32) lockSite
+	// split divides a row among the full stacks its copies showed (#221), and
+	// opened is the full stack of a wait still open, by its copy. end is how a
+	// stack ended. nil leaves every wait with the kernel's stack.
+	split   func(k bpf.OffCPUSiteKey, s bpf.OffCPUSiteStat) []sharePart
+	opened  func(copy uint64) (int32, bool)
+	end     func(stack int32) symbol.StackEnd
 	listCap int
 	// sinceAttach is each reason's time from threads asleep since before the
 	// attach, read from /proc (cumulative).
@@ -267,7 +273,7 @@ func foldOffCPU(r bpf.OffCPUReading, f offCPUFold) OffCPU {
 		bestNs    uint64
 	}
 	sites := map[siteKey]*acc{}
-	add := func(c bpf.OffCPUClass, stack int32, count, ns uint64) {
+	add := func(c bpf.OffCPUClass, stack int32, count, ns, copies uint64) {
 		reason, name := classReason(c, f.table)
 		var ls lockSite
 		if f.site != nil {
@@ -288,6 +294,7 @@ func foldOffCPU(r bpf.OffCPUReading, f offCPUFold) OffCPU {
 		}
 		a.site.Count += count
 		a.site.SumNs += ns
+		a.site.StackCopies += copies
 		if ns > a.bestNs || (ns == a.bestNs && stack < a.bestStack) {
 			a.bestNs, a.bestStack = ns, stack
 		}
@@ -304,14 +311,26 @@ func foldOffCPU(r bpf.OffCPUReading, f offCPUFold) OffCPU {
 	})
 	for _, k := range keys {
 		s := r.Sites[k]
-		add(k.Class, k.Stack, s.Count, s.SumNs)
+		if f.split == nil {
+			add(k.Class, k.Stack, s.Count, s.SumNs, 0)
+			continue
+		}
+		for _, p := range f.split(k, s) {
+			add(k.Class, p.stack, p.v[0], p.v[1], p.copies)
+		}
 	}
 	// A wait still open counts up to the reading, in its reason and its site.
 	for _, o := range r.Open {
 		reason, _ := classReason(o.Class, f.table)
 		reasons[reason].SumNs += o.Ns
 		if o.Class&bpf.OffCPUClassified != 0 && o.Stack >= 0 {
-			add(o.Class, o.Stack, 0, o.Ns)
+			stack, copies := o.Stack, uint64(0)
+			if f.opened != nil && o.Copy != 0 {
+				if full, ok := f.opened(o.Copy); ok {
+					stack, copies = full, 1
+				}
+			}
+			add(o.Class, stack, 0, o.Ns, copies)
 		}
 	}
 	for i := range reasons {
@@ -325,6 +344,9 @@ func foldOffCPU(r bpf.OffCPUReading, f offCPUFold) OffCPU {
 	all := make([]OffCPUSite, 0, len(sites))
 	for _, a := range sites {
 		a.site.StackID = a.bestStack
+		if f.end != nil {
+			a.site.StackEnd = f.end(a.bestStack)
+		}
 		all = append(all, a.site)
 	}
 	sort.Slice(all, func(i, j int) bool {

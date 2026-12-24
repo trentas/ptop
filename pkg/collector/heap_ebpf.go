@@ -72,6 +72,10 @@ type HeapEBPFCollector struct {
 
 	listCap int // call sites per snapshot; set before Start
 
+	// libc lane only, publishLoop's: the full stacks (#221).
+	stacks *copiedStacks
+	copies *heapCopies
+
 	// libc lane only: allocations/bytes since the last publish, fed by
 	// readLoop. The Go lane reads its totals from the kernel instead — see
 	// ratesGo.
@@ -158,6 +162,10 @@ func (c *HeapEBPFCollector) Start(pid int) error {
 		c.sym = sym
 	} else {
 		fmt.Fprintf(os.Stderr, "heap: call-site symbolization unavailable for pid %d: %v\n", pid, err)
+	}
+	if c.tracer != nil {
+		c.stacks = newCopiedStacks(c.tracer.Copies(), c.sym, c.tracer.ResolveStack)
+		c.copies = newHeapCopies()
 	}
 	c.loops.Add(2)
 	go func() { defer c.loops.Done(); c.readLoop() }()
@@ -275,17 +283,24 @@ func (c *HeapEBPFCollector) resolveSite(stackID int32) heapSite {
 	}
 	c.mu.Unlock()
 
-	frames, err := c.stackFrames(stackID)
-	if err != nil {
-		return heapSite{}
-	}
-
 	var addr uint64
 	if c.lane == HeapLaneGo {
+		frames, err := c.goTracer.ResolveStack(stackID)
+		if err != nil {
+			return heapSite{}
+		}
 		// The runtime and the application are one module here, so the app
 		// frame is found by function name, not by address range.
 		addr = pickGoAppFrame(frames, c.funcNameAt)
 	} else {
+		var resolve func(uint64) symbol.Frame
+		if c.sym != nil {
+			resolve = c.sym.Symbolize
+		}
+		frames, _ := c.stacks.siteFrames(stackID, resolve)
+		if len(frames) == 0 {
+			return heapSite{}
+		}
 		lo, hi := c.tracer.LibcRange()
 		addr = pickAppFrame(frames, lo, hi)
 	}
@@ -306,7 +321,8 @@ func (c *HeapEBPFCollector) stackFrames(stackID int32) ([]uint64, error) {
 	if c.lane == HeapLaneGo {
 		return c.goTracer.ResolveStack(stackID)
 	}
-	return c.tracer.ResolveStack(stackID)
+	addrs, _ := c.stacks.stack(stackID)
+	return addrs, nil
 }
 
 // funcNameAt resolves a frame address to its function name, or "" when there
@@ -369,10 +385,14 @@ func (c *HeapEBPFCollector) ProcessBuildID() string {
 func (c *HeapEBPFCollector) publishLoop() {
 	t := time.NewTicker(heapPublishInterval)
 	defer t.Stop()
+	poll := time.NewTicker(stackCopyPoll)
+	defer poll.Stop()
 	for {
 		select {
 		case <-c.stop:
 			return
+		case <-poll.C:
+			c.drainCopies()
 		case <-t.C:
 			if s, err := c.snapshot(); err == nil {
 				publish(c.ch, s)
@@ -439,6 +459,15 @@ func (c *HeapEBPFCollector) snapshotGo() (HeapStats, error) {
 	}, nil
 }
 
+// drainCopies unwinds the allocations' stacks the kernel copied since the last
+// call (#221). Nothing on the Go lane, whose frames all keep a frame pointer.
+func (c *HeapEBPFCollector) drainCopies() {
+	c.stacks.drain(func(cp *bpf.StackCopy, stack int32) bool {
+		c.copies.add(cp, stack)
+		return true
+	})
+}
+
 func (c *HeapEBPFCollector) snapshotLibc() (HeapStats, error) {
 	live, err := c.tracer.LiveCallSites()
 	if err != nil {
@@ -449,14 +478,21 @@ func (c *HeapEBPFCollector) snapshotLibc() (HeapStats, error) {
 		return HeapStats{}, err
 	}
 
-	// Sum suspected-leak bytes by the alloc-site stack (same key the live
-	// aggregate uses), so a call site can be flagged as leaking.
-	leakBytes := make(map[int32]uint64, len(leaks))
+	copied, err := c.tracer.CopiedAllocs()
+	if err != nil {
+		return HeapStats{}, err
+	}
+	// After the maps: every copied allocation in them has its copy in the ring.
+	c.drainCopies()
+	c.tracer.ForgetCopied(c.copies.settle(copied))
+
+	// The suspected leaks by the row that counts them, so a call site can be
+	// flagged as leaking.
 	var suspectedTotal uint64
 	for _, lk := range leaks {
-		leakBytes[lk.StackID] += lk.Size
 		suspectedTotal += lk.Size
 	}
+	suspects := c.copies.suspects(leaks)
 
 	// Keyed by stack id here too, so the same fold applies (#109). The lifetime
 	// sum and count travel with each stack rather than the mean they make: a
@@ -469,25 +505,30 @@ func (c *HeapEBPFCollector) snapshotLibc() (HeapStats, error) {
 			lb = 0 // defensive: never present negative live bytes
 		}
 		liveTotal += uint64(lb)
-		site := c.resolveSite(sid)
-		raws = append(raws, rawCallSite{
-			HeapCallSite: HeapCallSite{
-				CallSite:   site.addr,
-				AddrHex:    heapAddrHex(site.addr),
-				Func:       site.frame.Func,
-				File:       site.frame.File,
-				Line:       site.frame.Line,
-				Module:     site.frame.Module,
-				Offset:     site.frame.Offset,
-				StackID:    sid,
-				LiveBytes:  uint64(lb),
-				AllocCount: raw.AllocCount,
-				AllocBytes: 0, // the libc aggregate counts live bytes, not cumulative ones
-				Suspected:  leakBytes[sid] > 0,
-			},
-			LifetimeSumNs: raw.LifetimeSumNs,
-			LifetimeCount: raw.LifetimeCount,
-		})
+		for _, p := range c.copies.split(sid, raw.AllocCount, raw.LifetimeSumNs, raw.LifetimeCount, uint64(lb)) {
+			site := c.resolveSite(p.stack)
+			_, end := c.stacks.stack(p.stack)
+			raws = append(raws, rawCallSite{
+				HeapCallSite: HeapCallSite{
+					CallSite:    site.addr,
+					AddrHex:     heapAddrHex(site.addr),
+					Func:        site.frame.Func,
+					File:        site.frame.File,
+					Line:        site.frame.Line,
+					Module:      site.frame.Module,
+					Offset:      site.frame.Offset,
+					StackID:     p.stack,
+					StackEnd:    end,
+					StackCopies: p.copies,
+					LiveBytes:   p.v[heapLiveBytes],
+					AllocCount:  p.v[heapAllocs],
+					AllocBytes:  0, // the libc aggregate counts live bytes, not cumulative ones
+					Suspected:   suspects.has(sid, p),
+				},
+				LifetimeSumNs: p.v[heapLifetimeNs],
+				LifetimeCount: p.v[heapFrees],
+			})
+		}
 	}
 	sites := foldCallSites(raws)
 	top, omitted := topCallSites(sites, c.listCap)

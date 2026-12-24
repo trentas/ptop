@@ -4,6 +4,7 @@ package collector
 
 import (
 	"errors"
+	"time"
 
 	"github.com/trentas/ptop/pkg/symbol"
 )
@@ -26,6 +27,8 @@ func (*SecurityEBPFCollector) Start(pid int) error {
 func (*SecurityEBPFCollector) StartCgroup(string) error {
 	return errors.New("eBPF security collector not available in this build")
 }
+
+func (*SecurityEBPFCollector) OnFileExec(func(time.Time, uint64)) {}
 
 func (*SecurityEBPFCollector) Stop() {}
 

@@ -100,6 +100,7 @@ type Builder struct {
 	sec     counts[*pb.SecurityCount]
 	fds     fdAgg
 	tls     tlsAgg // --tls-classify (#216)
+	modules modulesAgg
 }
 
 // New returns an empty Builder.
@@ -168,6 +169,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.config.add(ts, p.ConfigReads)
 	case *pb.Event_TlsClassification:
 		b.tls.add(ts, p.TlsClassification)
+	case *pb.Event_LoadedModules:
+		b.modules.add(ts, p.LoadedModules)
 	case *pb.Event_Memory:
 		b.mem.add(ts, p.Memory)
 	case *pb.Event_Heap:
@@ -222,6 +225,7 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 	defer b.mu.Unlock()
 
 	n := b.topN
+	target, modules := b.modules.report(target)
 	r := &pb.CaptureReport{
 		Target: target,
 		Window: &pb.CaptureWindow{
@@ -249,6 +253,7 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 		Waits:        b.waits.report(n, w.End),
 		ConfigReads:  b.config.report(w.End),
 		TlsClassify:  b.tls.report(n),
+		Modules:      modules,
 	}
 	if d := b.cpu.dist(); d != nil {
 		r.Cpu = &pb.CpuReport{UsagePct: d}
@@ -927,6 +932,37 @@ func (h *histAgg) report() *pb.LatencyHistogram {
 	return r
 }
 
+// ─── Loaded modules (#290) ──────────────────────────────────────────────────
+
+// modulesAgg keeps the last inventory of mapped files the window saw. Each one
+// is whole, so nothing is summed or differenced.
+type modulesAgg struct {
+	last   *pb.LoadedModules
+	lastTs int64
+}
+
+func (a *modulesAgg) add(ts int64, m *pb.LoadedModules) {
+	if a.last == nil || ts >= a.lastTs {
+		a.last, a.lastTs = m, ts
+	}
+}
+
+// report is the inventory, and the handshake without its own copy. The
+// handshake's stands when no event came: the collector publishes on a change,
+// and the first inventory usually leaves before the window opens.
+func (a *modulesAgg) report(target *pb.TargetInfo) (*pb.TargetInfo, *pb.LoadedModules) {
+	m := a.last
+	if target.GetModules() == nil {
+		return target, m
+	}
+	if m == nil {
+		m = target.GetModules()
+	}
+	target = proto.Clone(target).(*pb.TargetInfo)
+	target.Modules = nil
+	return target, m
+}
+
 // ─── Off-CPU (#228) ─────────────────────────────────────────────────────────
 
 // configAgg keeps the window's last kubelet volume reading (#245). Like a
@@ -1025,6 +1061,7 @@ type offReasonRow struct {
 type offSiteRow struct {
 	site       *pb.OffCpuSite // the latest reading's
 	count, sum mono
+	copies     mono
 }
 
 // offSiteKey is a site's identity across readings: its call site when it has
@@ -1074,6 +1111,7 @@ func (a *offCPUAgg) add(ts int64, o *pb.OffCpu) {
 		row.site = s
 		row.count.see(s.GetCount(), base)
 		row.sum.see(s.GetSumNs(), base)
+		row.copies.see(s.GetStackCopies(), base)
 	}
 	a.lost[0].see(o.GetStackLostCount(), base)
 	a.lost[1].see(o.GetStackLostNs(), base)
@@ -1132,6 +1170,7 @@ func (a *offCPUAgg) report(n int) *pb.OffCpuReport {
 			Reason: s.site.GetReason(), Syscall: s.site.GetSyscall(), FdClass: s.site.GetFdClass(),
 			CallSite: s.site.GetCallSite(), StackId: s.site.GetStackId(),
 			Count: s.count.delta(), SumNs: s.sum.delta(),
+			StackEnd: s.site.GetStackEnd(), StackCopies: s.copies.delta(),
 		}
 		r.Sites = append(r.Sites, site)
 	}
@@ -2068,6 +2107,7 @@ func (a *lockAgg) report(n int) *pb.LocksReport {
 		r.Locks = append(r.Locks, &pb.LockSummary{
 			Uaddr: l.entry.GetUaddr(), Waits: l.waits.delta(), Wakes: l.wakes.delta(), WaitNs: l.waitNs.delta(),
 			CallSite: l.entry.GetCallSite(), StackId: l.entry.GetStackId(),
+			StackEnd: l.entry.GetStackEnd(), StackCopies: l.entry.GetStackCopies(),
 		})
 	}
 	for _, l := range rest {
@@ -2169,7 +2209,7 @@ func (b *Builder) addSecurity(e *pb.SecurityEvent) {
 	b.sec.add(key, func() *pb.SecurityCount {
 		return &pb.SecurityCount{
 			Kind: e.GetKind(), Op: e.GetOp(), CallSite: cs, Detail: e.GetDetail(),
-			WriteExec: e.GetWriteExec(), Anon: e.GetAnon(),
+			WriteExec: e.GetWriteExec(), Anon: e.GetAnon(), StackEnd: e.GetStackEnd(),
 		}
 	})
 }

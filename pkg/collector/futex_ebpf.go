@@ -34,6 +34,9 @@ type FutexEBPFCollector struct {
 	siteCache  map[int32]lockSite       // stack_id → resolved contention site
 	stackCache map[int32][]symbol.Frame // stack_id → full leaf-first frames
 	listCap    int                      // locks per reading; set before Start
+
+	stacks *copiedStacks // the waits' stacks, the unwound copies among them (#221)
+	shares *stackShares  // what the copies say of each (word, stack) row; loop's
 }
 
 // contentionThreshold defines how many new waits in the interval (1s) are
@@ -56,6 +59,7 @@ func NewFutexEBPFCollector(syms *symbol.Debuginfod) *FutexEBPFCollector {
 		siteCache:  make(map[int32]lockSite),
 		stackCache: make(map[int32][]symbol.Frame),
 		listCap:    topLockEntries,
+		shares:     newStackShares(),
 	}
 }
 
@@ -92,6 +96,7 @@ func (c *FutexEBPFCollector) start(t bpf.Target, pid int) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "futex: call-site symbolization unavailable for pid %d: %v\n", pid, err)
 	}
+	c.stacks = newCopiedStacks(tracer.Copies(), c.sym, tracer.ResolveStack)
 	go c.loop()
 	return nil
 }
@@ -130,8 +135,8 @@ func (c *FutexEBPFCollector) ResolveStack(stackID uint64) ([]symbol.Frame, bool)
 	}
 	c.mu.Unlock()
 
-	addrs, err := c.tracer.ResolveStack(sid)
-	if err != nil || len(addrs) == 0 {
+	addrs, _ := c.stacks.stack(sid)
+	if len(addrs) == 0 {
 		return nil, false
 	}
 	frames := make([]symbol.Frame, len(addrs))
@@ -162,10 +167,14 @@ func (c *FutexEBPFCollector) ProcessBuildID() string {
 func (c *FutexEBPFCollector) loop() {
 	t := time.NewTicker(1 * time.Second)
 	defer t.Stop()
+	poll := time.NewTicker(stackCopyPoll)
+	defer poll.Stop()
 	for {
 		select {
 		case <-c.stop:
 			return
+		case <-poll.C:
+			c.drainCopies()
 		case <-t.C:
 			snap, hot := c.snapshot()
 			publish(c.ch, snap)
@@ -189,6 +198,15 @@ func (c *FutexEBPFCollector) loop() {
 			}
 		}
 	}
+}
+
+// drainCopies unwinds the waits' stacks the kernel copied since the last call
+// (#221): each says which stack waited on its word.
+func (c *FutexEBPFCollector) drainCopies() {
+	c.stacks.drain(func(cp *bpf.StackCopy, stack int32) bool {
+		c.shares.add(shareRow{scope: cp.Aux, stack: cp.FPStack}, stack, 1, cp.Weight, [shareMetrics]float64{1})
+		return true
+	})
 }
 
 // snapshot reads futex_stats, folds the per-site rows into one entry per lock,
@@ -218,6 +236,11 @@ func (c *FutexEBPFCollector) snapshot() (snap []LockEntry, hot []LockEntry) {
 		})
 	}
 
+	// After the rows: a wait in them was copied before it ended, so its copy
+	// is in the ring by now.
+	c.drainCopies()
+	samples = splitLockSamples(samples, c.shares)
+
 	c.mu.Lock()
 	entries, cur := aggregateLocks(samples, c.prev)
 	c.prev = cur
@@ -235,8 +258,19 @@ func (c *FutexEBPFCollector) snapshot() (snap []LockEntry, hot []LockEntry) {
 	if resolveN > len(ranked) {
 		resolveN = len(ranked)
 	}
+	named := make(map[uint64][]lockSample, resolveN)
 	for i := range ranked[:resolveN] {
-		c.attachSite(&ranked[i])
+		named[ranked[i].UAddr] = nil
+	}
+	for _, s := range samples {
+		if _, ok := named[s.UAddr]; ok {
+			named[s.UAddr] = append(named[s.UAddr], s)
+		}
+	}
+	for i := range ranked[:resolveN] {
+		e := &ranked[i]
+		e.StackID, e.StackCopies = lockSiteStack(named[e.UAddr], c.resolveSite)
+		c.attachSite(e)
 	}
 
 	snap = ranked[:min(c.listCap, len(ranked))]
@@ -256,6 +290,7 @@ func (c *FutexEBPFCollector) attachSite(e *LockEntry) {
 	e.Line = site.frame.Line
 	e.Module = site.frame.Module
 	e.Offset = site.frame.Offset
+	_, e.StackEnd = c.stacks.stack(e.StackID)
 }
 
 // resolveSite maps a stack_id to the application frame that blocked on the
@@ -275,15 +310,15 @@ func (c *FutexEBPFCollector) resolveSite(stackID int32) lockSite {
 	}
 	c.mu.Unlock()
 
-	frames, err := c.tracer.ResolveStack(stackID)
-	if err != nil || len(frames) == 0 {
-		return lockSite{}
-	}
 	// nil resolver in cgroup mode: a subtree has no single memory map to
 	// resolve against, so its sites stay addresses.
 	var resolve func(uint64) symbol.Frame
 	if c.sym != nil {
 		resolve = c.sym.Symbolize
+	}
+	frames, _ := c.stacks.siteFrames(stackID, resolve)
+	if len(frames) == 0 {
+		return lockSite{}
 	}
 	site := pickLockSite(frames, resolve)
 

@@ -6,15 +6,15 @@
 // Uprobes the target's TLS library (OpenSSL/BoringSSL libssl) to observe the
 // PLAINTEXT around encryption, attached by symbol from the Go loader (see
 // internal/bpf/tls.go), exactly like the heap collector uprobes libc:
-//   uprobe    SSL_write(ssl, buf, num)        → plaintext is in buf at entry
-//   uprobe    SSL_read(ssl, buf, num)         → stash buf; filled at return
-//   uretprobe SSL_read(ret)                   → buf now holds `ret` bytes
-//   uprobe    SSL_write_ex(ssl, buf, num, *w) → stash; OpenSSL 1.1.1+
-//   uretprobe SSL_write_ex(ret)               → *w bytes of buf were written
-//   uprobe    SSL_read_ex(ssl, buf, num, *r)  → stash
-//   uretprobe SSL_read_ex(ret)                → buf now holds *r bytes
+//   uprobe    SSL_{write,read}(ssl, buf, num)         → the call is open
+//   uprobe    SSL_{write,read}_ex(ssl, buf, num, *n)  → the same; OpenSSL 1.1.1+
+//   uretprobe each of the four                        → it moved this many bytes
 //   uprobe    SSL_set_fd(ssl, fd)             → remember ssl→fd
 //   uprobe    SSL_free(ssl)                   → forget it (#216)
+//   tracepoint raw_syscalls:sys_enter         → the socket an open call uses (#297)
+//
+// Every call is counted at its return, by what it moved: a non-blocking
+// SSL_write that ends in WANT_WRITE sent nothing yet, and is made again.
 //
 // The _ex calls are a library's other entry points, not wrappers of the
 // plain ones: CPython's ssl module (3.10+) makes no other call, and OpenSSL
@@ -23,9 +23,11 @@
 // is skipped, or each would count twice.
 //
 // Each record carries the endpoints of the socket behind the call's fd, read
-// from the kernel's socket at the call (#216): the fd from SSL_set_fd. A
-// library given a BIO of its own (curl, Node) sets no fd, and the record says
-// so.
+// from the kernel's socket at the call (#216). The fd is SSL_set_fd's, or for
+// an SSL that was given its socket before the attach, or through a BIO, that
+// of the first stream socket the thread reads or writes inside the SSL call
+// (#297). An SSL call on a memory BIO (Node, some curl builds) touches no
+// socket, and the record says so.
 //
 // PRIVACY: this captures plaintext (credentials, PII). It is OFF unless the
 // user passes --tls or --tls-classify, and bytes are copied only when tls_cfg
@@ -36,10 +38,8 @@
 // Maps:
 //   tls_target_pid    ARRAY[1]  struct target_filter (Go loader writes it)
 //   tls_cfg           ARRAY[1]  __u32 — max plaintext bytes to copy (0 = none)
-//   tls_ssl_fd        HASH      ssl_ptr → fd (from SSL_set_fd)
-//   tls_read_args     HASH      pid_tgid → {ssl, buf} (SSL_read entry→ret)
-//   tls_write_ex_args HASH      pid_tgid → SSL_write_ex's args, entry→ret
-//   tls_read_ex_args  HASH      pid_tgid → SSL_read_ex's args, entry→ret
+//   tls_ssl_fd        HASH      ssl_ptr → fd, and whether SSL_set_fd gave it
+//   tls_threads       HASH      pid_tgid → the SSL calls open on the thread
 //   tls_lost          PERCPU    calls and bytes the ring had no room for
 //   tls_events        RINGBUF   per-call payload events → user-space
 //   tls_woken         ARRAY     when a record last forced the reader awake
@@ -50,6 +50,7 @@
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
 #include <bpf/bpf_endian.h>
+#include <asm/unistd.h>
 #include "target.bpf.h"
 #include "fdfile.bpf.h"
 
@@ -69,19 +70,35 @@ char LICENSE[] SEC("license") = "GPL";
 
 #define TLS_AF_INET  2
 #define TLS_AF_INET6 10
+#define TLS_SOCK_STREAM 1
 
-struct read_args {
-    __u64 ssl;
-    __u64 buf;
-};
-
-// SSL_write_ex(ssl, buf, num, *written) and SSL_read_ex(ssl, buf, num,
-// *readbytes): the count is written through the pointer, read at the return.
-struct ex_args {
+// An SSL call open on a thread. They nest: a TLS connection through an HTTPS
+// proxy writes its records with another SSL's SSL_write.
+struct tls_call {
+    __u64 sp;    // the caller's stack pointer: the same at entry and return
     __u64 ssl;
     __u64 buf;
     __u64 num;
-    __u64 count; // the size_t the library writes the count to
+    __u64 count; // _ex: the size_t the library writes the count to
+    __s32 fd;    // the socket, or -1 while it is not known
+    __u8  dir;   // TLS_DIR_*
+    __u8  ex;    // an _ex call
+    __u8  known; // fd is settled: SSL_set_fd's, or seen in this call
+    __u8  learned; // fd was seen in this call, and is not what tls_ssl_fd has
+};
+
+#define TLS_MAX_DEPTH 4 // a power of two: the index is masked
+
+struct tls_thread {
+    __u64 depth;
+    struct tls_call call[TLS_MAX_DEPTH];
+};
+
+// The socket of an SSL. One SSL_set_fd gave is trusted. One seen in a syscall
+// is checked against the next call's: SSL_set_bio can change it unseen.
+struct tls_ssl_sock {
+    __s32 fd;
+    __u32 set;
 };
 
 // tls_event is published to user-space via the tls_events ring buffer. Fixed
@@ -93,7 +110,7 @@ struct tls_event {
     __u64 ts_ns;
     __u32 tgid;
     __u32 pid; // tid
-    __s32 fd;  // owning socket fd (−1 if SSL_set_fd wasn't seen)
+    __s32 fd;  // owning socket fd (−1 if not known)
     __u32 dir; // TLS_DIR_*
     __s32 len; // plaintext byte count for the call (num / read retval)
     __u32 captured;
@@ -147,30 +164,16 @@ struct {
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __type(key, __u64);  // ssl pointer
-    __type(value, __s32); // fd
+    __type(value, struct tls_ssl_sock);
     __uint(max_entries, 4096);
 } tls_ssl_fd SEC(".maps");
 
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __type(key, __u64); // pid_tgid
-    __type(value, struct read_args);
+    __type(value, struct tls_thread);
     __uint(max_entries, 10240);
-} tls_read_args SEC(".maps");
-
-struct {
-    __uint(type, BPF_MAP_TYPE_HASH);
-    __type(key, __u64); // pid_tgid
-    __type(value, struct ex_args);
-    __uint(max_entries, 10240);
-} tls_write_ex_args SEC(".maps");
-
-struct {
-    __uint(type, BPF_MAP_TYPE_HASH);
-    __type(key, __u64); // pid_tgid
-    __type(value, struct ex_args);
-    __uint(max_entries, 10240);
-} tls_read_ex_args SEC(".maps");
+} tls_threads SEC(".maps");
 
 struct {
     __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
@@ -228,13 +231,26 @@ struct sock_common___tls {
     struct in6_addr___tls skc_v6_rcv_saddr;
 } __attribute__((preserve_access_index));
 
+// sk_type was a bitfield before 5.6: read through the bitfield relocations,
+// which take a plain field too.
 struct sock___tls {
     struct sock_common___tls __sk_common;
+    __u16 sk_type;
 } __attribute__((preserve_access_index));
 
 static __always_inline int is_tls_target(void)
 {
     return pid_is_target(&tls_target_pid);
+}
+
+// fd_sock is the socket the task holds at fd, or 0.
+static __always_inline struct sock___tls *fd_sock(__s32 fd)
+{
+    struct file___ptop *f = fd_file(fd);
+    if (!f || file_class(f) != FD_CLASS_SOCKET)
+        return 0;
+    struct socket___tls *so = BPF_CORE_READ((struct file___tls *)f, private_data);
+    return so ? BPF_CORE_READ(so, sk) : 0;
 }
 
 // read_endpoints fills the record with the endpoints of the socket at fd, as
@@ -247,11 +263,7 @@ static __always_inline void read_endpoints(struct tls_event *e, __s32 fd)
         return;
     }
     e->sock = TLS_SOCK_OTHER;
-    struct file___ptop *f = fd_file(fd);
-    if (!f || file_class(f) != FD_CLASS_SOCKET)
-        return;
-    struct socket___tls *so = BPF_CORE_READ((struct file___tls *)f, private_data);
-    struct sock___tls *sk = so ? BPF_CORE_READ(so, sk) : 0;
+    struct sock___tls *sk = fd_sock(fd);
     if (!sk)
         return;
     __u16 family = BPF_CORE_READ(sk, __sk_common.skc_family);
@@ -286,7 +298,7 @@ static __always_inline void count_lost(__u32 dir, __s64 len)
 // emit_payload reserves a ring-buffer slot and publishes one TLS payload event.
 // It copies up to min(len, configured-cap) plaintext bytes from buf — and zero
 // bytes when the cap is 0 (metadata-only mode).
-static __always_inline void emit_payload(__u32 dir, __u64 ssl, __u64 buf, __s64 len)
+static __always_inline void emit_payload(__u32 dir, __s32 fd, __u64 buf, __s64 len)
 {
     if (len <= 0)
         return;
@@ -319,8 +331,7 @@ static __always_inline void emit_payload(__u32 dir, __u64 ssl, __u64 buf, __s64 
     e->ts_ns    = bpf_ktime_get_ns();
     e->tgid     = (__u32)(pt >> 32);
     e->pid      = (__u32)pt;
-    __s32 *fdp  = bpf_map_lookup_elem(&tls_ssl_fd, &ssl);
-    e->fd       = fdp ? *fdp : -1;
+    e->fd       = fd;
     e->dir      = dir;
     e->len      = (__s32)len;
     e->captured = captured;
@@ -344,122 +355,224 @@ static __always_inline void emit_payload(__u32 dir, __u64 ssl, __u64 buf, __s64 
     bpf_ringbuf_submit(e, wake);
 }
 
-// SSL_write(SSL *ssl, const void *buf, int num): the plaintext to send is in
-// buf at entry. PARM1=ssl, PARM2=buf, PARM3=num.
-SEC("uprobe/SSL_write")
-int BPF_KPROBE(uprobe_ssl_write, void *ssl, void *buf, int num)
+// What a new thread's row starts as. On the BPF stack it would be 200 bytes.
+static const struct tls_thread no_calls;
+
+// ENTRY_SP is the stack pointer the caller has around the call, at its entry. On x86-64
+// the call pushed the return address, and the return popped it.
+#if defined(__TARGET_ARCH_x86)
+#define ENTRY_SP(ctx) ((__u64)PT_REGS_SP(ctx) + 8)
+#else
+#define ENTRY_SP(ctx) ((__u64)PT_REGS_SP(ctx))
+#endif
+
+// drop_calls forgets the calls whose frames are gone from the stack: a return
+// the probe did not see (a longjmp, a run the kernel skipped). The stack grows
+// down, so a live outer call is above sp.
+static __always_inline void drop_calls(struct tls_thread *t, __u64 sp)
 {
-    if (!is_tls_target())
-        return 0;
+    for (int i = 0; i < TLS_MAX_DEPTH; i++) {
+        __u64 d = t->depth;
+        if (d == 0 || t->call[(d - 1) & (TLS_MAX_DEPTH - 1)].sp >= sp)
+            return;
+        t->depth = d - 1;
+    }
+}
+
+// open_call notes an SSL call at its entry. A call it cannot note is counted
+// lost: nothing will be read at its return.
+static __always_inline void open_call(__u64 sp, __u8 dir, __u8 ex, __u64 ssl, __u64 buf, __s64 num, __u64 count)
+{
     __u64 pt = bpf_get_current_pid_tgid();
-    if (bpf_map_lookup_elem(&tls_write_ex_args, &pt))
-        return 0; // inside SSL_write_ex, which counts the call (BoringSSL)
-    emit_payload(TLS_DIR_WRITE, (__u64)(unsigned long)ssl, (__u64)(unsigned long)buf, num);
+    struct tls_thread *t = bpf_map_lookup_elem(&tls_threads, &pt);
+    if (!t) {
+        bpf_map_update_elem(&tls_threads, &pt, &no_calls, BPF_ANY);
+        t = bpf_map_lookup_elem(&tls_threads, &pt);
+        if (!t) {
+            count_lost(dir, dir == TLS_DIR_WRITE && num > 0 ? num : 0);
+            return;
+        }
+    }
+    drop_calls(t, sp + 1); // a call at this very sp has returned too
+    __u64 d = t->depth;
+    if (d > 0 && !ex) {
+        struct tls_call *outer = &t->call[(d - 1) & (TLS_MAX_DEPTH - 1)];
+        if (outer->ex && outer->ssl == ssl)
+            return; // the plain call an _ex call is built on (BoringSSL)
+    }
+    if (d >= TLS_MAX_DEPTH) {
+        count_lost(dir, dir == TLS_DIR_WRITE && num > 0 ? num : 0);
+        return;
+    }
+    struct tls_ssl_sock *s = bpf_map_lookup_elem(&tls_ssl_fd, &ssl);
+    struct tls_call *c = &t->call[d & (TLS_MAX_DEPTH - 1)];
+    c->sp = sp;
+    c->ssl = ssl;
+    c->buf = buf;
+    c->num = num;
+    c->count = count;
+    c->fd = s ? s->fd : -1;
+    c->dir = dir;
+    c->ex = ex;
+    c->known = s && s->set;
+    c->learned = 0;
+    t->depth = d + 1;
+}
+
+// moved is how many bytes a call moved, from what it returned. An _ex call
+// returns 1 and writes the count. Unreadable, a write moved all it was given;
+// a read moved nothing this probe can tell.
+static __always_inline __s64 moved(struct tls_call *c, int ret)
+{
+    if (!c->ex)
+        return ret;
+    if (ret != 1)
+        return 0;
+    __u64 n = 0;
+    if (!c->count || bpf_probe_read_user(&n, sizeof(n), (const void *)c->count) != 0)
+        return c->dir == TLS_DIR_WRITE ? (__s64)c->num : 0;
+    return (__s64)n;
+}
+
+// close_call ends the call that entered with this stack pointer, and counts
+// it. The buffer still holds the plaintext: a write's is the caller's, const,
+// and a read's was just filled.
+static __always_inline int close_call(__u64 sp, int ret)
+{
+    __u64 pt = bpf_get_current_pid_tgid();
+    struct tls_thread *t = bpf_map_lookup_elem(&tls_threads, &pt);
+    if (!t)
+        return 0;
+    drop_calls(t, sp);
+    __u64 d = t->depth;
+    if (d == 0) {
+        bpf_map_delete_elem(&tls_threads, &pt);
+        return 0;
+    }
+    struct tls_call c = t->call[(d - 1) & (TLS_MAX_DEPTH - 1)];
+    if (c.sp != sp)
+        return 0; // a plain call inside an _ex call
+    if (d == 1)
+        bpf_map_delete_elem(&tls_threads, &pt);
+    else
+        t->depth = d - 1;
+    if (c.learned) {
+        struct tls_ssl_sock s = {.fd = c.fd};
+        bpf_map_update_elem(&tls_ssl_fd, &c.ssl, &s, BPF_ANY);
+    }
+    emit_payload(c.dir, c.fd, c.buf, moved(&c, ret));
     return 0;
 }
 
-// SSL_read(SSL *ssl, void *buf, int num): buf is filled by the time SSL_read
-// returns, so we stash {ssl, buf} at entry and read it in the uretprobe.
+// SSL_write(SSL *ssl, const void *buf, int num).
+SEC("uprobe/SSL_write")
+int BPF_KPROBE(uprobe_ssl_write, void *ssl, void *buf, int num)
+{
+    if (is_tls_target())
+        open_call(ENTRY_SP(ctx), TLS_DIR_WRITE, 0, (__u64)ssl, (__u64)buf, num, 0);
+    return 0;
+}
+
+SEC("uretprobe/SSL_write")
+int BPF_KRETPROBE(uretprobe_ssl_write, int ret)
+{
+    return close_call(PT_REGS_SP(ctx), ret);
+}
+
+// SSL_read(SSL *ssl, void *buf, int num).
 SEC("uprobe/SSL_read")
 int BPF_KPROBE(uprobe_ssl_read, void *ssl, void *buf, int num)
 {
-    if (!is_tls_target())
-        return 0;
-    __u64 pt = bpf_get_current_pid_tgid();
-    if (bpf_map_lookup_elem(&tls_read_ex_args, &pt))
-        return 0; // inside SSL_read_ex, which counts the call (BoringSSL)
-    struct read_args ra = {
-        .ssl = (__u64)(unsigned long)ssl,
-        .buf = (__u64)(unsigned long)buf,
-    };
-    bpf_map_update_elem(&tls_read_args, &pt, &ra, BPF_ANY);
+    if (is_tls_target())
+        open_call(ENTRY_SP(ctx), TLS_DIR_READ, 0, (__u64)ssl, (__u64)buf, num, 0);
     return 0;
 }
 
 SEC("uretprobe/SSL_read")
 int BPF_KRETPROBE(uretprobe_ssl_read, int ret)
 {
-    __u64 pt = bpf_get_current_pid_tgid();
-    struct read_args *ra = bpf_map_lookup_elem(&tls_read_args, &pt);
-    if (!ra)
-        return 0;
-    __u64 ssl = ra->ssl;
-    __u64 buf = ra->buf;
-    bpf_map_delete_elem(&tls_read_args, &pt);
-    emit_payload(TLS_DIR_READ, ssl, buf, ret);
-    return 0;
-}
-
-// stash_ex keeps an _ex call's arguments until its return, where the count
-// it wrote says how many bytes the call moved.
-static __always_inline void stash_ex(void *map, void *ssl, void *buf, __u64 num, void *count)
-{
-    __u64 pt = bpf_get_current_pid_tgid();
-    struct ex_args a = {
-        .ssl = (__u64)(unsigned long)ssl,
-        .buf = (__u64)(unsigned long)buf,
-        .num = num,
-        .count = (__u64)(unsigned long)count,
-    };
-    bpf_map_update_elem(map, &pt, &a, BPF_ANY);
-}
-
-// ex_moved is the count an _ex call wrote, at its return: 1 is success, and
-// the count is then where the call put it. Unreadable, a write moved all it
-// was given; a read moved nothing this probe can tell.
-static __always_inline __s64 ex_moved(struct ex_args *a, int ret, int write)
-{
-    if (ret != 1)
-        return 0;
-    __u64 n = 0;
-    if (!a->count || bpf_probe_read_user(&n, sizeof(n), (const void *)a->count) != 0)
-        return write ? (__s64)a->num : 0;
-    return (__s64)n;
+    return close_call(PT_REGS_SP(ctx), ret);
 }
 
 // SSL_write_ex(SSL *ssl, const void *buf, size_t num, size_t *written).
 SEC("uprobe/SSL_write_ex")
 int BPF_KPROBE(uprobe_ssl_write_ex, void *ssl, void *buf, __u64 num, void *written)
 {
-    if (!is_tls_target())
-        return 0;
-    stash_ex(&tls_write_ex_args, ssl, buf, num, written);
+    if (is_tls_target())
+        open_call(ENTRY_SP(ctx), TLS_DIR_WRITE, 1, (__u64)ssl, (__u64)buf, num, (__u64)written);
     return 0;
 }
 
 SEC("uretprobe/SSL_write_ex")
 int BPF_KRETPROBE(uretprobe_ssl_write_ex, int ret)
 {
-    __u64 pt = bpf_get_current_pid_tgid();
-    struct ex_args *p = bpf_map_lookup_elem(&tls_write_ex_args, &pt);
-    if (!p)
-        return 0;
-    struct ex_args a = *p;
-    bpf_map_delete_elem(&tls_write_ex_args, &pt);
-    emit_payload(TLS_DIR_WRITE, a.ssl, a.buf, ex_moved(&a, ret, 1));
-    return 0;
+    return close_call(PT_REGS_SP(ctx), ret);
 }
 
 // SSL_read_ex(SSL *ssl, void *buf, size_t num, size_t *readbytes).
 SEC("uprobe/SSL_read_ex")
 int BPF_KPROBE(uprobe_ssl_read_ex, void *ssl, void *buf, __u64 num, void *readbytes)
 {
-    if (!is_tls_target())
-        return 0;
-    stash_ex(&tls_read_ex_args, ssl, buf, num, readbytes);
+    if (is_tls_target())
+        open_call(ENTRY_SP(ctx), TLS_DIR_READ, 1, (__u64)ssl, (__u64)buf, num, (__u64)readbytes);
     return 0;
 }
 
 SEC("uretprobe/SSL_read_ex")
 int BPF_KRETPROBE(uretprobe_ssl_read_ex, int ret)
 {
-    __u64 pt = bpf_get_current_pid_tgid();
-    struct ex_args *p = bpf_map_lookup_elem(&tls_read_ex_args, &pt);
-    if (!p)
+    return close_call(PT_REGS_SP(ctx), ret);
+}
+
+// raw_syscalls/sys_enter layout: common header (8B), the syscall number and
+// its arguments.
+struct sys_enter_args {
+    unsigned long long _common;
+    long id;
+    unsigned long args[6];
+};
+
+// The socket an SSL call uses (#297): the first stream socket its thread reads
+// or writes while the call is open. The number is tested first, since this
+// runs for every syscall on the host. A log file is no socket, and a syslog or
+// statsd one, written from a callback, is no stream.
+SEC("tracepoint/raw_syscalls/sys_enter")
+int handle_enter_tls(struct sys_enter_args *ctx)
+{
+    switch (ctx->id) {
+    case __NR_read:
+    case __NR_readv:
+    case __NR_recvfrom:
+    case __NR_recvmsg:
+    case __NR_write:
+    case __NR_writev:
+    case __NR_sendto:
+    case __NR_sendmsg:
+        break;
+    default:
         return 0;
-    struct ex_args a = *p;
-    bpf_map_delete_elem(&tls_read_ex_args, &pt);
-    emit_payload(TLS_DIR_READ, a.ssl, a.buf, ex_moved(&a, ret, 0));
+    }
+    __u64 pt = bpf_get_current_pid_tgid();
+    struct tls_thread *t = bpf_map_lookup_elem(&tls_threads, &pt);
+    if (!t)
+        return 0;
+    __u64 d = t->depth;
+    if (d == 0)
+        return 0;
+    struct tls_call *c = &t->call[(d - 1) & (TLS_MAX_DEPTH - 1)];
+    if (c->known)
+        return 0;
+    __s32 fd = (__s32)ctx->args[0];
+    if (fd == c->fd) {
+        c->known = 1;
+        return 0;
+    }
+    struct sock___tls *sk = fd_sock(fd);
+    if (!sk || BPF_CORE_READ_BITFIELD_PROBED(sk, sk_type) != TLS_SOCK_STREAM)
+        return 0;
+    c->fd = fd;
+    c->known = 1;
+    c->learned = 1;
     return 0;
 }
 
@@ -471,7 +584,7 @@ int BPF_KPROBE(uprobe_ssl_set_fd, void *ssl, int fd)
     if (!is_tls_target())
         return 0;
     __u64 key = (__u64)(unsigned long)ssl;
-    __s32 v = fd;
+    struct tls_ssl_sock v = {.fd = fd, .set = 1};
     bpf_map_update_elem(&tls_ssl_fd, &key, &v, BPF_ANY);
     return 0;
 }

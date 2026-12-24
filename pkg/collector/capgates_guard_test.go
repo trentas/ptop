@@ -36,13 +36,13 @@ func TestCapOutlookCoversEveryEBPFSubsystem(t *testing.T) {
 		}
 		inOutlook[o.Subsystem] = true
 	}
-	// fd is the one subsystem that attaches nothing: it reads /proc/<pid>/fd
-	// and needs no capability beyond being able to read it. Everything else
+	// fd and modules attach nothing: they read /proc/<pid>/fd and
+	// /proc/<pid>/maps, and need no capability beyond that. Everything else
 	// has an eBPF lane, so a missing name means a new collector nobody
 	// answered the capability question for.
 	var missing []string
 	for name := range knownSubsystems {
-		if name == SubsystemFD || inOutlook[name] {
+		if name == SubsystemFD || name == SubsystemModules || inOutlook[name] {
 			continue
 		}
 		missing = append(missing, name)

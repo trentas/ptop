@@ -9,14 +9,17 @@ func TestThreadStateMatchesTheProgramsLayout(t *testing.T) {
 	// threads.bpf.h: struct thread_state is 7 × __u64, then the offcpu
 	// classifier's __u32 off_class and __s32 off_stack (#228).
 	var s ThreadState
-	if got := unsafe.Sizeof(s); got != 64 {
-		t.Fatalf("ThreadState is %d bytes, the program's struct is 64", got)
+	if got := unsafe.Sizeof(s); got != 72 {
+		t.Fatalf("ThreadState is %d bytes, the program's struct is 72", got)
 	}
 	if o := unsafe.Offsetof(s.OffClass); o != 56 {
 		t.Errorf("OffClass at %d, the program's off_class at 56", o)
 	}
 	if o := unsafe.Offsetof(s.OffStack); o != 60 {
 		t.Errorf("OffStack at %d, the program's off_stack at 60", o)
+	}
+	if o := unsafe.Offsetof(s.OffCopy); o != 64 {
+		t.Errorf("OffCopy at %d, the program's off_copy at 64", o)
 	}
 }
 

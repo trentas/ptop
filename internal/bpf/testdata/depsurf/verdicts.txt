@@ -16,6 +16,7 @@ tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
@@ -54,6 +55,7 @@ tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
@@ -92,6 +94,7 @@ tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
@@ -130,6 +133,7 @@ tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
@@ -168,6 +172,7 @@ tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
@@ -206,6 +211,7 @@ tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
@@ -244,6 +250,7 @@ tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
@@ -282,6 +289,7 @@ tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
+tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole

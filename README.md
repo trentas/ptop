@@ -284,6 +284,14 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > knows how much of it is readable before reading any of it.
 > [`docs/unwinding.md`](docs/unwinding.md) records why it unwinds this way.
 >
+> The lock, off-CPU, libc heap and security sites get their callers the same
+> way, from a sample of their events: every event is still counted in the
+> kernel, exactly, and the sampled stacks say which caller each count belongs
+> to. A site says how many of its events were unwound (`stack_copies`). As many
+> as it has events, and its figures are exact; fewer, and they are an estimate
+> from that many samples; none, and the site is the kernel's frame-pointer walk
+> (`stack_end: frame_pointers`), as every site is under `--cgroup`.
+>
 > Its sites are user frames only, and the profile says so with `stack_scope:
 > USER` (#152). Time the target spends in the kernel, such as a syscall, a page
 > fault or an interrupt taken on its behalf, is credited to the user frame that
@@ -311,8 +319,9 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > 97, a key's prefix), and the classifiers are versioned. The text is zeroed
 > once classified, and nothing on the wire can carry it. It runs on the
 > stream, the export and `--for`, not beside `--tls`, and `--mcp` refuses it.
-> An SSL whose socket was set before ptop attached reads `no_fd`, as does one
-> given a BIO of its own; a value split across two calls or compressed is not
+> A connection opened before ptop attached has its destination too, from the
+> socket its first call uses (#297). An SSL on a memory BIO (Node, some curl
+> builds) touches no socket and reads `no_fd`; a value split across two calls or compressed is not
 > seen. Calls the ring had no room for are counted, never dropped silently.
 
 ### Keys
@@ -545,7 +554,7 @@ stream's probe set reports it `disabled`.
 - `proc.bpf.c` — `sched_process_{fork,exec,exit}` → exec-lineage subtree
 - `node.bpf.c` — node mode's hooks (`--node`, #214): every exec, TCP connect and accept, and credential change on the machine, each with its cgroup's id; and each cgroup's creation, so a container that has ended still has a name. No target filter, and nothing on the path of a syscall, a packet or a context switch. Needs the kernel's BTF
 - `security.bpf.c` — PROT_EXEC `mmap`/`mprotect` + SELinux AVC denials
-- `tls.bpf.c` — libssl `SSL_write`/`SSL_read` (and `_ex`) uprobes → plaintext (opt-in `--tls`), or counts by data class and destination (`--tls-classify`, #216). Reads each call's socket endpoints through the kernel's BTF
+- `tls.bpf.c` — libssl `SSL_write`/`SSL_read` (and `_ex`) uprobes → plaintext (opt-in `--tls`), or counts by data class and destination (`--tls-classify`, #216). Reads each call's socket endpoints through the kernel's BTF, and finds the socket of an SSL whose fd it never saw set on `raw_syscalls/sys_enter` (#297)
 
 ### What it costs the process it watches
 
@@ -993,6 +1002,28 @@ The field is absent for a target with no Go build info (C, Rust, JVM), for an
 executable ptop cannot read, and in cgroup mode, where one process's build would
 not be the subtree's. Absent means unknown.
 
+And in pid mode it carries **what the target has loaded**, `modules` (#290):
+every file it has mapped executable, sampled or not, so a consumer can answer
+"does this process have the vulnerable library mapped" for a library no stack
+ever passed through.
+- Each file has its path in the target's root and its GNU build-id, read from
+  the target's memory: the build that is running, stripped or not, even when an
+  upgrade has replaced the file on disk. That one is flagged `deleted`.
+- Where the target's root has a dpkg or apk database, each file also has its
+  package, name and version as installed. `packages` lists the databases found
+  and whether each was read: rpm's is found and not read. A file already
+  replaced when ptop first saw it has no package, since the database then
+  describes its replacement.
+- A `LoadedModules` event follows each change. A file loaded during the capture
+  carries when: the time of the call that mapped it with the security probe on,
+  an interval of up to ten seconds without.
+
+It needs no eBPF, so it is there under `--no-ebpf`. The field is absent, never
+an empty list, when there is no reading (cgroup mode, `--disable modules`,
+another user's process without `cap_sys_ptrace`), and the `modules` entry of
+the probe set says why. A `--for` report carries it as its own `modules`
+section.
+
 It also carries **the machine and the limits** the target runs under (#153).
 - `host` is read once from `/proc` and `/sys`:
   - the kernel release and `uname -m`;
@@ -1068,6 +1099,7 @@ envelope):
 | `THREAD` | `RunqLatency` | every wait for a CPU the target's threads finished, by length (log2 µs histogram, cumulative) (#151) |
 | `THREAD` | `Waits` | the threads blocked right now, at least 5s long: what each waits on (lock, condition, socket, poll, disk, sleep, fault), how long (exact, or since the attach and flagged), its stack; the locks they wait on and who holds each, or why that is unknown; deadlocks; and where each chain of owners ends, with the threads behind it. A thread blocked on a TCP socket carries its peer and how long since each side last spoke; the connections waiting on an answer are listed, sent without reply (acknowledged by the peer's kernel or not) or received without reply, longest first, whether or not a thread waits on them (a snapshot, every second) (#244) |
 | `THREAD` | `OffCpu` | where the threads' asleep time went: by reason (lock, disk, net, poll, sleep, fault, other) with a histogram each, and by call site; the reasons add up to the threads' asleep time, a futex wait's site is the lock probe's, `partial` when a stack was lost (cumulative) (#228) |
+| `PROCESS` | `LoadedModules` | every file the target has mapped executable, with its build-id, its package, whether it was replaced on disk, and when it was loaded or unloaded (the whole list on each change and every minute, pid mode, no eBPF) (#290) |
 | `PROCESS` | `CaptureCost` | the heap probe's estimated cost to the target and ptop's own CPU, every second, with the estimate's basis (#154) |
 | `PROCESS` | `HostSample` | host steal per second; the target cgroup's limits re-read (#153), its CPU throttling and its PSI for cpu, memory and io (#151); the host's pace (#273) |
 | `PROCESS` | `ProcLifecycleEvent` | exec lineage: fork/exec/exit across the descendant subtree |

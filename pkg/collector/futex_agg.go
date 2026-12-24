@@ -105,6 +105,75 @@ type lockSample struct {
 	LatCount    uint64
 	LastWaitTID int
 	LastWakeTID int
+	Copies      uint64 // copies of the stack behind StackID (#221); 0: the kernel's walk
+}
+
+// splitLockSamples divides each row's waits among the full stacks its copies
+// showed (#221). Everything else a row carries is the lock's, not a site's,
+// and stays on its first part, so a lock's totals do not move.
+func splitLockSamples(samples []lockSample, shares *stackShares) []lockSample {
+	out := make([]lockSample, 0, len(samples))
+	for _, s := range samples {
+		if s.WaitCount == 0 {
+			out = append(out, s)
+			continue
+		}
+		parts := shares.split(shareRow{scope: s.UAddr, stack: s.StackID}, [shareMetrics]uint64{s.WaitCount})
+		for i, p := range parts {
+			part := s
+			part.StackID, part.WaitCount, part.Copies = p.stack, p.v[0], p.copies
+			if i > 0 {
+				part.WakeCount, part.LatSumNs, part.LatCount, part.LastWakeTID = 0, 0, 0, 0
+			}
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// lockSiteStack is the stack that names a lock: of the sites its waits came
+// from, the busiest, and of that site's stacks, the busiest. One site is
+// reached through as many stacks as there are paths to it, so the busiest
+// stack alone can belong to a quieter site. rows are one lock's; copies is how
+// many copies showed the site.
+func lockSiteStack(rows []lockSample, site func(int32) lockSite) (stack int32, copies uint64) {
+	type acc struct {
+		waits, best, copies uint64
+		stack               int32
+	}
+	stack = -1
+	by := map[uint64]*acc{}
+	var top *acc
+	var topAddr uint64
+	for _, r := range rows {
+		if r.StackID < 0 || r.WaitCount == 0 {
+			continue
+		}
+		// A stack that resolves to nothing is a site of its own.
+		addr := site(r.StackID).addr
+		if addr == 0 {
+			addr = 1<<63 | uint64(r.StackID)
+		}
+		a := by[addr]
+		if a == nil {
+			a = &acc{stack: r.StackID}
+			by[addr] = a
+		}
+		a.waits += r.WaitCount
+		a.copies += r.Copies
+		if r.WaitCount > a.best || (r.WaitCount == a.best && r.StackID < a.stack) {
+			a.best, a.stack = r.WaitCount, r.StackID
+		}
+	}
+	for addr, a := range by {
+		if top == nil || a.waits > top.waits || (a.waits == top.waits && addr < topAddr) {
+			top, topAddr = a, addr
+		}
+	}
+	if top == nil {
+		return -1, 0
+	}
+	return top.stack, top.copies
 }
 
 // lockAcc accumulates one lock's rows while aggregateLocks folds them.

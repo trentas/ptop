@@ -70,6 +70,8 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_OomKill{OomKill: p}
 	case *pb.LifecycleLost:
 		e.Payload = &pb.Event_LifecycleLost{LifecycleLost: p}
+	case *pb.LoadedModules:
+		e.Payload = &pb.Event_LoadedModules{LoadedModules: p}
 	case *pb.TlsClassification:
 		e.Payload = &pb.Event_TlsClassification{TlsClassification: p}
 	default:
@@ -1217,6 +1219,37 @@ func TestConfigReadsIsTheLastReading(t *testing.T) {
 	}
 	if New(Config{}).Report(nil, Window{}).GetConfigReads() != nil {
 		t.Error("a window with no reading has a config section")
+	}
+}
+
+// The modules section is the last inventory: the handshake's until an event
+// brings another. The handshake in the report does not repeat it (#290).
+func TestModulesIsTheLastInventory(t *testing.T) {
+	inv := func(paths ...string) *pb.LoadedModules {
+		m := &pb.LoadedModules{}
+		for _, p := range paths {
+			m.Modules = append(m.Modules, &pb.LoadedModule{Path: p})
+		}
+		return m
+	}
+	target := &pb.TargetInfo{Pid: 7, Modules: inv("/bin/app")}
+
+	r := New(Config{TopN: 1}).Report(target, Window{})
+	if len(r.GetModules().GetModules()) != 1 || r.GetTarget().GetModules() != nil || r.GetTarget().GetPid() != 7 {
+		t.Errorf("no event: modules %v, target %v", r.GetModules(), r.GetTarget())
+	}
+	if target.GetModules() == nil {
+		t.Error("the caller's handshake lost its modules")
+	}
+
+	b := New(Config{TopN: 1})
+	b.Emit(ev(1, inv("/bin/app", "/lib/a.so")))
+	b.Emit(ev(2, inv("/bin/app", "/lib/a.so", "/lib/b.so")))
+	if r := b.Report(target, Window{}); len(r.GetModules().GetModules()) != 3 {
+		t.Errorf("modules %v, want the last inventory, not cut to top_n", r.GetModules())
+	}
+	if r := New(Config{}).Report(&pb.TargetInfo{}, Window{}); r.GetModules() != nil {
+		t.Error("a window with no reading has a modules section")
 	}
 }
 
