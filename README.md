@@ -1167,10 +1167,12 @@ did not happen. Where that cannot be said there is no number but a reason: the
 ring does not go back that far, the kind was shed, this kernel cannot see it.
 
 What it costs, measured
-([raw data](bench/results/2026-12-24-aarch64-node-mode-cost.txt)): under 3µs a
-program start and about 0.6µs a TCP connection, on the thread that makes them.
-ptop itself takes ~2.6% of a core at 11,000 program starts a second, and
-~110 MiB with a full 64 MiB ring.
+([the core](bench/results/2026-12-24-aarch64-node-mode-cost.txt),
+[with the failures](bench/results/2026-12-24-aarch64-node-failures.txt)): under
+3µs a program start, 1 to 2µs a TCP connection, and about 1µs a signal, on the
+thread that makes them. On an idle machine it all takes 0.4% of a core. ptop
+itself takes ~4% of a core at 11,000 program starts a second, and ~135 MiB with
+both rings full.
 
 **It has a budget** (#220): 5% of one core (`--node-max-cpu`), the probes and
 ptop together, and 160 MiB (`--node-max-memory`). Past a burst it stops
@@ -1181,15 +1183,19 @@ that overlaps such a time lists it, so "no connection" and "not watching
 between 14:02 and 14:09" do not read the same. `ptop --node --dry-run` prints
 the budget and the order.
 
-Measured from outside ptop, a minute of each load with every default
-([raw data](bench/results/2026-12-24-aarch64-node-budget.txt)):
+Measured from outside ptop, with every default
+([raw data](bench/results/2026-12-24-aarch64-node-failures.txt)):
 
 | Load | CPU, of one core | What was shed |
 |---|---:|---|
-| 11,000 program starts a second | 2.9% | nothing |
-| 110,000 TCP connections a second | 2.3% (30% with no budget) | connections, most of the time |
-| both at once | 4.8% | connections, most of the time |
-| connections, 3s on and 3s off | 2.8% | connections, most of the time |
+| an idle machine | 0.4% | nothing |
+| 7,500 failed program starts a second, 200s | 4.1% | failures |
+| connections and program starts at once, 200s | 4.4% | failures, connections |
+| 160,000 refused connects a second, 60s | 4.9% | failures, connections |
+| 1.1 million signals a second, 60s | 5.3% | failures |
+
+The first minute of a flood can go a point or two over, by the bursts it lets
+through before it sheds. That is paid back before anything is watched again.
 
 It takes the capabilities of the default grant (`ptop --caps` has its row), and
 in a container the host's pid namespace too: cgroup paths and pod names are read

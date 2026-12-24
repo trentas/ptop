@@ -3673,7 +3673,10 @@ counts.
   they are named: a client written before them reads the same dump.
 - **Kinds nobody records yet are listed** (failed syscalls, accept overflows,
   DNS, node events, config swaps), so their absence is not read as nothing.
-- **It goes first** when the budget is spent, before the security core.
+- **It goes first** when the budget is spent, before the security core. Each unit
+  shed has let a burst through, so a flood's first minute can read a point or two
+  over the budget: 6.8% in 60s and 4.4% in 200s
+  (`bench/results/2026-12-24-aarch64-node-failures.txt`).
 - **What it cannot say:**
   - An exit of 0 is counted, not named, unless it ended a container.
   - A process killed before its cgroup's creation was read, on a machine that
