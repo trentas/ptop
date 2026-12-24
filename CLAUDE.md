@@ -193,6 +193,7 @@ ptop/
 │   │   ├── security.go            PROT_EXEC + SELinux AVC loader + stack (#59)
 │   │   ├── node.go                node mode's loader: a hook that does not attach is a gap (#214)
 │   │   ├── node_spec.go           its record, parsed (build-tag-free)
+│   │   ├── runtime.go             what another process's programs have run for: a capture's cost (#235)
 │   │   └── *_stub.go              stubs for non-Linux / no-ebpf builds
 │   ├── oom/                       whose limit an OOM kill enforced, from memory.events.local; global only on evidence: the lifecycle collector's and node mode's (#241, #265, #234)
 │   ├── node/                      node mode (#214)
@@ -204,6 +205,9 @@ ptop/
 │   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)
 │   │   ├── budget.go              the budget, the order kinds are shed in, the governor that decides: no clock, no I/O (#220)
 │   │   ├── govern.go              what node mode costs, read every second; hooks detached and put back; the sheds on a dump (#220)
+│   │   ├── trigger.go             a trigger: what is refused and why, whose events it waits for, what fires it (#235)
+│   │   ├── fire.go                a fire: its window kept from eviction, who watches told (#235)
+│   │   ├── capture.go             a fire's capture: ptop --for in a process of its own, within the budget (#235)
 │   │   └── event.go               a kernel record → streampb.NodeEvent
 │   ├── report/                    stream events → bounded CaptureReport (#156)
 │   ├── mcp/                       ptop --mcp: the capture as an MCP tool over stdio (#187)
@@ -3531,8 +3535,7 @@ gRPC service of its own (`NodeRecorderService`). A client that expects
     after the event;
   - a capability exercised rather than gained, and an executable mapping: both
     hook a path that runs often;
-  - DNS (#217, #237) and credential files read (#225). Triggers (#235) are not
-    there yet either.
+  - DNS (#217, #237) and credential files read (#225).
 
 The selftest's `node` case makes two pods out of cgroups named as the kubelet
 names them. One is older than the recorder. The other is made after it and is
@@ -3704,6 +3707,81 @@ On the arm64 dev host (7.3), 24 of 24. Each rule undone fails its own check:
 - every workload answered, asked for or not: one too many;
 - before 6.16, two last threads not told apart: 313 to 315 exits for 312, in 3
   runs of 4. It is a race, so the case has 312 processes of 64 threads exit.
+
+### A trigger keeps the evidence of what comes and goes (#235)
+
+A client arms a condition on one pod or cgroup (`Arm`), and when it happens
+ptop keeps the window around it and may capture the process. It adds no hook:
+conditions are evaluated on the events node mode reads anyway.
+
+- **A closed set, and a refusal has a name.** Five kinds are evaluated: `exit`,
+  `signal_received`, `oom_kill`, `connect_failure`, `reset_received`. The rest
+  of the issue's table is in the enum and refused, `UNSUPPORTED`; `ListTriggers`
+  lists both.
+  - A refusal is a gRPC status with an `ErrorInfo` whose reason is one of
+    `ArmResponse`'s.
+  - A field this ptop does not know is refused (`UNKNOWN_FIELD`), read from the
+    message's unknown fields: a newer client's parameter would otherwise be
+    dropped in silence.
+  - So is a pod or a cgroup that is not on the node: a mistyped one would wait
+    for ever.
+- **A failure counted in the kernel fires on its open interval.** Refused
+  connects are counted for 10s (#234), so the reading made every second looks
+  at the counts that have not ended.
+  - The same row is read again and again. What has fired already is told by its
+    last occurrence on the kernel's clock. On the wall clock it moved by
+    microseconds a reading, and one failure fired twice.
+- **The window is kept by copying, not by pinning.** At the fire, the ring's
+  events of the window are taken. From then to its end each event that is filed
+  goes to the open windows too, and what is still being counted is read as it
+  closes. So nothing is in it twice, whatever the ring evicts meanwhile.
+  - Its events are the trigger's workload's, and the unresolved ones.
+  - 2 MiB a window and 8 MiB in all, reports included. What had no room is
+    counted, and a window dropped for newer ones says so.
+  - `covered_from` is the ring's at the fire. A window that begins before it is
+    incomplete.
+- **A capture is `ptop --for` in a process of its own** (`capture.go`). Inside
+  the recorder its symbol tables would have stayed in the heap, over the memory
+  budget, and its CPU could not be told from the recorder's.
+  - The default probes run on no syscall, allocation or packet: 0.83s of CPU
+    and 75 MiB over 30s.
+  - Its programs' run time is the kernel's own (`BPF_ENABLE_STATS`), on only
+    while a capture runs, and read from the child's fdinfo.
+  - It is of the event's process, checked against its start time, in the host's
+    pid namespace. A counted failure names none, and the capture is of its
+    cgroup. After an exit or an OOM kill it is skipped.
+- **The capture pays before the recording does.** It is admitted only if what
+  the last one took fits in what the governor has left, and the memory in what
+  is not used. With the rings full it does not fit the default budget. Where the
+  budget would shed a kind of event, a running capture is ended first
+  (`governor.spare`), and its report covers what it saw.
+- **A class that is off is lent.** With `enable_collectors` the failure class is
+  turned on for the trigger and off again once no trigger is left. Without it
+  the trigger is refused, `COLLECTOR_OFF`.
+- **What it cannot say:**
+  - An event whose cgroup is unresolved fires nothing.
+  - What a capture's programs cost in its last second is not counted.
+
+The selftest's `nodetrigger` case arms nine triggers and has a pod plant each
+condition. Each plant must fire what waits for it and no other. A flood then
+turns the ring over, and the window must still hold what came before and after.
+The pods' uids are the run's own: two runs at once read each other's events
+otherwise.
+
+On the arm64 dev host (7.3), 22 of 22. Each rule undone fails its own check:
+- the workload ignored: the other pod's trigger fires on this one's exits;
+- the signal ignored: a death by SIGUSR1 fires the SIGTERM's;
+- no maximum: a third fire of a trigger that has two;
+- the open interval not read: the refused connects fire nothing in 4s;
+- the ring's events not taken, or those after the fire: 0 or 1 of 3 exits;
+- the coverage read at the window's end: it begins after the fire;
+- the other workloads' events kept: 5 in the window;
+- no memory check: the capture is run where it does not fit;
+- the class not given back, or no TTL: still on past the TTL.
+
+Sixteen armed triggers cost ptop 0.6µs a failed exit and 0.14µs a refused
+connect, and the target nothing
+(`bench/results/2026-12-24-aarch64-node-triggers-cost.txt`).
 
 ---
 
@@ -3995,6 +4073,7 @@ ptop --report out.json -- make test   run a command under observation, everythin
 ptop --node --serve unix:///run/ptop.sock   record every process on the machine in memory; send a window when a client asks (#214)
 ptop --node ... --events security-core --node-ring-bytes N --node-ring-age 15m   its event class (the one there is) and its bounds
 ptop --node ... --node-max-cpu 5 --node-max-memory 160   its budget: % of one core, and MiB (#220)
+ptop --node ... --node-max-triggers 16   how many triggers clients may arm at once; 0: none (#235)
 ptop --node --dry-run       print the budget, how it is measured and what is shed first, and exit
 ptop --mcp --mcp-allow-uid 1000      the --for capture as an MCP tool over stdio, for processes of uid 1000 (#187)
 ptop --mcp --mcp-allow-cgroup <path>  … for a cgroup subtree; --mcp-allow-any for every process (opt-in)

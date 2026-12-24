@@ -19,8 +19,12 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	NodeRecorderService_Dump_FullMethodName      = "/ptop.v1.NodeRecorderService/Dump"
-	NodeRecorderService_Summarize_FullMethodName = "/ptop.v1.NodeRecorderService/Summarize"
+	NodeRecorderService_Dump_FullMethodName         = "/ptop.v1.NodeRecorderService/Dump"
+	NodeRecorderService_Summarize_FullMethodName    = "/ptop.v1.NodeRecorderService/Summarize"
+	NodeRecorderService_Arm_FullMethodName          = "/ptop.v1.NodeRecorderService/Arm"
+	NodeRecorderService_Disarm_FullMethodName       = "/ptop.v1.NodeRecorderService/Disarm"
+	NodeRecorderService_ListTriggers_FullMethodName = "/ptop.v1.NodeRecorderService/ListTriggers"
+	NodeRecorderService_WatchFires_FullMethodName   = "/ptop.v1.NodeRecorderService/WatchFires"
 )
 
 // NodeRecorderServiceClient is the client API for NodeRecorderService service.
@@ -35,6 +39,12 @@ type NodeRecorderServiceClient interface {
 	Dump(ctx context.Context, in *DumpRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DumpResponse], error)
 	// Summarize counts a window's events by workload, kind and closed fields.
 	Summarize(ctx context.Context, in *SummarizeRequest, opts ...grpc.CallOption) (*SummarizeResponse, error)
+	// Arm waits for a condition, and keeps the evidence when it happens (#235).
+	Arm(ctx context.Context, in *ArmRequest, opts ...grpc.CallOption) (*ArmResponse, error)
+	Disarm(ctx context.Context, in *DisarmRequest, opts ...grpc.CallOption) (*DisarmResponse, error)
+	ListTriggers(ctx context.Context, in *ListTriggersRequest, opts ...grpc.CallOption) (*ListTriggersResponse, error)
+	// WatchFires sends the fires held, then each one as it happens.
+	WatchFires(ctx context.Context, in *WatchFiresRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchFiresResponse], error)
 }
 
 type nodeRecorderServiceClient struct {
@@ -74,6 +84,55 @@ func (c *nodeRecorderServiceClient) Summarize(ctx context.Context, in *Summarize
 	return out, nil
 }
 
+func (c *nodeRecorderServiceClient) Arm(ctx context.Context, in *ArmRequest, opts ...grpc.CallOption) (*ArmResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ArmResponse)
+	err := c.cc.Invoke(ctx, NodeRecorderService_Arm_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeRecorderServiceClient) Disarm(ctx context.Context, in *DisarmRequest, opts ...grpc.CallOption) (*DisarmResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DisarmResponse)
+	err := c.cc.Invoke(ctx, NodeRecorderService_Disarm_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeRecorderServiceClient) ListTriggers(ctx context.Context, in *ListTriggersRequest, opts ...grpc.CallOption) (*ListTriggersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTriggersResponse)
+	err := c.cc.Invoke(ctx, NodeRecorderService_ListTriggers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeRecorderServiceClient) WatchFires(ctx context.Context, in *WatchFiresRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchFiresResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &NodeRecorderService_ServiceDesc.Streams[1], NodeRecorderService_WatchFires_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchFiresRequest, WatchFiresResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NodeRecorderService_WatchFiresClient = grpc.ServerStreamingClient[WatchFiresResponse]
+
 // NodeRecorderServiceServer is the server API for NodeRecorderService service.
 // All implementations must embed UnimplementedNodeRecorderServiceServer
 // for forward compatibility.
@@ -86,6 +145,12 @@ type NodeRecorderServiceServer interface {
 	Dump(*DumpRequest, grpc.ServerStreamingServer[DumpResponse]) error
 	// Summarize counts a window's events by workload, kind and closed fields.
 	Summarize(context.Context, *SummarizeRequest) (*SummarizeResponse, error)
+	// Arm waits for a condition, and keeps the evidence when it happens (#235).
+	Arm(context.Context, *ArmRequest) (*ArmResponse, error)
+	Disarm(context.Context, *DisarmRequest) (*DisarmResponse, error)
+	ListTriggers(context.Context, *ListTriggersRequest) (*ListTriggersResponse, error)
+	// WatchFires sends the fires held, then each one as it happens.
+	WatchFires(*WatchFiresRequest, grpc.ServerStreamingServer[WatchFiresResponse]) error
 	mustEmbedUnimplementedNodeRecorderServiceServer()
 }
 
@@ -101,6 +166,18 @@ func (UnimplementedNodeRecorderServiceServer) Dump(*DumpRequest, grpc.ServerStre
 }
 func (UnimplementedNodeRecorderServiceServer) Summarize(context.Context, *SummarizeRequest) (*SummarizeResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Summarize not implemented")
+}
+func (UnimplementedNodeRecorderServiceServer) Arm(context.Context, *ArmRequest) (*ArmResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Arm not implemented")
+}
+func (UnimplementedNodeRecorderServiceServer) Disarm(context.Context, *DisarmRequest) (*DisarmResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Disarm not implemented")
+}
+func (UnimplementedNodeRecorderServiceServer) ListTriggers(context.Context, *ListTriggersRequest) (*ListTriggersResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListTriggers not implemented")
+}
+func (UnimplementedNodeRecorderServiceServer) WatchFires(*WatchFiresRequest, grpc.ServerStreamingServer[WatchFiresResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method WatchFires not implemented")
 }
 func (UnimplementedNodeRecorderServiceServer) mustEmbedUnimplementedNodeRecorderServiceServer() {}
 func (UnimplementedNodeRecorderServiceServer) testEmbeddedByValue()                             {}
@@ -152,6 +229,71 @@ func _NodeRecorderService_Summarize_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeRecorderService_Arm_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ArmRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeRecorderServiceServer).Arm(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeRecorderService_Arm_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeRecorderServiceServer).Arm(ctx, req.(*ArmRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeRecorderService_Disarm_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DisarmRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeRecorderServiceServer).Disarm(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeRecorderService_Disarm_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeRecorderServiceServer).Disarm(ctx, req.(*DisarmRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeRecorderService_ListTriggers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTriggersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeRecorderServiceServer).ListTriggers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeRecorderService_ListTriggers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeRecorderServiceServer).ListTriggers(ctx, req.(*ListTriggersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeRecorderService_WatchFires_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchFiresRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(NodeRecorderServiceServer).WatchFires(m, &grpc.GenericServerStream[WatchFiresRequest, WatchFiresResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NodeRecorderService_WatchFiresServer = grpc.ServerStreamingServer[WatchFiresResponse]
+
 // NodeRecorderService_ServiceDesc is the grpc.ServiceDesc for NodeRecorderService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -163,11 +305,28 @@ var NodeRecorderService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "Summarize",
 			Handler:    _NodeRecorderService_Summarize_Handler,
 		},
+		{
+			MethodName: "Arm",
+			Handler:    _NodeRecorderService_Arm_Handler,
+		},
+		{
+			MethodName: "Disarm",
+			Handler:    _NodeRecorderService_Disarm_Handler,
+		},
+		{
+			MethodName: "ListTriggers",
+			Handler:    _NodeRecorderService_ListTriggers_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "Dump",
 			Handler:       _NodeRecorderService_Dump_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchFires",
+			Handler:       _NodeRecorderService_WatchFires_Handler,
 			ServerStreams: true,
 		},
 	},

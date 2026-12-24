@@ -4,6 +4,7 @@ package ptop.v1;
 
 import "event.proto";
 import "google/protobuf/timestamp.proto";
+import "report.proto";
 import "service.proto";
 
 option go_package = "github.com/trentas/ptop/pkg/streampb;streampb";
@@ -230,6 +231,9 @@ message DumpRequest {
   // Send the events whose owner is unresolved too, whatever pod_uids and
   // container_ids say. The header counts them either way.
   bool include_unresolved = 6;
+  // The window a trigger's fire kept, instead of one of the rings: every kind,
+  // unless kinds are named. No other filter goes with it.
+  uint64 fire_id = 7;
 }
 
 // DumpResponse is one item of the dump: the header, once and first, and then
@@ -455,6 +459,184 @@ message NodeConnectionFields {
   bool handshake = 3;
 }
 
+// NodeTriggerKind is a condition a trigger waits for (#235).
+enum NodeTriggerKind {
+  NODE_TRIGGER_KIND_UNSPECIFIED = 0;
+  NODE_TRIGGER_KIND_EXIT = 1; // exit_cause, signal
+  NODE_TRIGGER_KIND_SIGNAL_RECEIVED = 2; // signal
+  NODE_TRIGGER_KIND_OOM_KILL = 3;
+  NODE_TRIGGER_KIND_CONNECT_FAILURE = 4; // connect_failure
+  NODE_TRIGGER_KIND_RESET_RECEIVED = 5; // reset_phase
+  // No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
+  NODE_TRIGGER_KIND_SYSCALL_ERROR = 6;
+  NODE_TRIGGER_KIND_ACCEPT_OVERFLOW = 7;
+  NODE_TRIGGER_KIND_DNS_FAILURE = 8;
+  NODE_TRIGGER_KIND_BLOCKED_WAIT = 9;
+  NODE_TRIGGER_KIND_LATENCY_ABOVE = 10;
+  NODE_TRIGGER_KIND_PACKET_DROP = 11;
+  NODE_TRIGGER_KIND_LIMIT_NEAR = 12;
+  NODE_TRIGGER_KIND_NODE_EVENT = 13;
+  NODE_TRIGGER_KIND_THROTTLED = 14;
+}
+
+enum NodeExitCause {
+  NODE_EXIT_CAUSE_UNSPECIFIED = 0;
+  NODE_EXIT_CAUSE_ANY = 1; // the three below; an exit with code 0 is none of them
+  NODE_EXIT_CAUSE_SIGNAL = 2; // signal says which, or any
+  NODE_EXIT_CAUSE_OOM = 3; // the OOM killer had chosen it
+  NODE_EXIT_CAUSE_NONZERO = 4;
+}
+
+enum NodeConnectFailureKind {
+  NODE_CONNECT_FAILURE_KIND_UNSPECIFIED = 0;
+  NODE_CONNECT_FAILURE_KIND_ANY = 1; // the four below
+  NODE_CONNECT_FAILURE_KIND_REFUSED = 2;
+  NODE_CONNECT_FAILURE_KIND_TIMEOUT = 3;
+  NODE_CONNECT_FAILURE_KIND_UNREACHABLE = 4;
+  NODE_CONNECT_FAILURE_KIND_RESET = 5;
+}
+
+enum NodeResetPhase {
+  NODE_RESET_PHASE_UNSPECIFIED = 0;
+  NODE_RESET_PHASE_HANDSHAKE = 1;
+  NODE_RESET_PHASE_ESTABLISHED = 2; // idle before it or not
+  // Refused, UNSUPPORTED: node mode does not time a connection's silence.
+  NODE_RESET_PHASE_AFTER_IDLE = 3;
+}
+
+// NodeTrigger is a condition, whose it has to be, and what is kept when it
+// happens. A field that does not go with the condition is refused.
+message NodeTrigger {
+  NodeTriggerKind kind = 1;
+
+  // Whose. One of the two.
+  oneof scope {
+    uint64 cgroup_id = 2; // with the cgroups below it
+    string pod_uid = 3;
+  }
+
+  NodeExitCause exit_cause = 4;
+  string signal = 5; // "SIGSEGV"; one of those NODE_EVENT_KIND_SIGNAL lists
+  NodeConnectFailureKind connect_failure = 6;
+  NodeResetPhase reset_phase = 7;
+
+  // The trigger is gone after it. Mandatory, 14 days at most.
+  uint32 ttl_seconds = 8;
+  uint32 max_fires = 9; // 0: 3. 100 at most.
+  optional uint32 cooldown_seconds = 10; // from one fire to the next. Absent: 60.
+
+  // The window kept: from pre_seconds before the event to post_seconds after.
+  optional uint32 pre_seconds = 11; // absent: 60. 900 at most.
+  optional uint32 post_seconds = 12; // absent: 10. 300 at most.
+
+  NodeTriggerCapture capture = 13; // absent: no capture
+
+  // Watch the class the condition needs, when --events left it out, for as long
+  // as a trigger needs it. Otherwise such a condition is refused, COLLECTOR_OFF.
+  bool enable_collectors = 14;
+}
+
+// NodeTriggerCapture asks for a capture as the trigger fires: of the process,
+// or of its cgroup when the event names none.
+message NodeTriggerCapture {
+  uint32 seconds = 1; // 0: 30. 300 at most.
+  // The probes that may run, by --probes' names. Empty: cpu, threads, offcpu,
+  // waits, network and signals. heap and tls are refused.
+  repeated string probes = 2;
+}
+
+message ArmRequest {
+  NodeTrigger trigger = 1;
+}
+
+// A refusal is a gRPC status with an ErrorInfo of domain "ptop", whose reason
+// is one of UNKNOWN_KIND, UNSUPPORTED, UNKNOWN_FIELD, UNEXPECTED_PARAMETER,
+// MISSING_PARAMETER, INVALID_PARAMETER, MISSING_SCOPE, MISSING_TTL,
+// TTL_TOO_LONG, TOO_MANY_TRIGGERS, COLLECTOR_OFF, UNSUPPORTED_KERNEL or BUDGET.
+message ArmResponse {
+  uint64 trigger_id = 1;
+}
+
+message DisarmRequest {
+  uint64 trigger_id = 1;
+}
+
+message DisarmResponse {
+  bool found = 1; // it was armed, and no longer is
+}
+
+message ListTriggersRequest {}
+
+message ListTriggersResponse {
+  // Triggers are in memory: none of before this is known.
+  google.protobuf.Timestamp recorder_started = 1;
+  repeated NodeTriggerStatus triggers = 2;
+  uint32 max_triggers = 3;
+  repeated NodeTriggerKind supported = 4;
+  repeated NodeTriggerKind unsupported = 5;
+}
+
+message NodeTriggerStatus {
+  uint64 trigger_id = 1;
+  NodeTrigger trigger = 2; // with the defaults filled in
+  google.protobuf.Timestamp armed_at = 3;
+  google.protobuf.Timestamp expires_at = 4;
+  uint32 fires = 5;
+  bool exhausted = 6; // it has fired max_fires times, and will not again
+  // What the condition needs is not being watched now, and why.
+  NodeCountAbsence not_watched = 7;
+  string not_watched_detail = 8;
+}
+
+// WatchFiresRequest asks for the fires held, and then for each new one.
+message WatchFiresRequest {
+  // Fires after this one alone. 0: every one held.
+  uint64 after_fire_id = 1;
+}
+
+message WatchFiresResponse {
+  NodeTriggerFire fire = 1;
+}
+
+enum NodeCaptureOutcome {
+  NODE_CAPTURE_OUTCOME_UNSPECIFIED = 0;
+  NODE_CAPTURE_OUTCOME_NOT_ASKED = 1;
+  NODE_CAPTURE_OUTCOME_RUNNING = 2;
+  NODE_CAPTURE_OUTCOME_DONE = 3; // report is set, and says how its window ended
+  // Skipped: what it takes does not fit the budget now.
+  NODE_CAPTURE_OUTCOME_SKIPPED_BUDGET = 4;
+  NODE_CAPTURE_OUTCOME_SKIPPED_PROCESS_GONE = 5;
+  NODE_CAPTURE_OUTCOME_SKIPPED_BUSY = 6; // another fire's was running
+  // Ended early, for the budget. report covers what was observed until then.
+  NODE_CAPTURE_OUTCOME_STOPPED_BUDGET = 7;
+  NODE_CAPTURE_OUTCOME_FAILED = 8; // capture_detail says how
+}
+
+// NodeTriggerFire is a condition that happened. It is sent as it does, and
+// again, whole, once ready.
+message NodeTriggerFire {
+  uint64 fire_id = 1; // consecutive: one missing was dropped to hold newer ones
+  uint64 trigger_id = 2;
+  NodeTrigger trigger = 3;
+  google.protobuf.Timestamp fired_at = 4;
+  // The event. For failures counted together, the interval's count so far.
+  NodeEvent event = 5;
+  // The window is kept and the capture has ended.
+  bool ready = 6;
+
+  // The window kept, once it is: DumpRequest.fire_id sends its events. Its
+  // events are the trigger's scope's, and the unresolved ones.
+  DumpHeader window = 7;
+  // Events left out because the window had no room for more.
+  uint64 window_omitted = 8;
+  // The window was dropped to make room for newer ones.
+  bool window_dropped = 9;
+
+  NodeCaptureOutcome capture = 10;
+  string capture_detail = 11;
+  CaptureReport report = 12;
+}
+
 // NodeRecorderService is what a node-mode server offers. It does not offer
 // EventStreamService: there is no target to subscribe to.
 service NodeRecorderService {
@@ -463,4 +645,10 @@ service NodeRecorderService {
   rpc Dump(DumpRequest) returns (stream DumpResponse);
   // Summarize counts a window's events by workload, kind and closed fields.
   rpc Summarize(SummarizeRequest) returns (SummarizeResponse);
+  // Arm waits for a condition, and keeps the evidence when it happens (#235).
+  rpc Arm(ArmRequest) returns (ArmResponse);
+  rpc Disarm(DisarmRequest) returns (DisarmResponse);
+  rpc ListTriggers(ListTriggersRequest) returns (ListTriggersResponse);
+  // WatchFires sends the fires held, then each one as it happens.
+  rpc WatchFires(WatchFiresRequest) returns (stream WatchFiresResponse);
 }

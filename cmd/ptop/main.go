@@ -71,6 +71,7 @@ func main() {
 	flag.DurationVar(&nodeMode.ringAge, "node-ring-age", node.DefaultRingAge, "With --node: the oldest a recorded event gets")
 	flag.Float64Var(&nodeMode.maxCPU, "node-max-cpu", node.DefaultMaxCPUPct, "With --node: the CPU it may cost, probes and ptop together, in % of one core. Over it, event kinds are shed in a fixed order, and dumps say when (#220)")
 	flag.IntVar(&nodeMode.maxMemory, "node-max-memory", node.DefaultMaxMemoryBytes>>20, "With --node: the memory it may take, in MiB. Over it, the rings hold less")
+	flag.IntVar(&nodeMode.maxTriggers, "node-max-triggers", node.DefaultMaxTriggers, "With --node: how many triggers clients may have armed at once. 0: none (#235)")
 	flag.BoolVar(&nodeMode.dryRun, "dry-run", false, "With --node: print the budget, how it is measured and what is shed first, and exit")
 	flag.Parse()
 

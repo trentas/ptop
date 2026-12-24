@@ -1166,6 +1166,33 @@ and no address in it. A 0 there means it was watched all through the window and
 did not happen. Where that cannot be said there is no number but a reason: the
 ring does not go back that far, the kind was shed, this kernel cannot see it.
 
+**Triggers keep the evidence of what comes and goes** (#235). A client arms a
+condition on one pod or cgroup with `Arm`, for up to 14 days: a process that
+ends badly (`exit`), a signal, an OOM kill, a connect that fails, a connection
+that is reset. When it happens ptop:
+
+- keeps the window around it, which the ring would otherwise overwrite: the
+  workload's events from a minute before to ten seconds after, by default;
+- runs a capture of the process, 30 seconds of it by default, if the client
+  asked for one. A failed connection names no process, so that capture is of
+  its cgroup. For an exit or an OOM kill there is no process left, and the
+  window is the evidence;
+- sends the fire to whoever is on `WatchFires`, at once and again when the
+  evidence is whole. `Dump` with its `fire_id` sends the window.
+
+A trigger fires 3 times at most, a minute apart, unless it says otherwise, and
+16 can be armed at once (`--node-max-triggers`). A capture counts against the
+budget below: one that does not fit is skipped, one that overruns is ended
+early, and the fire says so. With both rings full there is no memory left for
+one within the default 160 MiB: raise `--node-max-memory` to about 240, or make
+the rings smaller.
+
+Sixteen armed triggers add under 1µs of ptop's CPU to each failure
+([raw data](bench/results/2026-12-24-aarch64-node-triggers-cost.txt)). The other
+conditions of #235 (failed syscalls, long waits, DNS, latency and more) are
+refused as unsupported until node mode records what they need. Triggers live in
+memory: after a restart, arm them again.
+
 What it costs, measured
 ([the core](bench/results/2026-12-24-aarch64-node-mode-cost.txt),
 [with the failures](bench/results/2026-12-24-aarch64-node-failures.txt)): under
@@ -1202,7 +1229,7 @@ in a container the host's pid namespace too: cgroup paths and pod names are read
 through pid 1's root. Without it, what is older than ptop stays unresolved.
 
 Not there yet: DNS names (#217, #237), credential-file reads (#225), failed
-syscalls and accept overflows (#234), and triggers (#235). There is no dump
+syscalls and accept overflows (#234). There is no dump
 command in the CLI either: a client speaks gRPC. On a host whose containers are
 in cgroup v1 most events stay unresolved, and the probe says so.
 

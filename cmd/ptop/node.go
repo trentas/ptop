@@ -20,7 +20,7 @@ import (
 // nodeOnly go with --node, and nodeTakes are the others that do. Every other
 // flag chooses a target, or how one is shown, and node mode has none.
 var (
-	nodeOnly  = []string{"events", "node-ring-bytes", "node-failure-ring-bytes", "node-ring-age", "node-max-cpu", "node-max-memory", "dry-run"}
+	nodeOnly  = []string{"events", "node-ring-bytes", "node-failure-ring-bytes", "node-ring-age", "node-max-cpu", "node-max-memory", "node-max-triggers", "dry-run"}
 	nodeTakes = map[string]bool{
 		"node": true, "serve": true, "serve-tls-cert": true, "serve-tls-key": true,
 		"serve-tls-client-ca": true, "serve-insecure": true, "pprof": true,
@@ -36,14 +36,20 @@ type nodeFlags struct {
 	ringAge          time.Duration
 	maxCPU           float64 // % of one core
 	maxMemory        int     // MiB
+	maxTriggers      int
 	dryRun           bool
 }
 
 // options are the flags', which checkNodeFlags has accepted.
 func (f nodeFlags) options() node.Options {
 	watch, _ := node.ParseClasses(f.events)
+	triggers := f.maxTriggers
+	if triggers == 0 {
+		triggers = -1 // none; 0 is the default's
+	}
 	return node.Options{
-		Watch: watch, RingBytes: f.ringBytes, FailureRingBytes: f.failureRingBytes, RingAge: f.ringAge,
+		MaxTriggers: triggers,
+		Watch:       watch, RingBytes: f.ringBytes, FailureRingBytes: f.failureRingBytes, RingAge: f.ringAge,
 		Budget: node.Budget{MaxCPUPct: f.maxCPU, MaxMemoryBytes: uint64(f.maxMemory) << 20},
 	}
 }
@@ -76,6 +82,9 @@ func checkNodeFlags(n nodeFlags, serveAddr string, given map[string]bool) error 
 	}
 	if n.maxCPU <= 0 || n.maxMemory <= 0 {
 		return errors.New("--node-max-cpu and --node-max-memory must be above 0: node mode always has a budget")
+	}
+	if n.maxTriggers < 0 {
+		return errors.New("--node-max-triggers must be 0 or more")
 	}
 	if err := node.CheckMemory(n.options().TotalRingBytes(), uint64(n.maxMemory)<<20); err != nil {
 		return fmt.Errorf("%w: lower --node-ring-bytes or --node-failure-ring-bytes, or raise --node-max-memory", err)

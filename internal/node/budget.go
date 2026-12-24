@@ -141,6 +141,10 @@ type governor struct {
 	off     time.Duration
 	changed time.Time // when the level last changed
 	raised  time.Time // when a unit last came back
+
+	// spare, if set, gives up something else instead of a unit, once: it
+	// reports whether there was anything (#235: a trigger's capture).
+	spare func() bool
 }
 
 func newGovernor(b Budget, units, hard int, now time.Time) *governor {
@@ -162,6 +166,9 @@ func (g *governor) observe(now time.Time, pct float64, dt time.Duration) (level 
 		g.over = 0
 	}
 	switch burst := g.MaxCPUPct * (burstReadings * g.Every).Seconds(); {
+	case (g.over >= hardReadings || g.debt > g.mark+burst) && g.level < g.units && g.spare != nil && g.spare():
+		// What it leaves behind is not the recording's.
+		g.mark, g.over = g.debt, 0
 	case g.over >= hardReadings && g.level < g.units:
 		g.shed(now, max(g.hard, g.level+1))
 		return g.level, pb.NodeShedReason_NODE_SHED_REASON_HARD_STOP
@@ -183,6 +190,15 @@ func (g *governor) quiet() bool {
 		sum += p
 	}
 	return len(g.recent) >= burstReadings && sum/float64(len(g.recent)) <= g.MaxCPUPct/2
+}
+
+// free is how much more than the budget can be spent before a unit is shed, in
+// % of a core × seconds, and what the last readings averaged.
+func (g *governor) free() (free, pct float64) {
+	for _, p := range g.recent {
+		pct += p / float64(len(g.recent))
+	}
+	return max(0, g.mark+g.MaxCPUPct*(burstReadings*g.Every).Seconds()-g.debt), pct
 }
 
 // shed moves to level. One shed soon after a unit came back is the load

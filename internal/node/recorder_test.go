@@ -46,6 +46,15 @@ func (f *fake) Attach(h bpf.NodeHook) error {
 	return nil
 }
 func (f *fake) Detach(h bpf.NodeHook) { f.mu.Lock(); f.off[h] = true; f.mu.Unlock() }
+func (f *fake) WatchFailures(on bool) {
+	for _, h := range []bpf.NodeHook{bpf.NodeHookExit, bpf.NodeHookSignal, bpf.NodeHookOOM, bpf.NodeHookTCPFailures} {
+		if on {
+			_ = f.Attach(h)
+		} else {
+			f.Detach(h)
+		}
+	}
+}
 func (f *fake) Attached(h bpf.NodeHook) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
