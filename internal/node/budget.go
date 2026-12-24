@@ -78,10 +78,12 @@ type shedUnit struct {
 }
 
 // shedOrder is the order they go in. The failure class goes before the security
-// core. Within the core, the first costs the most, by its rate, and says the
+// core, and in it the DNS lane first: it runs on every UDP datagram of the
+// machine. Within the core, the first costs the most, by its rate, and says the
 // least of each event. A cgroup's creation is never shed: it fires once a
 // container, and names everything else.
 var shedOrder = []shedUnit{
+	{name: "DNS", hooks: []bpf.NodeHook{bpf.NodeHookDNS}},
 	{name: "failures", hooks: []bpf.NodeHook{bpf.NodeHookExit, bpf.NodeHookSignal, bpf.NodeHookOOM, bpf.NodeHookTCPFailures}},
 	{name: "connections", hooks: []bpf.NodeHook{bpf.NodeHookTCP}},
 	{name: "credential changes", hooks: []bpf.NodeHook{bpf.NodeHookCred}},
@@ -107,6 +109,7 @@ func (b Budget) Describe(ringBytes int, ringAge time.Duration) string {
 	fmt.Fprintf(&s, "  CPU      %g%% of one core, with room for a burst of %v of it\n", b.MaxCPUPct, burstReadings*b.Every)
 	fmt.Fprintf(&s, "  memory   %d MiB, of which the rings at most %d MiB and %v\n", b.MaxMemoryBytes>>20, ringBytes>>20, ringAge)
 	fmt.Fprintf(&s, "  measured %s\n", costMethod)
+	fmt.Fprintf(&s, "  DNS      every query up to %d a second on the machine, and a part of them past it\n", bpf.NodeDNSLimit)
 	fmt.Fprintf(&s, "over the CPU budget, one at a time, in this order:\n")
 	for i, u := range shedOrder {
 		fmt.Fprintf(&s, "  %d. %s\n", i+1, u.name)

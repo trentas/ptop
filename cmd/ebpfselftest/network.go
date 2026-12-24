@@ -65,6 +65,8 @@ func runPeer(spec string) {
 		runNodeFlood() // the nodebudget case's load (#220)
 	case strings.HasPrefix(spec, nodeFailPeer):
 		runNodeFail(strings.TrimPrefix(spec, nodeFailPeer)) // the nodefail case's pod (#234)
+	case strings.HasPrefix(spec, nodeDNSPeer):
+		runNodeDNS(strings.TrimPrefix(spec, nodeDNSPeer)) // the nodedns case's pods (#237)
 	case strings.HasPrefix(spec, nodeTrigPeer):
 		runNodeTrigger(strings.TrimPrefix(spec, nodeTrigPeer)) // the nodetrigger case's pods (#235)
 	case spec == trigCapturePeer:

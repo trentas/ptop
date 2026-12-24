@@ -26,6 +26,7 @@ var procBPFObj []byte
 var securityBPFObj []byte
 var signalBPFObj []byte
 var nodeBPFObj []byte
+var nodeDNSBPFObj []byte
 var syscallsBPFObj []byte
 var threadsBPFObj []byte
 var tlsBPFObj []byte

@@ -30,6 +30,7 @@ var compiledObjects = map[string][]byte{
 	"security.bpf.o": securityBPFObj,
 	"signal.bpf.o":   signalBPFObj,
 	"node.bpf.o":     nodeBPFObj,
+	"nodedns.bpf.o":  nodeDNSBPFObj,
 	"syscalls.bpf.o": syscallsBPFObj,
 	"threads.bpf.o":  threadsBPFObj,
 	"dns.bpf.o":      dnsBPFObj,
@@ -44,9 +45,12 @@ var userReadPrograms = map[string][]string{
 	"cpuprof.bpf.o": {"handle_cpu_sample"}, // the top of the stack, unwound in ptop (#221)
 	"io.bpf.o":      {"handle_sys_exit"},
 	// The top of the stack of a sample of the events, unwound in ptop (#221).
-	"futex.bpf.o":    {"handle_enter_futex"},
-	"heap.bpf.o":     {"uretprobe_calloc", "uretprobe_malloc", "uretprobe_realloc"},
-	"dns.bpf.o":      {"handle_dns_enter", "handle_dns_exit"}, // a message's header and question (#237)
+	"futex.bpf.o": {"handle_enter_futex"},
+	"heap.bpf.o":  {"uretprobe_calloc", "uretprobe_malloc", "uretprobe_realloc"},
+	"dns.bpf.o":   {"handle_dns_enter", "handle_dns_exit"}, // a message's header and question (#237)
+	// The same, of any process, behind a lookup of the port (#237).
+	"nodedns.bpf.o": {"handle_node_dns_recv", "handle_node_dns_recv6",
+		"handle_node_dns_send", "handle_node_dns_send6"},
 	"offcpu.bpf.o":   {"offcpu_classify"},
 	"security.bpf.o": {"handle_sec_sys_enter"},
 	"syscalls.bpf.o": {"handle_sys_exit"}, // a failed path call's path (#242)

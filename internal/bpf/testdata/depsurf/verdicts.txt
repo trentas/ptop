@@ -2,6 +2,10 @@
 # Regenerate: go test -tags ebpf -run DepSurf ./internal/bpf -update
 
 == 5.8.0-25-generic-amd64
+fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -44,8 +48,16 @@ network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
+dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
+dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg]
+dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg]
 
 == 5.11.0-16-generic-amd64
+fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -88,8 +100,16 @@ network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
+dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
+dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg]
+dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg]
 
 == 5.13.0-19-generic-amd64
+fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -132,8 +152,16 @@ network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
+dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
+dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg]
+dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg]
 
 == 5.15.0-25-generic-amd64
+fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -176,8 +204,16 @@ network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
+dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
+dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
+dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg.cold udpv6_sendmsg]
 
 == 5.19.0-21-generic-amd64
+fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -220,8 +256,16 @@ network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
+dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
+dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
+dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg.cold udpv6_sendmsg]
 
 == 6.2.0-20-generic-amd64
+fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -264,8 +308,16 @@ network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
+dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]
+dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
+dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg.cold udpv6_sendmsg]
 
 == 6.5.0-9-generic-amd64
+fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -308,8 +360,16 @@ network bytes on the tracepoints
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
+dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]
+dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
+dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg.cold udpv6_sendmsg]
 
 == 6.8.0-31-generic-amd64
+fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -352,3 +412,7 @@ network bytes on the tracepoints
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
+dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]
+dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
+dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg.cold udpv6_sendmsg]

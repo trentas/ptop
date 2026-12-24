@@ -67,7 +67,7 @@ func TestHelperAllowlistCoversEveryProgram(t *testing.T) {
 	// The user-memory reads are allowed in these, and nowhere else. The last
 	// four copy the stacks of a sample of their events (#221).
 	readers := map[string]bool{
-		"cpuprof.bpf.o": true, "dns.bpf.o": true, "io.bpf.o": true, "syscalls.bpf.o": true, "tls.bpf.o": true,
+		"cpuprof.bpf.o": true, "dns.bpf.o": true, "nodedns.bpf.o": true, "io.bpf.o": true, "syscalls.bpf.o": true, "tls.bpf.o": true,
 		"futex.bpf.o": true, "heap.bpf.o": true, "offcpu.bpf.o": true, "security.bpf.o": true,
 	}
 	for obj, hs := range allow {
@@ -151,6 +151,7 @@ func seq(parts ...any) asm.Instructions {
 
 // Each way the proof can be wrong, and each shape it has to accept.
 func TestUserReadProof(t *testing.T) {
+	loadPorts := asm.LoadMapPtr(asm.R1, 0).WithReference(portFilterName)
 	hash := &ebpf.MapSpec{Type: ebpf.Hash, KeySize: 8, ValueSize: 8, MaxEntries: 1}
 	array := &ebpf.MapSpec{Type: ebpf.Array, KeySize: 4, ValueSize: 8, MaxEntries: 1}
 	filteredWrite := seq(filter, ifMissed, loadStash, update, exit)
@@ -193,6 +194,16 @@ func TestUserReadProof(t *testing.T) {
 		{"another map's lookup, its answer folded", map[string]asm.Instructions{"r": seq(
 			loadStash, lookup, asm.Mov.Imm(asm.R1, 1), asm.JNE.Imm(asm.R0, 0, "merge"), asm.Mov.Imm(asm.R1, 0),
 			asm.JEq.Imm(asm.R1, 0, "out").WithSymbol("merge"), readUser, exit)}, hash, false},
+		// Node mode has no target: its filter is the map of ports the Go loader
+		// fills (#237), as long as no program writes it.
+		{"a hit in the ports", map[string]asm.Instructions{"r": seq(
+			loadPorts, lookup, asm.JEq.Imm(asm.R0, 0, "out"), readUser, exit)}, nil, true},
+		{"a miss in the ports", map[string]asm.Instructions{"r": seq(
+			loadPorts, lookup, asm.JNE.Imm(asm.R0, 0, "out"), readUser, exit)}, nil, false},
+		{"ports a program writes", map[string]asm.Instructions{
+			"w": seq(loadPorts, update, exit),
+			"r": seq(loadPorts, lookup, asm.JEq.Imm(asm.R0, 0, "out"), readUser, exit),
+		}, nil, false},
 		{"a stash of a stash", map[string]asm.Instructions{
 			"w":  filteredWrite,
 			"w2": seq(loadStash, lookup, asm.JEq.Imm(asm.R0, 0, "out"), asm.LoadMapPtr(asm.R1, 0).WithReference("second"), update, exit),
@@ -205,7 +216,7 @@ func TestUserReadProof(t *testing.T) {
 				spec.Maps["stash"] = c.stash
 				spec.Maps["second"] = hash
 			}
-			spec.Maps[treeMapName] = hash
+			spec.Maps[treeMapName], spec.Maps[portFilterName] = hash, hash
 			for n, insns := range c.progs {
 				spec.Programs[n] = prog(insns...)
 			}

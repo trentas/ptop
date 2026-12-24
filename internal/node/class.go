@@ -64,9 +64,9 @@ var kinds = []kindInfo{
 	{pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE, failures, bpf.NodeHookTCPFailures, bpf.NodeConnectFailure},
 	{pb.NodeEventKind_NODE_EVENT_KIND_RESET, failures, bpf.NodeHookTCPFailures, bpf.NodeReset},
 	{pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR, failures, bpf.NodeHookTCPFailures, bpf.NodeSockError},
+	{pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE, failures, bpf.NodeHookDNS, bpf.NodeDNSFailure},
 	{kind: pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR, class: failures},
 	{kind: pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT_OVERFLOW, class: failures},
-	{kind: pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE, class: failures},
 	{kind: pb.NodeEventKind_NODE_EVENT_KIND_NODE_EVENT, class: failures},
 	{kind: pb.NodeEventKind_NODE_EVENT_KIND_CONFIG_REPLACED, class: failures},
 }

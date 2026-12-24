@@ -306,7 +306,7 @@ func loadDepSurfKernel(t *testing.T, img string, host *btf.Spec) depsurfKernel {
 		}
 	}
 	for _, ap := range attachPoints {
-		if ap.Kind == AttachKindKprobe {
+		if ap.Kind.atFunction() {
 			want[ap.Name] = true
 		}
 	}

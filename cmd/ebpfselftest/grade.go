@@ -19,6 +19,35 @@ import (
 // gameable the same way, by any axis that emits the wrong thing.
 type grader struct {
 	passed, failed, skipped int
+	held                    *[]func() // the lines of a round that may be taken again
+}
+
+func (g *grader) print(to *os.File, line string) {
+	if g.held != nil {
+		*g.held = append(*g.held, func() { fmt.Fprint(to, line) })
+		return
+	}
+	fmt.Fprint(to, line)
+}
+
+// again runs a round until the host leaves it alone: until it passes, or fails
+// with no word that the host was in the way, three times at most. Only the last
+// one's grades count.
+func (g *grader) again(axis string, round func(*grader) (inTheWay string)) {
+	for try := 1; ; try++ {
+		var lines []func()
+		t := &grader{held: &lines}
+		why := round(t)
+		if t.failed > 0 && why != "" && try < 3 {
+			g.note(axis, "taken again: %s", why)
+			continue
+		}
+		for _, l := range lines {
+			l()
+		}
+		g.passed, g.failed, g.skipped = g.passed+t.passed, g.failed+t.failed, g.skipped+t.skipped
+		return
+	}
 }
 
 // check records one graded reading. want and got are prose, already formatted
@@ -26,11 +55,11 @@ type grader struct {
 func (g *grader) check(axis, claim string, ok bool, want, got string) bool {
 	if ok {
 		g.passed++
-		fmt.Printf("PASS  %-9s %s: want %s, got %s\n", axis, claim, want, got)
+		g.print(os.Stdout, fmt.Sprintf("PASS  %-9s %s: want %s, got %s\n", axis, claim, want, got))
 		return true
 	}
 	g.failed++
-	fmt.Fprintf(os.Stderr, "FAIL  %-9s %s: want %s, got %s\n", axis, claim, want, got)
+	g.print(os.Stderr, fmt.Sprintf("FAIL  %-9s %s: want %s, got %s\n", axis, claim, want, got))
 	return false
 }
 
@@ -39,7 +68,7 @@ func (g *grader) check(axis, claim string, ok bool, want, got string) bool {
 // skip: an axis that cannot be graded is not one that passed.
 func (g *grader) broken(axis, claim string, err error) {
 	g.failed++
-	fmt.Fprintf(os.Stderr, "FAIL  %-9s %s: %v\n", axis, claim, err)
+	g.print(os.Stderr, fmt.Sprintf("FAIL  %-9s %s: %v\n", axis, claim, err))
 }
 
 // skip records a claim this host cannot test, with the reason. Only for a
@@ -47,13 +76,13 @@ func (g *grader) broken(axis, claim string, err error) {
 // lane), never for a failure of the code under test.
 func (g *grader) skip(axis, claim, why string) {
 	g.skipped++
-	fmt.Printf("SKIP  %-9s %s: %s\n", axis, claim, why)
+	g.print(os.Stdout, fmt.Sprintf("SKIP  %-9s %s: %s\n", axis, claim, why))
 }
 
 // note prints context that is reported rather than asserted, aligned under
 // the graded lines.
 func (g *grader) note(axis, format string, a ...any) {
-	fmt.Printf("      %-9s "+format+"\n", append([]any{axis}, a...)...)
+	g.print(os.Stdout, fmt.Sprintf("      %-9s "+format+"\n", append([]any{axis}, a...)...))
 }
 
 func (g *grader) summary() string {

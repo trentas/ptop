@@ -58,11 +58,17 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	}
 
 	missing := map[string]bool{"old exec": true, "dropped exec": true, "connect": true, "accept": true, "cred": true,
-		"exit": true, "signal": true, "refused": true}
+		"exit": true, "signal": true, "refused": true, "dns " + nodeDNSNames[0]: true, "dns " + nodeDNSNames[1]: true}
+	if strings.Contains(p.Detail, "no DNS failure is seen") {
+		for _, name := range nodeDNSNames { // the row says so
+			delete(missing, "dns "+name)
+		}
+	}
 	var all []pb.NodeEventKind
 	for k := pb.NodeEventKind_NODE_EVENT_KIND_EXEC; k <= pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR; k++ {
 		all = append(all, k)
 	}
+	all = append(all, pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE)
 	err = rec.Dump(ctx, &pb.DumpRequest{ContainerIds: []string{cid}, Kinds: all}, func(r *pb.DumpResponse) error {
 		switch e := r.GetEvent(); e.GetKind() {
 		case pb.NodeEventKind_NODE_EVENT_KIND_EXEC:
@@ -95,6 +101,10 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 			if e.GetConnectionFailure().Reason == "refused" {
 				delete(missing, "refused")
 			}
+		case pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE:
+			if d := e.GetDnsFailure(); d.Outcome == "servfail" && d.Resolver == nodeResolver {
+				delete(missing, "dns "+d.Name)
+			}
 		}
 		return nil
 	})
@@ -109,7 +119,71 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	return row, nil
 }
 
-const nodeDropped = "node-dropped"
+const (
+	nodeDropped  = "node-dropped"
+	nodeResolver = "127.0.0.99"
+)
+
+// nodeDNSNames are asked for with write and with sendmsg: the kernel holds the
+// buffers of the two in different shapes, which moved between versions (#237).
+var nodeDNSNames = [2]string{"write.nodeplant.test", "sendmsg.nodeplant.test"}
+
+// plantDNS asks a resolver of its own, that answers SERVFAIL.
+func plantDNS() error {
+	at := &net.UDPAddr{IP: net.ParseIP(nodeResolver), Port: 53}
+	srv, err := net.ListenUDP("udp4", at)
+	if err != nil {
+		return err
+	}
+	defer srv.Close()
+	go func() {
+		b := make([]byte, 512)
+		for {
+			n, from, err := srv.ReadFromUDP(b)
+			if err != nil {
+				return
+			}
+			b[2], b[3] = 0x81, 0x82
+			_, _ = srv.WriteToUDP(b[:n], from)
+		}
+	}()
+	for i, name := range nodeDNSNames {
+		q := []byte{0x50, byte(i), 1, 0, 0, 1, 0, 0, 0, 0, 0, 0}
+		for _, l := range strings.Split(name, ".") {
+			q = append(append(q, byte(len(l))), l...)
+		}
+		q = append(q, 0, 0, 1, 0, 1)
+		r := make([]byte, 512)
+		if i == 0 {
+			c, err := net.DialUDP("udp4", nil, at)
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+			if _, err = c.Write(q); err == nil {
+				_, err = c.Read(r)
+			}
+			if err != nil {
+				return fmt.Errorf("the resolver: %w", err)
+			}
+			continue
+		}
+		c, err := net.ListenUDP("udp4", nil)
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		if _, _, err = c.WriteMsgUDP(q, nil, at); err == nil {
+			_, _, _, _, err = c.ReadMsgUDP(r, nil)
+		}
+		if err != nil {
+			return fmt.Errorf("the resolver: %w", err)
+		}
+	}
+	return nil
+}
 
 // runNodePlant is the container's first process.
 func runNodePlant(peer string) error {
@@ -142,6 +216,9 @@ func runNodePlant(peer string) error {
 	if c, err := net.Dial("tcp4", "127.0.0.1:1"); err == nil {
 		_ = c.Close()
 		return errors.New("something listens on 127.0.0.1:1")
+	}
+	if err := plantDNS(); err != nil {
+		return err
 	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
