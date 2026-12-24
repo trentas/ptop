@@ -64,9 +64,12 @@ func TestHelperAllowlistCoversEveryProgram(t *testing.T) {
 			t.Errorf("helpers.allow lists %s, which has no source", obj)
 		}
 	}
-	// The user-memory reads are allowed in cpuprof, io, syscalls and tls, and
-	// nowhere else.
-	readers := map[string]bool{"cpuprof.bpf.o": true, "io.bpf.o": true, "syscalls.bpf.o": true, "tls.bpf.o": true}
+	// The user-memory reads are allowed in these, and nowhere else. The last
+	// four copy the stacks of a sample of their events (#221).
+	readers := map[string]bool{
+		"cpuprof.bpf.o": true, "io.bpf.o": true, "syscalls.bpf.o": true, "tls.bpf.o": true,
+		"futex.bpf.o": true, "heap.bpf.o": true, "offcpu.bpf.o": true, "security.bpf.o": true,
+	}
 	for obj, hs := range allow {
 		for h := range hs {
 			if strings.HasPrefix(h, "bpf_probe_read_user") && !readers[obj] {

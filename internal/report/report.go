@@ -1025,6 +1025,7 @@ type offReasonRow struct {
 type offSiteRow struct {
 	site       *pb.OffCpuSite // the latest reading's
 	count, sum mono
+	copies     mono
 }
 
 // offSiteKey is a site's identity across readings: its call site when it has
@@ -1074,6 +1075,7 @@ func (a *offCPUAgg) add(ts int64, o *pb.OffCpu) {
 		row.site = s
 		row.count.see(s.GetCount(), base)
 		row.sum.see(s.GetSumNs(), base)
+		row.copies.see(s.GetStackCopies(), base)
 	}
 	a.lost[0].see(o.GetStackLostCount(), base)
 	a.lost[1].see(o.GetStackLostNs(), base)
@@ -1132,6 +1134,7 @@ func (a *offCPUAgg) report(n int) *pb.OffCpuReport {
 			Reason: s.site.GetReason(), Syscall: s.site.GetSyscall(), FdClass: s.site.GetFdClass(),
 			CallSite: s.site.GetCallSite(), StackId: s.site.GetStackId(),
 			Count: s.count.delta(), SumNs: s.sum.delta(),
+			StackEnd: s.site.GetStackEnd(), StackCopies: s.copies.delta(),
 		}
 		r.Sites = append(r.Sites, site)
 	}
@@ -2068,6 +2071,7 @@ func (a *lockAgg) report(n int) *pb.LocksReport {
 		r.Locks = append(r.Locks, &pb.LockSummary{
 			Uaddr: l.entry.GetUaddr(), Waits: l.waits.delta(), Wakes: l.wakes.delta(), WaitNs: l.waitNs.delta(),
 			CallSite: l.entry.GetCallSite(), StackId: l.entry.GetStackId(),
+			StackEnd: l.entry.GetStackEnd(), StackCopies: l.entry.GetStackCopies(),
 		})
 	}
 	for _, l := range rest {
@@ -2169,7 +2173,7 @@ func (b *Builder) addSecurity(e *pb.SecurityEvent) {
 	b.sec.add(key, func() *pb.SecurityCount {
 		return &pb.SecurityCount{
 			Kind: e.GetKind(), Op: e.GetOp(), CallSite: cs, Detail: e.GetDetail(),
-			WriteExec: e.GetWriteExec(), Anon: e.GetAnon(),
+			WriteExec: e.GetWriteExec(), Anon: e.GetAnon(), StackEnd: e.GetStackEnd(),
 		}
 	})
 }

@@ -275,6 +275,7 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 				// walk failed, so consumers never key on a made-up site.
 				CallSite: lockCallSite(l),
 				StackId:  taggedStackID(StackSourceFutex, l.StackID),
+				StackEnd: stackEnds[l.StackEnd], StackCopies: l.StackCopies,
 			}
 		}
 		ev.Payload = &pb.Event_Locks{Locks: &pb.LockSnapshot{Locks: locks}}
@@ -406,6 +407,7 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		sec := &pb.SecurityEvent{
 			Kind: x.Kind, Op: x.Op, Addr: x.Addr, Len: x.Len, Prot: x.Prot,
 			WriteExec: x.WriteExec, Anon: x.Anon, Detail: x.Detail,
+			StackEnd: stackEnds[x.StackEnd],
 		}
 		if x.Kind == "exec-map" {
 			sec.CallSite = stackFrame(symbol.Frame{
@@ -435,7 +437,8 @@ func heapCallSites(in []collector.HeapCallSite) []*pb.HeapCallSite {
 			AllocBytes: s.AllocBytes,
 			AllocCount: s.AllocCount, AvgLifetimeMs: s.AvgLifetimeMs, Suspected: s.Suspected,
 			Func: s.Func, File: s.File, Line: int32(s.Line), Module: s.Module, Offset: s.Offset,
-			StackId: taggedStackID(StackSourceHeap, s.StackID),
+			StackId:  taggedStackID(StackSourceHeap, s.StackID),
+			StackEnd: stackEnds[s.StackEnd], StackCopies: s.StackCopies,
 		}
 	}
 	return out
@@ -554,6 +557,7 @@ func toOffCPU(x collector.OffCPU) *pb.OffCpu {
 			Reason: offCPUReason(s.Reason), Syscall: s.Syscall, FdClass: s.FDClass,
 			StackId: taggedStackID(StackSourceOffCPU, s.StackID),
 			Count:   s.Count, SumNs: s.SumNs,
+			StackEnd: stackEnds[s.StackEnd], StackCopies: s.StackCopies,
 		}
 		if s.Func != "" || s.Module != "" {
 			site.CallSite = stackFrame(symbol.Frame{

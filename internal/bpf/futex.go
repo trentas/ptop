@@ -45,6 +45,7 @@ type FutexTracer struct {
 	links     []link.Link
 	smap      *ebpf.Map
 	stacksMap *ebpf.Map
+	copies    *StackCopies
 }
 
 func OpenFutexTracer(target Target) (*FutexTracer, error) {
@@ -65,6 +66,10 @@ func OpenFutexTracer(target Target) (*FutexTracer, error) {
 	spec, _, err := loadCollectionSpec(futexBPFObj, "futex")
 	if err != nil {
 		return nil, err
+	}
+	copies, err := prepareStackCopies(spec, target, false)
+	if err != nil {
+		return nil, fmt.Errorf("futex: %w", err)
 	}
 	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
@@ -92,6 +97,10 @@ func OpenFutexTracer(target Target) (*FutexTracer, error) {
 	if t.smap == nil || t.stacksMap == nil {
 		t.Close()
 		return nil, errors.New("futex maps missing")
+	}
+	if t.copies, err = openStackCopies(coll, copies); err != nil {
+		t.Close()
+		return nil, fmt.Errorf("futex: %w", err)
 	}
 
 	tracepoints := []struct{ group, name, prog string }{
@@ -160,10 +169,19 @@ func (t *FutexTracer) ResolveStack(stackID int32) ([]uint64, error) {
 	return frames[:n], nil
 }
 
+// Copies is the waits' copied stacks (#221): Aux is the futex word.
+func (t *FutexTracer) Copies() *StackCopies {
+	if t == nil {
+		return nil
+	}
+	return t.copies
+}
+
 func (t *FutexTracer) Close() error {
 	if t == nil {
 		return nil
 	}
+	t.copies.close()
 	for _, l := range t.links {
 		_ = l.Close()
 	}

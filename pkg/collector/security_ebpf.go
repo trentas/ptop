@@ -31,7 +31,15 @@ type SecurityEBPFCollector struct {
 
 	mu        sync.Mutex
 	siteCache map[int32]secSite // stack_id → resolved app call site
+
+	// readLoop's: the mappings' stacks, and the copies read ahead of their
+	// event (#221).
+	stacks *copiedStacks
+	copied map[uint64]int32
 }
+
+// secCopiedCap bounds the copies held for an event still to come.
+const secCopiedCap = 4096
 
 // secSite is the resolved application call site for a stack_id: the raw frame
 // address plus its symbolization. Cached (stacks are stable per process life).
@@ -48,6 +56,7 @@ func NewSecurityEBPFCollector(syms *symbol.Debuginfod) *SecurityEBPFCollector {
 		ch:        make(chan interface{}, 64),
 		stop:      make(chan struct{}),
 		siteCache: make(map[int32]secSite),
+		copied:    make(map[uint64]int32),
 	}
 }
 
@@ -77,6 +86,7 @@ func (c *SecurityEBPFCollector) start(t bpf.Target, pid int) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "security: call-site symbolization unavailable for pid %d: %v\n", pid, err)
 	}
+	c.stacks = newCopiedStacks(tracer.Copies(), c.sym, tracer.ResolveStack)
 	go c.readLoop(tracer)
 	return nil
 }
@@ -122,7 +132,14 @@ func (c *SecurityEBPFCollector) decode(ts time.Time, rec bpf.SecurityRecord) Sec
 		return decodeSecurityLSM(ts, rec.LsmRequested, rec.LsmDenied, rec.LsmAudited)
 	}
 	ev := decodeSecurityExecMap(ts, rec.Op, rec.Prot, rec.Flags, rec.Addr, rec.Len)
-	addr, frame := c.resolveSite(rec.StackID)
+	stack := rec.StackID
+	if rec.Copy != 0 {
+		if full, ok := c.copyStack(rec.Copy); ok {
+			stack = full
+		}
+	}
+	addr, frame := c.resolveSite(stack)
+	_, ev.StackEnd = c.stacks.stack(stack)
 	ev.CallSite = addr
 	ev.AddrHex = securityAddrHex(addr)
 	ev.Func = frame.Func
@@ -131,6 +148,25 @@ func (c *SecurityEBPFCollector) decode(ts time.Time, rec bpf.SecurityRecord) Sec
 	ev.Module = frame.Module
 	ev.Offset = frame.Offset
 	return ev
+}
+
+// copyStack is the stack a mapping's copy showed (#221). The copy went into its
+// ring before the event into its own, so it is there; the copies read on the
+// way are other CPUs', whose events are still to come.
+func (c *SecurityEBPFCollector) copyStack(id uint64) (int32, bool) {
+	stack, ok := c.copied[id]
+	if !ok {
+		if len(c.copied) >= secCopiedCap {
+			clear(c.copied) // the copies of events the ring dropped
+		}
+		c.stacks.drain(func(cp *bpf.StackCopy, s int32) bool {
+			c.copied[cp.ID] = s
+			return cp.ID != id
+		})
+		stack, ok = c.copied[id]
+	}
+	delete(c.copied, id)
+	return stack, ok
 }
 
 // resolveSite maps a stack_id to the application call site that triggered the
@@ -147,8 +183,8 @@ func (c *SecurityEBPFCollector) resolveSite(stackID int32) (uint64, symbol.Frame
 	}
 	c.mu.Unlock()
 
-	frames, err := c.tracer.ResolveStack(stackID)
-	if err != nil || len(frames) == 0 {
+	frames, _ := c.stacks.stack(stackID)
+	if len(frames) == 0 {
 		return 0, symbol.Frame{}
 	}
 

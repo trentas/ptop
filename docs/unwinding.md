@@ -1,8 +1,9 @@
 # How ptop unwinds a stack (#221)
 
-Decided 2026-12-23. In force for the CPU profile. The futex, heap, security
-and off-CPU stacks follow in a second change. Interpreted and JIT runtimes
-(JVM first, then Python and Node) each get an issue of their own.
+Decided 2026-12-23. In force for the CPU profile, and since 2026-12-24 for the
+futex, heap (libc lane), security and off-CPU stacks, which copy a sample of
+their events ("The other lanes", below). Interpreted and JIT runtimes (JVM
+first, then Python and Node) each get an issue of their own.
 
 ## The problem
 
@@ -142,6 +143,73 @@ of the samples its CPU time should have. A record now wakes the reader only
 at half a ring, and the reader otherwise reads every 50ms. The selftest grades
 the fixture's samples against its CPU time from `/proc`: 1174 for 1174.
 
+## The other lanes
+
+Futex waits, sleeps, allocations and executable mappings are counted in the
+kernel, keyed by the stack its frame-pointer walk gave. Without frame pointers
+two callers share one key: in a C++ program every allocation came out as
+`operator new`, and two functions waiting on one lock through libc's `syscall`
+were one site. These events come hundreds of thousands a second, so a copy of
+every one, the CPU profile's answer, is out.
+
+**The counters stay as they were, exact. The copies are evidence beside
+them.** A copied event says which full stack one of a row's events had, and
+ptop divides the row by what its copies showed
+(`pkg/collector/stackshare.go`, `internal/bpf/programs/stackcopy.bpf.h`).
+
+- **Which events are copied.** Each CPU has a budget of copies per 100ms: 25 up
+  to 4 CPUs, 100 across a larger host, never under 5. Under the budget every
+  event is copied, and the division is exact. Most locks, sleeps and mappings
+  are there. Past it an event is drawn at random with a probability that rides
+  its record, and ptop weighs it by the inverse.
+- **An allocation is drawn half by count and half by bytes.** By count alone,
+  the one large block among ten thousand small ones is not copied, and its live
+  bytes have no caller.
+- **A row is divided as it grows.** Each reading divides what the row gained by
+  what its new copies showed, and what a stack was given stays given. Dividing
+  the whole row anew each time would move every site by the sample's noise
+  over the row's history, and a consumer that subtracts two readings would read
+  events nobody made.
+- **What no copy accounts for stays on the frame-pointer stack.** When the
+  copies cover less than three quarters of a row's growth, the rest is not
+  spread over the stacks that were copied.
+- **Live bytes follow the blocks, not the allocations.** The kernel keeps the
+  copied allocations still live (4,096), so a leak goes to the caller whose
+  blocks stay, and not to the one that allocates most.
+- **On the wire** each site carries `stack_end` and `stack_copies`. A site with
+  as many copies as events is exact. One with fewer is an estimate from that
+  many samples. One with 0 is the kernel's walk (`frame_pointers`).
+
+Two other shapes were rejected:
+
+- **Keying the kernel's counters by the copy** would lose the exact totals
+  whenever a copy is not taken.
+- **Copying the first events of a window, or every nth,** locks onto a periodic
+  workload's phase, as the heap sampler once did (#108).
+
+**The cost** (`bench/results/2026-12-24-aarch64-lane-stack-copy-cost.txt`):
+
+- a copied event costs the target 5 to 10µs when it comes on a cold cache,
+  at most 0.25% of a CPU per lane at the budget;
+- flat out, no lane separates from before beyond the host's noise;
+- ptop pays ~1.3 points of a core at ~800 copies a second.
+
+**Memory:** per lane, a ring of 1 to 16 MiB (1 on up to 4 CPUs holds three
+windows), up to 16,384 stacks and 65,536 (row, stack) pairs.
+
+**What it cannot do:**
+
+- 12 KiB of stack, against the CPU profile's 20.
+- Pid mode only. A cgroup or a tree spans processes, and there is no one memory
+  map to unwind against: those sites are the kernel's walk, and say so.
+- Futex, off-CPU and security need `bpf_task_pt_regs` (5.15+). Heap does not:
+  its uretprobe has the registers.
+- A single allocation's event (`HeapEvent`) keeps the kernel's stack id.
+- The Go allocation lane is unchanged. Go keeps frame pointers.
+- A thread blocked on a lock was copied when it began to wait, and is counted
+  when the wait ends. Until then its copy can take a small part of another
+  caller's waits on the same word.
+
 ## On the wire
 
 - Each CPU site carries its stack, up to 32 frames (`CpuSite.stack`). It
@@ -152,7 +220,7 @@ the fixture's samples against its CPU time from `/proc`: 1174 for 1174.
   - `copy`: the copy ran out;
   - `lost`: no rule stepped past a frame, or the record was lost;
   - `frame_pointers`: the kernel's walk, for a kernel-mode sample on a kernel
-    before 5.15;
+    before 5.15, or an event of the other lanes that was not copied;
   - `not_captured`.
 - Each frame carries a symbol state (`StackFrame.state`):
   - `symbolized`: function and `file:line`;
@@ -221,6 +289,33 @@ A CIE with a personality routine ("zPLR", the CIE of every C++ function with
 a cleanup and of C functions built with `-fexceptions`) had its personality
 pointer refused as indirect. The FDE encoding after it was then lost, and
 every FDE under that CIE was misread. `waits` (#244) used the same parser.
+
+The `unwindlanes` case does the same for the other lanes. Its C++ program has
+two functions reach each primitive the same way, so the kernel's walk cannot
+tell them apart:
+
+- two callers of `operator new`, one that keeps its blocks and one that frees
+  them;
+- one futex word waited on from two functions, 30 waits to 10;
+- 40 sleeps of 5ms and 8 of 40ms;
+- executable mappings.
+
+Under the budget every count must be exact, each sleep's time within the
+thread's own clock, and each stack whole. Then 200,000 allocations flat out,
+one in ten thousand kept: the counts within 2%, and every live byte the
+keeper's. The controls:
+
+- by frame pointers alone, no stack may reach the thread's function;
+- with no task registers, the waits must say they are the kernel's walk.
+
+Each rule undone fails its own check:
+
+- the weights ignored: 1,497 allocations for 200,000;
+- the time divided by count: the short sleeps read 437ms for 203;
+- the C++ runtime not stepped over: both callers read `operator new`;
+- live bytes divided by count of blocks: 20 bytes for 200,000;
+- the hard limit at 4 budgets a window: 180,481 allocations for 200,000;
+- allocations drawn by count alone: the keeper has 1 MiB of its 20.
 
 ## A patent, noted
 

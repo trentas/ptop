@@ -103,6 +103,7 @@ ptop/
 │   │   │   ├── target.bpf.h       shared target filter: pid namespace, cgroup subtree, or a command's tree the kernel follows (#94, #193, #226)
 │   │   │   ├── restart.bpf.h      a call the kernel re-runs after a signal is one call (#160)
 │   │   │   ├── probecost.bpf.h    heap probes count their hits and time their own body (#154)
+│   │   │   ├── stackcopy.bpf.h    a sampled copy of an event's user stack, beside the kernel's walk: futex, offcpu, heap, security (#221)
 │   │   │   ├── fdfile.bpf.h       the file behind an fd, through the task's fd table, and its class (#162, #176, #228)
 │   │   │   ├── calib.bpf.c        empty uprobe: the trap cost, calibrated at startup (#154); never a uretprobe on Go
 │   │   │   ├── syscalls.bpf.c     raw_syscalls/sys_{enter,exit}; failed calls by errno and class (#242)
@@ -156,6 +157,8 @@ ptop/
 │   │   ├── io.go                  VFS syscall tracker loader
 │   │   ├── memory.go              memory counter loader
 │   │   ├── heap.go                libc allocator uprobe loader (#53)
+│   │   ├── stackcopy.go           the copies' ring: budget, drain, what was lost (#221)
+│   │   ├── stackcopy_spec.go      the record's parser, each CPU's budget, the ring's size (build-tag-free)
 │   │   ├── tls.go                 libssl uprobe loader → TLS plaintext (#55); records read in place (#216)
 │   │   ├── tls_spec.go            the record's header and its parser, TLSClassifyBytes (build-tag-free, #216)
 │   │   ├── threads.go             sched_switch loader; Totals() adds the open interval
@@ -244,6 +247,9 @@ ptop/
 │       ├── mem_proc.go            statm + RssAnon + faults, each named for what it is (#205)
 │       ├── mem_ebpf.go            mmap/munmap/brk counts from raw_syscalls
 │       ├── heap_ebpf.go           libc malloc/free pairing, or the Go lane (#53)
+│       ├── stackshare.go          the kernel's rows divided among the full stacks their copies showed (build-tag-free, #221)
+│       ├── stackshare_ebpf.go     a lane's stacks: the kernel's, and the copies unwound (#221)
+│       ├── heap_copies.go         the copied allocations: lifetimes, live bytes by caller, suspects (#221)
 │       ├── heap_agg.go            call-site ranking + app-frame picking (build-tag-free)
 │       ├── futex_agg.go           lock folding + contention-site picking (#89/#107)
 │       ├── tls_ebpf.go            libssl uprobe → TLS payload (#55, opt-in --tls)
@@ -707,6 +713,68 @@ On the arm64 dev host (7.3), 30 of 30. Each rule undone fails its own check:
   chain reads `cxx_level_b` straight into libc's thread start, a wrong stack;
 - `cpukernel`'s arithmetic burn read 6.4% kernel-mode with the reader woken
   per record, and 0.4% without.
+
+### The other lanes' stacks: exact counts, sampled evidence (#221)
+
+futex, offcpu, the libc heap lane and security key their kernel counters by
+`bpf_get_stackid`'s frame-pointer walk. Without frame pointers two callers share
+one key: every C++ allocation read as `operator new`. Their events come
+hundreds of thousands a second, so cpuprof's copy of every one is out.
+
+- **The counters do not change, and stay exact.** A sample of the events also
+  carries a stack copy (`stackcopy.bpf.h`, 12 KiB), which ptop unwinds.
+  `stackShares` divides each kernel row by what its copies showed.
+- **A budget per CPU and 100ms** (25 up to 4 CPUs, 100 across a larger host, 5
+  at least). Under it every event is copied, and the division is exact. Past
+  it an event is drawn at random with p = budget / the busier of the last window
+  and this one, and weighs 1/p.
+  - A burst out of nothing is paced by its own count, so its copies grow with
+    the logarithm of its length. The hard limit is 12 budgets a window. At 4 it
+    was reached ~500 events in, and the rest of the window had no evidence.
+  - An allocation is drawn half by count and half by bytes. By count alone one
+    large block among ten thousand small ones is never copied.
+- **A row is divided as it grows** (`shareLedger`). A reading divides what the
+  row gained since the last one, and what a stack was given stays given. The
+  first version divided the whole row at each reading: every site then moved by
+  the sample's noise over the row's history, and a report subtracts two
+  readings.
+- **What the copies do not cover stays on the frame-pointer stack,** when they
+  cover under 75% of the growth. A rare long sleep nobody copied must not be
+  charged to the busy caller that shares its row.
+- **Read the rows, then the copied events' map, then the ring.** The evidence
+  then holds every event the rows do. What is still owed after a reading is of
+  events not counted yet, and waits for the next one.
+- **Live bytes follow the blocks.** `heap_copies` keeps the copied allocations
+  still live, so a leak goes to the caller whose blocks stay.
+- **A C++ runtime's frames are stepped over on a full stack only**
+  (`withoutCxxRuntime`). On a frame-pointer stack the frame after libstdc++'s is
+  not its caller.
+- **On the wire** `stack_end` and `stack_copies` on `LockEntry`,
+  `HeapCallSite` and `OffCpuSite`, `stack_end` on `SecurityEvent`.
+  `stack_copies` equal to the count is a census, below it an estimate, 0 the
+  kernel's walk.
+- **Pid mode only.** futex, offcpu and security need `bpf_task_pt_regs`
+  (5.15+). The Go lane is unchanged.
+- **The cost** (`bench/results/2026-12-24-aarch64-lane-stack-copy-cost.txt`): 5
+  to 10µs for a copied event on a cold cache, at most 0.25% of a CPU per lane.
+  Flat out, no lane separates from main. ptop pays ~1.3 points of a core at ~800
+  copies a second. A uprobe program's kernel run time cannot measure it: it is
+  preemptible, and on a busy host the figure is time preempted.
+
+The selftest's `unwindlanes` case plants, in C++ without frame pointers, two
+callers through one primitive in each lane, and grades each one's counts,
+bytes, time and stack. Then 200,000 allocations flat out with one in ten
+thousand kept. `docs/unwinding.md` lists the numbers each rule undone reads.
+- **The fixture must not run at the budget's edge.** Waits of 4ms are ~25 a
+  window, and one run in four copied 28 of 30.
+- **`cmd.Start` can return before the exec is through** (#226). The child's
+  `/proc/<pid>/maps` is then the selftest's own, where a symbolizer has
+  `libc.so` mapped. `waitMapped` waits for `/proc/<pid>/exe` first.
+- **`restart` times the wakes too.** The futex mean is over waits and wakes,
+  and the case took a wake for microseconds. On a loaded host it is up to
+  0.7ms, preempted by the thread it woke. Against a target in another process
+  the kernel read 0.98 to 1.00 of the target's own clock, before this change
+  and after.
 
 ### Who owns a socket is decided by evidence, never by `current` (#135, #142)
 
@@ -3806,7 +3874,8 @@ hide a call from a grep:
   written by ONE `bpf_map_update_elem` that two paths reach with different
   maps in R1, so the map a call uses is followed back through every
   predecessor (`mapArgs`), and the call counts for each map it can be.
-- **The programs that read are pinned** (`userReadPrograms`): io's
+- **The programs that read are pinned** (`userReadPrograms`): the four lanes
+  that copy a sampled stack (futex, heap, offcpu, security, #221), io's
   `handle_sys_exit`, syscalls' `handle_sys_exit` (a failed path call's path,
   #242), tls's `uprobe_ssl_write`, `uretprobe_ssl_read` and the `_ex`
   pair's return probes (#216), and cpuprof's
