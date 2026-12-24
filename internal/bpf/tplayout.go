@@ -412,6 +412,9 @@ var tracepointRoles = map[string]struct {
 	"lifecycle/handle_oom":    {optional: true},
 	// SELinux's event, absent on a kernel without it.
 	"security/tp_selinux_audited": {optional: true},
+	// Node mode runs on whichever of its hooks attached (#214).
+	"node/handle_node_exec": {optional: true},
+	"node/handle_node_tcp":  {optional: true},
 	// The byte lane from 6.4; the kprobes stand in for it.
 	"network/handle_send_length": {lane: netTracepointLaneName},
 	"network/handle_recv_length": {lane: netTracepointLaneName},

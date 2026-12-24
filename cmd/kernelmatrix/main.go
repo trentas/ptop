@@ -7,8 +7,9 @@
 //	kernelmatrix -delta <old.json>   what changed since another matrix
 //	sudo kernelmatrix -cell <file>   one cell, on the running kernel
 //
-// As pid 1 it is the VM's init: it mounts what the collectors read, measures
-// the cell, writes it to the output share and powers off.
+// Started by run.sh's kernel command line it is the VM's init: it mounts what
+// the collectors read, measures the cell, writes it to the output share and
+// powers off.
 package main
 
 import (
@@ -25,13 +26,21 @@ import (
 	"github.com/trentas/ptop/internal/kernelmatrix"
 )
 
+// initMark is set by run.sh's kernel command line, and the kernel hands it to
+// init in its environment. Being pid 1 is not enough: so is the first process
+// of a container, and one of those mounted a proc over its host's.
+const initMark = "KERNELMATRIX_INIT"
+
+func isVMInit(pid int, mark string) bool { return pid == 1 && mark == "1" }
+
 func main() {
-	if os.Getpid() == 1 {
+	if isVMInit(os.Getpid(), os.Getenv(initMark)) {
 		runInit()
 		return
 	}
 	target := flag.String("target", "", "run as the Go target, with this peer address")
 	noop := flag.Bool("noop", false, "exit at once: the child the target starts")
+	nodePlant := flag.String("nodeplant", "", "run as node mode's container, with this peer address")
 	cell := flag.String("cell", "", "measure the running kernel into this file")
 	kernel := flag.String("kernel", "host", "the cell's kernel series")
 	only := flag.String("only", "", "measure this row alone")
@@ -50,6 +59,8 @@ func main() {
 	switch {
 	case *noop:
 		os.Exit(noopExit)
+	case *nodePlant != "":
+		err = runNodePlant(*nodePlant)
 	case *target != "":
 		runTarget(*target)
 	case *delta != "":

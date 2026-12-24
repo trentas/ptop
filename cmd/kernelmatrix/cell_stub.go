@@ -19,3 +19,4 @@ func runCell(string, targets, time.Duration, string) (kernelmatrix.Cell, error) 
 func writeCell(string, kernelmatrix.Cell) error { return nil }
 func runTarget(string)                          {}
 func runInit()                                  {}
+func runNodePlant(string) error                 { return nil }

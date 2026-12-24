@@ -1,0 +1,196 @@
+syntax = "proto3";
+
+package ptop.v1;
+
+import "event.proto";
+import "google/protobuf/timestamp.proto";
+import "service.proto";
+
+option go_package = "github.com/trentas/ptop/pkg/streampb;streampb";
+
+// Node mode's flight recorder (#214): `ptop --node --serve <addr>`. It watches
+// every process on the machine, keeps what they did in a ring in ptop's
+// memory, and sends nothing until a client asks for a window of it.
+
+// NodeEventKind is what a NodeEvent is. All of them are the security-core
+// class.
+enum NodeEventKind {
+  NODE_EVENT_KIND_UNSPECIFIED = 0;
+  NODE_EVENT_KIND_EXEC = 1;
+  // A TCP connect(), when it was made: whether it was answered is not said.
+  NODE_EVENT_KIND_CONNECT = 2;
+  // A TCP connection a listener completed the handshake of.
+  NODE_EVENT_KIND_ACCEPT = 3;
+  // A task's uid, euid or effective capabilities changed.
+  NODE_EVENT_KIND_CRED_CHANGE = 4;
+}
+
+// NodeAttribution is how much is known of whose an event is.
+enum NodeAttribution {
+  NODE_ATTRIBUTION_UNSPECIFIED = 0;
+  // The cgroup's path was never learned. cgroup_id is still the kernel's.
+  NODE_ATTRIBUTION_UNRESOLVED = 1;
+  // A cgroup that is no container's: a system service, a login session.
+  NODE_ATTRIBUTION_HOST = 2;
+  // A container's, outside any Kubernetes pod.
+  NODE_ATTRIBUTION_CONTAINER = 3;
+  // A Kubernetes pod's. pod_uid is set; the name is, when the kubelet's log
+  // directory named it.
+  NODE_ATTRIBUTION_POD = 4;
+}
+
+// NodeOwner is whose an event is, by the cgroup it ran in.
+message NodeOwner {
+  NodeAttribution attribution = 1;
+  uint64 cgroup_id = 2;
+  string cgroup_path = 3; // from the root of the hierarchy
+  string runtime = 4; // "containerd", "docker", "crio", "libpod", …
+  string container_id = 5; // whole, as the runtime names it
+  string pod_uid = 6;
+  string pod_namespace = 7;
+  string pod_name = 8;
+}
+
+// NodeProcess is the process that acted. Its pids are the initial pid
+// namespace's.
+message NodeProcess {
+  uint32 pid = 1;
+  uint32 parent_pid = 2;
+  uint32 uid = 3; // real uid, in the initial user namespace
+  string comm = 4;
+  string parent_comm = 5;
+}
+
+// NodeEvent is one record of the ring.
+message NodeEvent {
+  google.protobuf.Timestamp time = 1;
+  NodeEventKind kind = 2;
+  NodeOwner owner = 3;
+  // Absent on an accept: the kernel completes the handshake in whatever task
+  // was running, so only the listener's cgroup is known.
+  NodeProcess process = 4;
+  oneof detail {
+    NodeExec exec = 5;
+    NodeConnection connection = 6;
+    NodeCredChange cred_change = 7;
+  }
+}
+
+// NodeExec is a program started. Facts, not verdicts: an interactive shell in
+// a container is tty with a pid_in_namespace that is not 1.
+message NodeExec {
+  // The path as execve was given it; a script's own path, not its
+  // interpreter's. Never the arguments.
+  string path = 1;
+  bool path_truncated = 2;
+  // The process has a controlling terminal.
+  bool tty = 3;
+  // The executed file has no name left: a memfd, or a file deleted since.
+  bool unlinked = 4;
+  // The process's pid in its own pid namespace, where 1 is the container's
+  // entrypoint. 0 in the host's namespace.
+  uint32 pid_in_namespace = 5;
+  // When that namespace's first process started. Absent in the host's.
+  google.protobuf.Timestamp namespace_started = 6;
+  // The executed file's last status change (ctime): its content, mode, owner,
+  // name or link count changed then. For a script, its interpreter's.
+  google.protobuf.Timestamp file_changed = 7;
+  // file_changed is after namespace_started: the file was not in the image as
+  // it is now. Absent in the host's namespace, where there is no start to
+  // compare with.
+  optional bool file_changed_after_start = 8;
+}
+
+// NodeConnection is one TCP connection opened.
+message NodeConnection {
+  // ip:port. On a connect the port is 0: the kernel picks it after.
+  string local = 1;
+  string remote = 2;
+}
+
+// NodeCredChange is a task's credentials before and after. An exec of a
+// setuid program is one, and so is a program giving its privileges up.
+message NodeCredChange {
+  NodeCreds before = 1;
+  NodeCreds after = 2;
+  // The new credentials are of a user namespace below the host's, where
+  // capabilities hold over that namespace alone.
+  bool child_user_namespace = 3;
+}
+
+message NodeCreds {
+  uint32 uid = 1; // real
+  uint32 euid = 2;
+  uint64 effective_caps = 3; // CapEff's bits, bit n is capability n
+}
+
+// DumpRequest asks for a window of the ring. Every filter that is set has to
+// match.
+message DumpRequest {
+  google.protobuf.Timestamp from = 1; // absent: the oldest record held
+  google.protobuf.Timestamp to = 2; // absent: now
+  repeated string pod_uids = 3;
+  repeated string container_ids = 4; // whole ids, or a prefix of 12 or more
+  repeated NodeEventKind kinds = 5;
+  // Send the events whose owner is unresolved too, whatever pod_uids and
+  // container_ids say. The header counts them either way.
+  bool include_unresolved = 6;
+}
+
+// DumpResponse is one item of the dump: the header, once and first, and then
+// the events in the order the kernel recorded them.
+message DumpResponse {
+  oneof kind {
+    DumpHeader header = 1;
+    NodeEvent event = 2;
+  }
+}
+
+// DumpHeader is what the dump covers, so that an absence can be read.
+message DumpHeader {
+  // The window sent, after the request's defaults.
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+  // The ring holds everything recorded since then: the recorder's start, or
+  // the last record evicted for room or age.
+  google.protobuf.Timestamp covered_from = 3;
+  // The window is whole: it begins no earlier than covered_from, does not end
+  // in the future, and no record was lost in it. A probe that is PARTIAL can
+  // still have missed an event; probe says which.
+  bool complete = 4;
+  uint64 events = 5; // that follow
+  // Events in the window, of the kinds asked for, whose owner is unresolved.
+  uint64 unresolved = 6;
+  // Records the kernel's ring had no room for, during the window.
+  repeated NodeLoss losses = 7;
+  ProbeInfo probe = 8;
+  PtopBuild ptop = 9;
+  NodeRing ring = 10;
+}
+
+// NodeLoss is records lost between two readings of the kernel's counters.
+message NodeLoss {
+  google.protobuf.Timestamp after = 1;
+  google.protobuf.Timestamp before = 2;
+  // Unspecified: a cgroup's creation, which can leave its events unresolved.
+  // Or, past a thousand losses, the oldest ones merged across kinds, which
+  // leave the window incomplete.
+  NodeEventKind kind = 3;
+  uint64 records = 4;
+}
+
+// NodeRing is the ring's bounds and what it holds.
+message NodeRing {
+  uint64 max_bytes = 1;
+  uint64 max_age_seconds = 2;
+  uint64 bytes = 3;
+  uint64 events = 4;
+}
+
+// NodeRecorderService is what a node-mode server offers. It does not offer
+// EventStreamService: there is no target to subscribe to.
+service NodeRecorderService {
+  // Dump sends the ring's records of a window. Records the kernel has made
+  // and ptop has not read yet are read first.
+  rpc Dump(DumpRequest) returns (stream DumpResponse);
+}

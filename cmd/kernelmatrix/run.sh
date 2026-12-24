@@ -48,7 +48,7 @@ boot() {
 		-device virtio-9p-pci,fsdev=root,mount_tag=/dev/root \
 		-fsdev "local,id=out,path=$dir,security_model=none" \
 		-device virtio-9p-pci,fsdev=out,mount_tag=out \
-		-append "console=$CONSOLE rootfstype=9p rootflags=trans=virtio,version=9p2000.L,cache=loose,msize=512000 ro init=$BIN panic=-1 quiet delayacct km.kernel=$series km.ctarget=$WORK/target km.java=$JAVA km.classes=$WORK km.wait=${KM_WAIT:-60s} km.only=${KM_ONLY:-}" \
+		-append "console=$CONSOLE rootfstype=9p rootflags=trans=virtio,version=9p2000.L,cache=loose,msize=512000 ro init=$BIN panic=-1 quiet delayacct KERNELMATRIX_INIT=1 km.kernel=$series km.ctarget=$WORK/target km.java=$JAVA km.classes=$WORK km.wait=${KM_WAIT:-60s} km.only=${KM_ONLY:-}" \
 		</dev/null >"$dir/console.log" 2>&1 || true
 	if [ -e "$dir/cell.json" ]; then
 		echo "$series: measured"

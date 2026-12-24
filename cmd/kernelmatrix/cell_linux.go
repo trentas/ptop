@@ -145,6 +145,10 @@ func runCell(kernel string, t targets, wait time.Duration, only string) (kernelm
 	if err != nil {
 		return cell, fmt.Errorf("peer: %w", err)
 	}
+	add := func(row kernelmatrix.Row, t0 time.Time) {
+		cell.Collectors = append(cell.Collectors, row)
+		fmt.Fprintf(os.Stderr, "kernelmatrix: %-12s %-11s %-8s %-7s %5.1fs %s\n", row.Collector, row.State, row.Source, row.Event, time.Since(t0).Seconds(), row.Detail)
+	}
 	for _, c := range probeCases {
 		if only != "" && c.name != only {
 			continue
@@ -161,8 +165,15 @@ func runCell(kernel string, t targets, wait time.Duration, only string) (kernelm
 		if err != nil {
 			return cell, fmt.Errorf("%s: %w", c.name, err)
 		}
-		cell.Collectors = append(cell.Collectors, row)
-		fmt.Fprintf(os.Stderr, "kernelmatrix: %-12s %-11s %-8s %-7s %5.1fs %s\n", row.Collector, row.State, row.Source, row.Event, time.Since(t0).Seconds(), row.Detail)
+		add(row, t0)
+	}
+	if only == "" || only == nodeRow {
+		t0 := time.Now()
+		row, err := runNodeCase(peer, wait)
+		if err != nil {
+			return cell, fmt.Errorf("%s: %w", nodeRow, err)
+		}
+		add(row, t0)
 	}
 	return cell, nil
 }
@@ -275,6 +286,16 @@ func writeCell(path string, cell kernelmatrix.Cell) error {
 // what a collector reads has to be mounted, and the result goes out through a
 // second share.
 func runInit() {
+	// Before the VM's init mounts anything, /proc is a directory of the root's
+	// own file system. A mount there means a system that is already up, whatever
+	// the environment says: touch nothing. (Its statfs type says nothing: 9p
+	// passes on the host's.)
+	var root, proc unix.Stat_t
+	if unix.Stat("/", &root) != nil || unix.Stat("/proc", &proc) != nil || root.Dev != proc.Dev {
+		fmt.Fprintln(os.Stderr, "kernelmatrix: init: /proc is mounted already, so this is no VM that has just booted: refusing to mount or power off")
+		os.Exit(1)
+	}
+	_ = os.Unsetenv(initMark) // not for what it starts
 	err := initCell()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "kernelmatrix: init:", err)
@@ -331,7 +352,7 @@ func initCell() error {
 	// /proc before main runs, and keeps what it found.
 	cmd := exec.Command("/proc/self/exe", "-cell", "/tmp/out/cell.json", "-kernel", kernel, "-wait", wait, "-only", only,
 		"-ctarget", t.c, "-java", t.java, "-classes", t.classes)
-	cmd.Env = append(os.Environ(), "TMPDIR=/tmp")
+	cmd.Env = append(os.Environ(), "TMPDIR=/tmp", "PATH=/usr/sbin:/usr/bin:/sbin:/bin")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
 }

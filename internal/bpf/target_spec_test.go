@@ -38,10 +38,10 @@ func TestCgroup2Root(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := cgroup2Root(tc.mountinfo)
+			got, err := Cgroup2Mount(tc.mountinfo)
 			if tc.wantErr != "" {
 				if err == nil {
-					t.Fatalf("cgroup2Root = %q, want error containing %q", got, tc.wantErr)
+					t.Fatalf("Cgroup2Mount = %q, want error containing %q", got, tc.wantErr)
 				}
 				if !strings.Contains(err.Error(), tc.wantErr) {
 					t.Errorf("error = %q, want it to contain %q", err, tc.wantErr)
@@ -49,10 +49,10 @@ func TestCgroup2Root(t *testing.T) {
 				return
 			}
 			if err != nil {
-				t.Fatalf("cgroup2Root: %v", err)
+				t.Fatalf("Cgroup2Mount: %v", err)
 			}
 			if got != tc.want {
-				t.Errorf("cgroup2Root = %q, want %q", got, tc.want)
+				t.Errorf("Cgroup2Mount = %q, want %q", got, tc.want)
 			}
 		})
 	}

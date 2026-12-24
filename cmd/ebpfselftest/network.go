@@ -61,6 +61,8 @@ func runPeer(spec string) {
 		runCgroupNSChild() // the cgroupns case's child (#193)
 	case spec == "pidns":
 		runPidNSChild() // the pidns case's child (#197)
+	case strings.HasPrefix(spec, nodePodPeer):
+		runNodePod(strings.TrimPrefix(spec, nodePodPeer)) // the node case's pod (#214)
 	case strings.HasPrefix(spec, fdHoldPeer):
 		runFDHolder(strings.TrimPrefix(spec, fdHoldPeer)) // the report case's fd holder (#203)
 	case strings.HasPrefix(spec, iowaitPeer):
