@@ -19,7 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	NodeRecorderService_Dump_FullMethodName = "/ptop.v1.NodeRecorderService/Dump"
+	NodeRecorderService_Dump_FullMethodName      = "/ptop.v1.NodeRecorderService/Dump"
+	NodeRecorderService_Summarize_FullMethodName = "/ptop.v1.NodeRecorderService/Summarize"
 )
 
 // NodeRecorderServiceClient is the client API for NodeRecorderService service.
@@ -32,6 +33,8 @@ type NodeRecorderServiceClient interface {
 	// Dump sends the ring's records of a window. Records the kernel has made
 	// and ptop has not read yet are read first.
 	Dump(ctx context.Context, in *DumpRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DumpResponse], error)
+	// Summarize counts a window's events by workload, kind and closed fields.
+	Summarize(ctx context.Context, in *SummarizeRequest, opts ...grpc.CallOption) (*SummarizeResponse, error)
 }
 
 type nodeRecorderServiceClient struct {
@@ -61,6 +64,16 @@ func (c *nodeRecorderServiceClient) Dump(ctx context.Context, in *DumpRequest, o
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NodeRecorderService_DumpClient = grpc.ServerStreamingClient[DumpResponse]
 
+func (c *nodeRecorderServiceClient) Summarize(ctx context.Context, in *SummarizeRequest, opts ...grpc.CallOption) (*SummarizeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SummarizeResponse)
+	err := c.cc.Invoke(ctx, NodeRecorderService_Summarize_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeRecorderServiceServer is the server API for NodeRecorderService service.
 // All implementations must embed UnimplementedNodeRecorderServiceServer
 // for forward compatibility.
@@ -71,6 +84,8 @@ type NodeRecorderServiceServer interface {
 	// Dump sends the ring's records of a window. Records the kernel has made
 	// and ptop has not read yet are read first.
 	Dump(*DumpRequest, grpc.ServerStreamingServer[DumpResponse]) error
+	// Summarize counts a window's events by workload, kind and closed fields.
+	Summarize(context.Context, *SummarizeRequest) (*SummarizeResponse, error)
 	mustEmbedUnimplementedNodeRecorderServiceServer()
 }
 
@@ -83,6 +98,9 @@ type UnimplementedNodeRecorderServiceServer struct{}
 
 func (UnimplementedNodeRecorderServiceServer) Dump(*DumpRequest, grpc.ServerStreamingServer[DumpResponse]) error {
 	return status.Errorf(codes.Unimplemented, "method Dump not implemented")
+}
+func (UnimplementedNodeRecorderServiceServer) Summarize(context.Context, *SummarizeRequest) (*SummarizeResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Summarize not implemented")
 }
 func (UnimplementedNodeRecorderServiceServer) mustEmbedUnimplementedNodeRecorderServiceServer() {}
 func (UnimplementedNodeRecorderServiceServer) testEmbeddedByValue()                             {}
@@ -116,13 +134,36 @@ func _NodeRecorderService_Dump_Handler(srv interface{}, stream grpc.ServerStream
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NodeRecorderService_DumpServer = grpc.ServerStreamingServer[DumpResponse]
 
+func _NodeRecorderService_Summarize_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SummarizeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeRecorderServiceServer).Summarize(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeRecorderService_Summarize_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeRecorderServiceServer).Summarize(ctx, req.(*SummarizeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NodeRecorderService_ServiceDesc is the grpc.ServiceDesc for NodeRecorderService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var NodeRecorderService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "ptop.v1.NodeRecorderService",
 	HandlerType: (*NodeRecorderServiceServer)(nil),
-	Methods:     []grpc.MethodDesc{},
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Summarize",
+			Handler:    _NodeRecorderService_Summarize_Handler,
+		},
+	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "Dump",

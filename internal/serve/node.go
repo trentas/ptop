@@ -61,3 +61,10 @@ func (s *nodeRecorderService) Dump(req *pb.DumpRequest, stream pb.NodeRecorderSe
 	}
 	return s.rec.Dump(stream.Context(), req, stream.Send)
 }
+
+func (s *nodeRecorderService) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb.SummarizeResponse, error) {
+	if err := node.CheckSummary(req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return s.rec.Summarize(ctx, req)
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
-// Node mode's security core (#214): what every process on the machine
-// executed, connected to, accepted, and changed its credentials to.
+// Node mode: what every process on the machine executed, connected to,
+// accepted, and changed its credentials to (the security core, #214), and what
+// failed: exits, signals, OOM kills, connections (the failure class, #234).
 //
 // No target filter: every task is the target, and each record carries the
 // cgroup id that says whose it is. So each hook is one that fires rarely:
@@ -11,6 +12,12 @@
 //   cgroup_mkdir            one a container start, so that userspace knows a
 //                           cgroup's path before anything runs in it, and
 //                           still does when the container is gone
+//   sched_process_exit      one a thread's end; the process's last is kept
+//   signal_generate         one a signal; a closed set of them is kept
+//   mark_victim             one an OOM kill
+//
+// A failure that can repeat fast is not a record: it is counted in a hash, by
+// interval, and ptop reads the counts.
 //
 // Nothing here is on the path of a syscall, a packet or a context switch.
 
@@ -28,12 +35,21 @@ char LICENSE[] SEC("license") = "GPL";
 #define NODE_ACCEPT  3
 #define NODE_CRED    4
 #define NODE_MKDIR   5
-#define NODE_KINDS   6
+#define NODE_EXIT    6
+#define NODE_SIGNAL  7
+#define NODE_OOM     8
+#define NODE_CONNECT_FAILURE 9
+#define NODE_RESET           10
+#define NODE_SOCK_ERROR      11
+#define NODE_KINDS           12
 
 #define NODE_F_TTY        (1u << 0) // the process has a controlling terminal
 #define NODE_F_UNLINKED   (1u << 1) // the executed file has no name left (memfd, deleted)
 #define NODE_F_PATH_CUT   (1u << 2) // the path did not fit
 #define NODE_F_CHILD_NS   (1u << 3) // cred: in a user namespace below the host's
+#define NODE_F_OOM        (1u << 4) // exit: the OOM killer had chosen it
+#define NODE_F_VICTIM     (1u << 5) // oom: the cgroup is the victim's, read at its SIGKILL
+#define NODE_F_COMPOSITION (1u << 6) // oom: v and w hold the victim's memory (6.9+)
 
 #define AF_INET  2
 #define AF_INET6 10
@@ -41,6 +57,14 @@ char LICENSE[] SEC("license") = "GPL";
 #define TCP_ESTABLISHED 1
 #define TCP_SYN_SENT    2
 #define TCP_SYN_RECV    3
+#define TCP_CLOSE       7
+
+#define EPIPE      32
+#define ECONNRESET 104
+
+#define SIGKILL 9
+#define SI_KERNEL 0x80
+#define SIGNAL_GROUP_EXIT 0x4
 
 #define PATH_LEN 512
 
@@ -58,8 +82,14 @@ struct pid___ptop {
     struct upid___ptop numbers[1];
 } __attribute__((preserve_access_index));
 struct tty_struct___ptop;
+struct mm_struct___ptop;
+typedef struct { int counter; } atomic_t___ptop;
 struct signal_struct___ptop {
     struct tty_struct___ptop *tty;
+    atomic_t___ptop live;
+    unsigned int flags;
+    int group_exit_code;
+    struct mm_struct___ptop *oom_mm;
 } __attribute__((preserve_access_index));
 struct user_namespace___ptop { int level; } __attribute__((preserve_access_index));
 typedef struct { __u32 val; } kuid_t___ptop;
@@ -87,8 +117,12 @@ struct inode___ctime3 { long long i_ctime_sec; __u32 i_ctime_nsec; } __attribute
 struct inode___ptop { unsigned int i_nlink; } __attribute__((preserve_access_index));
 struct file___ptop { struct inode___ptop *f_inode; } __attribute__((preserve_access_index));
 struct mm_struct___ptop { struct file___ptop *exe_file; } __attribute__((preserve_access_index));
+struct css_set___ptop { struct cgroup___ptop *dfl_cgrp; } __attribute__((preserve_access_index));
 struct task_struct___ptop {
+    int pid;
     int tgid;
+    int exit_code;
+    struct css_set___ptop *cgroups;
     char comm[16];
     __u64 start_boottime;
     struct task_struct___ptop *real_parent;
@@ -121,8 +155,15 @@ struct node_event {
     __u32 uid;
     char  comm[16];
     char  pcomm[16];
-    __u64 v[4];      // exec: ctime ns, the pid namespace's start; cred: caps before, after
-    __u32 w[4];      // exec: pid in its namespace, the namespace's level; cred: uid, euid before, after; net: family, sport, dport
+    // exec: ctime ns, the pid namespace's start; cred: caps before, after;
+    // exit: the process's start; signal: the sender's cgroup; oom: anon, file,
+    // shmem and virtual memory, KiB
+    __u64 v[4];
+    // exec: pid in its namespace, the namespace's level; cred: uid, euid
+    // before, after; net: family, sport, dport; exit: wait()'s status, pid in
+    // its namespace, the namespace's level; signal: number, si_code, result,
+    // the sender's pid (pcomm is its name); oom: page tables KiB, score adj
+    __u32 w[4];
     __u8  saddr[16];
     __u8  daddr[16];
     __u32 flags;
@@ -144,6 +185,40 @@ struct {
     __type(key, __u32);
     __type(value, __u64);
 } node_lost SEC(".maps");
+
+// A failure that can repeat is counted here, by the interval it fell in. ptop
+// takes the intervals that have ended, and reads the open one for a dump. Full,
+// the hash refuses a new key, and the failure counts in node_lost.
+struct agg_key {
+    __u64 slot; // CLOCK_BOOTTIME / agg_interval_ns
+    __u64 cgroup_id;
+    __u32 kind;
+    __u32 a;    // exit: 0; signal: number; connections: errno
+    __u32 b;    // signal: si_code; connections: 1 in the handshake
+    __u32 c;    // signal: result
+    __u32 family; // of the peer; 0: none
+    __u32 port;   // the peer's, in the handshake: later it may be a client's own
+    __u8  peer[16];
+};
+struct agg_val {
+    __u64 count;
+    __u64 first;
+    __u64 last;
+};
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 16384);
+    __type(key, struct agg_key);
+    __type(value, struct agg_val);
+} node_agg SEC(".maps");
+
+const volatile __u64 agg_interval_ns = 10000000000ULL;
+
+// Which classes the TCP hook feeds. The others have hooks of their own, which
+// are off when nobody wants them.
+#define TCP_CORE     1
+#define TCP_FAILURES 2
+volatile __u32 tcp_wants = TCP_CORE | TCP_FAILURES;
 
 // What each program costs, for the budget (#220): every run counted, and one in
 // 64 timed. The gap to the next timed run is drawn at random, since a
@@ -192,6 +267,29 @@ static __always_inline void lost(__u32 kind)
     __u64 *n = bpf_map_lookup_elem(&node_lost, &kind);
     if (n)
         __sync_fetch_and_add(n, 1);
+}
+
+// count adds a failure to its interval's row. A row is created at zero and then
+// added to, so two CPUs that make it at once lose nothing (#251).
+static __always_inline void count(struct agg_key *k)
+{
+    __u64 now = bpf_ktime_get_boot_ns();
+    k->slot = now / agg_interval_ns;
+    struct agg_val *v = bpf_map_lookup_elem(&node_agg, k);
+    if (!v) {
+        struct agg_val zero = { .first = now, .last = now };
+        bpf_map_update_elem(&node_agg, k, &zero, BPF_NOEXIST);
+        v = bpf_map_lookup_elem(&node_agg, k);
+        if (!v) {
+            lost(k->kind);
+            return;
+        }
+    }
+    __sync_fetch_and_add(&v->count, 1);
+    if (now < v->first)
+        v->first = now;
+    if (now > v->last)
+        v->last = now;
 }
 
 // A record wakes ptop's reader only past wake_bytes of the ring, at most once a
@@ -243,6 +341,22 @@ static __always_inline void by_current(struct node_event *e)
     BPF_CORE_READ_STR_INTO(&e->pcomm, task, real_parent, group_leader, comm);
 }
 
+static __always_inline __u64 task_cgroup_id(const struct task_struct___ptop *task)
+{
+    return BPF_CORE_READ(task, cgroups, dfl_cgrp, kn, id);
+}
+
+// own_pid is the pid a process has in its own pid namespace, and how deep that
+// namespace is. level is 0 in the host's.
+static __always_inline struct upid___ptop *own_pid(const struct task_struct___ptop *task, __u32 *level)
+{
+    struct pid___ptop *pid = BPF_CORE_READ(task, thread_pid);
+    *level = BPF_CORE_READ(pid, level);
+    if (*level == 0 || *level > 32)
+        return 0;
+    return (void *)pid + bpf_core_field_offset(pid->numbers) + *level * bpf_core_type_size(struct upid___ptop);
+}
+
 struct sched_process_exec_args {
     unsigned long long _pad;
     unsigned int filename; // __data_loc
@@ -266,11 +380,9 @@ static __always_inline int node_exec(struct sched_process_exec_args *ctx)
 
     // The process in its own pid namespace, and when that namespace's init
     // started: a container's start, and the entrypoint is its pid 1.
-    struct pid___ptop *pid = BPF_CORE_READ(task, thread_pid);
-    __u32 level = BPF_CORE_READ(pid, level);
-    if (level > 0 && level <= 32) {
-        struct upid___ptop *up = (void *)pid + bpf_core_field_offset(pid->numbers)
-                                 + level * bpf_core_type_size(struct upid___ptop);
+    __u32 level;
+    struct upid___ptop *up = own_pid(task, &level);
+    if (up) {
         e->w[0] = BPF_CORE_READ(up, nr);
         e->w[1] = level;
         e->v[1] = BPF_CORE_READ(up, ns, child_reaper, start_boottime);
@@ -341,9 +453,43 @@ static __always_inline __u64 sock_cgroup_id(const void *sk)
     return BPF_CORE_READ(cg, kn, id);
 }
 
+struct sock___err { int sk_err; } __attribute__((preserve_access_index));
+
+// A connection that ended in failure: the kernel leaves the reason in the
+// socket before it moves it to CLOSE, in any context (#236).
+static __always_inline int tcp_failure(struct sock_set_state_args *ctx)
+{
+    struct agg_key k = {};
+    const struct sock___err *sk = ctx->skaddr; // outside the macro, which would relocate ctx too
+    k.a = BPF_CORE_READ(sk, sk_err);
+    k.b = ctx->oldstate == TCP_SYN_SENT || ctx->oldstate == TCP_SYN_RECV;
+    if (ctx->oldstate == TCP_SYN_SENT)
+        k.kind = NODE_CONNECT_FAILURE; // no errno: given up by who opened it
+    else if (k.a == 0)
+        return 0;
+    else if (k.a == ECONNRESET || k.a == EPIPE)
+        k.kind = NODE_RESET;
+    else
+        k.kind = NODE_SOCK_ERROR;
+    k.cgroup_id = sock_cgroup_id(ctx->skaddr);
+    k.family = ctx->family;
+    if (k.b)
+        k.port = ctx->dport;
+    if (ctx->family == AF_INET)
+        __builtin_memcpy(k.peer, ctx->daddr, 4);
+    else
+        __builtin_memcpy(k.peer, ctx->daddr_v6, 16);
+    count(&k);
+    return 0;
+}
+
 static __always_inline int node_tcp(struct sock_set_state_args *ctx)
 {
     __u32 kind;
+    if (ctx->newstate == TCP_CLOSE && ctx->protocol == IPPROTO_TCP && (tcp_wants & TCP_FAILURES))
+        return tcp_failure(ctx);
+    if (!(tcp_wants & TCP_CORE))
+        return 0;
     if (ctx->newstate == TCP_SYN_SENT)
         kind = NODE_CONNECT; // in connect()
     else if (ctx->oldstate == TCP_SYN_RECV && ctx->newstate == TCP_ESTABLISHED)
@@ -455,5 +601,221 @@ int BPF_PROG(handle_node_mkdir, struct cgroup___ptop *cgrp, const char *path)
     __u64 t0 = cost_begin(NODE_MKDIR);
     node_mkdir(cgrp, path);
     cost_end(NODE_MKDIR, t0);
+    return 0;
+}
+
+// The ends of processes already recorded. Before 6.16 the event does not say
+// which thread was the last, and two that exit together can both look it.
+struct exit_key { __u64 start; __u32 tgid; __u32 _pad; };
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, 4096);
+    __type(key, struct exit_key);
+    __type(value, __u8);
+} node_exited SEC(".maps");
+
+struct trace_event_raw_sched_process_exit___ptop { _Bool group_dead; } __attribute__((preserve_access_index));
+
+// A process's end, at its last thread's. One that failed is a record, and so is
+// a pid namespace's init, whose end is a container's; the others are counted.
+static __always_inline int node_exit(struct trace_event_raw_sched_process_exit___ptop *ctx)
+{
+    struct task_struct___ptop *task = (void *)bpf_get_current_task();
+    struct signal_struct___ptop *sig = BPF_CORE_READ(task, signal);
+    struct task_struct___ptop *leader = BPF_CORE_READ(task, group_leader);
+    __u64 start = BPF_CORE_READ(leader, start_boottime);
+    __u32 tgid = bpf_get_current_pid_tgid() >> 32;
+    if (bpf_core_field_exists(ctx->group_dead)) {
+        if (!ctx->group_dead)
+            return 0;
+    } else {
+        if (BPF_CORE_READ(sig, live.counter) != 0)
+            return 0;
+        struct exit_key k = { .start = start, .tgid = tgid };
+        __u8 one = 1;
+        if (bpf_map_update_elem(&node_exited, &k, &one, BPF_NOEXIST) != 0)
+            return 0;
+    }
+    // What wait() reads (wait_task_zombie).
+    int status = BPF_CORE_READ(sig, flags) & SIGNAL_GROUP_EXIT ? BPF_CORE_READ(sig, group_exit_code)
+                                                                : BPF_CORE_READ(leader, exit_code);
+    __u32 level, nr = 0;
+    struct upid___ptop *up = own_pid(leader, &level);
+    if (up)
+        nr = BPF_CORE_READ(up, nr);
+    if (status == 0 && nr != 1) {
+        struct agg_key k = { .kind = NODE_EXIT };
+        k.cgroup_id = bpf_get_current_cgroup_id();
+        count(&k);
+        return 0;
+    }
+    struct node_event *e = bpf_ringbuf_reserve(&node_events, NODE_FIXED, 0);
+    if (!e) {
+        lost(NODE_EXIT);
+        return 0;
+    }
+    begin(e, NODE_EXIT);
+    by_current(e);
+    BPF_CORE_READ_STR_INTO(&e->comm, leader, comm);
+    e->v[0] = start;
+    e->w[0] = status;
+    e->w[1] = nr;
+    e->w[2] = level;
+    if (BPF_CORE_READ(sig, oom_mm))
+        e->flags |= NODE_F_OOM;
+    submit(e);
+    return 0;
+}
+
+SEC("tracepoint/sched/sched_process_exit")
+int handle_node_exit(struct trace_event_raw_sched_process_exit___ptop *ctx)
+{
+    __u64 t0 = cost_begin(NODE_EXIT);
+    node_exit(ctx);
+    cost_end(NODE_EXIT, t0);
+    return 0;
+}
+
+// The signals kept: the ones that end, stop or fault a process. A runtime's
+// own (SIGURG, SIGPROF, SIGCHLD, the real-time ones) are not failures, and
+// come by the thousand.
+#define BIT(n) (1u << (n))
+#define SIGNALS_KEPT (BIT(1) | BIT(2) | BIT(3) | BIT(4) | BIT(5) | BIT(6) | BIT(7) | BIT(8) | BIT(9) | \
+                      BIT(11) | BIT(13) | BIT(15) | BIT(19) | BIT(24) | BIT(25) | BIT(31))
+// HUP INT QUIT ILL TRAP ABRT BUS FPE KILL SEGV PIPE TERM STOP XCPU XFSZ SYS
+
+struct kernel_siginfo___ptop { int si_code; } __attribute__((preserve_access_index));
+
+// The last processes the kernel sent a SIGKILL: the OOM killer sends one and
+// then names its victim, by a pid whose cgroup can be gone when ptop looks.
+struct victim {
+    __u64 cgroup_id;
+    __u32 tgid;
+    __u32 uid;
+    char  comm[16];
+};
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, 1024);
+    __type(key, __u32);
+    __type(value, struct victim);
+} node_victims SEC(".maps");
+
+static __always_inline int node_signal(int sig, const struct kernel_siginfo___ptop *info,
+                                       const struct task_struct___ptop *task, int result)
+{
+    if (sig <= 0 || sig > 31 || !(SIGNALS_KEPT & BIT(sig & 31)))
+        return 0;
+    // SEND_SIG_NOINFO is 0, which reads as SI_USER, and SEND_SIG_PRIV is 1.
+    int code = 0;
+    if ((unsigned long)info == 1)
+        code = SI_KERNEL;
+    else
+        code = BPF_CORE_READ(info, si_code);
+    __u64 cgroup_id = task_cgroup_id(task);
+    __u32 tgid = BPF_CORE_READ(task, tgid), sender = bpf_get_current_pid_tgid() >> 32;
+    if (sig == SIGKILL && code == SI_KERNEL) {
+        struct victim v = { .cgroup_id = cgroup_id, .tgid = tgid };
+        v.uid = BPF_CORE_READ(task, cred, uid.val);
+        BPF_CORE_READ_STR_INTO(&v.comm, task, group_leader, comm);
+        __u32 pid = BPF_CORE_READ(task, pid);
+        bpf_map_update_elem(&node_victims, &pid, &v, BPF_ANY);
+    }
+    // One a process raised on itself, a fault among them, can come in a loop
+    // it handles; if it ends the process, the exit says so.
+    if (sender == tgid && sig != SIGKILL) {
+        struct agg_key k = { .kind = NODE_SIGNAL };
+        k.cgroup_id = cgroup_id;
+        k.a = sig;
+        k.b = code;
+        k.c = result;
+        count(&k);
+        return 0;
+    }
+    struct node_event *e = bpf_ringbuf_reserve(&node_events, NODE_FIXED, 0);
+    if (!e) {
+        lost(NODE_SIGNAL);
+        return 0;
+    }
+    begin(e, NODE_SIGNAL);
+    e->cgroup_id = cgroup_id;
+    e->pid  = tgid;
+    e->ppid = BPF_CORE_READ(task, real_parent, tgid);
+    e->uid  = BPF_CORE_READ(task, cred, uid.val);
+    BPF_CORE_READ_STR_INTO(&e->comm, task, group_leader, comm);
+    bpf_get_current_comm(e->pcomm, sizeof(e->pcomm));
+    e->v[0] = bpf_get_current_cgroup_id();
+    e->w[0] = sig;
+    e->w[1] = code;
+    e->w[2] = result;
+    e->w[3] = sender;
+    submit(e);
+    return 0;
+}
+
+SEC("tp_btf/signal_generate")
+int BPF_PROG(handle_node_signal, int sig, struct kernel_siginfo___ptop *info,
+             struct task_struct___ptop *task, int group, int result)
+{
+    __u64 t0 = cost_begin(NODE_SIGNAL);
+    node_signal(sig, info, task, result);
+    cost_end(NODE_SIGNAL, t0);
+    return 0;
+}
+
+struct mark_victim_args {
+    unsigned long long _pad;
+    int pid;
+};
+struct trace_event_raw_mark_victim___ptop {
+    unsigned long total_vm;
+    unsigned long anon_rss;
+    unsigned long file_rss;
+    unsigned long shmem_rss;
+    unsigned long pgtables;
+    short oom_score_adj;
+} __attribute__((preserve_access_index));
+
+// The OOM killer chose a task. The current one is whichever ran out, so nothing
+// is read from it.
+static __always_inline int node_oom(struct mark_victim_args *ctx)
+{
+    __u32 pid = ctx->pid;
+    struct node_event *e = bpf_ringbuf_reserve(&node_events, NODE_FIXED, 0);
+    if (!e) {
+        lost(NODE_OOM);
+        return 0;
+    }
+    begin(e, NODE_OOM);
+    e->pid = pid;
+    struct victim *v = bpf_map_lookup_elem(&node_victims, &pid);
+    if (v) {
+        e->flags |= NODE_F_VICTIM;
+        e->cgroup_id = v->cgroup_id;
+        e->pid = v->tgid;
+        e->uid = v->uid;
+        __builtin_memcpy(e->comm, v->comm, sizeof(e->comm));
+        bpf_map_delete_elem(&node_victims, &pid);
+    }
+    struct trace_event_raw_mark_victim___ptop *m = (void *)ctx;
+    if (bpf_core_field_exists(m->anon_rss)) {
+        e->flags |= NODE_F_COMPOSITION;
+        e->v[0] = m->anon_rss;
+        e->v[1] = m->file_rss;
+        e->v[2] = m->shmem_rss;
+        e->v[3] = m->total_vm;
+        e->w[0] = m->pgtables;
+        e->w[1] = m->oom_score_adj;
+    }
+    submit(e);
+    return 0;
+}
+
+SEC("tracepoint/oom/mark_victim")
+int handle_node_oom(struct mark_victim_args *ctx)
+{
+    __u64 t0 = cost_begin(NODE_OOM);
+    node_oom(ctx);
+    cost_end(NODE_OOM, t0);
     return 0;
 }

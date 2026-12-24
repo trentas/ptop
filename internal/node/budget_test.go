@@ -196,15 +196,15 @@ func TestDumpSaysWhatWasShedAndWhen(t *testing.T) {
 		t.Error("the execs went with the connections")
 	}
 	h, _ := dump(t, r, &pb.DumpRequest{})
-	if h.Complete || len(h.Sheds) != 2 || h.Sheds[0].To != nil || h.Sheds[0].Reason != hard ||
-		h.Probe.State != pb.ProbeState_PROBE_STATE_PARTIAL || !strings.Contains(h.Probe.Detail, "connections, credential changes") {
+	if h.Complete || len(h.Sheds) != 3 || h.Sheds[0].To != nil || h.Sheds[0].Reason != hard ||
+		h.Probe.State != pb.ProbeState_PROBE_STATE_PARTIAL || !strings.Contains(h.Probe.Detail, "failures, connections, credential changes") {
 		t.Errorf("shed: complete %v, %v, probe %v", h.Complete, h.Sheds, h.Probe)
 	}
-	if h, _ = dump(t, r, &pb.DumpRequest{Kinds: []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_EXEC}}); !h.Complete || len(h.Sheds) != 2 {
+	if h, _ = dump(t, r, &pb.DumpRequest{Kinds: []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_EXEC}}); !h.Complete || len(h.Sheds) != 3 {
 		t.Errorf("the execs alone, which were watched: complete %v, %v", h.Complete, h.Sheds)
 	}
 	f.load(0)
-	waitFor(t, func() bool { return f.Attached(bpf.NodeHookTCP) && f.Attached(bpf.NodeHookCred) })
+	waitFor(t, func() bool { return f.Attached(bpf.NodeHookOOM) && f.Attached(bpf.NodeHookTCP) && f.Attached(bpf.NodeHookCred) })
 	time.Sleep(5 * time.Millisecond)
 	after := time.Now()
 	h, _ = dump(t, r, &pb.DumpRequest{})
@@ -224,7 +224,7 @@ func TestAHookThatDoesNotComeBackStaysShed(t *testing.T) {
 	f.stay, f.cost = true, 0
 	f.mu.Unlock()
 	time.Sleep(400 * time.Millisecond)
-	if h, _ := dump(t, r, &pb.DumpRequest{}); h.Complete || len(h.Sheds) != 2 || h.Sheds[0].To != nil || h.Sheds[1].To != nil {
+	if h, _ := dump(t, r, &pb.DumpRequest{}); h.Complete || len(h.Sheds) != 3 || h.Sheds[0].To != nil || h.Sheds[2].To != nil {
 		t.Errorf("complete %v, %v", h.Complete, h.Sheds)
 	}
 }

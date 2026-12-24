@@ -7,23 +7,31 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/trentas/ptop/internal/bpf"
+	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
 
 var eventKinds = map[bpf.NodeKind]pb.NodeEventKind{
-	bpf.NodeExec:    pb.NodeEventKind_NODE_EVENT_KIND_EXEC,
-	bpf.NodeConnect: pb.NodeEventKind_NODE_EVENT_KIND_CONNECT,
-	bpf.NodeAccept:  pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT,
-	bpf.NodeCred:    pb.NodeEventKind_NODE_EVENT_KIND_CRED_CHANGE,
+	bpf.NodeExec:           pb.NodeEventKind_NODE_EVENT_KIND_EXEC,
+	bpf.NodeConnect:        pb.NodeEventKind_NODE_EVENT_KIND_CONNECT,
+	bpf.NodeAccept:         pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT,
+	bpf.NodeCred:           pb.NodeEventKind_NODE_EVENT_KIND_CRED_CHANGE,
+	bpf.NodeExit:           pb.NodeEventKind_NODE_EVENT_KIND_EXIT,
+	bpf.NodeSignal:         pb.NodeEventKind_NODE_EVENT_KIND_SIGNAL,
+	bpf.NodeOOM:            pb.NodeEventKind_NODE_EVENT_KIND_OOM_KILL,
+	bpf.NodeConnectFailure: pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE,
+	bpf.NodeReset:          pb.NodeEventKind_NODE_EVENT_KIND_RESET,
+	bpf.NodeSockError:      pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR,
 }
 
 // event puts a record on the wire's terms. boot is when the machine booted, on
 // the wall clock. Nil for a kind this build does not know.
-func event(rec bpf.NodeRecord, owner *pb.NodeOwner, boot time.Time) *pb.NodeEvent {
+func event(rec bpf.NodeRecord, own *owners, boot time.Time) *pb.NodeEvent {
 	kind, ok := eventKinds[rec.Kind]
 	if !ok {
 		return nil
 	}
+	owner := own.of(rec.CgroupID)
 	ev := &pb.NodeEvent{Time: timestamppb.New(boot.Add(rec.Boot)), Kind: kind, Owner: owner}
 	if rec.PID != 0 {
 		ev.Process = &pb.NodeProcess{
@@ -60,8 +68,96 @@ func event(rec bpf.NodeRecord, owner *pb.NodeOwner, boot time.Time) *pb.NodeEven
 		ev.Detail = &pb.NodeEvent_CredChange{CredChange: &pb.NodeCredChange{
 			Before: creds(rec.Old), After: creds(rec.New), ChildUserNamespace: rec.ChildUserNS,
 		}}
+	case bpf.NodeExit:
+		x := &pb.NodeExit{Status: exitStatus(rec.Status), OomKilled: rec.OOMKilled, PidInNamespace: rec.NamespacePID}
+		if rec.Started > 0 {
+			x.ProcessStarted = timestamppb.New(boot.Add(rec.Started))
+		}
+		ev.Detail = &pb.NodeEvent_Exit{Exit: x}
+	case bpf.NodeSignal:
+		g := signal(rec.Signal, rec.PID)
+		if g.Sender == pb.SignalSender_SIGNAL_SENDER_PROCESS {
+			g.SenderPid, g.SenderComm = rec.Signal.SenderPID, utf8(rec.Signal.SenderComm)
+			g.SenderOwner = own.of(rec.Signal.SenderCgroupID)
+		}
+		ev.Detail = &pb.NodeEvent_Signal{Signal: g}
+	case bpf.NodeOOM:
+		o := &pb.NodeOomKill{Kill: &pb.OomKillEvent{Pid: int32(rec.PID), Comm: utf8(rec.Comm)}}
+		if m := rec.Memory; m != nil {
+			o.Kill.Victim = &pb.OomVictimMemory{
+				TotalVmKb: m.VirtualKB, AnonRssKb: m.AnonKB, FileRssKb: m.FileKB, ShmemRssKb: m.ShmemKB,
+				PgtablesKb: m.PageTablesKB, OomScoreAdj: m.ScoreAdj, Uid: rec.UID,
+			}
+		}
+		if rec.VictimKnown {
+			o.LimitOwner = own.oomKill(rec.CgroupID, rec.Boot, o.Kill)
+		}
+		ev.Detail = &pb.NodeEvent_OomKill{OomKill: o}
 	}
 	return ev
+}
+
+// counted is failures the kernel counted together, on the wire's terms.
+func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Time) *pb.NodeEvent {
+	at := func(d time.Duration) *timestamppb.Timestamp { return timestamppb.New(boot.Add(d)) }
+	ev := &pb.NodeEvent{
+		Time: at(a.First), Kind: eventKinds[a.Kind], Owner: own.of(a.CgroupID),
+		Counted: &pb.NodeCounted{
+			IntervalStart: at(a.Interval), IntervalNs: uint64(every), Count: a.Count, First: at(a.First), Last: at(a.Last),
+		},
+	}
+	switch a.Kind {
+	case bpf.NodeExit:
+		ev.Kind = pb.NodeEventKind_NODE_EVENT_KIND_CLEAN_EXIT
+		ev.Detail = &pb.NodeEvent_Exit{Exit: &pb.NodeExit{Status: exitStatus(0)}}
+	case bpf.NodeSignal:
+		ev.Detail = &pb.NodeEvent_Signal{Signal: signal(a.Signal, a.Signal.SenderPID)} // raised on itself
+	default:
+		ev.Detail = &pb.NodeEvent_ConnectionFailure{ConnectionFailure: &pb.NodeConnectionFailure{
+			Reason: connectionReason(a), Errno: collector.ErrnoName(int(a.Errno)), Handshake: a.Handshake, Remote: a.Peer.String(),
+		}}
+	}
+	return ev
+}
+
+func exitStatus(status int32) *pb.ExitStatus {
+	e := collector.ExitStatusOfWait(uint32(status))
+	out := &pb.ExitStatus{Signal: e.Signal, Signo: e.Signo, CoreDumped: e.CoreDumped}
+	if e.Exited {
+		out.Status = &e.Status
+	}
+	return out
+}
+
+func signal(s bpf.NodeSignalInfo, receiver uint32) *pb.NodeSignal {
+	g := &pb.NodeSignal{Signal: collector.SignalName(s.Number), Signo: s.Number, Code: s.Code, Result: s.Result}
+	switch collector.SignalSenderOf(s.Number, s.Code, s.SenderPID, receiver) {
+	case collector.SignalSenderKernel:
+		g.Sender = pb.SignalSender_SIGNAL_SENDER_KERNEL
+	case collector.SignalSenderSelf:
+		g.Sender = pb.SignalSender_SIGNAL_SENDER_SELF
+	case collector.SignalSenderProcess:
+		g.Sender = pb.SignalSender_SIGNAL_SENDER_PROCESS
+	}
+	return g
+}
+
+// connectionReason classes a connection's end by the errno the kernel left on
+// its socket, as network.bpf.c does for a target (#236).
+func connectionReason(a bpf.NodeAggregate) string {
+	switch collector.ErrnoName(int(a.Errno)) {
+	case "":
+		return "abandoned"
+	case "ECONNREFUSED":
+		return "refused"
+	case "ECONNRESET", "EPIPE":
+		return "reset"
+	case "ETIMEDOUT":
+		return "timeout"
+	case "ENETUNREACH", "EHOSTUNREACH", "EHOSTDOWN", "ENONET":
+		return "unreachable"
+	}
+	return "error"
 }
 
 // utf8 makes a kernel string one protobuf takes.

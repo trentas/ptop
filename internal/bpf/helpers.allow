@@ -186,7 +186,9 @@ node.bpf.o      bpf_get_current_uid_gid
 node.bpf.o      bpf_get_prandom_u32
 node.bpf.o      bpf_ktime_get_boot_ns
 node.bpf.o      bpf_ktime_get_ns
+node.bpf.o      bpf_map_delete_elem
 node.bpf.o      bpf_map_lookup_elem
+node.bpf.o      bpf_map_update_elem
 node.bpf.o      bpf_probe_read_kernel
 node.bpf.o      bpf_probe_read_kernel_str
 node.bpf.o      bpf_ringbuf_query

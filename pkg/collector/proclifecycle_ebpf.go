@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/trentas/ptop/internal/bpf"
+	"github.com/trentas/ptop/internal/oom"
 )
 
 // ProcLifecycleEBPFCollector consumes the sched fork/exec/exit ring buffer of
@@ -26,7 +27,7 @@ type ProcLifecycleEBPFCollector struct {
 	// gaps are the tracer's, taken at Start: Stop clears the tracer.
 	gaps []string
 
-	oom   *oomJudge // whose limit an OOM kill enforced (#241)
+	oom   *oom.Judge // whose limit an OOM kill enforced (#241)
 	dedup exitDedup // one process exit per process
 
 	// grace is where the target's waits between its SIGTERM and its exit
@@ -55,10 +56,9 @@ func (c *ProcLifecycleEBPFCollector) Start(pid int) error {
 	if err != nil {
 		return fmt.Errorf("proc lifecycle eBPF: %w", err)
 	}
-	c.oom = newOOMJudge(cgroupRoot, monotonicNs)
+	c.oom = oom.New(cgroupRoot, monotonicNs)
 	if cg, err := CgroupOf(pid); err == nil {
-		c.oom.baseline(cg)
-		c.oom.tasks[int32(pid)] = cg
+		c.oom.SawTask(int32(pid), cg)
 	}
 	c.run(tracer)
 	return nil
@@ -73,7 +73,7 @@ func (c *ProcLifecycleEBPFCollector) StartTree(cgroup string) error {
 	if err != nil {
 		return fmt.Errorf("proc lifecycle eBPF: %w", err)
 	}
-	c.oom = newOOMJudge(cgroupRoot, monotonicNs)
+	c.oom = oom.New(cgroupRoot, monotonicNs)
 	// A tree is fork and exec bursts by design: the selftest's script makes
 	// ~150 records in ~100ms, and a build makes thousands. The 64 slots a
 	// pid target gets keep 48 of them for events, and a bus that falls behind
@@ -96,7 +96,7 @@ func (c *ProcLifecycleEBPFCollector) StartTreeTracked(m *bpf.TreeMembers) error 
 	if err != nil {
 		return fmt.Errorf("proc lifecycle eBPF: %w", err)
 	}
-	c.oom = newOOMJudge(cgroupRoot, monotonicNs)
+	c.oom = oom.New(cgroupRoot, monotonicNs)
 	c.ch = make(chan interface{}, lifecycleTreeQueue)
 	c.run(tracer)
 	return nil
@@ -218,7 +218,7 @@ func (c *ProcLifecycleEBPFCollector) readLoop(tracer *bpf.ProcTracer) {
 			// remember where it was, for a victim reaped before its OOM
 			// record is read (#265).
 			if cg, err := CgroupOf(int(rec.PID)); err == nil {
-				c.oom.sawTask(rec.PID, cg)
+				c.oom.SawTask(rec.PID, cg)
 			}
 		}
 		if rec.Kind == procKindExit {
@@ -226,10 +226,10 @@ func (c *ProcLifecycleEBPFCollector) readLoop(tracer *bpf.ProcTracer) {
 			// victim after it has sent the SIGKILL: the leader can be gone by
 			// then, with the process still there.
 			if rec.PID != rec.TGID {
-				c.oom.forgetTask(rec.PID)
+				c.oom.ForgetTask(rec.PID)
 			}
 			if rec.Flags&exitGroupDead != 0 {
-				c.oom.forgetTask(rec.TGID)
+				c.oom.ForgetTask(rec.TGID)
 			}
 		}
 		ev := decodeProcLifecycle(now, rec.Kind, rec.PID, rec.PPID,
@@ -286,8 +286,13 @@ func (c *ProcLifecycleEBPFCollector) graceExit(e *ExitStatus) {
 // victim in a cgroup of its own read "global" (#265).
 func (c *ProcLifecycleEBPFCollector) oomKill(now time.Time, rec bpf.ProcRecord) OOMKill {
 	var k OOMKill
-	if cg, firstHand, ok := c.oom.victimCgroup(rec.PID, CgroupOf); ok {
-		k = c.oom.judge(cg, firstHand, rec.TsNs)
+	if cg, firstHand, ok := c.oom.VictimCgroup(rec.PID, CgroupOf); ok {
+		v := c.oom.Judge(cg, firstHand, rec.TsNs)
+		k = OOMKill{Scope: OOMScope(v.Scope), LimitCgroup: v.LimitCgroup, LimitBytes: v.LimitBytes, GroupKill: v.GroupKill}
+		if v.Memory != nil {
+			m := OOMCgroupMemory(*v.Memory)
+			k.Cgroup = &m
+		}
 	}
 	k.Timestamp = now
 	k.PID = rec.PID

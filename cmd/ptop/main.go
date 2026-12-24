@@ -65,11 +65,12 @@ func main() {
 	reportPath := flag.String("report", "", "With -- <command>: write the JSON capture report of the command's tree here when the command exits (#226)")
 	var nodeMode nodeFlags
 	flag.BoolVar(&nodeMode.on, "node", false, "Node mode: record every process on the machine into a ring in memory, and send a window of it only when a client of --serve asks (#214)")
-	flag.StringVar(&nodeMode.events, "events", node.ClassSecurityCore, "With --node: the event classes to record, comma-separated. Known: "+node.KnownClasses())
-	flag.IntVar(&nodeMode.ringBytes, "node-ring-bytes", node.DefaultRingBytes, "With --node: the most memory the ring holds, in bytes")
-	flag.DurationVar(&nodeMode.ringAge, "node-ring-age", node.DefaultRingAge, "With --node: the oldest an event in the ring gets")
+	flag.StringVar(&nodeMode.events, "events", node.DefaultClasses, "With --node: the event classes to record, comma-separated. Known: "+node.KnownClasses())
+	flag.IntVar(&nodeMode.ringBytes, "node-ring-bytes", node.DefaultRingBytes, "With --node: the most memory the security-core events take, in bytes")
+	flag.IntVar(&nodeMode.failureRingBytes, "node-failure-ring-bytes", node.DefaultFailureRingBytes, "With --node: the most memory the failure events take, in bytes")
+	flag.DurationVar(&nodeMode.ringAge, "node-ring-age", node.DefaultRingAge, "With --node: the oldest a recorded event gets")
 	flag.Float64Var(&nodeMode.maxCPU, "node-max-cpu", node.DefaultMaxCPUPct, "With --node: the CPU it may cost, probes and ptop together, in % of one core. Over it, event kinds are shed in a fixed order, and dumps say when (#220)")
-	flag.IntVar(&nodeMode.maxMemory, "node-max-memory", node.DefaultMaxMemoryBytes>>20, "With --node: the memory it may take, in MiB. Over it, the ring holds less")
+	flag.IntVar(&nodeMode.maxMemory, "node-max-memory", node.DefaultMaxMemoryBytes>>20, "With --node: the memory it may take, in MiB. Over it, the rings hold less")
 	flag.BoolVar(&nodeMode.dryRun, "dry-run", false, "With --node: print the budget, how it is measured and what is shed first, and exit")
 	flag.Parse()
 
@@ -152,7 +153,7 @@ func main() {
 	}
 	if nodeMode.on {
 		if nodeMode.dryRun {
-			fmt.Print(nodeMode.options().Budget.Describe(nodeMode.ringBytes, nodeMode.ringAge))
+			fmt.Print(nodeMode.options().Budget.Describe(nodeMode.options().TotalRingBytes(), nodeMode.ringAge))
 			return
 		}
 		startPprof(*pprofAddr)

@@ -417,6 +417,8 @@ var tracepointRoles = map[string]struct {
 	// Node mode runs on whichever of its hooks attached (#214).
 	"node/handle_node_exec": {optional: true},
 	"node/handle_node_tcp":  {optional: true},
+	"node/handle_node_exit": {optional: true},
+	"node/handle_node_oom":  {optional: true},
 	// The byte lane from 6.4; the kprobes stand in for it.
 	"network/handle_send_length": {lane: netTracepointLaneName},
 	"network/handle_recv_length": {lane: netTracepointLaneName},

@@ -53,6 +53,9 @@ func errnoName(n int) string {
 	return "errno_" + strconv.Itoa(n)
 }
 
+// ErrnoName is errnoName, for node mode (#234).
+func ErrnoName(n int) string { return errnoName(n) }
+
 // networkKind is the network probe's kind for a failed call it also counts,
 // from the connection's side (#236): the errnos a TCP connection's end leaves
 // on its socket, on a call on a socket. The marks overlap, not identity: a

@@ -244,7 +244,7 @@ func gradeNodeCost(g *grader, axis string) (total float64, ok bool) {
 	}
 	defer stats.Close()
 	since := lastProgramID()
-	tr, err := bpf.OpenNodeTracer()
+	tr, err := bpf.OpenNodeTracer(bpf.NodeOptions{Core: true, Failures: true})
 	if err != nil {
 		g.broken(axis, "open the tracer", err)
 		return 0, false

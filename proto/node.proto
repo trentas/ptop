@@ -9,11 +9,18 @@ import "service.proto";
 option go_package = "github.com/trentas/ptop/pkg/streampb;streampb";
 
 // Node mode's flight recorder (#214): `ptop --node --serve <addr>`. It watches
-// every process on the machine, keeps what they did in a ring in ptop's
-// memory, and sends nothing until a client asks for a window of it.
+// every process on the machine, keeps what they did, and what failed, in rings
+// in ptop's memory, and sends nothing until a client asks for a window: all of
+// it (Dump), or its counts (Summarize).
 
-// NodeEventKind is what a NodeEvent is. All of them are the security-core
-// class.
+// NodeEventClass is a set of kinds with a ring of its own.
+enum NodeEventClass {
+  NODE_EVENT_CLASS_UNSPECIFIED = 0;
+  NODE_EVENT_CLASS_SECURITY_CORE = 1; // execs, connections, credential changes
+  NODE_EVENT_CLASS_FAILURE = 2; // what failed (#234)
+}
+
+// NodeEventKind is what a NodeEvent is.
 enum NodeEventKind {
   NODE_EVENT_KIND_UNSPECIFIED = 0;
   NODE_EVENT_KIND_EXEC = 1;
@@ -23,6 +30,33 @@ enum NodeEventKind {
   NODE_EVENT_KIND_ACCEPT = 3;
   // A task's uid, euid or effective capabilities changed.
   NODE_EVENT_KIND_CRED_CHANGE = 4;
+
+  // The failure class.
+
+  // A process ended with a code other than 0 or by a signal, or it was the
+  // first process of a pid namespace, whose end is a container's.
+  NODE_EVENT_KIND_EXIT = 5;
+  // Every other process's end, with code 0. Counted by interval.
+  NODE_EVENT_KIND_CLEAN_EXIT = 6;
+  // One of HUP, INT, QUIT, ILL, TRAP, ABRT, BUS, FPE, KILL, SEGV, PIPE, TERM,
+  // STOP, XCPU, XFSZ and SYS was generated. One a process raised on itself, a
+  // fault among them, is counted by interval, SIGKILL excepted.
+  NODE_EVENT_KIND_SIGNAL = 7;
+  NODE_EVENT_KIND_OOM_KILL = 8;
+  // A TCP connection that never established. Counted by interval, as are the
+  // next two.
+  NODE_EVENT_KIND_CONNECT_FAILURE = 9;
+  // The peer reset an established connection.
+  NODE_EVENT_KIND_RESET = 10;
+  // Another error ended an established connection: a timeout, an ICMP.
+  NODE_EVENT_KIND_SOCK_ERROR = 11;
+  // Kinds of the class that no ptop records yet. A summary lists them, so that
+  // their absence is not read as nothing.
+  NODE_EVENT_KIND_SYSCALL_ERROR = 12;
+  NODE_EVENT_KIND_ACCEPT_OVERFLOW = 13;
+  NODE_EVENT_KIND_DNS_FAILURE = 14;
+  NODE_EVENT_KIND_NODE_EVENT = 15;
+  NODE_EVENT_KIND_CONFIG_REPLACED = 16;
 }
 
 // NodeAttribution is how much is known of whose an event is.
@@ -73,7 +107,66 @@ message NodeEvent {
     NodeExec exec = 5;
     NodeConnection connection = 6;
     NodeCredChange cred_change = 7;
+    NodeExit exit = 8;
+    NodeSignal signal = 9;
+    NodeOomKill oom_kill = 10;
+    NodeConnectionFailure connection_failure = 11;
   }
+  // Set on failures counted together, which have no process: time is the first.
+  NodeCounted counted = 12;
+}
+
+// NodeCounted is failures of one kind, one owner and the same fields, counted
+// over one interval.
+message NodeCounted {
+  google.protobuf.Timestamp interval_start = 1;
+  uint64 interval_ns = 2;
+  uint64 count = 3;
+  google.protobuf.Timestamp first = 4;
+  google.protobuf.Timestamp last = 5;
+}
+
+// NodeExit is a process's end.
+message NodeExit {
+  ExitStatus status = 1;
+  bool oom_killed = 2; // the OOM killer had chosen it
+  uint32 pid_in_namespace = 3; // as NodeExec's
+  google.protobuf.Timestamp process_started = 4;
+}
+
+// NodeSignal is a signal generated for the event's process.
+message NodeSignal {
+  string signal = 1; // "SIGKILL", …
+  int32 signo = 2;
+  int32 code = 3; // si_code
+  // The kernel's TRACE_SIGNAL_*: 0 delivered, 1 ignored, 2 already pending, 3
+  // and 4 dropped.
+  int32 result = 4;
+  SignalSender sender = 5;
+  // Who sent it. Set for PROCESS alone.
+  uint32 sender_pid = 6;
+  string sender_comm = 7;
+  NodeOwner sender_owner = 8;
+}
+
+// NodeOomKill is a kill by the kernel's OOM killer. The event's owner is the
+// victim's.
+message NodeOomKill {
+  OomKillEvent kill = 1;
+  // Whose the cgroup is whose limit was reached: a container's, a pod's, or a
+  // slice of the host's. Absent when no limit was, or it is not known.
+  NodeOwner limit_owner = 2;
+}
+
+// NodeConnectionFailure is how a TCP connection ended.
+message NodeConnectionFailure {
+  // NetErrorEvent.kind's: "refused", "reset", "timeout", "unreachable",
+  // "abandoned" or "error".
+  string reason = 1;
+  string errno = 2; // "" for "abandoned": its owner gave up
+  bool handshake = 3; // it never established
+  // ip:port, the port 0 once it had established: it may be a client's own.
+  string remote = 4;
 }
 
 // NodeExec is a program started. Facts, not verdicts: an interactive shell in
@@ -131,6 +224,8 @@ message DumpRequest {
   google.protobuf.Timestamp to = 2; // absent: now
   repeated string pod_uids = 3;
   repeated string container_ids = 4; // whole ids, or a prefix of 12 or more
+  // Empty: every kind of the security core. The failure class's are sent when
+  // they are named.
   repeated NodeEventKind kinds = 5;
   // Send the events whose owner is unresolved too, whatever pod_uids and
   // container_ids say. The header counts them either way.
@@ -151,8 +246,8 @@ message DumpHeader {
   // The window sent, after the request's defaults.
   google.protobuf.Timestamp from = 1;
   google.protobuf.Timestamp to = 2;
-  // The ring holds everything recorded since then: the recorder's start, or
-  // the last record evicted for room or age.
+  // The rings hold everything recorded since then, of the kinds asked for: the
+  // recorder's start, or the last record evicted for room or age.
   google.protobuf.Timestamp covered_from = 3;
   // The window is whole for the kinds asked for: it begins no earlier than
   // covered_from, does not end in the future, and none of them was lost or
@@ -168,11 +263,12 @@ message DumpHeader {
   // sheds.
   ProbeInfo probe = 8;
   PtopBuild ptop = 9;
-  NodeRing ring = 10;
+  NodeRing ring = 10; // the security core's
   // The times in the window when some kinds were not watched, to stay within
   // the budget (#220). No event of theirs then is not "nothing happened".
   repeated NodeShed sheds = 11;
   NodeBudget budget = 12;
+  NodeRing failure_ring = 13;
 }
 
 enum NodeShedReason {
@@ -212,6 +308,9 @@ message NodeLoss {
   // leave the window incomplete.
   NodeEventKind kind = 3;
   uint64 records = 4;
+  // Runs of the kind's program the kernel skipped, because it was already
+  // running on that CPU: each may be an event missed, or none.
+  bool skipped_runs = 5;
 }
 
 // NodeRing is the ring's bounds and what it holds.
@@ -222,10 +321,146 @@ message NodeRing {
   uint64 events = 4;
 }
 
+// SummarizeRequest asks for the counts of a window, by workload.
+message SummarizeRequest {
+  google.protobuf.Timestamp from = 1; // absent: as far back as every class covers
+  google.protobuf.Timestamp to = 2; // absent: now
+  // Which workloads. All of these empty: every one with an event. One that is
+  // named is in the answer with or without events.
+  repeated uint64 cgroup_ids = 3; // each with the cgroups below it
+  repeated string pod_uids = 4;
+  repeated NodeEventClass classes = 5; // empty: every class
+}
+
+// NodeCountAbsence is why a count is not given.
+enum NodeCountAbsence {
+  NODE_COUNT_ABSENCE_UNSPECIFIED = 0; // it is given
+  // The ring does not go back to the start of the window, or the window ends
+  // in the future.
+  NODE_COUNT_ABSENCE_NOT_COVERED = 1;
+  NODE_COUNT_ABSENCE_UNSUPPORTED_KERNEL = 2; // its hook did not attach
+  NODE_COUNT_ABSENCE_SHED = 3; // off for part of the window, for the budget
+  NODE_COUNT_ABSENCE_DISABLED = 4; // its class is not in --events
+  NODE_COUNT_ABSENCE_NOT_IMPLEMENTED = 5; // by this ptop
+  // Records were lost in the window, or may have been.
+  NODE_COUNT_ABSENCE_LOST = 6;
+  // Failures counted together lie across an edge of the window: how many are
+  // inside is between at_least and at_most.
+  NODE_COUNT_ABSENCE_INTERVAL_CUT = 7;
+  // Events of the kind whose owner is unresolved may be this workload's.
+  NODE_COUNT_ABSENCE_UNRESOLVED = 8;
+  // No cgroup of this pod, or of this id, is known.
+  NODE_COUNT_ABSENCE_UNKNOWN_WORKLOAD = 9;
+}
+
+// SummarizeResponse is a window's counts. It holds no path, argument or address:
+// Dump does.
+message SummarizeResponse {
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+  repeated NodeClassCoverage coverage = 3;
+  // Every kind of the classes asked for, and whether the whole window of it was
+  // recorded. Where it was, a kind with no count in a workload is a 0.
+  repeated NodeKindStatus kinds = 4;
+  repeated NodeWorkload workloads = 5;
+  uint64 omitted_workloads = 6; // past the first 1,000, by events
+  ProbeInfo probe = 7;
+  PtopBuild ptop = 8;
+  NodeBudget budget = 9;
+}
+
+message NodeClassCoverage {
+  NodeEventClass class = 1;
+  google.protobuf.Timestamp covered_from = 2;
+  NodeRing ring = 3;
+  repeated NodeShed sheds = 4; // that overlap the window
+  repeated NodeLoss losses = 5;
+}
+
+message NodeKindStatus {
+  NodeEventKind kind = 1;
+  NodeCountAbsence absence = 2; // unspecified: the whole window was recorded
+  string detail = 3;
+}
+
+// NodeWorkload is a pod, or a container or cgroup outside of one.
+message NodeWorkload {
+  // A pod's has no container and no cgroup.
+  NodeOwner owner = 1;
+  repeated NodeKindCount counts = 2; // one for every kind asked for
+}
+
+message NodeKindCount {
+  NodeEventKind kind = 1;
+  // Given only when the kind was recorded for the whole window: a 0 is a
+  // measurement.
+  optional uint64 count = 2;
+  NodeCountAbsence absence = 3;
+  // What was recorded in the window, when count is not given. at_most is given
+  // for INTERVAL_CUT alone.
+  optional uint64 at_least = 4;
+  optional uint64 at_most = 5;
+  google.protobuf.Timestamp first = 6;
+  google.protobuf.Timestamp last = 7;
+  // The same events by their fields, the most first. Failure kinds only.
+  repeated NodeFailureRow rows = 8;
+  uint64 omitted_rows = 9; // past the first 64
+}
+
+// NodeFailureRow is a kind's events that share every field below.
+message NodeFailureRow {
+  uint64 count = 1; // at least: with those counted across the window's edges, at_most
+  optional uint64 at_most = 2;
+  google.protobuf.Timestamp first = 3;
+  google.protobuf.Timestamp last = 4;
+  string container_id = 5;
+  oneof fields {
+    NodeExitFields exit = 6;
+    NodeSignalFields signal = 7;
+    NodeOomFields oom_kill = 8;
+    NodeConnectionFields connection = 9;
+  }
+}
+
+message NodeExitFields {
+  optional int32 status = 1; // absent when a signal ended it
+  string signal = 2;
+  bool core_dumped = 3;
+  bool oom_killed = 4;
+  bool namespace_init = 5; // the container's first process
+}
+
+message NodeSignalFields {
+  string signal = 1;
+  int32 code = 2;
+  int32 result = 3;
+  SignalSender sender = 4;
+  string sender_comm = 5; // for PROCESS
+  // For PROCESS: whose the sender is.
+  NodeAttribution sender_attribution = 6;
+  // For PROCESS: the sender is in the same pod, or the same cgroup.
+  bool sender_same_workload = 7;
+}
+
+message NodeOomFields {
+  OomScope scope = 1;
+  NodeAttribution limit_attribution = 2; // whose the limit is
+  uint64 limit_bytes = 3;
+  bool group_kill = 4;
+}
+
+message NodeConnectionFields {
+  string reason = 1;
+  string errno = 2;
+  bool handshake = 3;
+}
+
 // NodeRecorderService is what a node-mode server offers. It does not offer
 // EventStreamService: there is no target to subscribe to.
 service NodeRecorderService {
   // Dump sends the ring's records of a window. Records the kernel has made
   // and ptop has not read yet are read first.
   rpc Dump(DumpRequest) returns (stream DumpResponse);
+  // Summarize counts a window's events by workload, kind and closed fields.
+  rpc Summarize(SummarizeRequest) returns (SummarizeResponse);
 }

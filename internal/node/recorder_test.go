@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/netip"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -27,7 +29,11 @@ type fake struct {
 	ns   float64
 	read time.Time
 	stay bool // Attach fails
-	shut bool
+
+	skipped map[bpf.NodeHook]uint64
+	missing map[bpf.NodeHook]string
+	aggs    []bpf.NodeAggregate
+	shut    bool
 }
 
 func (f *fake) Attach(h bpf.NodeHook) error {
@@ -56,6 +62,29 @@ func (f *fake) Cost() (bpf.NodeCost, error) {
 	return bpf.NodeCost{Ns: f.ns}, nil
 }
 func (f *fake) MapBytes() uint64 { return 0 }
+func (f *fake) Skipped() map[bpf.NodeHook]uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.skipped)
+}
+func (f *fake) Missing() map[bpf.NodeHook]string { return f.missing }
+func (f *fake) AggInterval() time.Duration       { return aggEvery }
+func (f *fake) Aggregates(done time.Duration) (ended, open []bpf.NodeAggregate, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.aggs {
+		if a.Interval+aggEvery <= done {
+			ended = append(ended, a)
+		} else {
+			open = append(open, a)
+		}
+	}
+	f.aggs = slices.Clone(open)
+	return ended, open, nil
+}
+
+const aggEvery = 10 * time.Second
+
 func (f *fake) load(pct float64) { f.mu.Lock(); f.cost = pct; f.mu.Unlock() }
 
 const flushMark = ^bpf.NodeKind(0)
@@ -280,6 +309,7 @@ func TestDumpAfterCloseIsRefused(t *testing.T) {
 // The program of a container's own image, and one dropped into it since.
 func TestExecSaysWhetherItsFileCameAfterTheContainer(t *testing.T) {
 	boot := time.Unix(1_700_000_000, 0)
+	own, _ := testOwners(t)
 	rec := bpf.NodeRecord{Kind: bpf.NodeExec, NamespacePID: 7, NamespaceBoot: 100 * time.Second}
 	for _, c := range []struct {
 		name    string
@@ -293,7 +323,7 @@ func TestExecSaysWhetherItsFileCameAfterTheContainer(t *testing.T) {
 		{"no file read", time.Time{}, 100 * time.Second, nil},
 	} {
 		rec.FileChanged, rec.NamespaceBoot = c.changed, c.nsBoot
-		got := event(rec, &pb.NodeOwner{}, boot).GetExec().FileChangedAfterStart
+		got := event(rec, own, boot).GetExec().FileChangedAfterStart
 		if (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
 			t.Errorf("%s: %v", c.name, got)
 		}
@@ -323,10 +353,18 @@ func TestCheckRequest(t *testing.T) {
 	}
 }
 
-func TestCheckClasses(t *testing.T) {
-	for spec, ok := range map[string]bool{"security-core": true, " security-core ": true, "": false, "health": false, "security-core,": false} {
-		if err := CheckClasses(spec); (err == nil) != ok {
-			t.Errorf("%q: %v", spec, err)
+func TestParseClasses(t *testing.T) {
+	both := bpf.NodeOptions{Core: true, Failures: true}
+	for spec, want := range map[string]bpf.NodeOptions{
+		"security-core": {Core: true}, " failure ": {Failures: true}, DefaultClasses: both, "failure, security-core": both,
+	} {
+		if got, err := ParseClasses(spec); err != nil || got != want {
+			t.Errorf("%q: %+v, %v", spec, got, err)
+		}
+	}
+	for _, spec := range []string{"", "health", "security-core,"} {
+		if _, err := ParseClasses(spec); err == nil {
+			t.Errorf("%q was taken", spec)
 		}
 	}
 }
