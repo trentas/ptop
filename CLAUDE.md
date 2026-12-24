@@ -581,15 +581,23 @@ reasons, both structural:
 
 `cpu.bpf.c` now brackets the target's slices at `sched_switch` and accumulates
 nanoseconds, which is the same quantity `/proc` reports as `utime+stime`, at
-nanosecond resolution and with no rate to assume. Measured against
-`sum_exec_runtime` over a duty-cycle sweep, it agrees to within about one
-percent of the reading at every point from 2.5% to 400% of a core, and where
-the truth moves the axis moves with it.
+nanosecond resolution and with no rate to assume. Where the truth moves the
+axis moves with it.
+
+It reads a little under `/proc` for a target that sleeps often. The kernel
+starts a slice's clock before the switch, the axis at it: 14µs before when the
+thread woke an idle CPU, 2µs otherwise (arm64 VM, 7.3, `ktime - se.exec_start`
+at both ends of a slice). At 100 wakeups a second that is 0.14% of a core.
 
 `cmd/ebpfselftest` is the gate: it runs the same pair the report was about —
-one workload at a few percent of a core, one at ten times that — and fails if
-the axis and `/proc` disagree by more than 15%. The quiet point is the one that
-matters, because a full CPU burn is the single case the old sampler got right.
+one workload at a few percent of a core, one at ten times that. The target is a
+C program of one thread, and the axis must read between what its bursts took by
+its own clock and what `/proc` says, ±1%: 83.5ms between 76.7 and 89.3 at the
+quiet point, 758.5 between 751.7 and 763 at the other. The quiet point is the
+one that matters, because a full CPU burn is the single case the old sampler
+got right. It used to be graded against `/proc` alone, ±15%, on the selftest
+itself. Most of that process's slices are the Go runtime's, and the wakeups put
+a right axis 16% off.
 
 The general rule: sampling estimates *where* time went (which stack, which call
 site) and is the only affordable way to get that. It is the wrong instrument
