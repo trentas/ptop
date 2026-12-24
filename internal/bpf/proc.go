@@ -55,9 +55,9 @@ type ProcRecord struct {
 // carries group_dead.
 var deriveGroupDead atomic.Bool
 
-// DeriveGroupDeadForSelftest makes every proc tracer opened from now on take
-// the pre-6.16 path, until restore is called. The selftest's exits case is
-// its one caller: CI's kernels have the field, so the path older kernels run
+// DeriveGroupDeadForSelftest makes every proc and node tracer opened from now
+// on take the pre-6.16 path, until restore is called. The selftest's exits and
+// nodefail cases are its callers: CI's kernels have the field, so the path older kernels run
 // would otherwise go ungraded.
 func DeriveGroupDeadForSelftest() (restore func()) {
 	deriveGroupDead.Store(true)

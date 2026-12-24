@@ -139,6 +139,11 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 	if err := spec.Variables["wake_bytes"].Set(uint64(ring.MaxEntries / 4)); err != nil {
 		return nil, fmt.Errorf("node: set wake_bytes: %w", err)
 	}
+	if deriveGroupDead.Load() {
+		if err := spec.Variables["derive_group_dead"].Set(uint32(1)); err != nil {
+			return nil, fmt.Errorf("node: set derive_group_dead: %w", err)
+		}
+	}
 	if err := spec.Variables["agg_interval_ns"].Set(uint64(opts.AggInterval)); err != nil {
 		return nil, fmt.Errorf("node: set agg_interval_ns: %w", err)
 	}

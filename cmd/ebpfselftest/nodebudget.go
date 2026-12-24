@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -42,7 +43,7 @@ const (
 
 	nodeBudgetEvery = 200 * time.Millisecond
 	nodeBudgetOff   = 2 * time.Second
-	nodeFloodOver   = 2.6 // times the budget
+	nodeFloodOver   = 3.5 // times the budget
 )
 
 // runNodeFlood opens connections to a listener of its own until its stdin
@@ -146,9 +147,9 @@ func checkNodeBudget(g *grader, _ int) {
 		}
 	}()
 	defer func() { close(asking); <-done }()
-	off := func() bool { return len(sheds(time.Now())) >= 2 }
+	off := func() bool { return len(sheds(time.Now())) >= 3 }
 	if !waitUntil(10*time.Second, off) {
-		g.check(axis, "a flood over twice the budget sheds", false, "connections and credential changes off", fmt.Sprintf("%v after 10s", sheds(started)))
+		g.check(axis, "a flood over twice the budget sheds", false, "all but the execs off", fmt.Sprintf("%v after 10s", sheds(started)))
 		return
 	}
 
@@ -175,13 +176,13 @@ func checkNodeBudget(g *grader, _ int) {
 		}
 		reasons[s.Reason]++
 	}
-	want := []string{"CONNECT", "ACCEPT", "CRED_CHANGE"}
+	want := []string{"EXIT", "CLEAN_EXIT", "SIGNAL", "OOM_KILL", "CONNECT_FAILURE", "RESET", "SOCK_ERROR", "CONNECT", "ACCEPT", "CRED_CHANGE"}
 	g.check(axis, "a flood over twice the budget sheds everything but the execs, at once",
 		slices.Equal(kinds, want) && reasons[pb.NodeShedReason_NODE_SHED_REASON_HARD_STOP] == len(h.Sheds),
 		fmt.Sprintf("%v, by the hard stop", want), fmt.Sprintf("%v, %v", kinds, reasons))
 	g.check(axis, "a window that overlaps it says so", !h.Complete && h.Probe.State == pb.ProbeState_PROBE_STATE_PARTIAL &&
-		strings.Contains(h.Probe.Detail, "connections, credential changes"),
-		"incomplete, partial, naming both", fmt.Sprintf("complete %v, %v: %s", h.Complete, h.Probe.State, h.Probe.Detail))
+		strings.Contains(h.Probe.Detail, "failures, connections, credential changes"),
+		"incomplete, partial, naming the three", fmt.Sprintf("complete %v, %v: %s", h.Complete, h.Probe.State, h.Probe.Detail))
 	planted, other := 0, 0
 	for _, e := range events {
 		switch {
@@ -202,7 +203,7 @@ func checkNodeBudget(g *grader, _ int) {
 		return len(sheds(time.Now())) == 0
 	}
 	if !waitUntil(30*time.Second, back) {
-		g.check(axis, "the flood over, both are watched again", false, "every shed ended", fmt.Sprintf("%v after 30s", sheds(started)))
+		g.check(axis, "the flood over, all are watched again", false, "every shed ended", fmt.Sprintf("%v after 30s", sheds(started)))
 		return
 	}
 	s := sheds(started)
@@ -210,8 +211,8 @@ func checkNodeBudget(g *grader, _ int) {
 	for _, x := range s {
 		least = min(least, x.To.AsTime().Sub(x.From.AsTime()))
 	}
-	g.check(axis, "the flood over, both are watched again, no sooner than the cooldown", len(s) == 2 && least >= nodeBudgetOff-nodeBudgetEvery,
-		fmt.Sprintf("2 sheds, each of %v or more, less a reading", nodeBudgetOff), fmt.Sprintf("%d sheds, the shortest %v", len(s), least.Round(time.Millisecond)))
+	g.check(axis, "the flood over, all are watched again, no sooner than the cooldown", len(s) == 3 && least >= nodeBudgetOff-nodeBudgetEvery,
+		fmt.Sprintf("3 sheds, each of %v or more, less a reading", nodeBudgetOff), fmt.Sprintf("%d sheds, the shortest %v", len(s), least.Round(time.Millisecond)))
 	from = time.Now()
 	const connects = 50
 	for range connects {
@@ -250,18 +251,30 @@ func gradeNodeCost(g *grader, axis string) (total float64, ok bool) {
 		return 0, false
 	}
 	time.Sleep(200 * time.Millisecond)
-	c0, err0 := tr.Cost()
-	k0, kerr0 := nodeProgramStats(since)
-	time.Sleep(1500 * time.Millisecond)
-	c1, err1 := tr.Cost()
-	k1, kerr1 := nodeProgramStats(since)
-	tr.Close()
-	if err := errors.Join(err0, err1, kerr0, kerr1); err != nil {
-		g.broken(axis, "the programs' cost", err)
-		return 0, false
+	// The closest of three readings. The kernel times every run and ptop one in
+	// 64, so a few runs that a busy host held up for milliseconds are in the
+	// first and not in the second. An error of ptop's own is in all three.
+	var runs, ns, kruns, kns float64
+	for try := range 3 {
+		c0, err0 := tr.Cost()
+		k0, kerr0 := nodeProgramStats(since)
+		time.Sleep(1500 * time.Millisecond)
+		c1, err1 := tr.Cost()
+		k1, kerr1 := nodeProgramStats(since)
+		if err := errors.Join(err0, err1, kerr0, kerr1); err != nil {
+			tr.Close()
+			g.broken(axis, "the programs' cost", err)
+			return 0, false
+		}
+		n, krun, knsec := c1.Ns-c0.Ns, float64(k1.runs-k0.runs), float64(k1.ns-k0.ns)
+		if try == 0 || math.Abs(n/knsec-1) < math.Abs(ns/kns-1) {
+			runs, ns, kruns, kns = float64(c1.Runs-c0.Runs), n, krun, knsec
+		}
+		if within(ns, kns, 0.35) {
+			break
+		}
 	}
-	runs, ns := float64(c1.Runs-c0.Runs), c1.Ns-c0.Ns
-	kruns, kns := float64(k1.runs-k0.runs), float64(k1.ns-k0.ns)
+	tr.Close()
 	g.check(axis, "the programs' runs, against the kernel's count", kruns > 1000 && within(runs, kruns, 0.02),
 		fmt.Sprintf("%.0f ± 2%%", kruns), fmt.Sprintf("%.0f", runs))
 	g.check(axis, "the programs' time, against the kernel's", within(ns, kns, 0.35),

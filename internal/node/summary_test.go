@@ -99,8 +99,8 @@ func TestSummaryCountsByWorkload(t *testing.T) {
 	f.mu.Unlock()
 	time.Sleep(time.Millisecond)
 
-	s := summarize(t, r, &pb.SummarizeRequest{From: timestamppb.New(began), PodUids: []string{podUID}, CgroupIds: []uint64{10, 9}})
-	if len(s.Workloads) != 3 {
+	s := summarize(t, r, &pb.SummarizeRequest{From: timestamppb.New(began), PodUids: []string{podUID}, CgroupIds: []uint64{10, 9, 8}})
+	if len(s.Workloads) != 4 {
 		t.Fatalf("%d workloads", len(s.Workloads))
 	}
 	for _, c := range []struct {
@@ -108,16 +108,17 @@ func TestSummaryCountsByWorkload(t *testing.T) {
 		kind pb.NodeEventKind
 		want string
 	}{
-		{2, kExit, "3"}, {1, kExit, "3"}, {0, kExit, "1"},
-		{2, kClean, "0"}, {2, kExec, "1"}, {2, kSignal, "1"}, {2, kOOM, "0"},
-		{2, kConnect, "40"}, {0, kConnect, "0"}, {2, kReset, "0"},
-		{2, kSyscall, "NOT_IMPLEMENTED"},
+		{3, kExit, "3"}, {1, kExit, "3"}, {0, kExit, "1"},
+		{2, kExit, "3"}, // the pod's own cgroup: what is below it
+		{3, kClean, "0"}, {3, kExec, "1"}, {3, kSignal, "1"}, {3, kOOM, "0"},
+		{3, kConnect, "40"}, {0, kConnect, "0"}, {3, kReset, "0"},
+		{3, kSyscall, "NOT_IMPLEMENTED"},
 	} {
 		if got := say(countOf(t, s.Workloads[c.w], c.kind)); got != c.want {
 			t.Errorf("workload %d, %v: %s, want %s", c.w, c.kind, got, c.want)
 		}
 	}
-	pod := s.Workloads[2]
+	pod := s.Workloads[3]
 	if pod.Owner.PodUid != podUID || pod.Owner.ContainerId != "" || pod.Owner.CgroupPath != "" {
 		t.Errorf("the pod's owner: %v", pod.Owner)
 	}

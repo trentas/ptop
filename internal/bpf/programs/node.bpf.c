@@ -453,7 +453,7 @@ static __always_inline __u64 sock_cgroup_id(const void *sk)
     return BPF_CORE_READ(cg, kn, id);
 }
 
-struct sock___err { int sk_err; } __attribute__((preserve_access_index));
+struct sock___err { int sk_err; void *sk_socket; } __attribute__((preserve_access_index));
 
 // A connection that ended in failure: the kernel leaves the reason in the
 // socket before it moves it to CLOSE, in any context (#236).
@@ -465,8 +465,8 @@ static __always_inline int tcp_failure(struct sock_set_state_args *ctx)
     k.b = ctx->oldstate == TCP_SYN_SENT || ctx->oldstate == TCP_SYN_RECV;
     if (ctx->oldstate == TCP_SYN_SENT)
         k.kind = NODE_CONNECT_FAILURE; // no errno: given up by who opened it
-    else if (k.a == 0)
-        return 0;
+    else if (k.a == 0 || !BPF_CORE_READ(sk, sk_socket))
+        return 0; // an orderly close, or its owner had closed it: nobody was left to fail
     else if (k.a == ECONNRESET || k.a == EPIPE)
         k.kind = NODE_RESET;
     else
@@ -614,19 +614,26 @@ struct {
     __type(value, __u8);
 } node_exited SEC(".maps");
 
+// The event's own record from 6.16, which added group_dead. Before, it is
+// sched_process_template's, and this type is absent.
 struct trace_event_raw_sched_process_exit___ptop { _Bool group_dead; } __attribute__((preserve_access_index));
+struct sched_process_exit_args { unsigned long long _pad; };
+
+// Set by the selftest to grade the path before 6.16 on a kernel past it.
+const volatile __u32 derive_group_dead = 0;
 
 // A process's end, at its last thread's. One that failed is a record, and so is
 // a pid namespace's init, whose end is a container's; the others are counted.
-static __always_inline int node_exit(struct trace_event_raw_sched_process_exit___ptop *ctx)
+static __always_inline int node_exit(void *ctx)
 {
     struct task_struct___ptop *task = (void *)bpf_get_current_task();
     struct signal_struct___ptop *sig = BPF_CORE_READ(task, signal);
     struct task_struct___ptop *leader = BPF_CORE_READ(task, group_leader);
     __u64 start = BPF_CORE_READ(leader, start_boottime);
     __u32 tgid = bpf_get_current_pid_tgid() >> 32;
-    if (bpf_core_field_exists(ctx->group_dead)) {
-        if (!ctx->group_dead)
+    struct trace_event_raw_sched_process_exit___ptop *own = ctx;
+    if (!derive_group_dead && bpf_core_field_exists(own->group_dead)) {
+        if (!own->group_dead)
             return 0;
     } else {
         if (BPF_CORE_READ(sig, live.counter) != 0)
@@ -668,7 +675,7 @@ static __always_inline int node_exit(struct trace_event_raw_sched_process_exit__
 }
 
 SEC("tracepoint/sched/sched_process_exit")
-int handle_node_exit(struct trace_event_raw_sched_process_exit___ptop *ctx)
+int handle_node_exit(struct sched_process_exit_args *ctx)
 {
     __u64 t0 = cost_begin(NODE_EXIT);
     node_exit(ctx);
@@ -683,6 +690,8 @@ int handle_node_exit(struct trace_event_raw_sched_process_exit___ptop *ctx)
 #define SIGNALS_KEPT (BIT(1) | BIT(2) | BIT(3) | BIT(4) | BIT(5) | BIT(6) | BIT(7) | BIT(8) | BIT(9) | \
                       BIT(11) | BIT(13) | BIT(15) | BIT(19) | BIT(24) | BIT(25) | BIT(31))
 // HUP INT QUIT ILL TRAP ABRT BUS FPE KILL SEGV PIPE TERM STOP XCPU XFSZ SYS
+
+#define TRACE_SIGNAL_IGNORED 1 // include/trace/events/signal.h
 
 struct kernel_siginfo___ptop { int si_code; } __attribute__((preserve_access_index));
 
@@ -720,6 +729,10 @@ static __always_inline int node_signal(int sig, const struct kernel_siginfo___pt
         BPF_CORE_READ_STR_INTO(&v.comm, task, group_leader, comm);
         __u32 pid = BPF_CORE_READ(task, pid);
         bpf_map_update_elem(&node_victims, &pid, &v, BPF_ANY);
+        // The end of a pid namespace's init sends one to each of its own
+        // threads, which are ending already.
+        if (result == TRACE_SIGNAL_IGNORED)
+            return 0;
     }
     // One a process raised on itself, a fault among them, can come in a loop
     // it handles; if it ends the process, the exit says so.
