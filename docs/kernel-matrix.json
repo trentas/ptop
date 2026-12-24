@@ -55,6 +55,12 @@
           "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
         },
         {
+          "collector": "dns",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -184,6 +190,12 @@
           "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
         },
         {
+          "collector": "dns",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -312,6 +324,12 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
+        },
+        {
+          "collector": "dns",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
         },
         {
           "collector": "syscalls",
@@ -443,6 +461,12 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
+        },
+        {
+          "collector": "dns",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
         },
         {
           "collector": "syscalls",
@@ -574,6 +598,12 @@
           "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)"
         },
         {
+          "collector": "dns",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -704,6 +734,12 @@
           "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)"
         },
         {
+          "collector": "dns",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -827,6 +863,12 @@
         },
         {
           "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "dns",
           "state": "active",
           "source": "eBPF",
           "event": "seen"
@@ -956,6 +998,12 @@
         },
         {
           "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "dns",
           "state": "active",
           "source": "eBPF",
           "event": "seen"
@@ -1089,6 +1137,12 @@
           "event": "seen"
         },
         {
+          "collector": "dns",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1218,6 +1272,12 @@
           "event": "seen"
         },
         {
+          "collector": "dns",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1341,6 +1401,12 @@
         },
         {
           "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "dns",
           "state": "active",
           "source": "eBPF",
           "event": "seen"
@@ -1475,6 +1541,12 @@
           "event": "seen"
         },
         {
+          "collector": "dns",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1598,6 +1670,12 @@
         },
         {
           "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "dns",
           "state": "active",
           "source": "eBPF",
           "event": "seen"
@@ -1727,6 +1805,12 @@
         },
         {
           "collector": "network",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "dns",
           "state": "active",
           "source": "eBPF",
           "event": "seen"
