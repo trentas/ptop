@@ -188,6 +188,9 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// yet.
 		statusRowProbe("dns", collector.SubsystemDNS, m.dnsSource,
 			"needs eBPF (raw_syscalls, BTF)"),
+		// The names asked of the resolver (#217): eBPF-only, no panel yet.
+		statusRowProbe("resolver", collector.SubsystemResolver, m.resolverSource,
+			"needs eBPF (uprobes on libc and Go's dialer)"),
 		// The threads blocked right now (#244): eBPF-only, no panel yet.
 		statusRowProbe("waits", collector.SubsystemWaits, m.waitsSource,
 			"needs eBPF (task iterator, BTF)"),

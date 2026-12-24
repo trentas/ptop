@@ -450,13 +450,6 @@ func resolveLibc(pid int) (path string, lo, hi uint64, err error) {
 	return libcPath, lo, hi, nil
 }
 
-// isLibc matches the basename of a glibc or musl C library mapping.
-func isLibc(base string) bool {
-	return strings.HasPrefix(base, "libc.so") ||
-		strings.HasPrefix(base, "libc-") ||
-		strings.Contains(base, "musl")
-}
-
 // Cost is the probe's hits since it attached and the program time of the ones
 // it timed (#154): the measured half of the cost estimate.
 func (t *HeapTracer) Cost() (ProbeCostCounters, error) {

@@ -175,6 +175,8 @@ var probeCategories = map[string]pb.Category{
 	collector.SubsystemIO:        pb.Category_CATEGORY_IO,
 	collector.SubsystemNetwork:   pb.Category_CATEGORY_NETWORK,
 	collector.SubsystemTLS:       pb.Category_CATEGORY_NETWORK,
+	collector.SubsystemDNS:       pb.Category_CATEGORY_NETWORK,
+	collector.SubsystemResolver:  pb.Category_CATEGORY_NETWORK,
 	collector.SubsystemFutex:     pb.Category_CATEGORY_LOCK,
 	collector.SubsystemSignals:   pb.Category_CATEGORY_SIGNAL,
 	collector.SubsystemLifecycle: pb.Category_CATEGORY_PROCESS,

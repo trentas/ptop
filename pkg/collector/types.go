@@ -1937,3 +1937,45 @@ type CgroupTargeter interface {
 	Collector
 	StartCgroup(spec string) error
 }
+
+// Resolver is what the target asked its resolver for, cumulative since the
+// attach (#217): the calls to getaddrinfo of its libc, and the names a Go
+// program dialled. An address asked for by its number is in no count.
+type Resolver struct {
+	Timestamp time.Time
+	// LibC and Go say which of the two is watched. The counts of the other are
+	// not measurements.
+	LibC, Go bool
+
+	Lookups  uint64 // getaddrinfo calls that returned
+	LookupNs uint64 // the time in them, summed
+	Failed   uint64 // of Lookups
+	Failures []ResolverFailure
+	// Dials is the addresses a Go program began to connect to for a name: one
+	// name can take several, and none says whether it answered.
+	Dials uint64
+
+	Names            []ResolverName // the most asked for first
+	TotalNames       int
+	OmittedNameCalls uint64 // calls and dials of the names not listed
+	NamesOverflowed  bool   // names past the bound were counted together
+
+	Unread uint64 // calls whose name could not be read
+	// KernelKnown: the two below were read.
+	KernelKnown bool
+	RingLost    uint64 // calls and dials the ring had no room for
+	DialUnknown uint64 // dials whose dialer is laid out in no way ptop knows
+}
+
+// ResolverFailure is getaddrinfo's calls that ended in one EAI_ code.
+type ResolverFailure struct {
+	Code  string
+	Count uint64
+}
+
+// ResolverName is one name, as the program wrote it, in lower case.
+type ResolverName struct {
+	Name   string
+	Count  uint64 // calls and dials
+	Failed uint64 // of the calls
+}

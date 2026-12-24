@@ -95,6 +95,9 @@ message CaptureReport {
   // What became of the DNS queries sent in the window (#237). Absent when the
   // dns probe did not run: a 0 in it is a measurement.
   DnsReport dns = 27;
+  // The names the target asked its resolver for in the window (#217). Absent
+  // when the resolver probe did not run: a 0 in it is a measurement.
+  ResolverReport resolver = 28;
 }
 
 // WindowEnd is how a capture window ended.
@@ -372,6 +375,17 @@ message DnsReport {
   // Readings whose names or zones the collector had already cut. While 0, every
   // name's and zone's figures are exact.
   uint32 truncated_readings = 6;
+}
+
+// ResolverReport is the resolver's calls of the span (#217): the last reading
+// less the first. The names are cut at the report's top-N.
+message ResolverReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  Resolver resolver = 3;
+  // Readings whose names the collector had already cut. While 0, every name's
+  // figures are exact.
+  uint32 truncated_readings = 4;
 }
 
 // OffCpuReasonSummary is one reason over the span.

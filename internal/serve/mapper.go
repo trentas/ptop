@@ -338,6 +338,11 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.Category = pb.Category_CATEGORY_NETWORK
 		ev.Payload = &pb.Event_Dns{Dns: toDNS(x)}
 
+	case collector.Resolver:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_NETWORK
+		ev.Payload = &pb.Event_Resolver{Resolver: toResolver(x)}
+
 	case collector.LoadedModules:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_PROCESS
@@ -592,6 +597,30 @@ var connNameStates = map[string]pb.ConnNameState{
 
 // toDNS maps a DNS reading (#237). The outcomes are declared in the wire's
 // order, which TestDNSOutcomesMatchTheWire pins.
+func toResolver(x collector.Resolver) *pb.Resolver {
+	out := &pb.Resolver{TotalNames: uint32(x.TotalNames), OmittedNameCalls: x.OmittedNameCalls,
+		NamesOverflowed: x.NamesOverflowed, Unread: x.Unread}
+	if x.LibC {
+		out.Lookups = &pb.ResolverLookups{Calls: x.Lookups, SumNs: x.LookupNs, Failed: x.Failed}
+		for _, f := range x.Failures {
+			out.Lookups.Failures = append(out.Lookups.Failures, &pb.ResolverFailure{Code: f.Code, Count: f.Count})
+		}
+	}
+	if x.Go {
+		out.Dials = &pb.ResolverDials{Count: x.Dials}
+	}
+	if x.KernelKnown {
+		out.RingLost = &x.RingLost
+		if x.Go {
+			out.Dials.Unknown = &x.DialUnknown
+		}
+	}
+	for _, n := range x.Names {
+		out.Names = append(out.Names, &pb.ResolverName{Name: n.Name, Count: n.Count, Failed: n.Failed})
+	}
+	return out
+}
+
 func toDNS(x collector.DNS) *pb.Dns {
 	out := &pb.Dns{
 		TimeoutNs: x.TimeoutNs, Queries: x.Queries, TcpQueries: x.TCPQueries,

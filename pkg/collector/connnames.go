@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -12,6 +13,9 @@ import (
 // says what address each answer gave to which process, and the network
 // collector asks when it shows a connection that process opened. Neither
 // address nor name leaves here but beside a peer ptop shows anyway.
+//
+// The resolver collector is the other source: what getaddrinfo returned, and
+// what a Go program dialled. It knows the names no answer on port 53 gave.
 
 // How a connection got its names.
 const (
@@ -28,7 +32,7 @@ const (
 	// ConnNameExpired: the time to live of every such name was over.
 	ConnNameExpired = "expired"
 	// ConnNameUnresolved: the process read no answer with this address since the
-	// attach.
+	// attach, nor was it given it by a resolver ptop watches.
 	ConnNameUnresolved = "unresolved"
 )
 
@@ -69,6 +73,23 @@ type resolvedName struct {
 	at    uint64 // when its first answer was read, CLOCK_MONOTONIC
 	last  uint64 // when its latest was
 	until uint64 // live until
+	// asked: known from the resolver alone. The name is then as the program
+	// wrote it, which can be short of what was looked up: "web" for
+	// "web.shop.svc.cluster.local".
+	asked bool
+}
+
+// The sources of the table. Each reads its own ring, so each says up to when
+// all it saw is in.
+const (
+	nameLaneWire     = iota // the answers on port 53
+	nameLaneResolver        // getaddrinfo, and Go's dialer
+	nameLanes
+)
+
+type nameLane struct {
+	since uint64 // it is read since; 0: it is not
+	upTo  uint64 // all it saw before this is in
 }
 
 // connNames is the table. The dns collector writes it and the network
@@ -77,8 +98,8 @@ type connNames struct {
 	mu      sync.Mutex
 	names   map[connNameKey][]resolvedName // by answer, oldest first
 	entries int
-	since   uint64 // answers are read since; 0: they are not
-	upTo    uint64 // every answer read by the target before this is in
+	lanes   [nameLanes]nameLane
+	search  []string // the domains the target's resolver completes a name with
 	// blind is since when an answer may have been missed, or an entry was
 	// dropped; 0: never. No connection after it is said to be unresolved.
 	blind uint64
@@ -88,22 +109,32 @@ func newConnNames() *connNames {
 	return &connNames{names: map[connNameKey][]resolvedName{}}
 }
 
-// begin says answers are read from now on.
-func (t *connNames) begin(now uint64) {
+// begin says a source is read from now on.
+func (t *connNames) begin(lane int, now uint64) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
-	t.since = now
+	t.lanes[lane].since = now
 	t.mu.Unlock()
 }
 
-func (t *connNames) advance(now uint64) {
+func (t *connNames) advance(lane int, now uint64) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
-	t.upTo = max(t.upTo, now)
+	t.lanes[lane].upTo = max(t.lanes[lane].upTo, now)
+	t.mu.Unlock()
+}
+
+// searchDomains sets the domains a short name can have been completed with.
+func (t *connNames) searchDomains(l []string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.search = l
 	t.mu.Unlock()
 }
 
@@ -121,6 +152,42 @@ func (t *connNames) missed(at uint64) {
 
 // resolved takes the addresses of one answer.
 func (t *connNames) resolved(tgid uint32, name string, at uint64, addrs []dnsAddress) {
+	t.add(tgid, name, at, addrs, false)
+}
+
+// asked takes the addresses a resolver gave for a name.
+func (t *connNames) asked(tgid uint32, name string, at uint64, addrs []netip.Addr) {
+	l := make([]dnsAddress, len(addrs))
+	for i, a := range addrs {
+		l[i].addr = a // no time to live: getaddrinfo gives none
+	}
+	t.add(tgid, name, at, l, true)
+}
+
+// sameLookup is the one name of two entries of an address, if they have one: the
+// same name, or a short one the resolver was asked for and the answer that
+// completed it with a search domain. Told apart, every short name of a pod would
+// make its connection ambiguous. Any other pair is two names: a.com is not
+// a.com.br.
+func (t *connNames) sameLookup(a, b resolvedName) (string, bool) {
+	if a.name == b.name {
+		return a.name, true
+	}
+	if a.asked == b.asked {
+		return "", false
+	}
+	if b.asked {
+		a, b = b, a
+	}
+	for _, d := range t.search {
+		if len(b.name) == len(a.name)+1+len(d) && strings.HasPrefix(b.name, a.name+".") && strings.HasSuffix(b.name, d) {
+			return b.name, true
+		}
+	}
+	return "", false
+}
+
+func (t *connNames) add(tgid uint32, name string, at uint64, addrs []dnsAddress, asked bool) {
 	if t == nil || name == "" {
 		return
 	}
@@ -132,14 +199,14 @@ func (t *connNames) resolved(tgid uint32, name string, at uint64, addrs []dnsAdd
 	}
 	for _, a := range addrs {
 		k := connNameKey{tgid, a.addr}
-		n := resolvedName{name, at, at, at + uint64(max(time.Duration(a.ttl)*time.Second, grace))}
+		n := resolvedName{name, at, at, at + uint64(max(time.Duration(a.ttl)*time.Second, grace)), asked}
 		list := t.names[k]
 		for i := len(list) - 1; i >= 0; i-- {
-			if e := list[i]; e.name == name && at <= e.until && e.at <= n.until {
-				n.at, n.last, n.until = min(e.at, at), max(e.last, at), max(e.until, n.until)
+			e := list[i]
+			if one, ok := t.sameLookup(e, n); ok && n.at <= e.until && e.at <= n.until {
+				n = resolvedName{one, min(e.at, n.at), max(e.last, n.last), max(e.until, n.until), e.asked && n.asked}
 				list = append(list[:i], list[i+1:]...) // to the end: the last answer is the latest
 				t.entries--
-				break
 			}
 		}
 		if len(list) >= connNamesOfOne {
@@ -188,12 +255,19 @@ func (t *connNames) of(tgid uint32, addr netip.Addr, connectNs uint64) ([]string
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.since == 0 || connectNs < t.since {
-		return nil, ConnNameUnknown
+	watched := false
+	for _, l := range t.lanes {
+		if l.since == 0 || connectNs < l.since {
+			continue
+		}
+		watched = true
+		// What is still in a ring can add a name, so not even the ones that are
+		// here can be told yet.
+		if l.upTo < connectNs {
+			return nil, ConnNameUnknown
+		}
 	}
-	// An answer still in the ring can add a name, so not even the ones that are
-	// here can be told yet.
-	if t.upTo < connectNs {
+	if !watched {
 		return nil, ConnNameUnknown
 	}
 	var live, dead []string
@@ -217,6 +291,12 @@ func (t *connNames) of(tgid uint32, addr netip.Addr, connectNs uint64) ([]string
 	case t.blind != 0 && t.blind <= connectNs:
 		return nil, ConnNameUnknown
 	}
+	// A miss is told only where the answers were read, and by every source that
+	// runs: a program can ask port 53 with no resolver of its libc.
+	wire, res := t.lanes[nameLaneWire], t.lanes[nameLaneResolver]
+	if wire.since == 0 || connectNs < wire.since || connectNs < res.since {
+		return nil, ConnNameUnknown
+	}
 	return nil, ConnNameUnresolved
 }
 
@@ -228,7 +308,10 @@ func (t *connNames) wait(ns uint64) {
 	}
 	for end := time.Now().Add(connNameWait); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		t.mu.Lock()
-		done := t.since == 0 || ns < t.since || t.upTo >= ns
+		done := true
+		for _, l := range t.lanes {
+			done = done && (l.since == 0 || ns < l.since || l.upTo >= ns)
+		}
 		t.mu.Unlock()
 		if done {
 			return
@@ -236,13 +319,13 @@ func (t *connNames) wait(ns uint64) {
 	}
 }
 
-// end says no more answers are read.
-func (t *connNames) end() {
+// end says a source is no longer read.
+func (t *connNames) end(lane int) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
-	t.since = 0
+	t.lanes[lane].since = 0
 	t.mu.Unlock()
 }
 

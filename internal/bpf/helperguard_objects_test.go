@@ -34,6 +34,7 @@ var compiledObjects = map[string][]byte{
 	"syscalls.bpf.o": syscallsBPFObj,
 	"threads.bpf.o":  threadsBPFObj,
 	"dns.bpf.o":      dnsBPFObj,
+	"resolver.bpf.o": resolverBPFObj,
 	"offcpu.bpf.o":   offcpuBPFObj,
 	"waits.bpf.o":    waitsBPFObj,
 	"tls.bpf.o":      tlsBPFObj,
@@ -53,6 +54,8 @@ var userReadPrograms = map[string][]string{
 		"handle_node_dns_send", "handle_node_dns_send6"},
 	"offcpu.bpf.o":   {"offcpu_classify"},
 	"security.bpf.o": {"handle_sec_sys_enter"},
+	// The name asked for and the addresses given (#217).
+	"resolver.bpf.o": {"uprobe_go_dial_single", "uretprobe_getaddrinfo"},
 	"syscalls.bpf.o": {"handle_sys_exit"}, // a failed path call's path (#242)
 	"tls.bpf.o": {"uretprobe_ssl_read", "uretprobe_ssl_read_ex",
 		"uretprobe_ssl_write", "uretprobe_ssl_write_ex"}, // the count through its pointer, and the plaintext (#216)

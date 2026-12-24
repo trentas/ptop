@@ -248,6 +248,7 @@ var ebpfOnlySubsystems = []string{
 	SubsystemCPUProf, SubsystemSyscalls, SubsystemNetwork, SubsystemFutex,
 	SubsystemHeap, SubsystemSignals, SubsystemLifecycle, SubsystemSecurity,
 	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause, SubsystemOffCPU, SubsystemWaits,
+	SubsystemResolver,
 }
 
 // cgroupUnsupported names the subsystems a cgroup subtree structurally cannot
@@ -273,6 +274,7 @@ var cgroupUnsupported = map[string]string{
 	SubsystemCPUProf:  "cgroup scope: sample sites are folded per function against one process's memory map",
 	SubsystemGoPause:  "cgroup scope: the pause uprobes attach into one process's Go runtime",
 	SubsystemJVMPause: "cgroup scope: the pause uprobes attach into one process's libjvm.so",
+	SubsystemResolver: "cgroup scope: the resolver uprobes attach into one process's libc or Go program",
 }
 
 // treeUnsupported is cgroupUnsupported for a command's tree (#226): the same
@@ -296,6 +298,7 @@ var filterSubsystems = []string{
 	SubsystemCPU, SubsystemCPUProf, SubsystemThreads, SubsystemOffCPU, SubsystemWaits, SubsystemMemory, SubsystemHeap,
 	SubsystemSyscalls, SubsystemIO, SubsystemNetwork, SubsystemFutex, SubsystemSecurity,
 	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause, SubsystemDNS,
+	SubsystemResolver,
 }
 
 // FilterSubsystems returns the probes behind the shared target filter, the ones

@@ -138,6 +138,7 @@ type Sources struct {
 	Threads   string
 	OffCPU    string
 	DNS       string
+	Resolver  string
 	Waits     string
 	Mem       string
 	Heap      string
@@ -166,9 +167,10 @@ type Set struct {
 	JVMPauseEBPF      *JVMPauseEBPFCollector
 	ThreadsProc       *ThreadsCollector
 	ThreadsEBPF       *ThreadsEBPFCollector
-	OffCPUEBPF        *OffCPUEBPFCollector // where asleep time went (#228)
-	DNSEBPF           *DNSEBPFCollector    // the queries sent and what became of each (#237)
-	WaitsEBPF         *WaitsEBPFCollector  // the threads blocked right now (#244)
+	OffCPUEBPF        *OffCPUEBPFCollector   // where asleep time went (#228)
+	DNSEBPF           *DNSEBPFCollector      // the queries sent and what became of each (#237)
+	ResolverEBPF      *ResolverEBPFCollector // the names the target's resolver was asked for (#217)
+	WaitsEBPF         *WaitsEBPFCollector    // the threads blocked right now (#244)
 	MemProc           *MemCollector
 	MemEBPF           *MemEBPFCollector
 	HeapEBPF          *HeapEBPFCollector
@@ -418,6 +420,10 @@ func NewSet(cfg SetConfig) *Set {
 					s.probes.unsupported(name, "the target is not a JVM (no libjvm.so mapped)")
 					return
 				}
+				if errors.Is(err, bpf.ErrNoResolver) {
+					s.probes.unsupported(name, bpf.ErrNoResolver.Error())
+					return
+				}
 				// Nor can it run on a kernel older than what its program calls.
 				if errors.Is(err, bpf.ErrKernelTooOld) {
 					s.probes.unsupported(name, bpf.ErrKernelTooOld.Error())
@@ -461,6 +467,16 @@ func NewSet(cfg SetConfig) *Set {
 		startEBPF(SubsystemDNS, c15, func() {
 			s.DNSEBPF = c15
 			s.Sources.DNS = "eBPF"
+		})
+
+		// The names it asked its resolver for, those never on port 53 included
+		// (#217). Unsupported on a target with no libc and no Go dialer.
+		c16 := NewResolverEBPFCollector()
+		c16.names = names
+		c16.SetListCap(cfg.ListCap)
+		startEBPF(SubsystemResolver, c16, func() {
+			s.ResolverEBPF = c16
+			s.Sources.Resolver = "eBPF"
 		})
 
 		// CPU attribution (#125): WHERE the target's CPU time goes, sampled,
@@ -1047,6 +1063,9 @@ func (s *Set) Stop() {
 	if s.DNSEBPF != nil {
 		s.DNSEBPF.Stop()
 	}
+	if s.ResolverEBPF != nil {
+		s.ResolverEBPF.Stop()
+	}
 	if s.SignalEBPF != nil {
 		s.SignalEBPF.Stop()
 	}
@@ -1118,6 +1137,7 @@ func (s *Set) Collectors() []Collector {
 	held(s.NetworkEBPF, s.NetworkEBPF != nil)
 	held(s.FutexEBPF, s.FutexEBPF != nil)
 	held(s.DNSEBPF, s.DNSEBPF != nil)
+	held(s.ResolverEBPF, s.ResolverEBPF != nil)
 	add(s.SignalEBPF, s.SignalEBPF != nil)
 	held(s.TLSEBPF, s.TLSEBPF != nil)
 	held(s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)
@@ -1167,6 +1187,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemNetwork, s.NetworkEBPF, s.NetworkEBPF != nil)
 	add(SubsystemFutex, s.FutexEBPF, s.FutexEBPF != nil)
 	add(SubsystemDNS, s.DNSEBPF, s.DNSEBPF != nil)
+	add(SubsystemResolver, s.ResolverEBPF, s.ResolverEBPF != nil)
 	add(SubsystemSignals, s.SignalEBPF, s.SignalEBPF != nil)
 	add(SubsystemTLS, s.TLSEBPF, s.TLSEBPF != nil)
 	add(SubsystemTLS, s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)

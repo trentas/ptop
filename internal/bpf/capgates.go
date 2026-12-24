@@ -266,6 +266,7 @@ var ebpfCollectors = []struct {
 	{"heap", attachUprobe, false},
 	{"gopause", attachUprobe, false},
 	{"jvmpause", attachUprobe, false},
+	{"resolver", attachUprobe, false},
 	// The tracepoint finds the socket of an SSL older than the capture
 	// (#297); the probe runs without it (tracepointGaps).
 	{"tls", attachUprobe | attachTracepoint, false},
@@ -639,7 +640,7 @@ func trailer(s CapStatus) string {
 	if s.UprobeMulti {
 		fmt.Fprintln(&b, "  This kernel took a uprobe multi link without CAP_SYS_ADMIN, so the set leaves")
 		fmt.Fprintln(&b, "  it out. A kernel that refuses the link (before 6.6, or one that gates it later)")
-		fmt.Fprintln(&b, "  needs it back for heap, tls, gopause and jvmpause: run --caps on each kernel.")
+		fmt.Fprintln(&b, "  needs it back for heap, tls, gopause, jvmpause and resolver: run --caps on each kernel.")
 		return b.String()
 	}
 	fmt.Fprintln(&b, "  CAP_SYS_ADMIN is close to root in practice, and in a container sharing the")

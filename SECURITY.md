@@ -20,7 +20,7 @@ accordingly.
 
 `cap_sys_admin` is close to root, and in a container that shares the host pid
 namespace it is root. It is needed by the uprobe collectors and no others:
-`heap`, `gopause`, `jvmpause` and `tls`. `internal/bpf/capgates.go` is that
+`heap`, `gopause`, `jvmpause`, `resolver` and `tls`. `internal/bpf/capgates.go` is that
 table in code, and `ptop --caps` prints it for the binary it runs as. On
 kernels 7.0 and 7.3, a uprobe attaches without it through a uprobe multi link
 ([`docs/uprobe-multi-caps.md`](docs/uprobe-multi-caps.md), #218). Moving the

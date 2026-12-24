@@ -224,7 +224,11 @@ type dnsTarget struct {
 }
 
 func startDNSTarget(bin, dir string, cgroup *os.File) (*dnsTarget, error) {
-	cmd := exec.Command(bin, filepath.Join(dir, "resolv.conf"), filepath.Join(dir, "nsswitch.conf"))
+	return startLineTarget(exec.Command(bin, filepath.Join(dir, "resolv.conf"), filepath.Join(dir, "nsswitch.conf")), cgroup)
+}
+
+// startLineTarget starts a program that says "ready", and then "ok" to each line.
+func startLineTarget(cmd *exec.Cmd, cgroup *os.File) (*dnsTarget, error) {
 	cmd.Stderr = os.Stderr
 	if cgroup != nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cgroup.Fd())}
@@ -586,7 +590,9 @@ func dnsCapture(target serve.Target, cfg collector.SetConfig, window time.Durati
 		opened atomic.Bool
 		once   sync.Once
 		first  = make(chan struct{})
-		mu     sync.Mutex
+		// Each axis has its own clock, and its first reading is its baseline.
+		haveDNS, haveResolver bool
+		mu                    sync.Mutex
 	)
 	h := feed.Bus.AddHandler(func(v any) {
 		if d, ok := v.(collector.DNS); ok {
@@ -596,9 +602,12 @@ func dnsCapture(target serve.Target, cfg collector.SetConfig, window time.Durati
 				bus.Write(b)
 			}
 			mu.Unlock()
-			if opened.Load() {
-				once.Do(func() { close(first) })
-			}
+			haveDNS = haveDNS || opened.Load()
+		} else if _, ok := v.(collector.Resolver); ok {
+			haveResolver = haveResolver || opened.Load()
+		}
+		if haveDNS && (haveResolver || cfg.Disable[collector.SubsystemResolver]) {
+			once.Do(func() { close(first) })
 		}
 	})
 	defer feed.Bus.RemoveHandler(h)
