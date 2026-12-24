@@ -147,9 +147,9 @@ func (c dsConv) typ(t *dsType) (btf.Type, error) {
 		}
 		return &btf.Array{Index: &btf.Int{Name: "int", Size: 4}, Type: elem, Nelems: t.NrElems}, nil
 	case "TYPEDEF":
-		var td *btf.Typedef
-		if err := c.host.TypeByName(t.Name, &td); err != nil {
-			return nil, fmt.Errorf("typedef %q: not in this host's BTF either (%v)", t.Name, err)
+		td, err := hostTypedef(c.host, t.Name)
+		if err != nil {
+			return nil, err
 		}
 		switch u := btf.UnderlyingType(td).(type) {
 		case *btf.Int:
@@ -180,6 +180,37 @@ func (c dsConv) typ(t *dsType) (btf.Type, error) {
 		return fp, nil
 	}
 	return nil, fmt.Errorf("type kind %q", t.Kind)
+}
+
+// hostTypedef is the host's typedef of that name. A kernel's BTF can hold
+// several (7.3.8 has two size_t); they serve only while they are one size.
+func hostTypedef(host *btf.Spec, name string) (*btf.Typedef, error) {
+	types, err := host.AnyTypesByName(name)
+	if err != nil {
+		return nil, fmt.Errorf("typedef %q: not in this host's BTF either (%v)", name, err)
+	}
+	var found *btf.Typedef
+	var size int
+	for _, t := range types {
+		td, ok := t.(*btf.Typedef)
+		if !ok {
+			continue
+		}
+		n, err := btf.Sizeof(td)
+		if err != nil {
+			return nil, fmt.Errorf("typedef %q: %v", name, err)
+		}
+		if found != nil && n != size {
+			return nil, fmt.Errorf("typedef %q: %d and %d bytes in this host's BTF", name, size, n)
+		}
+		if found == nil {
+			found, size = td, n
+		}
+	}
+	if found == nil {
+		return nil, fmt.Errorf("typedef %q: not in this host's BTF either", name)
+	}
+	return found, nil
 }
 
 // recordName is a record member's name as the format file spells it: BTF
