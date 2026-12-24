@@ -39,6 +39,7 @@ own. `ptop --caps` answers for the kernel it runs on.
 | gopause | active | active | active | active | active | active | active |
 | jvmpause | active | active | active | active | active | active | active |
 | tls | active | active | active | active | active | active | active |
+| node | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
 
 Notes:
 
@@ -53,6 +54,8 @@ Notes:
 - network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)
   Kernels: 6.1
 - tls, active: --tls-classify: counts by class and destination, never the text
+  Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
+- node, partial: credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
   Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
 
 ## arm64
@@ -77,6 +80,7 @@ Notes:
 | gopause | active | active | active | active | active | active | active |
 | jvmpause | active | active | active | active | active | active | active |
 | tls | active | active | active | active | active | active | active |
+| node | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
 
 Notes:
 
@@ -93,6 +97,8 @@ Notes:
 - network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)
   Kernels: 6.1
 - tls, active: --tls-classify: counts by class and destination, never the text
+  Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
+- node, partial: credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
   Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
 
 ## Why
