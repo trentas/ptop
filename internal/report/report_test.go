@@ -52,6 +52,8 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_Waits{Waits: p}
 	case *pb.ConfigReads:
 		e.Payload = &pb.Event_ConfigReads{ConfigReads: p}
+	case *pb.Dns:
+		e.Payload = &pb.Event_Dns{Dns: p}
 	case *pb.SignalEvent:
 		e.Payload = &pb.Event_Signal{Signal: p}
 	case *pb.FSEvent:
@@ -906,6 +908,63 @@ func TestAProbeThatFailsMidWindowTakesBackItsReadings(t *testing.T) {
 	}
 	if len(r.GetProbeChanges()) != 6 {
 		t.Errorf("probe changes = %d, want all 6", len(r.GetProbeChanges()))
+	}
+}
+
+// The DNS readings are cumulative: the report is the last less the first, and a
+// name or a row that did not grow is not in it (#237).
+func TestDNSOverTheSpan(t *testing.T) {
+	u := func(v uint64) *uint64 { return &v }
+	nx, ok := pb.DnsOutcome_DNS_OUTCOME_NXDOMAIN, pb.DnsOutcome_DNS_OUTCOME_ANSWERED
+	reading := func(answered, gone, search, old uint64) *pb.Dns {
+		return &pb.Dns{TimeoutNs: 5e9, Queries: answered + gone + search + old, Pending: 1, RingLost: u(4), EncryptedSends: u(answered),
+			RetransmitGaps: []uint64{0, answered}, Retransmits: answered,
+			Rows: []*pb.DnsRow{
+				{Resolver: "10.0.0.2", Qtype: "A", Outcome: ok, Count: answered, LatencyCount: answered, LatencySumNs: answered * 1000, LatencyBuckets: []uint64{answered, 0}},
+				{Resolver: "10.0.0.2", Qtype: "A", Outcome: nx, Count: gone + search, SearchPath: search},
+				{Resolver: "10.0.0.3", Qtype: "A", Outcome: nx, Count: old},
+			},
+			Failures: []*pb.DnsFailure{{Outcome: nx, TotalNames: 3, OmittedQueries: 1, Names: []*pb.DnsName{
+				{Name: "gone.test", Count: gone}, {Name: "api.svc.test", Count: search, SearchPath: search}, {Name: "old.test", Count: old}}}},
+			Search: []*pb.DnsSearch{{Qtype: "A", Lookups: search, Expansions: search * 5, Buckets: []uint64{0, search}}},
+		}
+	}
+	r := build(t, Config{}, probes(collector.SubsystemDNS), ev(0, reading(10, 1, 2, 9)), ev(1, reading(15, 2, 3, 9)), ev(2, reading(110, 8, 6, 9))).GetDns()
+	d := r.GetDns()
+	if r.GetReadings() != 3 || r.GetSpanMs() != 2000 || d.GetQueries() != 111 || d.GetRetransmits() != 100 || d.GetRetransmitGaps()[1] != 100 ||
+		d.GetPending() != 1 || d.GetTimeoutNs() != 5e9 {
+		t.Errorf("totals: %v", r)
+	}
+	if d.RingLost == nil || d.GetRingLost() != 0 || d.GetEncryptedSends() != 100 {
+		t.Errorf("the kernel's counts: %v %v, want 0 and 100", d.RingLost, d.EncryptedSends)
+	}
+	if len(d.Rows) != 2 || d.Rows[0].Count != 100 || d.Rows[0].LatencySumNs != 100000 || d.Rows[0].LatencyBuckets[0] != 100 ||
+		d.Rows[1].Count != 11 || d.Rows[1].SearchPath != 4 {
+		t.Errorf("rows: %v", d.Rows)
+	}
+	if len(d.Failures) != 1 || len(d.Failures[0].Names) != 1 || d.Failures[0].Names[0].Name != "gone.test" || d.Failures[0].Names[0].Count != 7 ||
+		d.Failures[0].OmittedQueries != 0 {
+		t.Errorf("names: %v", d.Failures)
+	}
+	if r.GetTruncatedReadings() != 3 {
+		t.Errorf("readings cut = %d, want 3", r.GetTruncatedReadings())
+	}
+	if len(d.Search) != 1 || d.Search[0].Lookups != 4 || d.Search[0].Expansions != 20 || d.Search[0].Buckets[1] != 4 {
+		t.Errorf("search: %v", d.Search)
+	}
+
+	// A step sent before the window, told to be one inside it.
+	a, b := reading(1, 3, 0, 0), reading(2, 1, 3, 0)
+	d = build(t, Config{}, probes(collector.SubsystemDNS), ev(0, a), ev(1, b)).GetDns().GetDns()
+	for _, row := range d.GetRows() {
+		if row.SearchPath > row.Count {
+			t.Errorf("more search-list steps than queries: %v", row)
+		}
+	}
+	// The probe failed mid-window: what it read was its silence.
+	blind := &pb.ProbeInfo{Name: collector.SubsystemDNS, State: pb.ProbeState_PROBE_STATE_FAILED}
+	if got := build(t, Config{}, probes(collector.SubsystemDNS), ev(0, a), ev(1, b), ev(2, blind)).GetDns(); got != nil {
+		t.Errorf("a failed probe kept its section: %v", got)
 	}
 }
 

@@ -1580,6 +1580,135 @@ type PackageDB struct {
 	Err  string
 }
 
+// DNSOutcome is what became of one DNS query (#237).
+type DNSOutcome uint8
+
+const (
+	DNSUnspecified DNSOutcome = iota
+	DNSAnswered               // NOERROR, with at least one record
+	DNSNoData                 // NOERROR, with none: the name exists, without this type
+	DNSNXDomain               // the name does not exist
+	DNSServFail
+	DNSRefused
+	DNSOtherError  // any other response code: Detail
+	DNSTruncated   // the answer did not fit in UDP: the target asks again over TCP
+	DNSTimedOut    // no response was read within the wait
+	DNSSocketError // the send or the read failed: Detail
+	DNSSuperseded  // asked of several resolvers at once, and another answered
+	DNSUnread      // an answer came, and ptop could not read it
+	dnsOutcomes
+)
+
+var dnsOutcomeNames = [...]string{"unspecified", "answered", "no_data", "nxdomain", "servfail", "refused",
+	"other_error", "truncated", "timeout", "socket_error", "superseded", "unread"}
+
+func (o DNSOutcome) String() string {
+	if int(o) < len(dnsOutcomeNames) {
+		return dnsOutcomeNames[o]
+	}
+	return "unknown"
+}
+
+// MarshalText names the outcome in a JSON export.
+func (o DNSOutcome) MarshalText() ([]byte, error) { return []byte(o.String()), nil }
+
+// Failure says whether the names of such queries are listed.
+func (o DNSOutcome) Failure() bool {
+	switch o {
+	case DNSNXDomain, DNSServFail, DNSRefused, DNSOtherError, DNSTimedOut, DNSSocketError:
+		return true
+	}
+	return false
+}
+
+// DNS is the target's DNS on port 53, UDP and TCP, cumulative since the attach
+// (#237), read at the calls that carry it. Every send is a query and has one
+// outcome: Queries is the Rows' counts, plus Pending and Untracked. A query
+// sent again is another, counted in Retransmits.
+//
+// No address from an answer is in it, and none was read: of the answers, only
+// their number. The only addresses are the resolvers'.
+//
+// Not seen: DNS over HTTPS, a resolver on another port, a lookup answered by a
+// cache in the process or asked of a daemon over a unix socket (nscd), and a
+// socket driven by io_uring. DNS over TLS is counted, in Encrypted.
+type DNS struct {
+	Timestamp  time.Time
+	TimeoutNs  uint64 // the wait after which a query timed out
+	Queries    uint64
+	TCPQueries uint64 // of Queries
+	Pending    uint64 // no answer yet, within the wait
+	Untracked  uint64 // sent past the cap of queries waiting: no outcome
+
+	// The same question sent again with no answer to the last one: with the
+	// same id, or after a second or more. RetransmitGaps is a histogram of the
+	// time between the two, by dnsLog2: a library's own timeout is its peak.
+	Retransmits        uint64
+	RetransmitGaps     []uint64
+	RetransmitGapSumNs uint64
+
+	Rows     []DNSRow // by count
+	Failures []DNSFailure
+	Search   []DNSSearch // by type
+
+	LateAnswers uint64 // read after the wait: their queries timed out
+	Unmatched   uint64 // answers to no query seen, older than the attach
+
+	// What was not read. KernelKnown is false when the program's own counts
+	// could not be: RingLost and Encrypted are then unknown.
+	KernelKnown bool
+	RingLost    uint64 // messages the ring had no room for: a query of them is missing, an answer's reads as a timeout
+	Unread      uint64 // messages on port 53 that are no query or answer ptop can read
+	Encrypted   uint64 // sends to port 853 (DNS over TLS): nothing in the clear
+}
+
+// DNSRow is the queries of one type, to one resolver, with one outcome.
+type DNSRow struct {
+	Resolver string // "" with QType "": the rows past the cap
+	QType    string
+	Outcome  DNSOutcome
+	Detail   string // the response code's name, or the errno's
+	Count    uint64
+	// Of an NXDOMAIN row's Count, the ones that were steps of a search list: another
+	// form of the name was asked next, and existed. The rest are failures.
+	SearchPath uint64
+	// From the send to the read of the response, by dnsLog2. LatencyCount is
+	// under Count where one answer came for two sends of one id: which of them
+	// it answers is not known.
+	LatencyBuckets []uint64
+	LatencyCount   uint64
+	LatencySumNs   uint64
+}
+
+// DNSFailure is the names of one kind of failure, by failures.
+type DNSFailure struct {
+	Outcome        DNSOutcome
+	Names          []DNSName
+	TotalNames     int
+	OmittedQueries uint64 // of names not listed
+	Overflowed     bool   // more names than are kept: TotalNames is a floor
+}
+
+// DNSName is a name asked for, in lower case. A reverse lookup's name holds an
+// address, and reads "*.in-addr.arpa".
+type DNSName struct {
+	Name       string
+	Count      uint64
+	SearchPath uint64 // of Count, as DNSRow's
+}
+
+func (n DNSName) failures() uint64 { return n.Count - n.SearchPath }
+
+// DNSSearch is the lookups of one type that walked a search list to a name
+// that exists. Buckets[i] counts those that took i+1 names that do not, the
+// last those that took more.
+type DNSSearch struct {
+	QType      string
+	Lookups    uint64
+	Expansions uint64
+	Buckets    []uint64
+}
+
 // ConfigReads is what the target opened in the volumes the kubelet manages
 // for it (ConfigMap, Secret, projected), and whether it opened them again
 // after the kubelet replaced them (#245). A snapshot: each reading stands

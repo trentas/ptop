@@ -92,6 +92,9 @@ message CaptureReport {
   // Not cut to window.top_n: it is an inventory, and a cut one could not show
   // that a library was absent.
   LoadedModules modules = 26;
+  // What became of the DNS queries sent in the window (#237). Absent when the
+  // dns probe did not run: a 0 in it is a measurement.
+  DnsReport dns = 27;
 }
 
 // WindowEnd is how a capture window ended.
@@ -354,6 +357,21 @@ message TlsClassifyReport {
   optional uint64 lost_write_bytes = 10;
   optional uint64 lost_read_calls = 11;
   optional uint64 lost_read_bytes = 12;
+}
+
+// DnsReport is the DNS of the span (#237): the last reading less the first.
+message DnsReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  // Every counter and list as Dns has them, over the span; the rows and each
+  // kind's names cut at the report's top-N. pending is the last reading's: sent
+  // and neither answered nor given up on when the window closed.
+  Dns dns = 3;
+  uint32 omitted_rows = 4;
+  uint64 omitted_row_queries = 5;
+  // Readings whose names the collector had already cut. While 0, every name's
+  // figures are exact.
+  uint32 truncated_readings = 6;
 }
 
 // OffCpuReasonSummary is one reason over the span.

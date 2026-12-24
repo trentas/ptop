@@ -29,6 +29,7 @@ own. `ptop --caps` answers for the kernel it runs on.
 | memory | active | active | active | active | active | active | active |
 | io | active | active | active | active | active | active | active |
 | network | **partial** | **partial** | **partial** | active | active | active | active |
+| dns | active | active | active | active | active | active | active |
 | syscalls | active | active | active | active | active | active | active |
 | futex | active | active | active | active | active | active | active |
 | security | active | active | active | active | active | active | active |
@@ -70,6 +71,7 @@ Notes:
 | memory | active | active | active | active | active | active | active |
 | io | active | active | active | active | active | active | active |
 | network | **partial** | **partial** | **partial** | active | active | active | active |
+| dns | active | active | active | active | active | active | active |
 | syscalls | active | active | active | active | active | active | active |
 | futex | **active, no event** | active | active | active | active | active | active |
 | security | active | active | active | active | active | active | active |

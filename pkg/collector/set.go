@@ -137,6 +137,7 @@ type Sources struct {
 	CPUProf   string
 	Threads   string
 	OffCPU    string
+	DNS       string
 	Waits     string
 	Mem       string
 	Heap      string
@@ -166,6 +167,7 @@ type Set struct {
 	ThreadsProc       *ThreadsCollector
 	ThreadsEBPF       *ThreadsEBPFCollector
 	OffCPUEBPF        *OffCPUEBPFCollector // where asleep time went (#228)
+	DNSEBPF           *DNSEBPFCollector    // the queries sent and what became of each (#237)
 	WaitsEBPF         *WaitsEBPFCollector  // the threads blocked right now (#244)
 	MemProc           *MemCollector
 	MemEBPF           *MemEBPFCollector
@@ -446,6 +448,15 @@ func NewSet(cfg SetConfig) *Set {
 		startEBPF(SubsystemNetwork, c3, func() {
 			s.NetworkEBPF = c3
 			s.Sources.Net = SourceNetworkRich
+		})
+
+		// The DNS queries the target sends and what became of each (#237), at
+		// the system calls that carry them.
+		c15 := NewDNSEBPFCollector()
+		c15.SetListCap(cfg.ListCap)
+		startEBPF(SubsystemDNS, c15, func() {
+			s.DNSEBPF = c15
+			s.Sources.DNS = "eBPF"
 		})
 
 		// CPU attribution (#125): WHERE the target's CPU time goes, sampled,
@@ -887,6 +898,12 @@ func (s *Set) startCgroup(cfg SetConfig) {
 		s.NetworkEBPF = c
 		s.Sources.Net = SourceNetworkRich
 	}
+	dns := NewDNSEBPFCollector()
+	dns.SetListCap(cfg.ListCap)
+	if s.startCgroupCollector(SubsystemDNS, dns, cfg) {
+		s.DNSEBPF = dns
+		s.Sources.DNS = "eBPF"
+	}
 	// nil symbol source on both of these: cgroup mode symbolizes nothing at all
 	// (a subtree has no single memory map to resolve against), so there is
 	// nothing for an off-ELF source to supplement.
@@ -1019,6 +1036,9 @@ func (s *Set) Stop() {
 	if s.FutexEBPF != nil {
 		s.FutexEBPF.Stop()
 	}
+	if s.DNSEBPF != nil {
+		s.DNSEBPF.Stop()
+	}
 	if s.SignalEBPF != nil {
 		s.SignalEBPF.Stop()
 	}
@@ -1089,6 +1109,7 @@ func (s *Set) Collectors() []Collector {
 	held(s.IOEBPF, s.IOEBPF != nil)
 	held(s.NetworkEBPF, s.NetworkEBPF != nil)
 	held(s.FutexEBPF, s.FutexEBPF != nil)
+	held(s.DNSEBPF, s.DNSEBPF != nil)
 	add(s.SignalEBPF, s.SignalEBPF != nil)
 	held(s.TLSEBPF, s.TLSEBPF != nil)
 	held(s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)
@@ -1137,6 +1158,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemSyscalls, s.SyscallsEBPF, s.SyscallsEBPF != nil)
 	add(SubsystemNetwork, s.NetworkEBPF, s.NetworkEBPF != nil)
 	add(SubsystemFutex, s.FutexEBPF, s.FutexEBPF != nil)
+	add(SubsystemDNS, s.DNSEBPF, s.DNSEBPF != nil)
 	add(SubsystemSignals, s.SignalEBPF, s.SignalEBPF != nil)
 	add(SubsystemTLS, s.TLSEBPF, s.TLSEBPF != nil)
 	add(SubsystemTLS, s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)

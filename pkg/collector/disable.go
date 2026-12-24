@@ -68,6 +68,9 @@ const (
 	// SubsystemModules is the files the target has mapped executable, with
 	// their build-ids and packages (#290). /proc only: it runs under --no-ebpf.
 	SubsystemModules = "modules"
+	// SubsystemDNS is the DNS queries the target sends and what became of each
+	// (#237).
+	SubsystemDNS = "dns"
 )
 
 // knownSubsystems is the full set, used to reject a typo rather than let it
@@ -80,7 +83,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemLifecycle: true, SubsystemSecurity: true, SubsystemTLS: true,
 	SubsystemFD: true, SubsystemGoPause: true, SubsystemJVMPause: true,
 	SubsystemOffCPU: true,
-	SubsystemWaits:  true, SubsystemModules: true,
+	SubsystemWaits:  true, SubsystemModules: true, SubsystemDNS: true,
 }
 
 // ParseDisable turns a comma-separated subsystem list into the set

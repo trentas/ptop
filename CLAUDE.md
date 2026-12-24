@@ -141,6 +141,7 @@ ptop/
 │   │   │   ├── jvmpause.bpf.c     HotSpot safepoint uprobes + gc__begin/gc__end USDT → JVM pauses, two lanes (#189)
 │   │   │   ├── futex.bpf.c        futex wait/wake on raw_syscalls (#261) → lock graph + acquire site; signal_deliver settles a re-run (#164)
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
+│   │   │   ├── dns.bpf.c           DNS messages on port 53, on raw_syscalls: header and question, never an answer's records (#237)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216); the socket of an SSL whose fd was never seen set, from the syscalls inside its calls (#297)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
 │   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214); exits, signals, OOM kills, and failed connections counted by interval (#234)
@@ -182,6 +183,8 @@ ptop/
 │   │   ├── stackcopy_spec.go      the record's parser, each CPU's budget, the ring's size (build-tag-free)
 │   │   ├── tls.go                 libssl uprobe loader → TLS plaintext (#55); records read in place (#216)
 │   │   ├── tls_spec.go            the record's header and its parser, TLSClassifyBytes (build-tag-free, #216)
+│   │   ├── dns.go                 port-53 messages: the loader, the ring read raw (#237)
+│   │   ├── dns_spec.go            the record and its parser (build-tag-free)
 │   │   ├── threads.go             sched_switch loader; Totals() adds the open interval
 │   │   ├── offcpu.go              the classifier, loaded into the threads tracer's tail-call slot (#228)
 │   │   ├── offcpu_spec.go         the class layout and the readings (build-tag-free)
@@ -296,6 +299,8 @@ ptop/
 │       ├── tlsclassify.go         the data classes and their scanner, versioned (build-tag-free, #216)
 │       ├── tlsclassify_agg.go     records → counts by destination, zeroed after; the target's listeners (build-tag-free)
 │       ├── tlsclassify_ebpf.go    --tls-classify: the reader, a reading every second
+│       ├── dns.go                 queries matched with their answers, re-asks, a search list's misses (build-tag-free, #237)
+│       ├── dns_ebpf.go            DNS every second
 │       ├── gopause_ebpf.go        GoPauses every second (#175)
 │       ├── jvmpause_ebpf.go       JVMPauses every second; a lane that did not attach is nil (#189)
 │       ├── iowait_proc.go         field 42 of every thread's stat; fails when the kernel accounts nothing (#204)
@@ -1472,6 +1477,71 @@ Each rule undone fails its own check:
 - no listener rule: the caller is a `remote` row, and its address is in
   the report;
 - skipped bytes not counted: the 5,905 past the cap read 0.
+
+### What became of each DNS query (#237)
+
+`dns` reads the DNS messages the target sends to port 53 and reads back, over UDP
+and TCP, and says of each query what became of it. Target mode: pid, cgroup and
+tree. Node mode's `dns_failure` and its trigger are left for later.
+
+- **It reads the target's own calls,** on `raw_syscalls`: sendto, sendmsg,
+  sendmmsg, write and writev, and their reading twins. The issue's first
+  candidate was a cgroup socket-buffer program. It needs CAP_NET_ADMIN, runs on
+  every packet, sees a TCP segment and not a message, and on receive runs in
+  softirq with no owner (#135). It stays the candidate for node mode, to be
+  measured there.
+- **The header and the question, never a record.** The program copies the
+  question label by label and stops at its end. An answer's count of records is
+  all that is read of them. A reverse lookup's name is an address, so it is
+  shown as `*.in-addr.arpa` or `*.ip6.arpa`.
+- **Every query has one outcome:** `queries` = the rows + `pending` +
+  `untracked`. So a failure rate has its denominator.
+  - A query times out 5s after its send (`DNSTimeout`, on the wire). An answer
+    read later is a `late_answer`, and the query stays timed out.
+  - An answer that came and could not be read is `unread`, not a timeout: a
+    TCP stream whose length and header are cut across reads. The first version
+    read those as timeouts, and a slow parser looked like a dead resolver.
+  - `superseded`: musl asks every resolver at once and takes the first answer.
+- **A query is sent again** when the same question had no answer yet, and the id
+  is the same or a second has passed. The gap's histogram shows the library's own
+  timeout as a peak. ptop does not name the cause.
+- **A search list is not failure.** Each step before the name is found answers
+  NXDOMAIN. When another form of the same name succeeds within 2s of the last,
+  its misses are counted in `search_path`, beside the count and never taken out
+  of it. The forms must share their first label and be one name under different
+  domains (`sameLookup`). A list whose last domain is unrelated to the others is
+  not told from failure.
+- **What is not observed is said.** Sends to port 853 are `encrypted_sends`. DNS
+  over HTTPS, another port, a cache inside the process, a resolver behind a unix
+  socket and io_uring cannot be seen, and nothing counts them.
+- **A cache on the node is two legs,** each a row, by the resolver asked. They
+  are told apart by the resolver alone: a row carries no process.
+- **glibc reads no ICMP refusal.** A resolver with nobody on its port reads
+  `timeout` there, asked again within a millisecond. Go reads ECONNREFUSED, a
+  `socket_error`.
+- **A loop is unrolled for old verifiers.** Before 6.2 or so, a loop whose first
+  instruction is reached by falling through from its last is refused
+  ("back-edge"). The kernel matrix found it: 5.10, 5.15 and 6.1 loaded nothing.
+- **The cost** (`bench/results/2026-12-24-aarch64-dns-cost.txt`): ~1.2µs a query,
+  10-45ns on another read or write of the target beside the default probes.
+
+The selftest's `dns` case plants resolvers in the selftest and a glibc program
+(`testdata/dns.c`) in a mount namespace with a resolv.conf of its own. It grades
+every row and name, one dropped query's retransmit at glibc's 3s, an answer past
+the wait, a search list of five, each shape of call, DNS over TLS as not
+observed, no planted address anywhere, a cache's two legs in one cgroup, and a
+full ring's losses. This process asks the same resolver, and none of it counts.
+
+On the arm64 dev host (7.3), 13 of 13. Each rule undone fails its own check:
+- the filter's answer ignored: every row, and this process's names;
+- a peek read as an answer: 5 answers with no query;
+- one message a call: the second of a sendmmsg is missing;
+- a length read on its own not remembered: 8 of 18 TCP queries;
+- an unreadable answer not said: 2 timeouts;
+- a read's error ignored: ECONNREFUSED reads as a timeout;
+- no search rule: 20 misses read as failures;
+- no retransmit, a late answer taken as one, truncation ignored, a reverse name
+  shown, port 853 or the ring's losses not counted: each its own.
 
 ### A probe that attached can still miss calls (#210)
 
@@ -4115,7 +4185,7 @@ requires eBPF; `checkTargetFlags` in `cmd/ptop/main.go` rejects the rest.
 `bpf.ResolveCgroupSpec` resolves the spec once at startup, so a bad path or an
 ambiguous container id fails before any tracer loads and the log says which
 cgroup an id matched. `Set.startCgroup` starts only the collectors that can
-observe a subtree (syscalls, io, network, futex, cpu, security) — the
+observe a subtree (syscalls, io, network, dns, futex, cpu, security) — the
 `CgroupTargeter` interface in `types.go` is what marks them, and the ones left
 out are listed there with the reason. Every subscriber gets a `TargetInfo`
 handshake as the first `StreamMeta`, before any event: **the first item on a
@@ -4430,7 +4500,8 @@ hide a call from a grep:
   maps in R1, so the map a call uses is followed back through every
   predecessor (`mapArgs`), and the call counts for each map it can be.
 - **The programs that read are pinned** (`userReadPrograms`): the four lanes
-  that copy a sampled stack (futex, heap, offcpu, security, #221), io's
+  that copy a sampled stack (futex, heap, offcpu, security, #221), dns's two
+  (a message's header and question, #237), io's
   `handle_sys_exit`, syscalls' `handle_sys_exit` (a failed path call's path,
   #242), tls's four return probes (#216, #297), and cpuprof's
   `handle_cpu_sample` (the stack copy, #221).

@@ -309,6 +309,17 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > with `--tls-bytes N` (capped at 4096/call). Go and statically-linked targets
 > have no libssl, so capture is unavailable there.
 
+> **DNS** (#237): every query the target sends to port 53 has one outcome, so
+> the rows add up to `queries`. A name asked for through a search list misses
+> once a domain before it is found: those answers are counted in `search_path`,
+> and `count - search_path` are the failures. The names of failed lookups are on
+> the stream, but no address is: ptop does not read an answer's records, and a
+> reverse lookup's name is `*.in-addr.arpa`. Not seen: DNS over HTTPS, a port
+> other than 53, an answer from a cache inside the process, a resolver reached
+> over a unix socket (nscd, systemd-resolved's own API), and a socket driven by
+> io_uring. With a cache on the node, target the cache too (`--cgroup`): each
+> leg is a row of its own, by the resolver it asked.
+
 > **TLS classification** (`--tls-classify`, #216): the same probe, reading up
 > to 4,095 bytes of each call and shipping only counts. Each value found is
 > counted by class (CPF, CNPJ, email, card, IBAN, Brazilian phone, JWT, and
@@ -528,6 +539,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `threads.bpf.c` — sched_switch → per-thread time on-CPU, asleep and runnable (by `prev_state`), with the interval still open counted at read time (#150); sched_wakeup ends a sleep where it ends, and every wait for a CPU goes into a log2 histogram (#151)
 - `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a glibc mutex, musl's errorcheck, recursive and robust ones, a priority-inheritance one; musl's default mutex records none), and folds the owners into deadlocks and the roots of convoys. A second iterator walks the target's fds (6.1+): each TCP socket with the kernel's stamps of the last data each way and the last ACK, so a thread blocked on a socket names its peer, and a connection waiting on an answer is listed whether or not a thread waits on it. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
+- `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, never an answer's records. Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
 - `futex.bpf.c` — wait/wake → lock graph; `signal:signal_deliver` settles a wait a signal stopped (#164)
 - `memory.bpf.c` — mmap/munmap/brk counters, on `raw_syscalls` (#264). Page faults come from `/proc` (#205)
 - `heap.bpf.c` — libc malloc/free uprobes → live-heap + lifetime + leak suspects
@@ -595,6 +607,12 @@ the kernel's own run time
 That is ~1% of a core at 100k sleeps a second, charged to the target. A
 ctx-switch storm sleeping ~550k times a second lost 4-5% of its round trips.
 `--disable offcpu` drops it and leaves the threads probe as it was.
+
+**The dns probe (#237) costs per query.** Measured
+([`2026-12-24-aarch64-dns-cost.txt`](bench/results/2026-12-24-aarch64-dns-cost.txt)):
+~1.2µs a query, and 10-45ns on any other read or write of the target beside the
+default probes (80-110ns with nothing else on `raw_syscalls`). ptop pays ~2µs a
+query. `--disable dns` drops it.
 
 **The waits probe (#244) costs ptop, not the target.** A snapshot is a task
 iterator read by ptop once a second, and the wait lengths come from the threads
@@ -1092,6 +1110,7 @@ envelope):
 | `NETWORK` | `NetworkSnapshot` | the target's connections; on Linux 6.1+ in pid mode each carries its windows and queues: unread and unsent bytes, the target's receive window and the peer's, how long the target's window has been full, how long its data has waited on the peer's, and the time waited since the capture. A report lists the connections a zero window held at its end (`window_stalls`) (#229) |
 | `NETWORK` | `TLSPayloadEvent` | pre-encryption / post-decryption plaintext (opt-in `--tls`) |
 | `NETWORK` | `TlsClassification` | the values found in the TLS plaintext, counted by data class and destination, with the calls and bytes read and skipped and the calls the ring lost; never the text (opt-in `--tls-classify`, cumulative, every second) (#216) |
+| `NETWORK` | `Dns` | the DNS queries sent, by resolver, type and what became of each: answered, no data, no such name, SERVFAIL, REFUSED, truncated, timed out (5s), or failed at the socket, with a latency histogram; the names that failed, by kind; the queries sent again and how long after; a search list's misses told from failures; what is not observed (DNS over TLS). Never an address that was answered (cumulative, every second) (#237) |
 | `IO` | `FSEvent` | filesystem semantics: permission denials, deletes, renames (real paths) |
 | `IO` | `ConfigReads` | the target's ConfigMap, Secret and projected volumes, found from its mount table: each key's opens since the attach, the kubelet's replacements of each volume (seen by polling `..data`, so placed in an interval), and per key whether its last open got the current payload, told by the inode; sub-path mounts flagged, never a file's content (a snapshot, every second, pid mode) (#245) |
 | `SIGNAL` | `SignalEvent` | signals delivered to the target, with the sending process |

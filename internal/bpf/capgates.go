@@ -245,6 +245,8 @@ var ebpfCollectors = []struct {
 	// The classifier is tail-called from the threads probe's sched_switch
 	// program (#228): it attaches nothing of its own.
 	{"offcpu", attachTracepoint, false},
+	// The DNS messages, at the system calls that carry them (#237).
+	{"dns", attachTracepoint, false},
 	// A task iterator, plus the threads probe's tracepoints, which say when
 	// each wait began (#244).
 	{"waits", attachIter | attachTracepoint, false},

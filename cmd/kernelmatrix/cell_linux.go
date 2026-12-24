@@ -68,6 +68,12 @@ var probeCases = []probeCase{
 		c, _ := v.([]collector.NetConn)
 		return any1(c, func(c collector.NetConn) bool { return c.RTTMeasured && c.TxBytes == 1000 && c.RxBytes == 1000 })
 	}},
+	{"dns", collector.SubsystemDNS, "go", nil, func(v any) bool {
+		d, _ := v.(collector.DNS)
+		return any1(d.Rows, func(r collector.DNSRow) bool {
+			return r.Resolver == resolverIP && r.QType == "A" && r.Outcome == collector.DNSNXDomain && r.Count > 0
+		})
+	}},
 	{"syscalls", collector.SubsystemSyscalls, "go", nil, func(v any) bool {
 		s, _ := v.([]collector.SyscallEvent)
 		return any1(s, func(s collector.SyscallEvent) bool { return s.Name == "getppid" && s.Count > 0 && s.LatencyNs > 0 })
@@ -153,6 +159,9 @@ func runCell(kernel string, t targets, wait time.Duration, only string) (kernelm
 	peer, err := echoPeer()
 	if err != nil {
 		return cell, fmt.Errorf("peer: %w", err)
+	}
+	if err := resolver(); err != nil {
+		return cell, fmt.Errorf("resolver: %w", err)
 	}
 	add := func(row kernelmatrix.Row, t0 time.Time) {
 		cell.Collectors = append(cell.Collectors, row)
@@ -285,6 +294,28 @@ func echoPeer() (string, error) {
 		}
 	}()
 	return ln.Addr().String(), nil
+}
+
+// resolver answers every question on resolverIP that its name does not exist.
+func resolver() error {
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(resolverIP), Port: 53})
+	if err != nil {
+		return err
+	}
+	go func() {
+		b := make([]byte, 512)
+		for {
+			n, from, err := c.ReadFromUDP(b)
+			if err != nil {
+				return
+			}
+			if n >= 12 {
+				b[2], b[3] = 0x81, 0x83
+				_, _ = c.WriteToUDP(b[:n], from)
+			}
+		}
+	}()
+	return nil
 }
 
 func writeCell(path string, cell kernelmatrix.Cell) error {

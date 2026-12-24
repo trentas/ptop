@@ -331,6 +331,11 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.Category = pb.Category_CATEGORY_IO
 		ev.Payload = &pb.Event_ConfigReads{ConfigReads: toConfigReads(x)}
 
+	case collector.DNS:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_NETWORK
+		ev.Payload = &pb.Event_Dns{Dns: toDNS(x)}
+
 	case collector.LoadedModules:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_PROCESS
@@ -572,6 +577,40 @@ func toOffCPU(x collector.OffCPU) *pb.OffCpu {
 			})
 		}
 		out.Sites = append(out.Sites, site)
+	}
+	return out
+}
+
+// toDNS maps a DNS reading (#237). The outcomes are declared in the wire's
+// order, which TestDNSOutcomesMatchTheWire pins.
+func toDNS(x collector.DNS) *pb.Dns {
+	out := &pb.Dns{
+		TimeoutNs: x.TimeoutNs, Queries: x.Queries, TcpQueries: x.TCPQueries,
+		Pending: x.Pending, Untracked: x.Untracked,
+		Retransmits: x.Retransmits, RetransmitGaps: x.RetransmitGaps, RetransmitGapSumNs: x.RetransmitGapSumNs,
+		LateAnswers: x.LateAnswers, Unmatched: x.Unmatched, Unread: x.Unread,
+	}
+	if x.KernelKnown {
+		out.RingLost, out.EncryptedSends = &x.RingLost, &x.Encrypted
+	}
+	for _, r := range x.Rows {
+		out.Rows = append(out.Rows, &pb.DnsRow{
+			Resolver: r.Resolver, Qtype: r.QType, Outcome: pb.DnsOutcome(r.Outcome), Detail: r.Detail,
+			Count: r.Count, SearchPath: r.SearchPath,
+			LatencyBuckets: r.LatencyBuckets, LatencyCount: r.LatencyCount, LatencySumNs: r.LatencySumNs,
+		})
+	}
+	for _, f := range x.Failures {
+		pf := &pb.DnsFailure{Outcome: pb.DnsOutcome(f.Outcome), TotalNames: uint32(f.TotalNames),
+			OmittedQueries: f.OmittedQueries, Overflowed: f.Overflowed}
+		for _, n := range f.Names {
+			pf.Names = append(pf.Names, &pb.DnsName{Name: n.Name, Count: n.Count, SearchPath: n.SearchPath})
+		}
+		out.Failures = append(out.Failures, pf)
+	}
+	for _, s := range x.Search {
+		out.Search = append(out.Search, &pb.DnsSearch{Qtype: s.QType, Lookups: s.Lookups,
+			Expansions: s.Expansions, Buckets: s.Buckets})
 	}
 	return out
 }
