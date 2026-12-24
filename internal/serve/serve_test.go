@@ -164,6 +164,12 @@ func TestServeBackpressureMetaOverGRPC(t *testing.T) {
 		t.Fatalf("subscribe: %v", err)
 	}
 
+	// The handshake says the server has the subscriber. Subscribe returns
+	// before that, and a burst nobody subscribes to drops nothing.
+	if _, err := stream.Recv(); err != nil {
+		t.Fatalf("handshake: %v", err)
+	}
+
 	// Burst far more than subBuffer (256) while the client is not reading.
 	for i := 0; i < 5000; i++ {
 		f.ch <- collector.CpuSample{UsagePct: float64(i), Timestamp: time.Now()}
