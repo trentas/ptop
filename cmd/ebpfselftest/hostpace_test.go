@@ -24,3 +24,16 @@ func TestClockFollowed(t *testing.T) {
 		}
 	}
 }
+
+func TestUnderHypervisor(t *testing.T) {
+	for text, want := range map[string]bool{
+		"processor\t: 0\nmodel name\t: x\nflags\t\t: fpu aperfmperf hypervisor lahf_lm\n": true,
+		"processor\t: 0\nmodel name\t: hypervisor\nflags\t\t: fpu aperfmperf\n":           false,
+		"processor\t: 0\nFeatures\t: fp asimd\n":                                          false,
+		"":                                                                                false,
+	} {
+		if got := underHypervisor(text); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
