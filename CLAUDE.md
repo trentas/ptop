@@ -121,7 +121,7 @@ ptop/
 │   │   │   ├── jvmpause.bpf.c     HotSpot safepoint uprobes + gc__begin/gc__end USDT → JVM pauses, two lanes (#189)
 │   │   │   ├── futex.bpf.c        futex wait/wake on raw_syscalls (#261) → lock graph + acquire site; signal_deliver settles a re-run (#164)
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
-│   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216)
+│   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216); the socket of an SSL whose fd was never seen set, from the syscalls inside its calls (#297)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
 │   │   ├── available.go           runtime feature flag (build-tag based)
@@ -1225,7 +1225,8 @@ It runs #55's libssl probe in another mode (`TLSClassifyCollector`), and
 - **The destination is the socket's, read in the program.**
   - `SSL_set_fd` maps the SSL to its fd (`tls_ssl_fd`), and `SSL_free`
     forgets it. A freed SSL's address is reused by the next one, which
-    would otherwise inherit its socket.
+    would otherwise inherit its socket. An SSL it was not seen for is found
+    by its syscalls (#297, below).
   - Each call reads the fd's socket through the task's fd table, and its
     4-tuple, through CO-RE. So the tls probe now needs the kernel's BTF.
   - The kinds:
@@ -1233,13 +1234,35 @@ It runs #55's libssl probe in another mode (`TLSClassifyCollector`), and
     - `accepted`: a connection on one of the target's listeners, keyed by
       the listener's port. A caller's address is never kept. The listeners
       are read from `/proc/<pid>/net/tcp{,6}` (`listensOn`, #195's rule).
-    - `no_fd`: an SSL whose fd ptop did not see set;
+    - `no_fd`: a call that touched no socket, on an SSL with none known;
     - `not_inet`: a unix socket or another family;
     - `overflow`: past 512 rows, one row per direction.
   - `server_name` waits for #215.
 - **The calls:** `SSL_write`, `SSL_read`, `SSL_write_ex` and `SSL_read_ex`.
   The `_ex` pair is what CPython 3.10+ calls. BoringSSL's `SSL_write_ex`
   calls `SSL_write`, which is skipped inside it, so a call counts once.
+  Each is counted at its return, by what it moved. A non-blocking
+  `SSL_write` that ended in WANT_WRITE used to count again at every retry.
+- **The socket of an SSL opened before the capture (#297).** A service's
+  pools are usually older than ptop, so most of its traffic read `no_fd`.
+  - `tls_threads` keeps the SSL calls open on each thread, from entry to
+    return. At `raw_syscalls/sys_enter`, the first stream socket the thread
+    reads or writes inside a call is that call's. So the first call has its
+    destination too.
+  - Outside a call nothing is learned. A program that sends a memory BIO's
+    ciphertext itself does it after `SSL_write` returned, and could be
+    sending anything.
+  - Only a stream socket counts: a callback can write a log file, or a
+    datagram to syslog or statsd, inside the call.
+  - `SSL_set_fd`'s fd is trusted over a syscall's. One learned is checked
+    again at every call, since `SSL_set_bio` can change it unseen.
+  - The calls nest, four deep: a connection through an HTTPS proxy is an SSL
+    inside another. A call is matched to its return by the caller's stack
+    pointer, and one whose return was missed is dropped when the stack passes
+    it. A fifth is counted lost.
+  - Without the tracepoint the probe runs `partial`, naming the gap
+    (`tracepointGaps`, which `--caps` predicts from). A 32-bit target is
+    refused, as io refuses one.
 - **The reader is not woken per call.**
   - A record wakes it only past a quarter of the 8 MiB ring
     (`wake_bytes`), at most once a millisecond (`tls_woken`). Otherwise the
@@ -1262,12 +1285,13 @@ It runs #55's libssl probe in another mode (`TLSClassifyCollector`), and
   TUI's `?` overlay and its `--export` snapshot. `--mcp` and `-- <command>`
   refuse it.
 - **What it cannot say:**
-  - An SSL whose fd was set before the capture is `no_fd` for its whole
-    life, so a connection pool opened before ptop attached has no
-    destination. Learning the fd from the socket call inside the SSL call
-    would need a probe on every host syscall.
-  - An application that hands OpenSSL a BIO of its own has no fd either.
-    Memory BIOs are Node's, and curl's in some builds.
+  - An SSL on a memory BIO has no destination: Node's, and curl's in some
+    builds. Nor has the inner SSL of two.
+  - An SSL older than the capture whose first call is served from data
+    already read is `no_fd` for that call.
+  - A stream socket a callback writes to first, inside the call of an SSL
+    whose fd was not seen set, is taken for the connection's.
+  - A socket driven by io_uring makes no read or write to learn from.
   - A value split across two calls is in neither. A compressed body, or
     headers HPACK-encoded, hide theirs.
   - Past 4,095 bytes a call is not read; its bytes are counted as skipped.
@@ -1279,6 +1303,11 @@ It runs #55's libssl probe in another mode (`TLSClassifyCollector`), and
     and the copy.
   - ptop costs 12% of a core at ~310k 64-byte calls a second, where main's
     `--tls` reader costs 120%.
+  - Since #297 a 64-byte `SSL_write` costs ~2µs more: a second trap, at its
+    return. With tls the only probe, every host syscall pays ~70ns, most of
+    it `raw_syscalls` being on at all. Beside the default probes, which have
+    it on, nothing above the noise
+    (`bench/results/2026-12-24-aarch64-tls-fd-from-syscalls-cost.txt`).
   - One reader classifies ~600 MB/s here. Past that, calls are lost, and
     counted: classified plus lost was the planted count at every size.
 
@@ -1290,7 +1319,16 @@ selftest, by each path:
   them (a CPF a check digit off, a millisecond timestamp, a card failing
   Luhn, a UUID);
 - `SSL_write_ex` out and `SSL_read_ex` back: JWTs out, AWS keys in;
-- a socket BIO the program made itself: cards, `no_fd`;
+- a socket BIO the program made itself: cards, at its remote. Then the same
+  SSL, cleared and given another socket: that one's row;
+- two connections opened before the attach, one written to and one read from.
+  Before each write a BIO callback writes a log file and a UDP socket;
+- a memory BIO whose ciphertext the program sends itself after each call:
+  `no_fd`, and no row for the socket;
+- an SSL inside another: the inner calls `no_fd`, the outer ones exact
+  against the program's own count;
+- one non-blocking `SSL_write` of 16 MiB, made again until it is through: one
+  call;
 - one call of 10,000 bytes: emails in the first 4,095, CPFs past them;
 - a caller from 127.0.0.25 on the program's listener: `accepted`, by port;
 - an SSL freed with its socket open, then a new one at the same address
@@ -1298,8 +1336,16 @@ selftest, by each path:
 
 It grades every row's calls, bytes and counts exactly, no other row, nothing
 lost, and no planted value (nor the caller's address) in the report or in
-any reading on the bus. On the arm64 dev host (7.3, OpenSSL 4.1.1), 14 of 14.
+any reading on the bus. On the arm64 dev host (7.3, OpenSSL 4.1.1), 23 of 23.
 Each rule undone fails its own check:
+- no socket learned: every connection without a seen `SSL_set_fd` reads
+  `no_fd`;
+- a call left open past its return: the memory BIO's calls get its socket;
+- any socket, or any fd, taken: the UDP socket or the log is the destination;
+- a learned fd never checked again: the second socket's emails on the first's
+  row;
+- no nesting: the inner calls are lost;
+- a write counted by what it was given: 6 calls for the one made again;
 - no `SSL_free` hook: the successor's 5 phones land on the freed SSL's row;
 - no `_ex` hooks: both of B's rows are missing;
 - no listener rule: the caller is a `remote` row, and its address is in
@@ -3808,12 +3854,11 @@ hide a call from a grep:
   predecessor (`mapArgs`), and the call counts for each map it can be.
 - **The programs that read are pinned** (`userReadPrograms`): io's
   `handle_sys_exit`, syscalls' `handle_sys_exit` (a failed path call's path,
-  #242), tls's `uprobe_ssl_write`, `uretprobe_ssl_read` and the `_ex`
-  pair's return probes (#216), and cpuprof's
+  #242), tls's four return probes (#216, #297), and cpuprof's
   `handle_cpu_sample` (the stack copy, #221).
 
 Removing `is_tls_target()` from `uprobe_ssl_write`, or `is_io_target()` from
-`fs_enter` (the writer of the stash the exit reads through), each fails
+`fs_enter` (each a writer of the stash the exit reads through), fails
 `TestUserReadsAreFiltered`. The proof says the filter runs before the read,
 not that its answer is obeyed; the selftest's filter cases grade that. A map
 the Go side writes is invisible to it, and a reading program with a

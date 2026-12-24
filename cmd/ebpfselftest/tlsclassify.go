@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -52,8 +53,10 @@ var tlsClassifySource []byte
 //     card failing Luhn, a UUID) on lines of their own.
 //   - B (127.0.0.22): SSL_write_ex out, SSL_read_ex back, the calls Python's
 //     ssl module makes. JWTs out, AWS keys in.
-//   - A socket BIO the program made itself: the library never sees the fd,
-//     so the destination is unknown. Cards.
+//   - C (127.0.0.23): a socket BIO the program made itself. No SSL_set_fd says
+//     which socket: the syscall inside the call does (#297). Cards. Then the
+//     same SSL, cleared and given a socket to L (127.0.0.33): its emails must
+//     not land on C's row.
 //   - D (127.0.0.24): one SSL_write of 10,000 bytes: emails in the first 4,095,
 //     CPFs past them, which must not count, and the rest said to be skipped.
 //   - A caller from 127.0.0.25 on the program's own listener: counted on the
@@ -61,24 +64,39 @@ var tlsClassifySource []byte
 //   - E (127.0.0.26): an SSL freed with its socket still open, then a new one
 //     at the same address that writes to F (127.0.0.27) through a BIO. The
 //     new one's phones must not land on E's row.
+//   - G (127.0.0.28) and H (127.0.0.29): connections older than the capture,
+//     one written to, one read from. Every call has its destination, the first
+//     too. Inside each write to G a callback writes a log file and a UDP
+//     socket first, and neither is the destination.
+//   - I (127.0.0.30): a memory BIO. The program sends the ciphertext itself
+//     once SSL_write returned, so no call has a destination, and I has no row.
+//   - J (127.0.0.31): an SSL inside another, as through an HTTPS proxy. The
+//     inner calls have no socket of their own; the outer ones are J's, each
+//     counted though it ran inside another call.
+//   - K (127.0.0.32): a non-blocking SSL_write made again until it is through
+//     is one call.
 //
 // It grades the --for report of a window around the plant: every count, the
 // calls and bytes, the rows (no other), nothing lost, and that neither the
 // report's JSON nor any reading on the bus holds one planted value.
 
 const (
-	tlsCPFsA, tlsEmailsA, tlsDecoysA = 12, 7, 6
-	tlsJWTsB, tlsAWSKeysB            = 9, 5
-	tlsCardsC                        = 8
-	tlsEmailsD, tlsHiddenCPFsD       = 3, 4
-	tlsDBytes                        = 10000
-	tlsEmailsE                       = 4
-	tlsPhonesF1, tlsPhonesF2         = 3, 5
+	tlsCPFsA, tlsEmailsA, tlsDecoysA   = 12, 7, 6
+	tlsJWTsB, tlsAWSKeysB              = 9, 5
+	tlsCardsC                          = 8
+	tlsEmailsD, tlsHiddenCPFsD         = 3, 4
+	tlsDBytes                          = 10000
+	tlsEmailsE                         = 4
+	tlsPhonesF1, tlsPhonesF2           = 3, 5
+	tlsEmailsG, tlsCPFsH, tlsCPFsI     = 10, 6, 7
+	tlsPhonesJ, tlsEmailsK, tlsEmailsL = 4, 2, 5
+	tlsKBytes                          = 16 << 20
 )
 
 // tlsPlan is the plaintext the case writes, and every value in it.
 type tlsPlan struct {
 	a, b, reply, c, d, f1, f2 []byte
+	g, h, i, j, k, l          []byte
 	caller                    [][]byte
 	values                    []string // every planted value, as written
 }
@@ -103,7 +121,8 @@ func checkTLSClassify(g *grader, _ int) {
 	}
 	plan := newTLSPlan(mrand.New(mrand.NewPCG(uint64(time.Now().UnixNano()), 216)))
 	for name, b := range map[string][]byte{"a.txt": plan.a, "b.txt": plan.b, "c.txt": plan.c, "d.bin": plan.d,
-		"f1.txt": plan.f1, "f2.txt": plan.f2, "b.len": []byte(strconv.Itoa(len(plan.reply)))} {
+		"f1.txt": plan.f1, "f2.txt": plan.f2, "b.len": []byte(strconv.Itoa(len(plan.reply))),
+		"g.txt": plan.g, "h.len": []byte(strconv.Itoa(len(plan.h))), "i.txt": plan.i, "j.txt": plan.j, "k.bin": plan.k, "l.txt": plan.l} {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
 			g.broken(axis, "write the plan", err)
 			return
@@ -139,6 +158,17 @@ func checkTLSClassify(g *grader, _ int) {
 		peer("127.0.0.24", drain),
 		peer("127.0.0.26", drain),
 		peer("127.0.0.27", drain),
+		peer("127.0.0.28", drain),
+		peer("127.0.0.29", func(c net.Conn) { _, _ = c.Write(plan.h); drain(c) }),
+		peer("127.0.0.30", drain),
+		peer("127.0.0.31", func(c net.Conn) { drain(tls.Server(c, srv)) }),
+		peer("127.0.0.32", func(c net.Conn) {
+			if c.(*tls.Conn).Handshake() == nil {
+				time.Sleep(300 * time.Millisecond) // the socket buffers fill
+			}
+			drain(c)
+		}),
+		peer("127.0.0.33", drain),
 	}
 	for _, a := range addrs {
 		if a == "" {
@@ -277,6 +307,21 @@ func checkTLSClassify(g *grader, _ int) {
 		g.broken(axis, "the plant", err)
 		return
 	}
+	var outerWrites, outerWBytes, outerReads, outerRBytes, retries uint64
+	outerLine, err := next("outer ")
+	if err == nil {
+		_, err = fmt.Sscan(outerLine, &outerWrites, &outerWBytes, &outerReads, &outerRBytes)
+	}
+	if err == nil {
+		var l string
+		if l, err = next("retries "); err == nil {
+			retries, err = strconv.ParseUint(l, 10, 64)
+		}
+	}
+	if err != nil {
+		g.broken(axis, "the plant", err)
+		return
+	}
 	if _, err := next("done"); err != nil {
 		g.broken(axis, "the plant", err)
 		return
@@ -329,9 +374,23 @@ func checkTLSClassify(g *grader, _ int) {
 			map[pb.DataClass]uint64{pb.DataClass_DATA_CLASS_JWT: tlsJWTsB}},
 		{"B, SSL_read_ex", rowKey{remote, addrs[1], 0, read}, 1, uint64(len(plan.reply)), 0,
 			map[pb.DataClass]uint64{pb.DataClass_DATA_CLASS_AWS_ACCESS_KEY: tlsAWSKeysB}},
-		{"no fd: a BIO, and the freed SSL's successor", rowKey{pb.TlsDestinationKind_TLS_DESTINATION_KIND_NO_FD, "", 0, write},
-			nlines(plan.c) + nlines(plan.f2), uint64(len(plan.c) + len(plan.f2)), 0,
-			map[pb.DataClass]uint64{pb.DataClass_DATA_CLASS_CARD: tlsCardsC, pb.DataClass_DATA_CLASS_PHONE_BR: tlsPhonesF2}},
+		{"C, a socket BIO of the program's own (#297)", rowKey{remote, addrs[2], 0, write}, nlines(plan.c), uint64(len(plan.c)), 0,
+			map[pb.DataClass]uint64{pb.DataClass_DATA_CLASS_CARD: tlsCardsC}},
+		{"L, C's SSL given another socket (#297)", rowKey{remote, addrs[11], 0, write}, nlines(plan.l), uint64(len(plan.l)), 0,
+			map[pb.DataClass]uint64{pb.DataClass_DATA_CLASS_EMAIL: tlsEmailsL}},
+		{"F, the freed SSL's successor", rowKey{remote, addrs[5], 0, write}, nlines(plan.f2), uint64(len(plan.f2)), 0,
+			map[pb.DataClass]uint64{pb.DataClass_DATA_CLASS_PHONE_BR: tlsPhonesF2}},
+		{"G, connected before the capture, written to (#297)", rowKey{remote, addrs[6], 0, write}, nlines(plan.g), uint64(len(plan.g)), 0,
+			map[pb.DataClass]uint64{pb.DataClass_DATA_CLASS_EMAIL: tlsEmailsG}},
+		{"H, connected before the capture, read from (#297)", rowKey{remote, addrs[7], 0, read}, 1, uint64(len(plan.h)), 0,
+			map[pb.DataClass]uint64{pb.DataClass_DATA_CLASS_CPF: tlsCPFsH}},
+		{"no fd: a memory BIO, and an SSL inside another", rowKey{pb.TlsDestinationKind_TLS_DESTINATION_KIND_NO_FD, "", 0, write},
+			nlines(plan.i) + nlines(plan.j), uint64(len(plan.i) + len(plan.j)), 0,
+			map[pb.DataClass]uint64{pb.DataClass_DATA_CLASS_CPF: tlsCPFsI, pb.DataClass_DATA_CLASS_PHONE_BR: tlsPhonesJ}},
+		{"J, the outer SSL's writes, made inside the inner's calls", rowKey{remote, addrs[9], 0, write}, outerWrites, outerWBytes, 0, nil},
+		{"J, the outer SSL's reads", rowKey{remote, addrs[9], 0, read}, outerReads, outerRBytes, 0, nil},
+		{fmt.Sprintf("K, one non-blocking SSL_write made again %d times", retries), rowKey{remote, addrs[10], 0, write}, 1, 4095, tlsKBytes - 4095,
+			map[pb.DataClass]uint64{pb.DataClass_DATA_CLASS_EMAIL: tlsEmailsK}},
 		{"D, one call past the cap", rowKey{remote, addrs[3], 0, write}, 1, 4095, tlsDBytes - 4095,
 			map[pb.DataClass]uint64{pb.DataClass_DATA_CLASS_EMAIL: tlsEmailsD}},
 		{"a caller, by the listener's port", rowKey{pb.TlsDestinationKind_TLS_DESTINATION_KIND_ACCEPTED, "", uint32(port), read},
@@ -360,11 +419,12 @@ func checkTLSClassify(g *grader, _ int) {
 		extra = append(extra, fmt.Sprintf("%s %s %d %s: %d calls %s", k.kind, k.remote, k.port, k.dir, d.GetCalls(), classCounts(d.GetCounts())))
 	}
 	sort.Strings(extra)
-	g.check(axis, "no row the program did not plant (F's included: its calls had no fd)", len(extra) == 0,
+	g.check(axis, "no row the program did not plant (I's included: its calls touched no socket)", len(extra) == 0,
 		"none", orNone(strings.Join(extra, "; ")))
 	if !g.check(axis, "a freed SSL's address was reused, so its successor could inherit its socket", reuse == "yes", "yes", reuse) {
-		g.note(axis, "the E and no-fd rows above do not grade SSL_free without a reuse")
+		g.note(axis, "the E and F rows above do not grade SSL_free without a reuse")
 	}
+	g.check(axis, "the write to K blocked, so it was made again", retries > 0, "1 or more", fmt.Sprint(retries))
 	g.check(axis, "nothing lost by the ring", r.LostWriteCalls != nil && r.GetLostWriteCalls() == 0 && r.GetLostReadCalls() == 0,
 		"0 and 0", fmt.Sprintf("%v and %v", optU64(r.LostWriteCalls), optU64(r.LostReadCalls)))
 
@@ -535,6 +595,20 @@ func newTLSPlan(r *mrand.Rand) tlsPlan {
 		f2 = append(f2, "tel: "+value(phone))
 	}
 	p.f1, p.f2 = lines(f1), lines(f2)
+
+	each := func(n int, prefix string, gen func() string) []byte {
+		var l []string
+		for range n {
+			l = append(l, prefix+value(gen))
+		}
+		return lines(l)
+	}
+	p.g = each(tlsEmailsG, "to: ", email("example-g.com"))
+	p.h = each(tlsCPFsH, "cpf: ", cpf)
+	p.i = each(tlsCPFsI, "cpf: ", cpf)
+	p.j = each(tlsPhonesJ, "tel: ", phone)
+	p.l = each(tlsEmailsL, "to: ", email("example-l.com"))
+	p.k = append(each(tlsEmailsK, "to: ", email("example-k.com")), bytes.Repeat([]byte{' '}, tlsKBytes)...)[:tlsKBytes]
 	return p
 }
 

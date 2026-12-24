@@ -21,14 +21,24 @@ import (
 )
 
 // TLSTracer loads tls.bpf.o and attaches uprobes on the target's libssl
-// (SSL_write/SSL_read/SSL_set_fd), exposing Next() to deliver parsed payload
-// events. Capture is bounded by maxBytes (0 = metadata only).
+// (SSL_write/SSL_read/SSL_set_fd) and a tracepoint that finds the socket of an
+// SSL whose fd was never seen set (#297), exposing Next() to deliver parsed
+// payload events. Capture is bounded by maxBytes (0 = metadata only).
 type TLSTracer struct {
 	coll    *ebpf.Collection
 	links   []link.Link
 	rb      *ringbuf.Reader
 	lost    *ebpf.Map
 	uprobes *uprobeLinker
+	gaps    []string
+}
+
+// CoverageGaps is what the probe attached without, nil when it has everything.
+func (t *TLSTracer) CoverageGaps() []string {
+	if t == nil {
+		return nil
+	}
+	return t.gaps
 }
 
 // AttachMode is the path the uprobes took (#218): UprobeAttachMulti,
@@ -58,7 +68,11 @@ func OpenTLSTracer(pid, maxBytes int) (*TLSTracer, error) {
 		return nil, targetReadError(fmt.Sprintf("locate libssl in pid %d", pid), err)
 	}
 
-	spec, _, err := loadCollectionSpec(tlsBPFObj, "tls")
+	if err := refuseCompatTarget(pid, "tls"); err != nil {
+		return nil, err
+	}
+
+	spec, refused, err := loadCollectionSpec(tlsBPFObj, "tls", tlsSocketProg)
 	if err != nil {
 		return nil, err
 	}
@@ -119,6 +133,7 @@ func OpenTLSTracer(pid, maxBytes int) (*TLSTracer, error) {
 	// a library without them reads the plain calls alone (#216).
 	probes := []uprobeSite{
 		{sym: "SSL_write", prog: "uprobe_ssl_write"},
+		{sym: "SSL_write", prog: "uretprobe_ssl_write", ret: true},
 		{sym: "SSL_read", prog: "uprobe_ssl_read"},
 		{sym: "SSL_read", prog: "uretprobe_ssl_read", ret: true},
 		{sym: "SSL_write_ex", prog: "uprobe_ssl_write_ex"},
@@ -149,16 +164,27 @@ func OpenTLSTracer(pid, maxBytes int) (*TLSTracer, error) {
 			continue
 		}
 		t.links = append(t.links, l)
-		if p.sym == "SSL_write" || p.sym == "SSL_write_ex" && p.ret {
+		// Every call is counted at its return.
+		if p.ret && strings.HasPrefix(p.sym, "SSL_write") {
 			haveWrite = true
 		}
-		if (p.sym == "SSL_read" || p.sym == "SSL_read_ex") && p.ret {
+		if p.ret && strings.HasPrefix(p.sym, "SSL_read") {
 			haveRead = true
 		}
 	}
 	if !haveWrite && !haveRead {
 		t.Close()
 		return nil, uprobeAttachError("could not attach SSL_write/SSL_read uprobes on "+libsslPath, attachErr)
+	}
+
+	// Without it every call is still counted, and an SSL whose SSL_set_fd ran
+	// before the attach has no destination: a gap, not a failure.
+	if why, ok := refused[tlsSocketProg]; ok {
+		t.gaps = append(t.gaps, tlsNoSocketGap+": "+why)
+	} else if l, err := link.Tracepoint("raw_syscalls", "sys_enter", coll.Programs[tlsSocketProg], nil); err != nil {
+		t.gaps = append(t.gaps, tlsNoSocketGap+": "+err.Error())
+	} else {
+		t.links = append(t.links, l)
 	}
 
 	eventsMap := coll.Maps["tls_events"]
@@ -177,6 +203,9 @@ func OpenTLSTracer(pid, maxBytes int) (*TLSTracer, error) {
 
 	return t, nil
 }
+
+// tlsSocketProg finds an SSL's socket in the syscalls its calls make (#297).
+const tlsSocketProg = "handle_enter_tls"
 
 // ReadRaw reads the next record into rec, reusing its buffer, and leaves the
 // bytes there: a caller that must not keep the plaintext zeroes rec.RawSample

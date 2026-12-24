@@ -17,7 +17,8 @@ import (
 // copied per call (0 = metadata only).
 type TLSEBPFCollector struct {
 	tracer   *bpf.TLSTracer
-	attach   string // the tracer's AttachMode, kept past Stop
+	attach   string   // the tracer's AttachMode, kept past Stop
+	gaps     []string // the tracer's CoverageGaps, kept past Stop
 	maxBytes int
 	ch       chan interface{}
 	stop     chan struct{}
@@ -38,7 +39,7 @@ func (c *TLSEBPFCollector) Start(pid int) error {
 		return fmt.Errorf("tls eBPF: %w", err)
 	}
 	c.tracer = tracer
-	c.attach = tracer.AttachMode()
+	c.attach, c.gaps = tracer.AttachMode(), tracer.CoverageGaps()
 	// Drain payload events. tracer is passed explicitly (not read from the
 	// field) so Stop()'s `c.tracer = nil` can't race this goroutine; Close()
 	// shuts the ring-buffer reader, unblocking Next with io.EOF.
@@ -81,3 +82,6 @@ func (c *TLSEBPFCollector) readLoop(tracer *bpf.TLSTracer) {
 
 // UprobeAttach is the path the probe's uprobes took (#218), read at Start.
 func (c *TLSEBPFCollector) UprobeAttach() string { return c.attach }
+
+// CoverageGaps is what the probe attached without, read at Start.
+func (c *TLSEBPFCollector) CoverageGaps() []string { return c.gaps }
