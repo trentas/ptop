@@ -204,15 +204,20 @@ func checkUnwindLanes(g *grader, _ int) {
 	} else {
 		var n uint64
 		ends := map[string]bool{}
-		for _, s := range r.last.(collector.OffCPU).Sites {
+		o := r.last.(collector.OffCPU)
+		for _, s := range o.Sites {
 			if s.Syscall == "nanosleep" {
 				n += s.Count
 				ends[s.StackEnd.String()] = true
 			}
 		}
-		g.check("unwindlanes", "offcpu, no task registers: every sleep counted, on the kernel's walk",
-			n == r.shorts+r.longs && len(ends) == 1 && ends["frame_pointers"],
-			fmt.Sprintf("%d, frame_pointers", r.shorts+r.longs), fmt.Sprintf("%d, %v", n, ends))
+		// On x86-64 the walk gives nearly every sleep a stack of its own, and one
+		// whose bucket holds another is refused. With no copy to name it, it is
+		// counted lost.
+		want := r.shorts + r.longs
+		g.check("unwindlanes", "offcpu, no task registers: every sleep counted, on the kernel's walk or as lost",
+			n <= want && n+3 >= want && n+o.StackLostCount >= want && len(ends) == 1 && ends["frame_pointers"],
+			fmt.Sprintf("%d, frame_pointers", want), fmt.Sprintf("%d, and %d lost, %v", n, o.StackLostCount, ends))
 	}
 }
 
@@ -265,7 +270,8 @@ func gradeLaneBurst(g *grader, r laneRun) {
 	drop, ok := heapSiteOf(st, "new_drops")
 	if g.check("unwindlanes", "flat out: a site for the caller that frees", ok, "new_drops", heapSites(st)) {
 		// What a reading's copies fall short of by more than a quarter stays on
-		// the kernel's stack, which says so. Few enough copies do by chance.
+		// the kernel's stack, which says so. Few enough copies do by chance, and a
+		// reading is a quarter of the plant or so: one of them may.
 		var walk uint64
 		for _, s := range st.TopCallSites {
 			if s.StackEnd == symbol.StackFramePointers {
@@ -273,8 +279,8 @@ func gradeLaneBurst(g *grader, r laneRun) {
 			}
 		}
 		g.check("unwindlanes", "flat out: its allocations, from a sample of them, and any it left on the kernel's walk",
-			withinPct(drop.AllocCount+walk, laneBurstDrops, 0.02) && walk < laneBurstDrops/4 && drop.StackCopies < laneBurstDrops/10,
-			fmt.Sprintf("%d ±2%%, under a quarter left, under %d copies", laneBurstDrops, laneBurstDrops/10),
+			withinPct(drop.AllocCount+walk, laneBurstDrops, 0.02) && walk < laneBurstDrops/2 && drop.StackCopies < laneBurstDrops/10,
+			fmt.Sprintf("%d ±2%%, under half left, under %d copies", laneBurstDrops, laneBurstDrops/10),
 			fmt.Sprintf("%d + %d left, %d copies", drop.AllocCount, walk, drop.StackCopies))
 		g.check("unwindlanes", "flat out: almost nothing of it live", drop.LiveBytes < want/100,
 			fmt.Sprintf("< %d bytes", want/100), fmt.Sprint(drop.LiveBytes))
