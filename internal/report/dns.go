@@ -24,6 +24,14 @@ type dnsAgg struct {
 	search    map[string]*dnsSearchAgg
 	overflow  map[pb.DnsOutcome]bool
 	truncated uint32
+	asked     map[string]*[2]mono // count, answered (#217)
+	zones     map[string]*dnsZoneAgg
+	past      [2]mono // queries of the names, and of the zones, not listed
+}
+
+type dnsZoneAgg struct {
+	queries, fresh, untold, bytes, entropy mono
+	longest                                uint32
 }
 
 type dnsRowAgg struct {
@@ -63,6 +71,7 @@ func (a *dnsAgg) add(ts int64, d *pb.Dns) {
 		a.omitted = map[pb.DnsOutcome]*mono{}
 		a.search = map[string]*dnsSearchAgg{}
 		a.overflow = map[pb.DnsOutcome]bool{}
+		a.asked, a.zones = map[string]*[2]mono{}, map[string]*dnsZoneAgg{}
 	}
 	for i, v := range [...]uint64{d.GetQueries(), d.GetTcpQueries(), d.GetUntracked(), d.GetRetransmits(),
 		d.GetRetransmitGapSumNs(), d.GetLateAnswers(), d.GetUnmatched(), d.GetUnread()} {
@@ -113,6 +122,31 @@ func (a *dnsAgg) add(ts int64, d *pb.Dns) {
 		a.overflow[f.GetOutcome()] = f.GetOverflowed()
 		a.omitted[f.GetOutcome()].see(f.GetOmittedQueries(), base)
 	}
+	for _, n := range d.GetNames() {
+		m := a.asked[n.GetName()]
+		if m == nil {
+			m = &[2]mono{}
+			a.asked[n.GetName()] = m
+		}
+		m[0].see(n.GetCount(), base)
+		m[1].see(n.GetAnswered(), base)
+	}
+	for _, z := range d.GetZones() {
+		m := a.zones[z.GetZone()]
+		if m == nil {
+			m = &dnsZoneAgg{}
+			a.zones[z.GetZone()] = m
+		}
+		m.queries.see(z.GetQueries(), base)
+		m.fresh.see(z.GetNewNames(), base)
+		m.untold.see(z.GetUntoldQueries(), base)
+		m.bytes.see(z.GetSubdomainBytes(), base)
+		m.entropy.see(z.GetEntropyMillibits(), base)
+		m.longest = z.GetLongestSubdomain()
+	}
+	a.past[0].see(d.GetOmittedNameQueries(), base)
+	a.past[1].see(d.GetOmittedZoneQueries(), base)
+	cut = cut || d.GetOmittedNameQueries() > 0 || d.GetOmittedZoneQueries() > 0
 	if cut {
 		a.truncated++
 	}
@@ -125,6 +159,40 @@ func (a *dnsAgg) add(ts int64, d *pb.Dns) {
 		m.lookups.see(s.GetLookups(), base)
 		m.expansions.see(s.GetExpansions(), base)
 		seeAll(&m.buckets, s.GetBuckets(), base)
+	}
+}
+
+// whatWasAsked is the names and the zones of the span (#217).
+func (a *dnsAgg) whatWasAsked(d *pb.Dns, n int) {
+	var names []*pb.DnsAsked
+	for name, m := range a.asked {
+		if c := m[0].delta(); c > 0 {
+			names = append(names, &pb.DnsAsked{Name: name, Count: c, Answered: min(m[1].delta(), c)})
+		}
+	}
+	d.TotalNames, d.NamesOverflowed = uint32(len(names)), a.last.GetNamesOverflowed()
+	d.OmittedNameQueries = a.past[0].delta()
+	top, rest := ranked(names, n, func(x *pb.DnsAsked) float64 { return float64(x.Count) },
+		func(x *pb.DnsAsked) string { return x.Name })
+	d.Names = top
+	for _, x := range rest {
+		d.OmittedNameQueries += x.Count
+	}
+	var zones []*pb.DnsZone
+	for zone, m := range a.zones {
+		if q := m.queries.delta(); q > 0 {
+			zones = append(zones, &pb.DnsZone{Zone: zone, Queries: q, NewNames: m.fresh.delta(),
+				UntoldQueries: m.untold.delta(), SubdomainBytes: m.bytes.delta(),
+				LongestSubdomain: m.longest, EntropyMillibits: m.entropy.delta()})
+		}
+	}
+	d.TotalZones, d.ZonesOverflowed = uint32(len(zones)), a.last.GetZonesOverflowed()
+	d.OmittedZoneQueries = a.past[1].delta()
+	ztop, zrest := ranked(zones, n, func(x *pb.DnsZone) float64 { return float64(x.NewNames)*1e9 + float64(x.Queries) },
+		func(x *pb.DnsZone) string { return x.Zone })
+	d.Zones = ztop
+	for _, x := range zrest {
+		d.OmittedZoneQueries += x.Queries
 	}
 }
 
@@ -193,6 +261,7 @@ func (a *dnsAgg) report(n int) *pb.DnsReport {
 			d.Failures = append(d.Failures, f)
 		}
 	}
+	a.whatWasAsked(d, n)
 	var types []string
 	for q := range a.search {
 		types = append(types, q)

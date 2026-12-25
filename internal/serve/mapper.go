@@ -90,6 +90,7 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 				Type: c.Type, Local: c.Local, Remote: c.Remote, State: c.State,
 				Dir: c.Dir, TxBytes: c.TxBytes, RxBytes: c.RxBytes,
 				Preexisting: c.Preexisting, Origin: connOrigins[c.Origin],
+				Names: c.Names, NameState: connNameStates[c.NameState],
 			}
 			// Absent unless measured: an untimed handshake is not a 0ms one.
 			if c.SRTTMeasured {
@@ -139,6 +140,7 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			Retransmits: x.Retransmits, DetailMs: x.DetailMs,
 			Errno: x.Errno, Reason: x.Reason,
 			IdleMs: x.IdleMs, SendGapMs: x.SendGapMs, AfterSend: x.AfterSend,
+			Names: x.Names, NameState: connNameStates[x.NameState],
 		}}
 
 	case collector.TLSPayload:
@@ -581,6 +583,13 @@ func toOffCPU(x collector.OffCPU) *pb.OffCpu {
 	return out
 }
 
+var connNameStates = map[string]pb.ConnNameState{
+	collector.ConnNameResolved:   pb.ConnNameState_CONN_NAME_STATE_RESOLVED,
+	collector.ConnNameAmbiguous:  pb.ConnNameState_CONN_NAME_STATE_AMBIGUOUS,
+	collector.ConnNameExpired:    pb.ConnNameState_CONN_NAME_STATE_EXPIRED,
+	collector.ConnNameUnresolved: pb.ConnNameState_CONN_NAME_STATE_UNRESOLVED,
+}
+
 // toDNS maps a DNS reading (#237). The outcomes are declared in the wire's
 // order, which TestDNSOutcomesMatchTheWire pins.
 func toDNS(x collector.DNS) *pb.Dns {
@@ -611,6 +620,16 @@ func toDNS(x collector.DNS) *pb.Dns {
 	for _, s := range x.Search {
 		out.Search = append(out.Search, &pb.DnsSearch{Qtype: s.QType, Lookups: s.Lookups,
 			Expansions: s.Expansions, Buckets: s.Buckets})
+	}
+	out.TotalNames, out.OmittedNameQueries, out.NamesOverflowed = uint32(x.TotalNames), x.OmittedNameQueries, x.NamesOverflowed
+	for _, n := range x.Names {
+		out.Names = append(out.Names, &pb.DnsAsked{Name: n.Name, Count: n.Count, Answered: n.Answered})
+	}
+	out.TotalZones, out.OmittedZoneQueries, out.ZonesOverflowed = uint32(x.TotalZones), x.OmittedZoneQueries, x.ZonesOverflowed
+	for _, z := range x.Zones {
+		out.Zones = append(out.Zones, &pb.DnsZone{Zone: z.Zone, Queries: z.Queries, NewNames: z.NewNames,
+			UntoldQueries: z.Untold, SubdomainBytes: z.SubdomainBytes, LongestSubdomain: uint32(z.LongestSubdomain),
+			EntropyMillibits: z.EntropyMillibits})
 	}
 	return out
 }
@@ -990,7 +1009,8 @@ func peerHealthPB(in []collector.PeerHealth) []*pb.PeerHealth {
 			Closed: p.Closed, Lifetime: append([]uint64(nil), p.Lifetime[:]...),
 			Bytes: append([]uint64(nil), p.Bytes[:]...), Requests: append([]uint64(nil), p.Requests[:]...),
 			RttSamples: p.RTTSamples, RttSumUs: p.RTTSumUs, Rtt: append([]uint64(nil), p.RTT[:]...),
-			RwndLimitedTicks: p.RwndTicks, RwndLimitedConns: p.RwndConns}
+			RwndLimitedTicks: p.RwndTicks, RwndLimitedConns: p.RwndConns,
+			Names: p.Names, TotalNames: uint32(p.TotalNames)}
 		if p.Origin == collector.ConnOriginConnected {
 			h.Origin = pb.ConnOrigin_CONN_ORIGIN_CONNECTED
 		}

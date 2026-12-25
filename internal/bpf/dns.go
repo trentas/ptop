@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"time"
 
@@ -50,7 +51,11 @@ func OpenDNSTracer(target Target) (*DNSTracer, error) {
 	if dnsRingBytes != 0 {
 		ring.MaxEntries = dnsRingBytes
 	}
-	if err := spec.Variables["wake_bytes"].Set(uint64(ring.MaxEntries / 4)); err != nil {
+	wake := uint64(ring.MaxEntries / 4)
+	if dnsRingBytes != 0 {
+		wake = math.MaxUint64 // never: a reader woken at the first record can keep up
+	}
+	if err := spec.Variables["wake_bytes"].Set(wake); err != nil {
 		return nil, fmt.Errorf("dns: set wake_bytes: %w", err)
 	}
 	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
@@ -162,8 +167,8 @@ func (t *DNSTracer) Close() error {
 // grade what is said of a record that had no room.
 var dnsRingBytes uint32
 
-// ShrinkDNSRingForSelftest makes the next tracer's ring one page, until the
-// returned function is called.
+// ShrinkDNSRingForSelftest makes the next tracer's ring one page, which its
+// reader reads only every dnsPoll, until the returned function is called.
 func ShrinkDNSRingForSelftest() func() {
 	dnsRingBytes = uint32(os.Getpagesize())
 	return func() { dnsRingBytes = 0 }

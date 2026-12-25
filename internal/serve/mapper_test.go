@@ -860,3 +860,15 @@ func TestToEventTLSClassification(t *testing.T) {
 		t.Errorf("lost %v", c)
 	}
 }
+
+// Every state of a connection's name is on the wire as one of its own (#217).
+func TestConnNameStatesMatchTheWire(t *testing.T) {
+	for state, want := range map[string]string{collector.ConnNameUnknown: "UNSPECIFIED", collector.ConnNameResolved: "RESOLVED",
+		collector.ConnNameAmbiguous: "AMBIGUOUS", collector.ConnNameExpired: "EXPIRED", collector.ConnNameUnresolved: "UNRESOLVED"} {
+		c := toEvent(1, "", []collector.NetConn{{Names: []string{"a.test"}, NameState: state}}).GetNetwork().GetConns()[0]
+		e := toEvent(1, "", collector.NetError{Names: []string{"a.test"}, NameState: state}).GetNetError()
+		if got := strings.TrimPrefix(c.GetNameState().String(), "CONN_NAME_STATE_"); got != want || e.GetNameState() != c.GetNameState() || c.GetNames()[0] != "a.test" {
+			t.Errorf("%q is %s and %s on the wire, want %s", state, got, e.GetNameState(), want)
+		}
+	}
+}

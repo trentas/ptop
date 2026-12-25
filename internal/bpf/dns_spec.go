@@ -15,10 +15,11 @@ const (
 	DNSUnsent   uint8 = 2 // the queries of this TsNs and TID were not sent
 	DNSBroken   uint8 = 3 // a read of this socket failed: no answer comes on it
 	DNSOpaque   uint8 = 4 // an answer was read and not understood
+	DNSAnswers  uint8 = 5 // the records of the response before it, by the same thread (#217)
 )
 
-// DNSEvent is one message's header and question. The answers are not in it:
-// they hold addresses, and only their number is taken.
+// DNSEvent is one message's header and question. An answer to A or AAAA is
+// behind its response in a DNSAnswers event, for the addresses in it.
 type DNSEvent struct {
 	TsNs     uint64 // a query's: its call's entry; a response's: its read's return
 	Sock     uint64 // the socket's inode number, for matching
@@ -34,15 +35,20 @@ type DNSEvent struct {
 	TCP      bool
 	Index    uint8  // a query's place in its call
 	Question []byte // name, type and class, as on the wire; a slice of the record
+	Answers  []byte // DNSAnswers: what follows the question, cut at DNSAnswerBytes; a slice of the record
 }
 
 const (
 	dnsEventSize    = 320
 	dnsQuestionAt   = 57
 	dnsQuestionSize = 259
+	dnsAnswersSize  = 1088
+
+	// DNSAnswerBytes is how much of an answer's records is copied.
+	DNSAnswerBytes = 1024
 )
 
-// ParseDNSEvent reads a record. Question is a slice of raw.
+// ParseDNSEvent reads a record. Question and Answers are slices of raw.
 func ParseDNSEvent(raw []byte) (DNSEvent, error) {
 	var e DNSEvent
 	if len(raw) < dnsEventSize {
@@ -63,6 +69,13 @@ func ParseDNSEvent(raw []byte) (DNSEvent, error) {
 	e.Kind = raw[54]
 	e.TCP = raw[55] != 0
 	e.Index = raw[56]
+	if e.Kind == DNSAnswers {
+		if len(raw) < dnsAnswersSize || n > DNSAnswerBytes {
+			return e, fmt.Errorf("dns event: %d bytes of answers in %d", n, len(raw))
+		}
+		e.Answers = raw[dnsQuestionAt : dnsQuestionAt+n]
+		return e, nil
+	}
 	if n > dnsQuestionSize {
 		return e, fmt.Errorf("dns event: a question of %d bytes", n)
 	}

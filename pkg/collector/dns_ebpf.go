@@ -23,8 +23,11 @@ type DNSEBPFCollector struct {
 	wg      sync.WaitGroup
 	once    sync.Once
 
-	mu  sync.Mutex
-	agg *dnsAgg
+	mu    sync.Mutex
+	agg   *dnsAgg
+	names *connNames // told the addresses answered (#217); may be nil
+	// When the program's losses were last read, and how many. readLoop-only.
+	lostAt, lost uint64
 }
 
 const dnsInterval = time.Second
@@ -56,7 +59,8 @@ func (c *DNSEBPFCollector) start(target bpf.Target) error {
 	if err != nil {
 		return fmt.Errorf("dns eBPF: %w", err)
 	}
-	c.tracer, c.agg = tracer, newDNSAgg()
+	c.tracer, c.agg = tracer, newTargetDNSAgg(c.names)
+	c.names.begin(monotonicNs())
 	c.publish() // the baseline a report subtracts
 	c.wg.Add(2)
 	go c.readLoop()
@@ -74,6 +78,7 @@ func (c *DNSEBPFCollector) Stop() {
 		}
 		c.tracer.Interrupt()
 		c.wg.Wait()
+		c.names.end()
 		_ = c.tracer.Close()
 	})
 }
@@ -97,16 +102,38 @@ func (c *DNSEBPFCollector) readLoop() {
 		c.mu.Lock()
 		if errors.Is(err, bpf.ErrDNSIdle) {
 			c.agg.advance(before)
+			c.advanceNames(before)
 		} else if err == nil {
 			if e, err := bpf.ParseDNSEvent(rec.RawSample); err == nil {
 				c.agg.add(e)
 				if e.Kind != bpf.DNSUnsent {
 					c.agg.advance(e.TsNs - uint64(dnsReorder))
+					c.advanceNames(e.TsNs - uint64(dnsReorder))
 				}
+				clear(e.Answers) // parsed: an address goes no further than the table
 			}
 		}
 		c.mu.Unlock()
 	}
+}
+
+// advanceNames says every answer read by the target before a moment is in the
+// table, or is lost. The losses are read first: a connection told to have no
+// name is not asked about again.
+func (c *DNSEBPFCollector) advanceNames(upTo uint64) {
+	now := monotonicNs()
+	if c.names == nil || now-c.lostAt < uint64(dnsReorder)/4 {
+		return
+	}
+	counts, err := c.tracer.Counts()
+	if err != nil {
+		return
+	}
+	if counts.RingLost > c.lost {
+		c.names.missed(c.lostAt - min(c.lostAt, uint64(dnsReorder)))
+	}
+	c.lostAt, c.lost = now, counts.RingLost
+	c.names.advance(upTo)
 }
 
 func (c *DNSEBPFCollector) publishLoop() {

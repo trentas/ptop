@@ -968,6 +968,41 @@ func TestDNSOverTheSpan(t *testing.T) {
 	}
 }
 
+// The names and the zones (#217): the last reading less the first, a name new
+// to a reading from 0, and the rows past the top counted.
+func TestDNSNamesAndZonesOverTheSpan(t *testing.T) {
+	reading := func(a, b uint64) *pb.Dns {
+		d := &pb.Dns{Names: []*pb.DnsAsked{{Name: "a.test", Count: a, Answered: a / 2}}, TotalNames: 1,
+			Zones: []*pb.DnsZone{{Zone: "a.test", Queries: a, NewNames: 1, LongestSubdomain: 3}}, TotalZones: 1}
+		if b > 0 {
+			d.Names = append(d.Names, &pb.DnsAsked{Name: "x.b.test", Count: b})
+			d.Zones = append(d.Zones, &pb.DnsZone{Zone: "b.test", Queries: b, NewNames: b, SubdomainBytes: b * 100, EntropyMillibits: b * 4000, LongestSubdomain: 100})
+		}
+		return d
+	}
+	d := build(t, Config{TopN: 1}, probes(collector.SubsystemDNS), ev(0, reading(10, 0)), ev(1, reading(30, 5)), ev(2, reading(110, 7))).GetDns().GetDns()
+	if len(d.Names) != 1 || d.Names[0].Name != "a.test" || d.Names[0].Count != 100 || d.Names[0].Answered != 50 || d.TotalNames != 2 || d.OmittedNameQueries != 7 {
+		t.Errorf("names %v of %d, %d queries left out", d.Names, d.TotalNames, d.OmittedNameQueries)
+	}
+	if len(d.Zones) != 1 || d.Zones[0].Zone != "b.test" || d.Zones[0].NewNames != 7 || d.Zones[0].SubdomainBytes != 700 ||
+		d.Zones[0].EntropyMillibits != 28000 || d.TotalZones != 2 || d.OmittedZoneQueries != 100 {
+		t.Errorf("zones %v of %d, %d queries left out", d.Zones, d.TotalZones, d.OmittedZoneQueries)
+	}
+}
+
+// One address refused for two names is two rows.
+func TestNetErrorsByName(t *testing.T) {
+	e := func(name string) *pb.NetErrorEvent {
+		return &pb.NetErrorEvent{Kind: "refused", Remote: "192.0.2.1:80", Phase: "handshake", Names: []string{name},
+			NameState: pb.ConnNameState_CONN_NAME_STATE_RESOLVED}
+	}
+	r := build(t, Config{}, probes(collector.SubsystemNetwork), ev(0, e("a.test")), ev(1, e("a.test")), ev(1, e("b.test"))).GetNetwork()
+	c := r.GetErrorCounts()
+	if len(c) != 2 || c[0].Count != 2 || c[0].Names[0] != "a.test" || c[1].Names[0] != "b.test" || r.GetErrors() != 3 {
+		t.Errorf("refused: %v", c)
+	}
+}
+
 func TestHostSaturationOverTheSpan(t *testing.T) {
 	sample := func(steal *float64, throttled uint64, some uint64) *pb.HostSample {
 		return &pb.HostSample{

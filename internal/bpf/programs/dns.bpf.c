@@ -12,9 +12,10 @@
 // softirq, where nothing says whose the packet is. The call has the process,
 // and the whole message. What it does not see is a socket driven by io_uring.
 //
-// What is copied is the header and the question, a label at a time: no byte
-// past the question is read. The answers hold addresses, and only their number
-// (ANCOUNT, in the header) is taken.
+// What is copied is the header and the question, a label at a time. Of a target's
+// own lookups, A and AAAA, up to 1,024 bytes of the answers behind it go too, in
+// a record of their own: the addresses in them name the target's connections
+// (#217). ptop keeps those in a table in memory, and no reading carries one.
 //
 // A query's record goes out at the entry: its answer can be read on another
 // CPU before the sender's call returns, and a ring keeps the order of its
@@ -29,7 +30,7 @@
 //   dns_inflight    LRU HASH  pid_tgid → the send or receive under way
 //   dns_socks       LRU HASH  socket inode → where its queries go; its TCP streams
 //   dns_counters    PERCPU    what was not read, and why
-//   dns_events      RINGBUF   struct dns_event
+//   dns_events      RINGBUF   struct dns_event, struct dns_answers
 
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
@@ -245,6 +246,41 @@ static __always_inline void not_read(struct dns_call *c, __s32 id)
         failure(c, DNS_OPAQUE, id);
 }
 
+// answers copies what follows an answer's question, for the addresses in it
+// (#217). ptop reads them there, and they go no further than the peer of a
+// connection it shows anyway.
+static __always_inline void answers(struct dns_call *c, __u64 src, __u64 avail, __u16 id, __u16 count)
+{
+    struct dns_answers *e = bpf_ringbuf_reserve(&dns_events, sizeof(*e), 0);
+    if (!e) {
+        struct dns_counts *n = counts();
+        if (n)
+            n->ring_lost++;
+        return;
+    }
+    __u32 n = avail > DNS_ANSWER_BYTES ? DNS_ANSWER_BYTES : (__u32)avail;
+    barrier_var(n);
+    if (n == 0 || n > DNS_ANSWER_BYTES || bpf_probe_read_user(e->answers, n, (void *)src) != 0)
+        n = 0;
+    __u64 pt = bpf_get_current_pid_tgid();
+    e->ts_ns = bpf_ktime_get_ns();
+    e->sock = c->sock;
+    e->tgid = pt >> 32;
+    e->tid = (__u32)pt;
+    e->ret = 0;
+    e->family = 0;
+    e->flags = 0;
+    __builtin_memset(e->addr, 0, 16);
+    e->id = id;
+    e->ancount = count;
+    e->qlen = n;
+    e->kind = DNS_ANSWERS;
+    e->tcp = c->tcp;
+    e->index = 0;
+    __u64 held = bpf_ringbuf_query(&dns_events, BPF_RB_AVAIL_DATA);
+    bpf_ringbuf_submit(e, held >= wake_bytes ? BPF_RB_FORCE_WAKEUP : BPF_RB_NO_WAKEUP);
+}
+
 // message records the DNS message at src, of which avail bytes lie there.
 static __always_inline int message(struct dns_call *c, __u64 src, __u64 avail, __u32 index,
                                    __u16 family, const __u8 *addr)
@@ -300,6 +336,19 @@ static __always_inline int message(struct dns_call *c, __u64 src, __u64 avail, _
     e->kind = c->send ? DNS_QUERY : DNS_RESPONSE;
     e->tcp = c->tcp;
     e->index = index;
+    // A or AAAA, that has answers: the type is behind the name, before the
+    // class. A ring is read in the order its records were reserved, so the
+    // answers come behind their response.
+    //
+    // The length is read back from the record. Used as it is, the verifier
+    // follows each of the lengths the name's loop can end with on its own, and
+    // 5.10's gives up past a million instructions.
+    __u16 count = e->ancount, len = *(volatile __u16 *)&e->qlen;
+    __u32 at = (len - 4) & 0xff;
+    int addresses = !c->send && count && len > 4 && (flags & 0x020f) == 0 && e->question[at] == 0 &&
+                    (e->question[at + 1] == 1 || e->question[at + 1] == 28);
+    if (addresses)
+        answers(c, src + DNS_HEADER + len, avail - DNS_HEADER - len, id, count);
     submit(e);
     return 1;
 }
