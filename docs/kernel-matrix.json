@@ -75,6 +75,12 @@
           "event": "seen"
         },
         {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -230,6 +236,12 @@
           "event": "seen"
         },
         {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -386,6 +398,12 @@
           "event": "seen"
         },
         {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -543,6 +561,12 @@
           "event": "seen"
         },
         {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -695,6 +719,12 @@
           "state": "active",
           "source": "eBPF",
           "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
           "event": "seen"
         },
         {
@@ -851,6 +881,12 @@
           "state": "active",
           "source": "eBPF",
           "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
           "event": "seen"
         },
         {
@@ -1008,6 +1044,12 @@
           "event": "seen"
         },
         {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1163,6 +1205,12 @@
           "event": "seen"
         },
         {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1314,6 +1362,12 @@
           "state": "active",
           "source": "eBPF",
           "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
           "event": "seen"
         },
         {
@@ -1469,6 +1523,12 @@
           "state": "active",
           "source": "eBPF",
           "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
           "event": "seen"
         },
         {
@@ -1626,6 +1686,12 @@
           "event": "seen"
         },
         {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1778,6 +1844,12 @@
           "state": "active",
           "source": "eBPF",
           "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
           "event": "seen"
         },
         {
@@ -1935,6 +2007,12 @@
           "event": "seen"
         },
         {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -2087,6 +2165,12 @@
           "state": "active",
           "source": "eBPF",
           "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
           "event": "seen"
         },
         {

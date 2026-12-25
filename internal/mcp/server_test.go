@@ -173,8 +173,8 @@ func TestToolsList(t *testing.T) {
 	if mx := p["top"].Maximum; mx == nil || *mx != report.MaxTopN || string(p["top"].Default) != "10" {
 		t.Errorf("top = max %v default %s, want max %d default %d", mx, p["top"].Default, report.MaxTopN, report.DefaultTopN)
 	}
-	enum := strings.Join(p["probes"].Items.Enum, ",")
-	if strings.Contains(enum, "tls") || strings.Contains(enum, "network") || !strings.Contains(enum, "cpu") {
+	enum := "," + strings.Join(p["probes"].Items.Enum, ",") + ","
+	if strings.Contains(enum, ",tls,") || strings.Contains(enum, "network") || !strings.Contains(enum, "cpu") {
 		t.Errorf("probes enum = %s, want no tls, nothing the operator disabled (network), and cpu", enum)
 	}
 }

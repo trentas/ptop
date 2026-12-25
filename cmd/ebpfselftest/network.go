@@ -78,6 +78,8 @@ func runPeer(spec string) {
 		runFDHolder(strings.TrimPrefix(spec, fdHoldPeer)) // the report case's fd holder (#203)
 	case strings.HasPrefix(spec, iowaitPeer):
 		runIOWaitReader(strings.TrimPrefix(spec, iowaitPeer)) // the iowait case's reader (#204)
+	case spec == tlsMetaGoPeer:
+		runTLSMetaGo() // the tlsmeta case's Go program (#215)
 	case strings.HasPrefix(spec, treeLeafPeer):
 		runTreeLeaf(strings.TrimPrefix(spec, treeLeafPeer)) // the tree case's leaf (#226)
 	case strings.HasPrefix(spec, treeExecPeer):

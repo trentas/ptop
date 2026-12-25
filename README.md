@@ -349,6 +349,19 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > name too. `zones` has what the target asked of each registered domain: how many
 > names were new, how long and how random. A DNS tunnel stands out there, and ptop gives no verdict.
 
+> **TLS handshakes** (#215): how the target negotiates TLS, on by default and
+> whatever library it uses: a handshake begins in the clear, so ptop reads its
+> records at the target's own calls. Each row is what was agreed with one peer
+> (version, cipher suite, group, the server name asked for, resumed or not) or
+> how it failed: the alert and which side sent it, a close, no answer in 10s.
+> With TLS 1.2 and before, the certificate's key type and size too; TLS 1.3
+> encrypts it. A report's `suites` answers "does anything here still speak TLS
+> 1.0" and "is the exchange post-quantum" over every handshake. HTTP requests sent
+> in the clear are counted, by remote where the address is public. No
+> application data is copied. Not seen: a handshake older than the capture
+> (`not_seen` counts the connections met past it), QUIC and DTLS, io_uring, and
+> whether the target verifies the certificate.
+
 > **TLS classification** (`--tls-classify`, #216): the same probe, reading up
 > to 4,095 bytes of each call and shipping only counts. Each value found is
 > counted by class (CPF, CNPJ, email, card, IBAN, Brazilian phone, JWT, and
@@ -568,6 +581,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `threads.bpf.c` — sched_switch → per-thread time on-CPU, asleep and runnable (by `prev_state`), with the interval still open counted at read time (#150); sched_wakeup ends a sleep where it ends, and every wait for a CPU goes into a log2 histogram (#151)
 - `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a glibc mutex, musl's errorcheck, recursive and robust ones, a priority-inheritance one; musl's default mutex records none), and folds the owners into deadlocks and the roots of convoys. A second iterator walks the target's fds (6.1+): each TCP socket with the kernel's stamps of the last data each way and the last ACK, so a thread blocked on a socket names its peer, and a connection waiting on an answer is listed whether or not a thread waits on it. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
+- `tlsmeta.bpf.c` — the TLS handshakes the target makes, on `raw_syscalls` (#215): the handshake, alert and `change_cipher_spec` records of its TCP sockets, up to where a direction is encrypted, and never an application data record. An HTTP request's method is compared in the kernel and not copied. Needs the kernel's BTF
 - `startup.bpf.c` — a command's start (#243): each thread's time from its fork, at `sched_switch` and `sched_wakeup`, divided at the milestones in the kernel; connects and what became of them; the first connection a listener takes. Needs `bpf_task_pt_regs` (5.15) and the kernel's BTF
 - `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, and of an answer to A or AAAA its records, for the names of connections (#217). Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
 - `resolver.bpf.c` — what the target asks its resolver for (#217): `getaddrinfo` of the libc mapped into it, glibc or musl, and the entry of Go's dialer (`net.(*sysDialer).dialSingle`), by uprobes. The names that never go over port 53 (`/etc/hosts`, DNS over TLS, nscd, systemd-resolved) come from here. Pid mode only
@@ -654,6 +668,14 @@ query. Reading the addresses of an answer (#217) adds 0.2-0.5µs to a query, and
 2.3µs a call to `getaddrinfo`, 3µs when it returns 40 addresses, and 1.6µs an
 address a Go program dials for a name. Nothing else the target does pays
 anything. `--disable resolver` drops it.
+
+**The tlsmeta probe (#215) costs per handshake, and little per connection.**
+Measured
+([`2026-12-25-aarch64-tlsmeta-cost.txt`](bench/results/2026-12-25-aarch64-tlsmeta-cost.txt)):
+4-8µs a TLS handshake (1-3% of it), and once a connection is encrypted, or known
+not to be TLS, ~40ns a read or write beside the default probes (~140ns with
+nothing else on `raw_syscalls`). ptop pays ~9µs a handshake. `--disable tlsmeta`
+drops it.
 
 **The waits probe (#244) costs ptop, not the target.** A snapshot is a task
 iterator read by ptop once a second, and the wait lengths come from the threads
@@ -1151,6 +1173,7 @@ envelope):
 | `NETWORK` | `NetworkSnapshot` | the target's connections; on Linux 6.1+ in pid mode each carries its windows and queues: unread and unsent bytes, the target's receive window and the peer's, how long the target's window has been full, how long its data has waited on the peer's, and the time waited since the capture. A report lists the connections a zero window held at its end (`window_stalls`) (#229). Each connection the target opened carries the name it had resolved to the peer's address, from an answer on port 53 or from its resolver, and how sure that is (#217) |
 | `NETWORK` | `TLSPayloadEvent` | pre-encryption / post-decryption plaintext (opt-in `--tls`) |
 | `NETWORK` | `TlsClassification` | the values found in the TLS plaintext, counted by data class and destination, with the calls and bytes read and skipped and the calls the ring lost; never the text (opt-in `--tls-classify`, cumulative, every second) (#216) |
+| `NETWORK` | `TlsHandshakes` | the TLS handshakes the target made and answered, by role, peer (a caller only by the listener's port), server name, version, cipher suite, group, resumption and outcome: negotiated, alert (which, and who sent it), closed, unanswered or unread; the certificate's key type and size and the signature scheme before TLS 1.3; the connections met past their handshake; the HTTP requests sent in the clear. Never a certificate, a session id or a byte of application data (cumulative, every second) (#215) |
 | `NETWORK` | `Dns` | the DNS queries sent, by resolver, type and what became of each: answered, no data, no such name, SERVFAIL, REFUSED, truncated, timed out (5s), or failed at the socket, with a latency histogram; the names that failed, by kind; the queries sent again and how long after; a search list's misses told from failures; what is not observed (DNS over TLS); the names asked for, and per registered domain the new ones, their length and entropy (#217). Never an address that was answered (cumulative, every second) (#237) |
 | `NETWORK` | `Resolver` | what the target asked its resolver for, whatever answered: the calls to `getaddrinfo` (glibc, musl), the time in them and their failures by code (`EAI_NONAME`…); the names a Go program dialled; the names, most asked first. Never an address that was given (cumulative, every second, pid mode) (#217) |
 | `IO` | `FSEvent` | filesystem semantics: permission denials, deletes, renames (real paths) |

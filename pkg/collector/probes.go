@@ -301,7 +301,7 @@ func treeUnsupported() map[string]string {
 var filterSubsystems = []string{
 	SubsystemCPU, SubsystemCPUProf, SubsystemThreads, SubsystemOffCPU, SubsystemWaits, SubsystemMemory, SubsystemHeap,
 	SubsystemSyscalls, SubsystemIO, SubsystemNetwork, SubsystemFutex, SubsystemSecurity,
-	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause, SubsystemDNS,
+	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause, SubsystemDNS, SubsystemTLSMeta,
 	SubsystemResolver, SubsystemStartup,
 }
 
@@ -313,5 +313,5 @@ func FilterSubsystems() []string { return append([]string(nil), filterSubsystems
 // everything not in cgroupUnsupported.
 var cgroupSubsystems = []string{
 	SubsystemCPU, SubsystemSyscalls, SubsystemIO,
-	SubsystemNetwork, SubsystemFutex, SubsystemSecurity, SubsystemDNS,
+	SubsystemNetwork, SubsystemFutex, SubsystemSecurity, SubsystemDNS, SubsystemTLSMeta,
 }

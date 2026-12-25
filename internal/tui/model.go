@@ -279,6 +279,7 @@ type Model struct {
 	offCPUSource    string
 	dnsSource       string
 	resolverSource  string
+	tlsMetaSource   string
 	waitsSource     string
 	locksSource     string
 	signalsSource   string
@@ -376,6 +377,7 @@ func NewModel(cfg Config) Model {
 	m.offCPUSource = m.collectors.Sources.OffCPU
 	m.dnsSource = m.collectors.Sources.DNS
 	m.resolverSource = m.collectors.Sources.Resolver
+	m.tlsMetaSource = m.collectors.Sources.TLSMeta
 	m.waitsSource = m.collectors.Sources.Waits
 	m.syscallsSource = m.collectors.Sources.Syscalls
 	m.ioFilesSource = m.collectors.Sources.IOFiles
@@ -1676,6 +1678,8 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.dnsSource = ""
 	case collector.SubsystemResolver:
 		m.resolverSource = ""
+	case collector.SubsystemTLSMeta:
+		m.tlsMetaSource = ""
 	case collector.SubsystemWaits:
 		m.waitsSource = ""
 	case collector.SubsystemThreads:

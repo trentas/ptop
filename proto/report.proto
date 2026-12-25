@@ -101,6 +101,9 @@ message CaptureReport {
   // The command's start (#243), as the stream sent it: with `-- <command>`
   // alone. Absent when its window did not end before the report did.
   Startup startup = 29;
+  // The TLS handshakes made in the window (#215). Absent when the tlsmeta probe
+  // did not run: a 0 in it is a measurement.
+  TlsHandshakesReport tls_handshakes = 30;
 }
 
 // WindowEnd is how a capture window ended.
@@ -363,6 +366,33 @@ message TlsClassifyReport {
   optional uint64 lost_write_bytes = 10;
   optional uint64 lost_read_calls = 11;
   optional uint64 lost_read_bytes = 12;
+}
+
+// TlsHandshakesReport is the TLS handshakes of the span (#215): the last
+// reading less the first.
+message TlsHandshakesReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  // As TlsHandshakes has them, over the span; both lists cut at the report's
+  // top-N. pending is the last reading's. One begun before the window and over
+  // in it is in a row, and not in handshakes.
+  TlsHandshakes handshakes = 3;
+  uint32 omitted_rows = 4;
+  uint64 omitted_handshakes = 5;
+  uint32 omitted_plaintext_http = 6; // remotes
+  // What was negotiated, over every row, uncut: a version that is not here was
+  // not negotiated, but for the untracked and the lost.
+  repeated TlsSuite suites = 7;
+}
+
+// TlsSuite counts the handshakes negotiated with one version, cipher suite and
+// group.
+message TlsSuite {
+  TlsRole role = 1;
+  TlsParam version = 2;
+  TlsParam cipher = 3;
+  optional TlsParam group = 4;
+  uint64 count = 5;
 }
 
 // DnsReport is the DNS of the span (#237): the last reading less the first.

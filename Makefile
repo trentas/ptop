@@ -1,4 +1,4 @@
-.PHONY: all build build-ebpf run gen proto proto-lint syscalls depsurf clean dev test test-all vet lint install install-bare install-ebpf uninstall ebpf-selftest alpine-musl check-helpers bench probe-cost uprobe-multi
+.PHONY: all build build-ebpf run gen proto proto-lint syscalls tlsparams depsurf clean dev test test-all vet lint install install-bare install-ebpf uninstall ebpf-selftest alpine-musl check-helpers bench probe-cost uprobe-multi
 
 .DEFAULT_GOAL := all
 
@@ -97,6 +97,7 @@ BPF_SRCS := \
 	internal/bpf/programs/dns.bpf.c \
 	internal/bpf/programs/resolver.bpf.c \
 	internal/bpf/programs/startup.bpf.c \
+	internal/bpf/programs/tlsmeta.bpf.c \
 	internal/bpf/programs/waits.bpf.c \
 	internal/bpf/programs/memory.bpf.c \
 	internal/bpf/programs/heap.bpf.c \
@@ -220,6 +221,12 @@ proto-lint:
 # tables without fetching.
 syscalls:
 	$(GO) run ./internal/syscalltbl/gen.go -fetch
+
+# Re-fetch IANA's TLS registries and regenerate the names of cipher suites,
+# groups, signature schemes and alerts (#215). Needs network; the build never
+# does.
+tlsparams:
+	$(GO) run ./internal/tlsparams/gen.go -fetch
 
 # Re-fetch the excerpt of the DepSurf dataset that
 # TestAttachPointsAcrossDepSurfKernels reads (#210): every tracepoint and

@@ -143,6 +143,7 @@ type Sources struct {
 	OffCPU    string
 	DNS       string
 	Resolver  string
+	TLSMeta   string
 	Waits     string
 	Mem       string
 	Heap      string
@@ -177,6 +178,7 @@ type Set struct {
 	ResolverEBPF      *ResolverEBPFCollector // the names the target's resolver was asked for (#217)
 	WaitsEBPF         *WaitsEBPFCollector    // the threads blocked right now (#244)
 	StartupEBPF       *StartupEBPFCollector  // a command's start (#243)
+	TLSMetaEBPF       *TLSMetaEBPFCollector  // the TLS handshakes made (#215)
 	MemProc           *MemCollector
 	MemEBPF           *MemEBPFCollector
 	HeapEBPF          *HeapEBPFCollector
@@ -489,6 +491,13 @@ func NewSet(cfg SetConfig) *Set {
 		if s.enabled(cfg, SubsystemStartup) {
 			s.probes.unsupported(SubsystemStartup, startupNeedsCommand)
 		}
+
+		// How the target negotiates TLS (#215), from the handshakes' records.
+		c17 := NewTLSMetaEBPFCollector()
+		startEBPF(SubsystemTLSMeta, c17, func() {
+			s.TLSMetaEBPF = c17
+			s.Sources.TLSMeta = "eBPF"
+		})
 
 		// CPU attribution (#125): WHERE the target's CPU time goes, sampled,
 		// beside the exact nanoseconds the cpu subsystem publishes. Its own
@@ -939,6 +948,11 @@ func (s *Set) startCgroup(cfg SetConfig) {
 		s.DNSEBPF = dns
 		s.Sources.DNS = "eBPF"
 	}
+	tm := NewTLSMetaEBPFCollector()
+	if s.startCgroupCollector(SubsystemTLSMeta, tm, cfg) {
+		s.TLSMetaEBPF = tm
+		s.Sources.TLSMeta = "eBPF"
+	}
 	// nil symbol source on both of these: cgroup mode symbolizes nothing at all
 	// (a subtree has no single memory map to resolve against), so there is
 	// nothing for an off-ELF source to supplement.
@@ -1091,6 +1105,9 @@ func (s *Set) Stop() {
 	if s.ResolverEBPF != nil {
 		s.ResolverEBPF.Stop()
 	}
+	if s.TLSMetaEBPF != nil {
+		s.TLSMetaEBPF.Stop()
+	}
 	if s.SignalEBPF != nil {
 		s.SignalEBPF.Stop()
 	}
@@ -1167,6 +1184,7 @@ func (s *Set) Collectors() []Collector {
 	held(s.DNSEBPF, s.DNSEBPF != nil)
 	held(s.ResolverEBPF, s.ResolverEBPF != nil)
 	held(s.StartupEBPF, s.StartupEBPF != nil)
+	held(s.TLSMetaEBPF, s.TLSMetaEBPF != nil)
 	add(s.SignalEBPF, s.SignalEBPF != nil)
 	held(s.TLSEBPF, s.TLSEBPF != nil)
 	held(s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)
@@ -1218,6 +1236,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemDNS, s.DNSEBPF, s.DNSEBPF != nil)
 	add(SubsystemResolver, s.ResolverEBPF, s.ResolverEBPF != nil)
 	add(SubsystemStartup, s.StartupEBPF, s.StartupEBPF != nil)
+	add(SubsystemTLSMeta, s.TLSMetaEBPF, s.TLSMetaEBPF != nil)
 	add(SubsystemSignals, s.SignalEBPF, s.SignalEBPF != nil)
 	add(SubsystemTLS, s.TLSEBPF, s.TLSEBPF != nil)
 	add(SubsystemTLS, s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)

@@ -348,6 +348,11 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.Category = pb.Category_CATEGORY_PROCESS
 		ev.Payload = &pb.Event_Startup{Startup: toStartup(x)}
 
+	case collector.TLSHandshakes:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_NETWORK
+		ev.Payload = &pb.Event_TlsHandshakes{TlsHandshakes: toTLSHandshakes(x)}
+
 	case collector.LoadedModules:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_PROCESS
@@ -598,6 +603,46 @@ var connNameStates = map[string]pb.ConnNameState{
 	collector.ConnNameAmbiguous:  pb.ConnNameState_CONN_NAME_STATE_AMBIGUOUS,
 	collector.ConnNameExpired:    pb.ConnNameState_CONN_NAME_STATE_EXPIRED,
 	collector.ConnNameUnresolved: pb.ConnNameState_CONN_NAME_STATE_UNRESOLVED,
+}
+
+// tlsParam is a registry's value on the wire, absent where the handshake did not
+// say it: 0 is no version, no group and no signature scheme, and the cipher
+// suite TLS_NULL_WITH_NULL_NULL, which is never negotiated.
+func tlsParam(v uint16, name func(uint16) string) *pb.TlsParam {
+	if v == 0 {
+		return nil
+	}
+	return &pb.TlsParam{Id: uint32(v), Name: name(v)}
+}
+
+// toTLSHandshakes maps a tlsmeta reading (#215). The roles and outcomes are
+// declared in the wire's order, which TestTLSHandshakeEnumsMatchTheWire pins.
+func toTLSHandshakes(x collector.TLSHandshakes) *pb.TlsHandshakes {
+	out := &pb.TlsHandshakes{
+		Handshakes: x.Handshakes, Pending: x.Pending, Untracked: x.Untracked, NotSeen: x.NotSeen,
+		PlaintextHttpPrivate: x.HTTPPrivate, PlaintextHttpUntracked: x.HTTPUntracked,
+	}
+	if x.KernelKnown {
+		out.RingLost = &x.RingLost
+	}
+	for _, r := range x.Rows {
+		row := &pb.TlsHandshakeRow{
+			Count: r.Count, Role: pb.TlsRole(r.Role), Remote: r.Remote, LocalPort: uint32(r.LocalPort), Sni: r.SNI,
+			Outcome: pb.TlsOutcome(r.Outcome), Version: tlsParam(r.Version, collector.TLSVersionName),
+			Cipher: tlsParam(r.Cipher, collector.TLSCipherName), Group: tlsParam(r.Group, collector.TLSGroupName),
+			DhBits: uint32(r.DHBits), Signature: tlsParam(r.Signature, collector.TLSSignatureName),
+			CertKey: r.CertKey, CertBits: uint32(r.CertBits), Resumed: r.Resumed, EchOffered: r.ECH,
+		}
+		if r.Outcome == collector.TLSAlerted {
+			row.Alert = &pb.TlsParam{Id: uint32(r.Alert), Name: collector.TLSAlertName(r.Alert)}
+			row.AlertSent = r.AlertSent
+		}
+		out.Rows = append(out.Rows, row)
+	}
+	for _, h := range x.HTTP {
+		out.PlaintextHttp = append(out.PlaintextHttp, &pb.PlaintextHttp{Remote: h.Remote, Connections: h.Connections})
+	}
+	return out
 }
 
 // toDNS maps a DNS reading (#237). The outcomes are declared in the wire's

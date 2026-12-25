@@ -59,6 +59,9 @@ var resolverBPFObj []byte
 //go:embed programs/obj/amd64/startup.bpf.o
 var startupBPFObj []byte
 
+//go:embed programs/obj/amd64/tlsmeta.bpf.o
+var tlsMetaBPFObj []byte
+
 //go:embed programs/obj/amd64/offcpu.bpf.o
 var offcpuBPFObj []byte
 

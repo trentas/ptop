@@ -32,6 +32,7 @@ own. `ptop --caps` answers for the kernel it runs on.
 | dns | active | active | active | active | active | active | active |
 | resolver (libc) | active | active | active | active | active | active | active |
 | resolver (Go) | active | active | active | active | active | active | active |
+| tlsmeta | active | active | active | active | active | active | active |
 | syscalls | active | active | active | active | active | active | active |
 | futex | active | active | active | active | active | active | active |
 | security | active | active | active | active | active | active | active |
@@ -79,6 +80,7 @@ Notes:
 | dns | active | active | active | active | active | active | active |
 | resolver (libc) | active | active | active | active | active | active | active |
 | resolver (Go) | active | active | active | active | active | active | active |
+| tlsmeta | active | active | active | active | active | active | active |
 | syscalls | active | active | active | active | active | active | active |
 | futex | **active, no event** | active | active | active | active | active | active |
 | security | active | active | active | active | active | active | active |

@@ -250,6 +250,8 @@ var ebpfCollectors = []struct {
 	{"dns", attachTracepoint, false},
 	// A command's start (#243).
 	{"startup", attachTracepoint, false},
+	// The TLS handshakes' records, at the same calls (#215).
+	{"tlsmeta", attachTracepoint, false},
 	// A task iterator, plus the threads probe's tracepoints, which say when
 	// each wait began (#244).
 	{"waits", attachIter | attachTracepoint, false},

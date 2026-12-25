@@ -1,0 +1,57 @@
+What the tlsmeta probe costs (#215)
+===================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.8
+ptop          feat/215-tlsmeta, eBPF build (-tags=ebpf)
+target        bench/tlsmetaload/tlsmetaload.c (OpenSSL 4), on a CPU of its own;
+              its TLS server on another. 3,000 handshakes, 300,000 write+read
+              pairs, 15,000 connections, 1,200,000 getppids.
+command       sudo env PATH="$PATH" ROUNDS=4 bench/tlsmetaload/run.sh bin/ptop
+
+Every figure is the target thread's CPU time, the fastest of 15 parts:
+  handshake   TLS 1.3 as the client, connect and close included
+  write+read  64 bytes over a TCP connection of the thread's own that is not TLS:
+              two calls on sockets the probe has given up on
+  connection  a new such pair of ends, one write and one read: what it looks at
+  getppid     a call it does not match
+"three" is syscalls, io and futex: on raw_syscalls already, and in the default
+set. "ptop cpu" is ptop's own over the whole run, in 10ms ticks.
+
+round arm             handshake ns  write+read ns   connection ns  getppid ns  ptop cpu ms
+   r1 none                  237038           2497           14151         112            -
+   r1 tlsmeta               244958           2754           15640         191           30
+   r1 three                 269297           3303           20519         326          330
+   r1 three+tlsmeta         271272           3413           20512         328          340
+   r2 tlsmeta               244012           2771           15292         190           20
+   r2 three                 266310           3314           20264         330          310
+   r2 three+tlsmeta         270036           3429           21588         331          330
+   r2 none                  236275           2472           13707         112            -
+   r3 three                 263823           3340           20480         330          320
+   r3 three+tlsmeta         269938           3410           21350         329          340
+   r3 none                  236608           2476           13857         111            -
+   r3 tlsmeta               240491           2724           15376         189           30
+   r4 three+tlsmeta         271220           3419           21714         330          360
+   r4 none                  234029           2488           13873         111            -
+   r4 tlsmeta               244186           2770           15844         189           20
+   r4 three                 267794           3332           20814         326          330
+
+Reading
+-------
+
+A handshake, over four rounds' medians: +7.7us alone (236.4 to 244.1), and +3.7
+beside the three (267.1 to 270.7): 1 to 3% of it.
+
+A write and a read on a socket that is not TLS: +280ns alone and +85ns beside
+the three, for both calls. That is a lookup of the socket and an answer of
+"over".
+
+A connection's first write and read: +1.6us alone, and +0.9us beside the three.
+
+A call it does not match, which every process on the host pays: +78ns with
+nothing else on raw_syscalls, most of it the tracepoint being on at all, and
+nothing above the noise beside the three.
+
+ptop: ~9us of its own CPU a handshake (20 to 30ms for 3,000).

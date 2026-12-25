@@ -13,7 +13,8 @@
 # They are listed for io (the paths a call passed), syscalls (a failed path
 # call's path, #242), dns and nodedns (the header and the question of a message
 # on port 53, #237), startup (the one fd a poll waits on, and the port a
-# message is sent to, #243), tls (the plaintext), and cpuprof, futex, heap, offcpu
+# message is sent to, #243), tls (the plaintext), tlsmeta (a TLS handshake's own
+# records, never one that carries application data, #215), and cpuprof, futex, heap, offcpu
 # and security (the top of the stack, which ptop unwinds and never sends on,
 # #221) only. TestUserReadsAreFiltered
 # proves every such call is reached through the target filter, or in nodedns,
@@ -290,6 +291,19 @@ tls.bpf.o       bpf_probe_read_user
 tls.bpf.o       bpf_ringbuf_query
 tls.bpf.o       bpf_ringbuf_reserve
 tls.bpf.o       bpf_ringbuf_submit
+
+tlsmeta.bpf.o   bpf_current_task_under_cgroup
+tlsmeta.bpf.o   bpf_get_current_pid_tgid
+tlsmeta.bpf.o   bpf_get_current_task
+tlsmeta.bpf.o   bpf_get_ns_current_pid_tgid
+tlsmeta.bpf.o   bpf_ktime_get_ns
+tlsmeta.bpf.o   bpf_map_delete_elem
+tlsmeta.bpf.o   bpf_map_lookup_elem
+tlsmeta.bpf.o   bpf_map_update_elem
+tlsmeta.bpf.o   bpf_probe_read_kernel
+tlsmeta.bpf.o   bpf_probe_read_user
+tlsmeta.bpf.o   bpf_ringbuf_output
+tlsmeta.bpf.o   bpf_ringbuf_query
 
 waits.bpf.o     bpf_jiffies64
 waits.bpf.o     bpf_map_lookup_elem

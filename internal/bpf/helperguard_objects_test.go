@@ -36,6 +36,7 @@ var compiledObjects = map[string][]byte{
 	"dns.bpf.o":      dnsBPFObj,
 	"resolver.bpf.o": resolverBPFObj,
 	"startup.bpf.o":  startupBPFObj,
+	"tlsmeta.bpf.o":  tlsMetaBPFObj,
 	"offcpu.bpf.o":   offcpuBPFObj,
 	"waits.bpf.o":    waitsBPFObj,
 	"tls.bpf.o":      tlsBPFObj,
@@ -54,6 +55,7 @@ var userReadPrograms = map[string][]string{
 	"nodedns.bpf.o": {"handle_node_dns_recv", "handle_node_dns_recv6",
 		"handle_node_dns_send", "handle_node_dns_send6"},
 	"startup.bpf.o":  {"startup_switch", "startup_sys_enter"}, // a poll's one fd, a send's address (#243)
+	"tlsmeta.bpf.o":  {"handle_tlsmeta_exit"},                 // a handshake's records (#215)
 	"offcpu.bpf.o":   {"offcpu_classify"},
 	"security.bpf.o": {"handle_sec_sys_enter"},
 	// The name asked for and the addresses given (#217).
