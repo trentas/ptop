@@ -761,6 +761,19 @@ func dnsAddr(family uint16, b [16]byte) netip.Addr {
 	return netip.AddrFrom16(b).Unmap()
 }
 
+// writeNameByte writes a character of a name: in lower case, and escaped where
+// it is not one to print.
+func writeNameByte(b *strings.Builder, c byte) {
+	switch {
+	case c >= 'A' && c <= 'Z':
+		b.WriteByte(c + 'a' - 'A')
+	case c <= ' ' || c >= 0x7f || c == '\\':
+		fmt.Fprintf(b, "\\%03d", c)
+	default:
+		b.WriteByte(c)
+	}
+}
+
 // parseDNSQuestion reads a question as the wire has it: labels, type, class.
 // The name comes in lower case, a byte that is no plain character as \DDD.
 func parseDNSQuestion(b []byte) (string, uint16, bool) {
@@ -781,14 +794,11 @@ func parseDNSQuestion(b []byte) (string, uint16, bool) {
 			name.WriteByte('.')
 		}
 		for _, c := range b[i : i+n] {
-			switch {
-			case c >= 'A' && c <= 'Z':
-				name.WriteByte(c + 'a' - 'A')
-			case c <= ' ' || c >= 0x7f || c == '.' || c == '\\':
-				fmt.Fprintf(&name, "\\%03d", c)
-			default:
-				name.WriteByte(c)
+			if c == '.' {
+				name.WriteString("\\046") // within a label
+				continue
 			}
+			writeNameByte(&name, c)
 		}
 		i += n
 	}

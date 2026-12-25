@@ -71,6 +71,10 @@ const (
 	// SubsystemDNS is the DNS queries the target sends and what became of each
 	// (#237).
 	SubsystemDNS = "dns"
+	// SubsystemResolver is the names the target asked its resolver for:
+	// getaddrinfo, and Go's dialer (#217). Its own uprobes, unsupported on a
+	// target with neither.
+	SubsystemResolver = "resolver"
 )
 
 // knownSubsystems is the full set, used to reject a typo rather than let it
@@ -84,6 +88,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemFD: true, SubsystemGoPause: true, SubsystemJVMPause: true,
 	SubsystemOffCPU: true,
 	SubsystemWaits:  true, SubsystemModules: true, SubsystemDNS: true,
+	SubsystemResolver: true,
 }
 
 // ParseDisable turns a comma-separated subsystem list into the set

@@ -224,7 +224,11 @@ type dnsTarget struct {
 }
 
 func startDNSTarget(bin, dir string, cgroup *os.File) (*dnsTarget, error) {
-	cmd := exec.Command(bin, filepath.Join(dir, "resolv.conf"), filepath.Join(dir, "nsswitch.conf"))
+	return startLineTarget(exec.Command(bin, filepath.Join(dir, "resolv.conf"), filepath.Join(dir, "nsswitch.conf")), cgroup)
+}
+
+// startLineTarget starts a program that says "ready", and then "ok" to each line.
+func startLineTarget(cmd *exec.Cmd, cgroup *os.File) (*dnsTarget, error) {
 	cmd.Stderr = os.Stderr
 	if cgroup != nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cgroup.Fd())}
@@ -590,7 +594,7 @@ func dnsCapture(target serve.Target, cfg collector.SetConfig, window time.Durati
 		// baseline: planted before it, a connection reads as an older one.
 		waiting = map[string]bool{collector.SubsystemDNS: true}
 	)
-	for _, name := range []string{collector.SubsystemNetwork} {
+	for _, name := range []string{collector.SubsystemNetwork, collector.SubsystemResolver} {
 		if !cfg.Disable[name] {
 			waiting[name] = true
 		}
@@ -614,6 +618,8 @@ func dnsCapture(target serve.Target, cfg collector.SetConfig, window time.Durati
 			read(collector.SubsystemDNS)
 		case collector.NetThroughputSample:
 			read(collector.SubsystemNetwork)
+		case collector.Resolver:
+			read(collector.SubsystemResolver)
 		}
 	})
 	defer feed.Bus.RemoveHandler(h)

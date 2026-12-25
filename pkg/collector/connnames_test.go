@@ -21,11 +21,11 @@ func TestConnNames(t *testing.T) {
 	if _, s := n.of(1, ip, 5*dnsSec); s != ConnNameUnknown {
 		t.Errorf("no answer is read: %q", s)
 	}
-	n.begin(2 * dnsSec)
+	n.begin(nameLaneWire, 2*dnsSec)
 	n.resolved(1, "a.test", 10*dnsSec, at("192.0.2.1", 60))
 	n.resolved(1, "b.test", 20*dnsSec, at("192.0.2.1", 0))
 	n.resolved(2, "other.test", 10*dnsSec, at("192.0.2.2", 60))
-	n.advance(200 * dnsSec)
+	n.advance(nameLaneWire, 200*dnsSec)
 	for _, tc := range []struct {
 		what  string
 		tgid  uint32
@@ -62,7 +62,7 @@ func TestConnNames(t *testing.T) {
 	if _, s := n.of(1, ip, 60*dnsSec); s != ConnNameResolved {
 		t.Errorf("a name that is known, after a loss: %q", s)
 	}
-	n.end()
+	n.end(nameLaneWire)
 	if _, s := n.of(1, ip, 60*dnsSec); s != ConnNameUnknown {
 		t.Errorf("answers no longer read: %q", s)
 	}
@@ -73,11 +73,11 @@ func TestConnNames(t *testing.T) {
 func TestConnNamesResolvedAgain(t *testing.T) {
 	ip := netip.MustParseAddr("192.0.2.1")
 	n := newConnNames()
-	n.begin(1)
+	n.begin(nameLaneWire, 1)
 	n.resolved(1, "a.test", 10*dnsSec, at("192.0.2.1", 60))
 	n.resolved(1, "a.test", 20*dnsSec, at("192.0.2.1", 60))
 	n.resolved(1, "a.test", 200*dnsSec, at("192.0.2.1", 60))
-	n.advance(300 * dnsSec)
+	n.advance(nameLaneWire, 300*dnsSec)
 	for ns, want := range map[uint64]string{9: ConnNameUnresolved, 11: ConnNameResolved, 21: ConnNameResolved, 75: ConnNameResolved, 100: ConnNameExpired, 201: ConnNameResolved, 290: ConnNameExpired} {
 		names, s := n.of(1, ip, ns*dnsSec)
 		if s != want || len(names) > 1 {
@@ -91,7 +91,7 @@ func TestConnNamesResolvedAgain(t *testing.T) {
 
 func TestConnNamesAreBounded(t *testing.T) {
 	n := newConnNames()
-	n.begin(1)
+	n.begin(nameLaneWire, 1)
 	for i := range 3 * connNameEntries {
 		n.resolved(1, fmt.Sprintf("n%d.test", i), uint64(i+2), []dnsAddress{{netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), 60}})
 	}
@@ -102,7 +102,7 @@ func TestConnNamesAreBounded(t *testing.T) {
 	if total != n.entries || total > connNameEntries {
 		t.Errorf("%d entries, counted %d, at most %d", total, n.entries, connNameEntries)
 	}
-	n.advance(dnsSec)
+	n.advance(nameLaneWire, dnsSec)
 	last := 3*connNameEntries - 1
 	if names, s := n.of(1, netip.AddrFrom4([4]byte{10, byte(last >> 16), byte(last >> 8), byte(last & 255)}), dnsSec); s != ConnNameResolved {
 		t.Errorf("the latest name: %q %v", s, names)
@@ -112,11 +112,11 @@ func TestConnNamesAreBounded(t *testing.T) {
 	}
 
 	n = newConnNames()
-	n.begin(1)
+	n.begin(nameLaneWire, 1)
 	for i := range 3 * connNamesOfOne {
 		n.resolved(1, fmt.Sprintf("n%d.test", i), uint64(i+2), at("192.0.2.1", 60))
 	}
-	n.advance(dnsSec)
+	n.advance(nameLaneWire, dnsSec)
 	if names, s := n.of(1, netip.MustParseAddr("192.0.2.1"), dnsSec); s != ConnNameAmbiguous || len(names) != connNamesMost || n.entries != connNamesOfOne {
 		t.Errorf("%d names of one address: %q %v, %d entries", 3*connNamesOfOne, s, names, n.entries)
 	}
@@ -163,7 +163,7 @@ func FuzzParseDNSAnswers(f *testing.F) {
 // The records come behind their response, by the thread that read it.
 func TestDNSAnswersNameConnections(t *testing.T) {
 	peers := newConnNames()
-	peers.begin(1)
+	peers.begin(nameLaneWire, 1)
 	p := dnsPlant{newTargetDNSAgg(peers), t}
 	records := func(ms uint64, sock uint64, id uint16, tid uint32, ip byte) {
 		p.add(bpf.DNSEvent{Kind: bpf.DNSAnswers, TsNs: ms * dnsMs, Sock: sock, ID: id, TGID: 7, TID: tid, ANCount: 1,
@@ -179,7 +179,7 @@ func TestDNSAnswersNameConnections(t *testing.T) {
 	read(11, 2, 1, 71, "b.test")
 	records(10, 1, 1, 70, 1)
 	records(11, 2, 1, 71, 2)
-	peers.advance(20 * dnsMs)
+	peers.advance(nameLaneWire, 20*dnsMs)
 	for ip, want := range map[string]string{"192.0.2.1": "a.test", "192.0.2.2": "b.test"} {
 		if names, s := peers.of(7, netip.MustParseAddr(ip), 15*dnsMs); s != ConnNameResolved || names[0] != want {
 			t.Errorf("%s: %q %v, want %s", ip, s, names, want)
@@ -187,7 +187,7 @@ func TestDNSAnswersNameConnections(t *testing.T) {
 	}
 	// Records of an answer whose response was lost are nobody's.
 	records(16, 9, 9, 70, 3)
-	peers.advance(30 * dnsMs)
+	peers.advance(nameLaneWire, 30*dnsMs)
 	if names, s := peers.of(7, netip.MustParseAddr("192.0.2.3"), 20*dnsMs); s != ConnNameUnknown {
 		t.Errorf("records with no response: %q %v", s, names)
 	}

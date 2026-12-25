@@ -60,7 +60,7 @@ func (c *DNSEBPFCollector) start(target bpf.Target) error {
 		return fmt.Errorf("dns eBPF: %w", err)
 	}
 	c.tracer, c.agg = tracer, newTargetDNSAgg(c.names)
-	c.names.begin(monotonicNs())
+	c.names.begin(nameLaneWire, monotonicNs())
 	c.publish() // the baseline a report subtracts
 	c.wg.Add(2)
 	go c.readLoop()
@@ -78,7 +78,7 @@ func (c *DNSEBPFCollector) Stop() {
 		}
 		c.tracer.Interrupt()
 		c.wg.Wait()
-		c.names.end()
+		c.names.end(nameLaneWire)
 		_ = c.tracer.Close()
 	})
 }
@@ -133,7 +133,7 @@ func (c *DNSEBPFCollector) advanceNames(upTo uint64) {
 		c.names.missed(c.lostAt - min(c.lostAt, uint64(dnsReorder)))
 	}
 	c.lostAt, c.lost = now, counts.RingLost
-	c.names.advance(upTo)
+	c.names.advance(nameLaneWire, upTo)
 }
 
 func (c *DNSEBPFCollector) publishLoop() {

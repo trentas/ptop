@@ -61,6 +61,20 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -196,6 +210,20 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -329,6 +357,20 @@
           "collector": "dns",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
           "event": "seen"
         },
         {
@@ -466,6 +508,20 @@
           "collector": "dns",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
           "event": "seen"
         },
         {
@@ -604,6 +660,20 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -737,6 +807,20 @@
           "collector": "dns",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
           "event": "seen"
         },
         {
@@ -874,6 +958,20 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1009,6 +1107,20 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1140,6 +1252,20 @@
           "collector": "dns",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
           "event": "seen"
         },
         {
@@ -1275,6 +1401,20 @@
           "collector": "dns",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
           "event": "seen"
         },
         {
@@ -1412,6 +1552,20 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1544,6 +1698,20 @@
           "collector": "dns",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
           "event": "seen"
         },
         {
@@ -1681,6 +1849,20 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1813,6 +1995,20 @@
           "collector": "dns",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
           "event": "seen"
         },
         {

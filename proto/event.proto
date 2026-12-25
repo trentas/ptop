@@ -187,6 +187,7 @@ message Event {
     TlsClassification tls_classification = 44; // #216 — what --tls-classify counted in the TLS plaintext, by class and destination; never the text
     LoadedModules loaded_modules = 45; // #290 — the files the target has mapped executable, on change and every minute
     Dns dns = 46; // #237 — the DNS queries the target sent and what became of each, cumulative, every second
+    Resolver resolver = 47; // #217 — the names the target asked its resolver for, cumulative, every second
   }
 }
 
@@ -464,10 +465,14 @@ enum ErrorExpectation {
 // counted as one more peer. The target's listeners are in its fd list.
 // ConnNameState is what is known of a connection's name (#217).
 //
-// The names come from the answers on port 53 the target read since the attach.
-// A name from /etc/hosts, DNS over TLS or HTTPS, a resolver reached over a unix
-// socket or a cache filled before the capture is in none of them, and its
-// connection is UNRESOLVED.
+// The names come from the answers on port 53 the target read since the attach,
+// and, in pid scope, from its resolver: what getaddrinfo returned to it, and the
+// names a Go program dialled (Resolver). So a name out of /etc/hosts, DNS over
+// TLS or a cache is known where the program asked for it in one of these ways. A
+// name it had from elsewhere is not, and its connection is UNRESOLVED.
+//
+// A short name the program asked for, and the name its search domains made of
+// it, are one: the longer.
 enum ConnNameState {
   // Nothing can be said: the connection was accepted, or is older than the
   // capture; the dns probe does not run; or an answer that might have named it
@@ -482,7 +487,8 @@ enum ConnNameState {
   CONN_NAME_STATE_AMBIGUOUS = 2;
   // Names, each with its time to live over: the process kept the address.
   CONN_NAME_STATE_EXPIRED = 3;
-  // The process read no answer with this address.
+  // The process read no answer with this address, nor was it given it by a
+  // resolver ptop watches.
   CONN_NAME_STATE_UNRESOLVED = 4;
 }
 
@@ -2496,4 +2502,58 @@ message PackageDatabase {
 // TimelineEvent's category and timestamp live on the Event envelope.
 message TimelineEvent {
   string message = 1;
+}
+
+// ─── The resolver (#217) ────────────────────────────────────────────────────
+
+// Resolver is what the target asked its resolver for, cumulative since the
+// attach. Pid scope. Where Dns has the messages on port 53, this has the calls,
+// whatever answered them: /etc/hosts, DNS over TLS or HTTPS, nscd,
+// systemd-resolved or a server. One call can send several queries, or none.
+//
+// An address asked for by its number is in no count. No address that was given
+// is here.
+message Resolver {
+  // getaddrinfo, of the libc mapped into the target. Absent when that was not
+  // watched: it has none.
+  ResolverLookups lookups = 1;
+  // The names a Go program dialled through net.Dialer. Absent when that was not
+  // watched: the target is not a Go program, or never dials.
+  ResolverDials dials = 2;
+  repeated ResolverName names = 3; // the most asked for first
+  uint32 total_names = 4;
+  uint64 omitted_name_calls = 5; // the calls and dials of the names not listed
+  bool names_overflowed = 6; // names past 4,096 were counted together
+  uint64 unread = 7; // calls and dials whose name could not be read
+  // Calls and dials ptop had no room for, in none of the counts above. Absent
+  // when it was not read.
+  optional uint64 ring_lost = 8;
+}
+
+message ResolverLookups {
+  uint64 calls = 1;
+  uint64 sum_ns = 2; // the time in them
+  uint64 failed = 3; // of calls
+  repeated ResolverFailure failures = 4;
+}
+
+// ResolverFailure is the calls that ended in one of getaddrinfo's errors.
+message ResolverFailure {
+  string code = 1; // "EAI_NONAME"
+  uint64 count = 2;
+}
+
+message ResolverDials {
+  // The addresses it began to connect to for a name: one name can take several,
+  // and whether each answered is in the connections.
+  uint64 count = 1;
+  // Dials ptop could not read: the program's Go lays its dialer out in a way it
+  // does not know. Absent when it was not read.
+  optional uint64 unknown = 2;
+}
+
+message ResolverName {
+  string name = 1; // as the program wrote it, in lower case
+  uint64 count = 2;
+  uint64 failed = 3; // of the calls to getaddrinfo
 }

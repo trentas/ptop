@@ -40,21 +40,21 @@ func alpineMusl() (string, error) {
 	return p, nil
 }
 
-// buildMusl compiles waitsmusl.c against musl. A compiler that links
+// buildMusl compiles a C program against musl. A compiler that links
 // libatomic into every program (GCC 15 and later) needs to be told not to:
 // musl has no libatomic.
-func buildMusl(dir string) (string, error) {
+func buildMusl(dir, name string, source []byte) (string, error) {
 	cc, err := exec.LookPath("musl-gcc")
 	if err != nil {
 		return "", errors.New("no musl-gcc on PATH (musl-tools, or the musl package)")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "waitsmusl.c"), waitsMuslSource, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name+".c"), source, 0o600); err != nil {
 		return "", err
 	}
 	flags := []string{"-O1", "-g", "-fno-omit-frame-pointer", "-fno-optimize-sibling-calls"}
-	bin, err := buildCWith(cc, dir, "waitsmusl", flags)
+	bin, err := buildCWith(cc, dir, name, flags)
 	if err != nil && strings.Contains(err.Error(), "atomic_asneeded") {
-		bin, err = buildCWith(cc, dir, "waitsmusl", append(flags, "-fno-link-libatomic"))
+		bin, err = buildCWith(cc, dir, name, append(flags, "-fno-link-libatomic"))
 	}
 	return bin, err
 }
@@ -77,7 +77,7 @@ func checkWaitsMusl(g *grader, _ int) {
 		return
 	}
 	defer os.RemoveAll(dir)
-	bin, err := buildMusl(dir)
+	bin, err := buildMusl(dir, "waitsmusl", waitsMuslSource)
 	if err != nil {
 		g.broken("waitsmusl", "building the planted program against musl", err)
 		return

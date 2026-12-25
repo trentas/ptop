@@ -1,8 +1,16 @@
-// The target of the selftest's names case (#217): it resolves and connects as
-// each line of stdin says, and answers "ok" or "err <why>".
+// The target of the selftest's names and resolver cases (#217): it resolves and
+// connects as each line of stdin says, and answers "ok" or "err <why>".
+//
+//   names <resolv.conf> <nsswitch.conf> [<hosts> [<program> <args>]]
+//
+// The files are the ones it sees in /etc. A program named after them runs in its
+// place, seeing them too.
 //
 //   lookup <4|6> <name>       getaddrinfo
 //   forked <4|6> <name>       the same, in a child process
+//   any <name>                the same, of any family and socket type
+//   times <n> <name>          an IPv4 lookup, n times
+//   fails <name>              a lookup that has to fail
 //   raw <ip> <name>           one A query, its answer read
 //   burst <ip> <name> <n>   n A queries, then their answers read at once
 //   connect <4|6> <ip> <port> connects, and keeps it open
@@ -23,7 +31,7 @@
 static int lookup(int v, const char *name)
 {
     struct addrinfo hint = {.ai_socktype = SOCK_STREAM, .ai_family = v == 4 ? AF_INET : AF_INET6}, *res;
-    int rc = getaddrinfo(name, "80", &hint, &res);
+    int rc = getaddrinfo(name, "80", v ? &hint : NULL, &res);
     if (rc == 0)
         freeaddrinfo(res);
     return rc;
@@ -96,6 +104,16 @@ static int run(const char *line)
         int st;
         return waitpid(p, &st, 0) == p ? st : -1;
     }
+    if (sscanf(line, "any %511s", name) == 1)
+        return lookup(0, name);
+    if (sscanf(line, "fails %511s", name) == 1)
+        return lookup(4, name) == EAI_NONAME ? 0 : -1;
+    if (sscanf(line, "times %d %511s", &v, name) == 2) {
+        int rc = 0;
+        while (v-- > 0 && rc == 0)
+            rc = lookup(4, name);
+        return rc;
+    }
     if (sscanf(line, "raw %63s %511s", ip, name) == 2)
         return raw(ip, name, 1);
     if (sscanf(line, "burst %63s %511s %d", ip, name, &port) == 3)
@@ -109,10 +127,16 @@ static int run(const char *line)
 
 int main(int argc, char **argv)
 {
-    if (argc != 3 || unshare(CLONE_NEWNS) != 0 || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0 ||
+    if (argc < 3 || unshare(CLONE_NEWNS) != 0 || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0 ||
         mount(argv[1], "/etc/resolv.conf", NULL, MS_BIND, NULL) != 0 ||
-        mount(argv[2], "/etc/nsswitch.conf", NULL, MS_BIND, NULL) != 0) {
+        mount(argv[2], "/etc/nsswitch.conf", NULL, MS_BIND, NULL) != 0 ||
+        (argc > 3 && mount(argv[3], "/etc/hosts", NULL, MS_BIND, NULL) != 0)) {
         perror("a mount namespace with its own resolv.conf");
+        return 1;
+    }
+    if (argc > 4) {
+        execv(argv[4], argv + 4);
+        perror(argv[4]);
         return 1;
     }
     printf("ready\n");

@@ -162,6 +162,19 @@ proc.bpf.o      bpf_ringbuf_reserve
 proc.bpf.o      bpf_ringbuf_submit
 proc.bpf.o      bpf_seq_write
 
+resolver.bpf.o  bpf_current_task_under_cgroup
+resolver.bpf.o  bpf_get_current_pid_tgid
+resolver.bpf.o  bpf_get_ns_current_pid_tgid
+resolver.bpf.o  bpf_ktime_get_ns
+resolver.bpf.o  bpf_map_delete_elem
+resolver.bpf.o  bpf_map_lookup_elem
+resolver.bpf.o  bpf_map_update_elem
+resolver.bpf.o  bpf_probe_read_user
+resolver.bpf.o  bpf_probe_read_user_str
+resolver.bpf.o  bpf_ringbuf_query
+resolver.bpf.o  bpf_ringbuf_reserve
+resolver.bpf.o  bpf_ringbuf_submit
+
 security.bpf.o  bpf_current_task_under_cgroup
 security.bpf.o  bpf_get_current_pid_tgid
 security.bpf.o  bpf_get_current_task_btf
