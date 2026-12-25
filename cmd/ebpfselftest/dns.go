@@ -584,21 +584,36 @@ func dnsCapture(target serve.Target, cfg collector.SetConfig, window time.Durati
 	}
 	var (
 		opened atomic.Bool
-		once   sync.Once
 		first  = make(chan struct{})
 		mu     sync.Mutex
+		// Each axis has its own clock, and its first reading in the window is its
+		// baseline: planted before it, a connection reads as an older one.
+		waiting = map[string]bool{collector.SubsystemDNS: true}
 	)
+	for _, name := range []string{collector.SubsystemNetwork} {
+		if !cfg.Disable[name] {
+			waiting[name] = true
+		}
+	}
+	read := func(name string) { // under mu
+		if opened.Load() && waiting[name] {
+			if delete(waiting, name); len(waiting) == 0 {
+				close(first)
+			}
+		}
+	}
 	h := feed.Bus.AddHandler(func(v any) {
-		if d, ok := v.(collector.DNS); ok {
-			b, _ := json.Marshal(d)
-			mu.Lock()
+		mu.Lock()
+		defer mu.Unlock()
+		switch d := v.(type) {
+		case collector.DNS:
 			if bus != nil {
+				b, _ := json.Marshal(d)
 				bus.Write(b)
 			}
-			mu.Unlock()
-			if opened.Load() {
-				once.Do(func() { close(first) })
-			}
+			read(collector.SubsystemDNS)
+		case collector.NetThroughputSample:
+			read(collector.SubsystemNetwork)
 		}
 	})
 	defer feed.Bus.RemoveHandler(h)
