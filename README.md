@@ -171,6 +171,8 @@ sudo ./bin/ptop --pid <PID> --for 30s --probes cpu,cpuprof,syscalls --top 20
 
 # Observe a command and everything it starts, from its first instruction; exit as it did
 sudo ./bin/ptop --report report.json -- make test
+# A server's start: where the time went from its exec to the first connection it took
+sudo ./bin/ptop --report start.json --probes startup --startup-window 60s -- ./server
 
 # The same capture as an MCP tool, over stdio, for an agent host (a scope is required)
 ./bin/ptop --mcp --mcp-allow-uid 1000                         # processes running only as uid 1000
@@ -218,6 +220,21 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > command that did not run: `127` not found, `126` not executable, `125`
 > ptop's own failure, `130` interrupted while the probes attached. Under
 > `sudo`, the command runs as root.
+
+> **A start** (#243): the report of a command carries `startup`, from its exec
+> to the first connection a listener of its tree takes, or its exit, or
+> `--startup-window` (2m by default, 10m at most). It has the milestones (each
+> exec of the command's own process, the first DNS query, the first connect,
+> each port's listen, the first accept or the exit), and between each two of
+> them where the time of every thread went: on a CPU, waiting for one, asleep in
+> a timer, on the network (by address), on the disk, or on something else (a
+> lock, a poll, a child…). The categories of a phase add up to its threads'
+> lives in it. Each dependency has its attempts, what became of them, the
+> retries, and the time waited on it. The first accept is a handshake the kernel
+> completed on the command's listener, what a client sees: not that the program
+> is ready. A connection of the program's to itself does not count, and is
+> reported. Without one, `no_accept` says whether nothing listened or nobody
+> called. The times are of every thread, idle ones included.
 
 > **MCP tool** (`--mcp`, #187): `ptop --mcp` serves that capture to an agent
 > over the Model Context Protocol, on stdin and stdout, as two tools:
@@ -551,6 +568,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `threads.bpf.c` — sched_switch → per-thread time on-CPU, asleep and runnable (by `prev_state`), with the interval still open counted at read time (#150); sched_wakeup ends a sleep where it ends, and every wait for a CPU goes into a log2 histogram (#151)
 - `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a glibc mutex, musl's errorcheck, recursive and robust ones, a priority-inheritance one; musl's default mutex records none), and folds the owners into deadlocks and the roots of convoys. A second iterator walks the target's fds (6.1+): each TCP socket with the kernel's stamps of the last data each way and the last ACK, so a thread blocked on a socket names its peer, and a connection waiting on an answer is listed whether or not a thread waits on it. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
+- `startup.bpf.c` — a command's start (#243): each thread's time from its fork, at `sched_switch` and `sched_wakeup`, divided at the milestones in the kernel; connects and what became of them; the first connection a listener takes. Needs `bpf_task_pt_regs` (5.15) and the kernel's BTF
 - `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, and of an answer to A or AAAA its records, for the names of connections (#217). Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
 - `resolver.bpf.c` — what the target asks its resolver for (#217): `getaddrinfo` of the libc mapped into it, glibc or musl, and the entry of Go's dialer (`net.(*sysDialer).dialSingle`), by uprobes. The names that never go over port 53 (`/etc/hosts`, DNS over TLS, nscd, systemd-resolved) come from here. Pid mode only
 - `futex.bpf.c` — wait/wake → lock graph; `signal:signal_deliver` settles a wait a signal stopped (#164)
@@ -1143,6 +1161,7 @@ envelope):
 | `THREAD` | `Waits` | the threads blocked right now, at least 5s long: what each waits on (lock, condition, socket, poll, disk, sleep, fault), how long (exact, or since the attach and flagged), its stack; the locks they wait on and who holds each, or why that is unknown; deadlocks; and where each chain of owners ends, with the threads behind it. A thread blocked on a TCP socket carries its peer and how long since each side last spoke; the connections waiting on an answer are listed, sent without reply (acknowledged by the peer's kernel or not) or received without reply, longest first, whether or not a thread waits on them (a snapshot, every second) (#244) |
 | `THREAD` | `OffCpu` | where the threads' asleep time went: by reason (lock, disk, net, poll, sleep, fault, other) with a histogram each, and by call site; the reasons add up to the threads' asleep time, a futex wait's site is the lock probe's, `partial` when a stack was lost (cumulative) (#228) |
 | `PROCESS` | `LoadedModules` | every file the target has mapped executable, with its build-id, its package, whether it was replaced on disk, and when it was loaded or unloaded (the whole list on each change and every minute, pid mode, no eBPF) (#290) |
+| `PROCESS` | `Startup` | a command's start, with `-- <command>` alone: its milestones, each thread's time between them by category and by address, its dependencies' attempts and retries, and why it ended (once, when the window ends) (#243) |
 | `PROCESS` | `CaptureCost` | the heap probe's estimated cost to the target and ptop's own CPU, every second, with the estimate's basis (#154) |
 | `PROCESS` | `HostSample` | host steal per second; the target cgroup's limits re-read (#153), its CPU throttling and its PSI for cpu, memory and io (#151); the host's pace (#273) |
 | `PROCESS` | `ProcLifecycleEvent` | exec lineage: fork/exec/exit across the descendant subtree |

@@ -41,6 +41,7 @@ func main() {
 	target := flag.String("target", "", "run as the Go target, with this peer address")
 	noop := flag.Bool("noop", false, "exit at once: the child the target starts")
 	nodePlant := flag.String("nodeplant", "", "run as node mode's container, with this peer address")
+	startupPlant := flag.String("startupplant", "", "run as the command whose start is followed: the peer's address, and the one to listen on")
 	cell := flag.String("cell", "", "measure the running kernel into this file")
 	kernel := flag.String("kernel", "host", "the cell's kernel series")
 	only := flag.String("only", "", "measure this row alone")
@@ -61,6 +62,8 @@ func main() {
 		os.Exit(noopExit)
 	case *nodePlant != "":
 		err = runNodePlant(*nodePlant)
+	case *startupPlant != "":
+		err = runStartupPlant(*startupPlant)
 	case *target != "":
 		runTarget(*target)
 	case *delta != "":

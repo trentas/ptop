@@ -141,6 +141,12 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
@@ -290,6 +296,12 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
@@ -438,6 +450,12 @@
           "attach": "perf_uprobe",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
         },
         {
           "collector": "node",
@@ -589,6 +607,12 @@
           "attach": "perf_uprobe",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
         },
         {
           "collector": "node",
@@ -740,6 +764,12 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
@@ -890,6 +920,12 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
@@ -1038,6 +1074,12 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
@@ -1187,6 +1229,12 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
@@ -1333,6 +1381,12 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
         },
         {
           "collector": "node",
@@ -1482,6 +1536,12 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
         },
         {
           "collector": "node",
@@ -1632,6 +1692,12 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
@@ -1779,6 +1845,12 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
         },
         {
           "collector": "node",
@@ -1929,6 +2001,12 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
@@ -2076,6 +2154,12 @@
           "attach": "uprobe_multi",
           "event": "seen",
           "detail": "--tls-classify: counts by class and destination, never the text"
+        },
+        {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
         },
         {
           "collector": "node",

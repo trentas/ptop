@@ -12,7 +12,8 @@
 # bpf_probe_read_user and bpf_probe_read_user_str read a process's memory.
 # They are listed for io (the paths a call passed), syscalls (a failed path
 # call's path, #242), dns and nodedns (the header and the question of a message
-# on port 53, #237), tls (the plaintext), and cpuprof, futex, heap, offcpu
+# on port 53, #237), startup (the one fd a poll waits on, and the port a
+# message is sent to, #243), tls (the plaintext), and cpuprof, futex, heap, offcpu
 # and security (the top of the stack, which ptop unwinds and never sends on,
 # #221) only. TestUserReadsAreFiltered
 # proves every such call is reached through the target filter, or in nodedns,
@@ -196,6 +197,20 @@ signal.bpf.o    bpf_ktime_get_ns
 signal.bpf.o    bpf_map_lookup_elem
 signal.bpf.o    bpf_ringbuf_reserve
 signal.bpf.o    bpf_ringbuf_submit
+
+startup.bpf.o   bpf_current_task_under_cgroup
+startup.bpf.o   bpf_get_current_comm
+startup.bpf.o   bpf_get_current_pid_tgid
+startup.bpf.o   bpf_get_current_task
+startup.bpf.o   bpf_get_current_task_btf
+startup.bpf.o   bpf_get_ns_current_pid_tgid
+startup.bpf.o   bpf_ktime_get_ns
+startup.bpf.o   bpf_map_delete_elem
+startup.bpf.o   bpf_map_lookup_elem
+startup.bpf.o   bpf_map_update_elem
+startup.bpf.o   bpf_probe_read_kernel
+startup.bpf.o   bpf_probe_read_user
+startup.bpf.o   bpf_task_pt_regs
 
 syscalls.bpf.o  bpf_current_task_under_cgroup
 syscalls.bpf.o  bpf_get_current_pid_tgid

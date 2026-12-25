@@ -42,6 +42,7 @@ own. `ptop --caps` answers for the kernel it runs on.
 | gopause | active | active | active | active | active | active | active |
 | jvmpause | active | active | active | active | active | active | active |
 | tls | active | active | active | active | active | active | active |
+| startup | **unsupported** | active | active | active | active | active | active |
 | node | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
 
 Notes:
@@ -58,6 +59,8 @@ Notes:
   Kernels: 6.1
 - tls, active: --tls-classify: counts by class and destination, never the text
   Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
+- startup, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in
+  Kernels: 5.10
 - node, partial: credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
   Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
 
@@ -86,6 +89,7 @@ Notes:
 | gopause | active | active | active | active | active | active | active |
 | jvmpause | active | active | active | active | active | active | active |
 | tls | active | active | active | active | active | active | active |
+| startup | **unsupported** | active | active | active | active | active | active |
 | node | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
 
 Notes:
@@ -104,6 +108,8 @@ Notes:
   Kernels: 6.1
 - tls, active: --tls-classify: counts by class and destination, never the text
   Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
+- startup, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in
+  Kernels: 5.10
 - node, partial: credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS not attached (fexit udp_recvmsg: this kernel has no BPF trampolines (arm64 has them since 6.4)): no DNS failure is seen
   Kernels: 5.10, 5.15, 6.1
 - node, partial: credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out

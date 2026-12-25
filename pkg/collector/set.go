@@ -74,6 +74,10 @@ type SetConfig struct {
 	// blocked in the waits snapshot (#244). 0 takes WaitsDefaultThreshold.
 	WaitsThreshold time.Duration
 
+	// StartupWindow is how long a command's start is followed at most (#243).
+	// 0 takes StartupDefaultWindow; StartupMaxWindow is the most.
+	StartupWindow time.Duration
+
 	// CPUProfHz is the per-CPU sampling rate of the CPU attribution axis
 	// (#125), in Hz. 0 takes bpf.CPUProfDefaultHz — see NormalizeCPUProfHz for
 	// why the default is 99 and not 100.
@@ -152,6 +156,7 @@ type Sources struct {
 	Lifecycle string
 	Security  string
 	Modules   string
+	Startup   string
 }
 
 // Set owns the live collectors for a single target PID, chosen by the
@@ -171,6 +176,7 @@ type Set struct {
 	DNSEBPF           *DNSEBPFCollector      // the queries sent and what became of each (#237)
 	ResolverEBPF      *ResolverEBPFCollector // the names the target's resolver was asked for (#217)
 	WaitsEBPF         *WaitsEBPFCollector    // the threads blocked right now (#244)
+	StartupEBPF       *StartupEBPFCollector  // a command's start (#243)
 	MemProc           *MemCollector
 	MemEBPF           *MemEBPFCollector
 	HeapEBPF          *HeapEBPFCollector
@@ -478,6 +484,11 @@ func NewSet(cfg SetConfig) *Set {
 			s.ResolverEBPF = c16
 			s.Sources.Resolver = "eBPF"
 		})
+
+		// A process that is running already has no start to follow (#243).
+		if s.enabled(cfg, SubsystemStartup) {
+			s.probes.unsupported(SubsystemStartup, startupNeedsCommand)
+		}
 
 		// CPU attribution (#125): WHERE the target's CPU time goes, sampled,
 		// beside the exact nanoseconds the cpu subsystem publishes. Its own
@@ -959,6 +970,16 @@ func (s *Set) startCgroup(cfg SetConfig) {
 			s.markActive(SubsystemLifecycle, c)
 		}
 	}
+	// After the lifecycle probe: in a tree the kernel follows, that one takes
+	// the command in at the exec this one begins at (bpf.OpenStartupTracer).
+	if cfg.Tree {
+		startup := NewStartupEBPFCollector(startupWindow(cfg))
+		startup.SetListCap(cfg.ListCap)
+		if s.startCgroupCollector(SubsystemStartup, startup, cfg) {
+			s.StartupEBPF = startup
+			s.Sources.Startup = "eBPF"
+		}
+	}
 	// No heap probe over a subtree, but ptop's own CPU is still worth saying.
 	s.startCost(cfg)
 	s.startFilterCheck(cfg)
@@ -987,6 +1008,10 @@ func (s *Set) startCgroupCollector(name string, c CgroupTargeter, cfg SetConfig)
 		}
 	}
 	if err := start(); err != nil {
+		if errors.Is(err, bpf.ErrKernelTooOld) {
+			s.probes.unsupported(name, bpf.ErrKernelTooOld.Error())
+			return false
+		}
 		warnEBPFFailure(name, err)
 		s.probes.failed(name, err, bpf.Available)
 		return false
@@ -1084,6 +1109,9 @@ func (s *Set) Stop() {
 	if s.Cost != nil {
 		s.Cost.Stop()
 	}
+	if s.StartupEBPF != nil {
+		s.StartupEBPF.Stop()
+	}
 	if s.ProcLifecycleEBPF != nil {
 		s.ProcLifecycleEBPF.Stop()
 	}
@@ -1138,6 +1166,7 @@ func (s *Set) Collectors() []Collector {
 	held(s.FutexEBPF, s.FutexEBPF != nil)
 	held(s.DNSEBPF, s.DNSEBPF != nil)
 	held(s.ResolverEBPF, s.ResolverEBPF != nil)
+	held(s.StartupEBPF, s.StartupEBPF != nil)
 	add(s.SignalEBPF, s.SignalEBPF != nil)
 	held(s.TLSEBPF, s.TLSEBPF != nil)
 	held(s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)
@@ -1188,6 +1217,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemFutex, s.FutexEBPF, s.FutexEBPF != nil)
 	add(SubsystemDNS, s.DNSEBPF, s.DNSEBPF != nil)
 	add(SubsystemResolver, s.ResolverEBPF, s.ResolverEBPF != nil)
+	add(SubsystemStartup, s.StartupEBPF, s.StartupEBPF != nil)
 	add(SubsystemSignals, s.SignalEBPF, s.SignalEBPF != nil)
 	add(SubsystemTLS, s.TLSEBPF, s.TLSEBPF != nil)
 	add(SubsystemTLS, s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)

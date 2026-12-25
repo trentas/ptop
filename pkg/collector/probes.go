@@ -248,7 +248,7 @@ var ebpfOnlySubsystems = []string{
 	SubsystemCPUProf, SubsystemSyscalls, SubsystemNetwork, SubsystemFutex,
 	SubsystemHeap, SubsystemSignals, SubsystemLifecycle, SubsystemSecurity,
 	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause, SubsystemOffCPU, SubsystemWaits,
-	SubsystemResolver,
+	SubsystemResolver, SubsystemStartup,
 }
 
 // cgroupUnsupported names the subsystems a cgroup subtree structurally cannot
@@ -275,15 +275,19 @@ var cgroupUnsupported = map[string]string{
 	SubsystemGoPause:  "cgroup scope: the pause uprobes attach into one process's Go runtime",
 	SubsystemJVMPause: "cgroup scope: the pause uprobes attach into one process's libjvm.so",
 	SubsystemResolver: "cgroup scope: the resolver uprobes attach into one process's libc or Go program",
+	SubsystemStartup:  "cgroup scope: " + startupNeedsCommand,
 }
+
+// startupNeedsCommand is why only a command has a start (#243).
+const startupNeedsCommand = "a start is followed from its first exec, which only a command ptop runs has: ptop -- <command>"
 
 // treeUnsupported is cgroupUnsupported for a command's tree (#226): the same
 // per-process probes are out, for the same reasons, but the lifecycle probe
-// runs, since a tree has a root whose exec it sees.
+// and the startup probe run, since a tree has a root whose exec they see.
 func treeUnsupported() map[string]string {
 	out := make(map[string]string, len(cgroupUnsupported))
 	for name, why := range cgroupUnsupported {
-		if name == SubsystemLifecycle {
+		if name == SubsystemLifecycle || name == SubsystemStartup {
 			continue
 		}
 		out[name] = "tree scope" + strings.TrimPrefix(why, "cgroup scope")
@@ -298,7 +302,7 @@ var filterSubsystems = []string{
 	SubsystemCPU, SubsystemCPUProf, SubsystemThreads, SubsystemOffCPU, SubsystemWaits, SubsystemMemory, SubsystemHeap,
 	SubsystemSyscalls, SubsystemIO, SubsystemNetwork, SubsystemFutex, SubsystemSecurity,
 	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause, SubsystemDNS,
-	SubsystemResolver,
+	SubsystemResolver, SubsystemStartup,
 }
 
 // FilterSubsystems returns the probes behind the shared target filter, the ones

@@ -22,6 +22,7 @@ var memoryBPFObj []byte
 var networkBPFObj []byte
 var dnsBPFObj []byte
 var resolverBPFObj []byte
+var startupBPFObj []byte
 var offcpuBPFObj []byte
 var procBPFObj []byte
 var securityBPFObj []byte

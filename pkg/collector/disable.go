@@ -75,6 +75,9 @@ const (
 	// getaddrinfo, and Go's dialer (#217). Its own uprobes, unsupported on a
 	// target with neither.
 	SubsystemResolver = "resolver"
+	// SubsystemStartup is a command's start, from its exec to the first
+	// connection it takes (#243): `ptop -- <command>` alone.
+	SubsystemStartup = "startup"
 )
 
 // knownSubsystems is the full set, used to reject a typo rather than let it
@@ -89,6 +92,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemOffCPU: true,
 	SubsystemWaits:  true, SubsystemModules: true, SubsystemDNS: true,
 	SubsystemResolver: true,
+	SubsystemStartup: true,
 }
 
 // ParseDisable turns a comma-separated subsystem list into the set

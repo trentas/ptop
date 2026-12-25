@@ -111,6 +111,22 @@ type ctxRead struct {
 	index     int  // the instruction's index in the program
 }
 
+// takesNoArgument is the helpers that read none of R1 to R5. What a register
+// holds at such a call is whatever the compiler left there: on amd64, clang 18
+// tests a switch on the syscall's number in R1 on one path only. One missing
+// here fails the walk, and never passes a read.
+var takesNoArgument = map[asm.BuiltinFunc]bool{
+	asm.FnKtimeGetNs:         true,
+	asm.FnGetSmpProcessorId:  true,
+	asm.FnGetPrandomU32:      true,
+	asm.FnGetCurrentPidTgid:  true,
+	asm.FnGetCurrentUidGid:   true,
+	asm.FnGetCurrentTask:     true,
+	asm.FnGetCurrentTaskBtf:  true,
+	asm.FnGetCurrentCgroupId: true,
+	asm.FnJiffies64:          true,
+}
+
 // ctxVal is what the walk knows a register or a stack slot holds: not the
 // context; the context plus a known offset; the context plus a known offset
 // and one computed at run time (a __data_loc area, an array element); or the
@@ -251,7 +267,7 @@ func ctxReads(p *ebpf.ProgramSpec) ([]ctxRead, error) {
 			case asm.Exit:
 				next = nil
 			case asm.Call:
-				for r := asm.R1; r <= asm.R5; r++ {
+				for r := asm.R1; r <= asm.R5 && !takesNoArgument[asm.BuiltinFunc(ins.Constant)]; r++ {
 					switch v := st.regs[r]; v.kind {
 					case valTop:
 						return nil, fmt.Errorf("instruction %d hands a helper R%d, which holds the context on one path and not on another", raw[i], r)
@@ -425,10 +441,10 @@ func TestUncheckedCtxReads(t *testing.T) {
 	s := &btf.Struct{Name: "sched_switch_args", Size: 64, Members: []btf.Member{
 		member("_pad", cU64, 0), member("prev_pid", cInt, 24),
 	}}
-	fn := &btf.Func{Name: "prog", Type: &btf.FuncProto{Return: cInt,
+	meta := &btf.Func{Name: "prog", Type: &btf.FuncProto{Return: cInt,
 		Params: []btf.FuncParam{{Name: "ctx", Type: &btf.Pointer{Target: s}}}}}
 	p := &ebpf.ProgramSpec{Name: "prog", SectionName: "tracepoint/sched/sched_switch", Instructions: asm.Instructions{
-		btf.WithFuncMetadata(asm.Mov.Reg(asm.R6, asm.R1), fn),
+		btf.WithFuncMetadata(asm.Mov.Reg(asm.R6, asm.R1), meta),
 		asm.LoadMem(asm.R0, asm.R6, 24, asm.Word), // prev_pid: checked
 		asm.LoadMem(asm.R0, asm.R6, 4, asm.Word),  // common_pid: padding here
 		asm.StoreMem(asm.RFP, -8, asm.R6, asm.DWord),
@@ -450,7 +466,7 @@ func TestUncheckedCtxReads(t *testing.T) {
 	// out first, and still the context at the jump target. A walk that does
 	// not follow the jump never sees the second read.
 	p.Instructions = asm.Instructions{
-		btf.WithFuncMetadata(asm.LoadMem(asm.R2, asm.R1, 24, asm.Word), fn),
+		btf.WithFuncMetadata(asm.LoadMem(asm.R2, asm.R1, 24, asm.Word), meta),
 		asm.JEq.Imm(asm.R2, 10, "v6"),
 		asm.LoadMem(asm.R1, asm.R1, 24, asm.Word),
 		asm.Return(),
@@ -468,7 +484,7 @@ func TestUncheckedCtxReads(t *testing.T) {
 	// The context in R6 on one path and not on the other: a load through R6
 	// where they meet is not one the walk can place.
 	p.Instructions = asm.Instructions{
-		btf.WithFuncMetadata(asm.Mov.Imm(asm.R6, 0), fn),
+		btf.WithFuncMetadata(asm.Mov.Imm(asm.R6, 0), meta),
 		asm.JEq.Imm(asm.R1, 0, "join"),
 		asm.Mov.Reg(asm.R6, asm.R1),
 		asm.LoadMem(asm.R0, asm.R6, 24, asm.Word).WithSymbol("join"),
@@ -476,6 +492,21 @@ func TestUncheckedCtxReads(t *testing.T) {
 	}
 	if _, err := ctxReads(p); err == nil || !strings.Contains(err.Error(), "on one path and not on another") {
 		t.Errorf("a load through a register the context reaches on one path: %v", err)
+	}
+
+	// The same in R1 at a call: nothing to a helper that takes no argument, and
+	// refused at one that does.
+	for fn, refused := range map[asm.BuiltinFunc]bool{asm.FnGetCurrentPidTgid: false, asm.FnMapLookupElem: true} {
+		p.Instructions = asm.Instructions{
+			btf.WithFuncMetadata(asm.LoadMem(asm.R2, asm.R1, 24, asm.Word), meta),
+			asm.JEq.Imm(asm.R2, 10, "join"),
+			asm.Mov.Imm(asm.R1, 0),
+			fn.Call().WithSymbol("join"),
+			asm.Return(),
+		}
+		if _, err := ctxReads(p); (err != nil) != refused {
+			t.Errorf("%v called with the context in R1 on one path: %v, want refused %v", fn, err, refused)
+		}
 	}
 }
 
@@ -549,8 +580,8 @@ func TestMeasureTracepointsAgainstTheObjects(t *testing.T) {
 		t.Errorf("%d verdicts for %d tracepoint programs", n, want)
 	}
 
-	// sched_switch's prev_pid moved: cpu and threads each refused, and each
-	// says where. offcpu reads prev_state alone, and runs.
+	// sched_switch's prev_pid moved: cpu, threads and startup each refused, and
+	// each says where. offcpu reads prev_state alone, and runs.
 	moved := maps.Clone(formats)
 	moved["sched/sched_switch"] = maps.Clone(formats["sched/sched_switch"])
 	moved["sched/sched_switch"]["prev_pid"] = tpField{28, 4}
@@ -567,7 +598,7 @@ func TestMeasureTracepointsAgainstTheObjects(t *testing.T) {
 			}
 		}
 	}
-	if !refused["cpu sched:sched_switch"] || !refused["threads sched:sched_switch"] || len(refused) != 2 {
+	if !refused["cpu sched:sched_switch"] || !refused["threads sched:sched_switch"] || !refused["startup sched:sched_switch"] || len(refused) != 3 {
 		t.Errorf("refused: %v", refused)
 	}
 

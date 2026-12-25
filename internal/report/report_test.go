@@ -72,6 +72,8 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_OomKill{OomKill: p}
 	case *pb.LifecycleLost:
 		e.Payload = &pb.Event_LifecycleLost{LifecycleLost: p}
+	case *pb.Startup:
+		e.Payload = &pb.Event_Startup{Startup: p}
 	case *pb.LoadedModules:
 		e.Payload = &pb.Event_LoadedModules{LoadedModules: p}
 	case *pb.TlsClassification:
@@ -1383,5 +1385,21 @@ func TestWaitsIsTheLastSnapshot(t *testing.T) {
 	}
 	if New(Config{TopN: 2}).Report(nil, Window{}).GetWaits() != nil {
 		t.Error("a window with no snapshot has a waits section")
+	}
+}
+
+// A command's start (#243) is the report's as it came, and absent, never
+// empty, when its window did not end or its probe failed.
+func TestStartupSection(t *testing.T) {
+	d := &pb.Startup{End: pb.StartupEnd_STARTUP_END_ACCEPTED, DurationNs: 5}
+	if got := build(t, Config{}, probes(collector.SubsystemStartup), ev(1, d)).GetStartup(); got.GetDurationNs() != 5 {
+		t.Errorf("startup: %v", got)
+	}
+	if got := build(t, Config{}, probes(collector.SubsystemStartup)).GetStartup(); got != nil {
+		t.Errorf("no document came: %v", got)
+	}
+	blind := &pb.ProbeInfo{Name: collector.SubsystemStartup, State: pb.ProbeState_PROBE_STATE_FAILED}
+	if got := build(t, Config{}, probes(collector.SubsystemStartup), ev(1, d), ev(2, blind)).GetStartup(); got != nil {
+		t.Errorf("its probe failed: %v", got)
 	}
 }

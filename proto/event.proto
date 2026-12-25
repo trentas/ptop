@@ -188,6 +188,7 @@ message Event {
     LoadedModules loaded_modules = 45; // #290 — the files the target has mapped executable, on change and every minute
     Dns dns = 46; // #237 — the DNS queries the target sent and what became of each, cumulative, every second
     Resolver resolver = 47; // #217 — the names the target asked its resolver for, cumulative, every second
+    Startup startup = 48; // #243 — a command's start, once, when its window ends
   }
 }
 
@@ -2556,4 +2557,162 @@ message ResolverName {
   string name = 1; // as the program wrote it, in lower case
   uint64 count = 2;
   uint64 failed = 3; // of the calls to getaddrinfo
+}
+
+// ─── A start, from exec to the first accepted connection (#243) ───────────
+
+// Startup is one start of a program: `ptop -- <command>`, from the command's
+// exec to the first connection a listener of its tree takes, or its exit, or
+// the end of the time allowed. Sent once, when the window ends.
+//
+// What it does not say:
+//   - Ready. first_accept is a handshake the kernel completed on a listening
+//     socket of the tree: what a client, or a TCP probe, sees. The program may
+//     not have called accept() yet, and one that listens before it is ready
+//     looks ready here.
+//   - Which thread mattered. The times are of every thread of the tree, idle
+//     ones included: ten parked workers are ten seconds of lock wait a second.
+//     Read a phase's wall_ns beside them.
+message Startup {
+  StartupEnd end = 1;
+  // From the exec to the end, and the most it could have been.
+  uint64 duration_ns = 2;
+  uint64 limit_ns = 3;
+  // In order. The last is the end's: first_accept or exit, and none for
+  // STARTUP_END_DEADLINE.
+  repeated StartupMilestone milestones = 4;
+  // The time between milestones, in order: the wall times add up to
+  // duration_ns.
+  repeated StartupPhase phases = 5;
+  // The phases together.
+  StartupTime total = 6;
+  // By the threads' time spent waiting on each, then by the connects' own.
+  // Empty is none contacted.
+  repeated StartupDependency dependencies = 7;
+  uint32 omitted_dependencies = 8;
+  // Why there is no first_accept. Unspecified where there is one.
+  StartupNoAccept no_accept = 9;
+  // How the command exited, with STARTUP_END_EXITED.
+  ExitStatus exit = 10;
+  uint64 threads = 11; // alive in the window, the first one included
+  uint64 execs = 12; // by any process of the tree
+  // Connections its listeners took from the tree itself, a health check of its
+  // own say. They do not end the window.
+  uint64 self_connections = 13;
+  // What found no room. Every field 0: the document is whole.
+  StartupLost lost = 14;
+  // Two documents compare their categories only under one version.
+  uint32 categories_version = 15;
+}
+
+enum StartupEnd {
+  STARTUP_END_UNSPECIFIED = 0;
+  STARTUP_END_ACCEPTED = 1; // a listener of the tree took a connection
+  STARTUP_END_DEADLINE = 2; // limit_ns passed
+  STARTUP_END_EXITED = 3; // the command exited
+}
+
+enum StartupNoAccept {
+  STARTUP_NO_ACCEPT_UNSPECIFIED = 0;
+  STARTUP_NO_ACCEPT_NO_LISTENER = 1; // nothing listened: a worker, a job, or a start that did not get there
+  STARTUP_NO_ACCEPT_NO_CONNECTION = 2; // it listened, and nobody outside the tree connected
+}
+
+message StartupMilestone {
+  StartupMilestoneKind kind = 1;
+  uint64 offset_ns = 2; // from the first exec
+  // The process it is of, as the kernel numbers it globally, and its name
+  // then. Absent on first_accept: the kernel completes a handshake in whatever
+  // task it interrupted.
+  optional int32 pid = 3;
+  string comm = 4;
+  uint32 port = 5; // listen, first_accept
+}
+
+enum StartupMilestoneKind {
+  STARTUP_MILESTONE_KIND_UNSPECIFIED = 0;
+  // An exec of the command's own process: a shell, and then what it became.
+  // The execs of its children are in Startup.execs.
+  STARTUP_MILESTONE_KIND_EXEC = 1;
+  STARTUP_MILESTONE_KIND_FIRST_DNS = 2; // the first message to port 53
+  STARTUP_MILESTONE_KIND_FIRST_CONNECT = 3; // the first TCP connect()
+  STARTUP_MILESTONE_KIND_LISTEN = 4; // the first listen() on a port
+  STARTUP_MILESTONE_KIND_FIRST_ACCEPT = 5;
+  STARTUP_MILESTONE_KIND_EXIT = 6;
+}
+
+// StartupPhase is the time from one milestone to the next, or to the end.
+message StartupPhase {
+  uint32 milestone = 1; // the one it begins at, by its place in Startup.milestones
+  uint64 wall_ns = 2;
+  StartupTime time = 3;
+  // time.network_ns by address, the ones in Startup.dependencies.
+  repeated StartupPeerWait peers = 4;
+}
+
+message StartupPeerWait {
+  string address = 1;
+  uint64 ns = 2;
+}
+
+// StartupTime is thread time: each instant of each thread of the tree is in one
+// category, and together they are the threads' lives inside the span.
+message StartupTime {
+  uint64 on_cpu_ns = 1;
+  uint64 runnable_ns = 2; // waiting for a CPU
+  uint64 sleeping_ns = 3; // nanosleep and clock_nanosleep: a back-off
+  // A call that waits on one IPv4 or IPv6 socket: connect, a read, a send, a
+  // poll of that socket alone.
+  uint64 network_ns = 4;
+  // Of network_ns, on a socket with no address to name: a UDP one not
+  // connected, or a connection the tree did not open.
+  uint64 network_unattributed_ns = 5;
+  uint64 disk_ns = 6; // what the kernel accounts as I/O wait inside a call, a file read, a sync
+  uint64 other_ns = 7; // the sum of other
+  StartupOther other = 8;
+  uint64 unclassified_ns = 9; // asleep, on what is not known
+}
+
+message StartupOther {
+  uint64 lock_ns = 1; // a futex: a parked thread too
+  // epoll, select, or a poll of several fds. An event loop waits for its
+  // dependencies here, and which one is not known. StartupDependency.connect_ns
+  // is.
+  uint64 poll_ns = 2;
+  uint64 fault_ns = 3; // outside a system call: a page read in, a file mapped
+  uint64 accept_ns = 4; // a listener with nobody calling
+  uint64 child_ns = 5; // a shell's wait for what it runs
+  uint64 local_socket_ns = 6; // a unix or netlink socket
+  uint64 other_ns = 7; // a pipe, a signal, a stop…
+}
+
+// StartupDependency is an address the tree connected to, or waited on.
+message StartupDependency {
+  string address = 1; // ip:port
+  string protocol = 2; // "tcp", "udp"
+  // TCP connects, and what became of each: attempts = established + refused +
+  // timed_out + unreachable + abandoned + failed + pending.
+  uint64 attempts = 3;
+  uint64 established = 4;
+  uint64 refused = 5;
+  uint64 timed_out = 6;
+  uint64 unreachable = 7;
+  uint64 abandoned = 8; // the program closed it while it connected: its own timeout, usually
+  uint64 failed = 9; // any other error
+  uint64 pending = 10; // still connecting when the window ended
+  uint64 reset = 11; // of the established ones, by the end of the window
+  uint64 retries = 12; // attempts made after one that had failed
+  // The attempts' own time, from connect() to their result, or to the end for
+  // the pending ones: what an event loop waited for, though no thread slept on
+  // it.
+  uint64 connect_ns = 13;
+  uint64 waited_ns = 14; // thread time asleep on it
+  uint64 first_offset_ns = 15; // when the tree first turned to it
+}
+
+message StartupLost {
+  uint64 threads = 1; // their time is in no category
+  uint64 dependencies = 2; // connects to, and waits on, an address past the table
+  uint64 milestones = 3; // the phase before went on
+  uint64 listens = 4; // a connection there did not end the window
 }

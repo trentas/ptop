@@ -17,7 +17,7 @@ var notMeasured = map[string]bool{
 
 // A new collector gets a row, with an event planted for it, or a reason here.
 func TestEveryCollectorHasARow(t *testing.T) {
-	rows := map[string]bool{}
+	rows := map[string]bool{startupRow: true} // a command's: runStartupCase
 	for _, c := range probeCases {
 		rows[c.subsystem] = true
 		if c.seen == nil {

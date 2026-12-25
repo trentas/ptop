@@ -34,32 +34,10 @@ struct thread_state {
     __u64 last_on_cpu_ns;      // the later of the two stamps is the open interval
     __u64 last_off_cpu_ns;
     __u64 off_kind;            // OFF_* for the interval that began at last_off_cpu_ns
-    __u32 off_class;           // OFFCPU_* class of the asleep interval; 0 unclassified
+    __u32 off_class;           // the asleep interval's class (waitclass.bpf.h); 0 unclassified
     __s32 off_stack;           // its user stack id, or OFFCPU_STACK_*
     __u64 off_copy;            // the copy of that stack (stackcopy.bpf.h), 0 for none
 };
-
-// ─── The class of a wait (#228) ─────────────────────────────────────────────
-//
-// The classifier records what the kernel says about the sleeping thread, and
-// the collector turns it into a reason (lock, disk, net, poll, sleep, fault,
-// other) by a table in Go, where it is tested and versioned:
-//
-//   bits  0-15  the syscall the thread sleeps in, or OFFCPU_NO_SYSCALL
-//   bits 16-19  the fd class of its first argument (FD_CLASS_*), for the
-//               read/write family only
-//   bit  20     the task's in_iowait: the kernel accounts the sleep as I/O wait
-//   bit  21     TASK_UNINTERRUPTIBLE at the switch-out
-//   bit  22     stopped or traced (T, t) at the switch-out
-//   bit  31     set on every class, so a class is never 0
-#define OFFCPU_NR_MASK           0xffffu
-#define OFFCPU_NO_SYSCALL        0xffffu
-#define OFFCPU_FD_SHIFT          16
-#define OFFCPU_FD_MASK           0xfu
-#define OFFCPU_F_IOWAIT          (1u << 20)
-#define OFFCPU_F_UNINTERRUPTIBLE (1u << 21)
-#define OFFCPU_F_STOPPED         (1u << 22)
-#define OFFCPU_CLASSIFIED        (1u << 31)
 
 // off_stack when it holds no stack id.
 #define OFFCPU_STACK_NONE  -1 // none taken: a futex wait (the futex probe owns its sites), or unclassified

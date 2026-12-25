@@ -343,6 +343,11 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.Category = pb.Category_CATEGORY_NETWORK
 		ev.Payload = &pb.Event_Resolver{Resolver: toResolver(x)}
 
+	case collector.Startup:
+		ev.TsUnixNano = tsNano(time.Now()) // when it was read; its own times are offsets
+		ev.Category = pb.Category_CATEGORY_PROCESS
+		ev.Payload = &pb.Event_Startup{Startup: toStartup(x)}
+
 	case collector.LoadedModules:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_PROCESS
@@ -1157,4 +1162,56 @@ func dataClassPB(c collector.DataClass) pb.DataClass {
 		return pb.DataClass(c)
 	}
 	return pb.DataClass_DATA_CLASS_UNSPECIFIED
+}
+
+// toStartup maps a command's start (#243). Its enums are declared in the wire's
+// order, which TestStartupEnumsMatchTheWire pins.
+func toStartup(x collector.Startup) *pb.Startup {
+	out := &pb.Startup{
+		End: pb.StartupEnd(x.End), DurationNs: uint64(x.Duration), LimitNs: uint64(x.Limit),
+		Total: startupTimePB(x.Total), OmittedDependencies: uint32(x.OmittedDependencies),
+		NoAccept: pb.StartupNoAccept(x.NoAccept), Exit: ExitStatusPB(x.Exit),
+		Threads: x.Threads, Execs: x.Execs, SelfConnections: x.SelfConnections,
+		Lost: &pb.StartupLost{
+			Threads: x.Lost.Threads, Dependencies: x.Lost.Dependencies,
+			Milestones: x.Lost.Milestones, Listens: x.Lost.Listens,
+		},
+		CategoriesVersion: collector.StartupCategoriesVersion,
+	}
+	for _, m := range x.Milestones {
+		p := &pb.StartupMilestone{Kind: pb.StartupMilestoneKind(m.Kind), OffsetNs: uint64(m.Offset), Comm: m.Comm, Port: uint32(m.Port)}
+		if m.PID != 0 {
+			pid := int32(m.PID)
+			p.Pid = &pid
+		}
+		out.Milestones = append(out.Milestones, p)
+	}
+	for _, ph := range x.Phases {
+		p := &pb.StartupPhase{Milestone: uint32(ph.Milestone), WallNs: uint64(ph.Wall), Time: startupTimePB(ph.Time)}
+		for _, w := range ph.Peers {
+			p.Peers = append(p.Peers, &pb.StartupPeerWait{Address: w.Address, Ns: uint64(w.Wait)})
+		}
+		out.Phases = append(out.Phases, p)
+	}
+	for _, d := range x.Dependencies {
+		out.Dependencies = append(out.Dependencies, &pb.StartupDependency{
+			Address: d.Address, Protocol: d.Protocol, Attempts: d.Attempts, Established: d.Established,
+			Refused: d.Refused, TimedOut: d.TimedOut, Unreachable: d.Unreachable, Abandoned: d.Abandoned,
+			Failed: d.Failed, Pending: d.Pending, Reset_: d.Reset, Retries: d.Retries,
+			ConnectNs: uint64(d.Connecting), WaitedNs: uint64(d.Waited), FirstOffsetNs: uint64(d.FirstOffset),
+		})
+	}
+	return out
+}
+
+func startupTimePB(t collector.StartupTime) *pb.StartupTime {
+	return &pb.StartupTime{
+		OnCpuNs: t.OnCPU, RunnableNs: t.Runnable, SleepingNs: t.Sleeping, NetworkNs: t.Network,
+		NetworkUnattributedNs: t.NetworkUnattributed, DiskNs: t.Disk, OtherNs: t.Other.Sum(),
+		Other: &pb.StartupOther{
+			LockNs: t.Other.Lock, PollNs: t.Other.Poll, FaultNs: t.Other.Fault, AcceptNs: t.Other.Accept,
+			ChildNs: t.Other.Child, LocalSocketNs: t.Other.LocalSocket, OtherNs: t.Other.Other,
+		},
+		UnclassifiedNs: t.Unclassified,
+	}
 }

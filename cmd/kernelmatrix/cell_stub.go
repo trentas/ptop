@@ -20,3 +20,4 @@ func writeCell(string, kernelmatrix.Cell) error { return nil }
 func runTarget(string)                          {}
 func runInit()                                  {}
 func runNodePlant(string) error                 { return nil }
+func runStartupPlant(string) error              { return nil }

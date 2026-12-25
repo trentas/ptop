@@ -22,6 +22,7 @@ tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      startup    used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
 tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       dns        used   whole
@@ -30,18 +31,24 @@ tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
+tracepoint sched:sched_process_exec    startup    used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
+tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          startup    used   whole
 tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
+tracepoint sock:inet_sock_set_state    startup    used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
@@ -74,6 +81,7 @@ tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      startup    used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
 tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       dns        used   whole
@@ -82,18 +90,24 @@ tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
+tracepoint sched:sched_process_exec    startup    used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
+tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          startup    used   whole
 tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
+tracepoint sock:inet_sock_set_state    startup    used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
@@ -126,6 +140,7 @@ tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      startup    used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
 tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       dns        used   whole
@@ -134,18 +149,24 @@ tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
+tracepoint sched:sched_process_exec    startup    used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
+tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          startup    used   whole
 tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
+tracepoint sock:inet_sock_set_state    startup    used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
@@ -178,6 +199,7 @@ tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      startup    used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
 tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       dns        used   whole
@@ -186,18 +208,24 @@ tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
+tracepoint sched:sched_process_exec    startup    used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
+tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          startup    used   whole
 tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
+tracepoint sock:inet_sock_set_state    startup    used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
@@ -230,6 +258,7 @@ tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      startup    used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
 tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       dns        used   whole
@@ -238,18 +267,24 @@ tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
+tracepoint sched:sched_process_exec    startup    used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
+tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          startup    used   whole
 tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
+tracepoint sock:inet_sock_set_state    startup    used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
@@ -282,6 +317,7 @@ tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      startup    used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
 tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       dns        used   whole
@@ -290,18 +326,24 @@ tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
+tracepoint sched:sched_process_exec    startup    used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
+tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          startup    used   whole
 tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
+tracepoint sock:inet_sock_set_state    startup    used   whole
 tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
@@ -334,6 +376,7 @@ tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      startup    used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
 tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       dns        used   whole
@@ -342,18 +385,24 @@ tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
+tracepoint sched:sched_process_exec    startup    used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
+tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          startup    used   whole
 tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
+tracepoint sock:inet_sock_set_state    startup    used   whole
 tracepoint sock:sock_recv_length       network    used   whole
 tracepoint sock:sock_send_length       network    used   whole
 network bytes on the tracepoints
@@ -386,6 +435,7 @@ tracepoint raw_syscalls:sys_enter      futex      used   whole
 tracepoint raw_syscalls:sys_enter      io         used   whole
 tracepoint raw_syscalls:sys_enter      memory     used   whole
 tracepoint raw_syscalls:sys_enter      security   used   whole
+tracepoint raw_syscalls:sys_enter      startup    used   whole
 tracepoint raw_syscalls:sys_enter      syscalls   used   whole
 tracepoint raw_syscalls:sys_enter      tls        used   whole
 tracepoint raw_syscalls:sys_exit       dns        used   whole
@@ -394,18 +444,24 @@ tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
+tracepoint sched:sched_process_exec    startup    used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
+tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
+tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
+tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
+tracepoint sched:sched_wakeup          startup    used   whole
 tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
+tracepoint sock:inet_sock_set_state    startup    used   whole
 tracepoint sock:sock_recv_length       network    used   whole
 tracepoint sock:sock_send_length       network    used   whole
 network bytes on the tracepoints

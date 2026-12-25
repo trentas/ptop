@@ -185,6 +185,7 @@ var probeCategories = map[string]pb.Category{
 	collector.SubsystemGoPause:   pb.Category_CATEGORY_THREAD,
 	collector.SubsystemJVMPause:  pb.Category_CATEGORY_THREAD,
 	collector.SubsystemModules:   pb.Category_CATEGORY_PROCESS,
+	collector.SubsystemStartup:   pb.Category_CATEGORY_PROCESS,
 }
 
 func probeCategory(name string) pb.Category {
