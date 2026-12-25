@@ -315,3 +315,41 @@ func TestFoldOffCPU(t *testing.T) {
 		t.Errorf("site overflow: partial %v %d/%d, want partial with 1/9", f.Partial, f.SiteOverflowCount, f.SiteOverflowNs)
 	}
 }
+
+// The waits with no row of their own are divided by their copies as a row is,
+// and what no copy accounts for is lost.
+func TestFoldOffCPUWaitsWithNoRow(t *testing.T) {
+	table := syscallTable("arm64")
+	nap := class(nrOf(t, table, "nanosleep"), 0, 0)
+	r := bpf.OffCPUReading{
+		Classes: map[bpf.OffCPUClass]bpf.OffCPUClassStat{
+			nap: {Count: 23, SumNs: 2300, LostCount: 10, LostNs: 1000, OverflowCount: 8, OverflowNs: 800},
+		},
+		Sites: map[bpf.OffCPUSiteKey]bpf.OffCPUSiteStat{{Class: nap, Stack: 4}: {Count: 5, SumNs: 500}},
+		Open:  []bpf.OffCPUOpen{{Class: nap, Stack: bpf.OffCPUStackLost, Ns: 7, Copy: 99}, {Class: nap, Stack: bpf.OffCPUStackLost, Ns: 1}},
+	}
+	const full = fullStackBase + 1
+	shares := newStackShares()
+	put := func(stack int32, n int) {
+		row := offCPURow(shareRow{scope: uint64(nap), stack: stack}, r)
+		shares.add(row, full, uint64(n), 1, [shareMetrics]float64{float64(n), float64(100 * n)})
+	}
+	put(4, 5)                   // its row is there
+	put(77, 8)                  // no row: the overflow
+	put(bpf.OffCPUStackLost, 4) // four of the ten with no stack
+	got := foldOffCPU(r, offCPUFold{
+		table: table,
+		site:  func(s int32) lockSite { return lockSite{addr: uint64(s), frame: symbol.Frame{Func: "nap"}} },
+		split: func(k bpf.OffCPUSiteKey, s bpf.OffCPUSiteStat) []sharePart {
+			return shares.split(shareRow{scope: uint64(k.Class), stack: k.Stack}, [shareMetrics]uint64{s.Count, s.SumNs})
+		},
+		opened:  func(copy uint64) (int32, bool) { return full, copy == 99 },
+		listCap: 8,
+	})
+	if len(got.Sites) != 1 || got.Sites[0].Count != 17 || got.Sites[0].SumNs != 1707 {
+		t.Errorf("sites %+v, want one: 17 waits, 1707ns", got.Sites)
+	}
+	if got.StackLostCount != 6 || got.StackLostNs != 600 || got.SiteOverflowCount != 0 || !got.Partial {
+		t.Errorf("lost %d/%d, overflow %d, partial %v; want 6/600, 0, true", got.StackLostCount, got.StackLostNs, got.SiteOverflowCount, got.Partial)
+	}
+}

@@ -830,6 +830,11 @@ The selftest's `unwindlanes` case plants, in C++ without frame pointers, two
 callers through one primitive in each lane, and grades each one's counts,
 bytes, time and stack. Then 200,000 allocations flat out with one in ten
 thousand kept. `docs/unwinding.md` lists the numbers each rule undone reads.
+Last, offcpu again with its stack map, then its row table, cut to one entry
+that another sleep holds: every sleep must keep its site, where without copies
+all 48 are lost. Each rule undone loses them too: no copy of a refused stack,
+no end recorded for a wait with no row, or its copies credited to a row that is
+not there.
 - **The fixture must not run at the budget's edge.** Waits of 4ms are ~25 a
   window, and one run in four copied 28 of 30.
 - **`cmd.Start` can return before the exec is through** (#226). The child's
@@ -2907,9 +2912,16 @@ sleep, fault, other.
     Adding the two would count each wait twice;
   - a stop.
 - **A stack map has no chaining.** A stack whose bucket holds another is
-  refused, its wait is counted lost, and the reading is `partial`. It is never
-  given the other stack's id. The map is sized like heap's and cpuprof's
-  (16384 entries) so the few dozen stacks a process waits in rarely collide.
+  refused, and never given the other stack's id. The map is sized like heap's
+  and cpuprof's (16384 entries) so the few dozen stacks a process waits in
+  rarely collide.
+  - A program that keeps no frame pointer can walk to another stack at every
+    sleep. On x86-64 the `unwindlanes` fixture's 48 sleeps gave ~49. So a
+    refusal is not rare there, and a long capture fills the map.
+  - The stack's copy (#221) is taken all the same, and names the wait. The
+    waits with no stack of the kernel's, and those `offcpu_sites` had no room
+    for, are divided by their copies as a row is. Only what no copy accounts
+    for is counted lost, and makes the reading `partial`.
 - **Open waits count up to the reading,** as #150's open intervals do. A
   reading takes the ended waits first, then the open ones: a wait that ends in
   between is in neither and shows up in the next reading. Never in both, so a
@@ -2959,7 +2971,7 @@ times in 12 rounds. So the counted calls read the rusage raw, with no stack
 check between the readings (`//go:nosplit`).
 The time lies between the delays asked for and the thread's own clock. A
 second tracer reads `classes ≤ closed asleep ≤ classes` twice, exactly. A
-two-entry stack map must make a reading partial. Each rule undone fails its
+two-entry stack map, with no copies, must make a reading partial. Each rule undone fails its
 own check:
 - no charge at the wakeup: every planted site, and the sums (0 against 6s);
 - preemption classified and charged: the burners read 696 faults, every site
@@ -3268,11 +3280,12 @@ a median of 8 moved by 10% from run to run on the guest. Its checks:
   wall-clock round reads 0.65 and fails;
 - where the CPU has cpufreq, the pace must move by the ratio of its minimum
   and maximum frequency, within 10%. The ratio is the one observed in
-  `scaling_cur_freq`, and the check SKIPs when it rose by 10% or less
-  (`clockFollowed`): a governor ignoring the limits, or a VM whose cpufreq
-  files move while the host keeps the clock. An Azure runner was the first
-  host with cpufreq: 3902 MHz at the minimum, 3544 at the maximum, and the
-  pace did not move (11756 against 11749 ns). No host here has a cpufreq
+  `scaling_cur_freq`. The check SKIPs in a guest (`underHypervisor`, x86's CPU
+  flag), whatever its files say: they are the hypervisor's, and the clock is the
+  host's. Two Azure runners had them. One read 3902 MHz at the minimum and 3544
+  at the maximum, the other 800 and 2993, and the pace moved on neither. It
+  SKIPs too when the observed ratio is 10% or less (`clockFollowed`): a governor
+  ignoring the limits. No host here has a cpufreq
   that sets the clock: that part has never been graded (#277).
 
 ### A capture report is the stream, digested (#156)
