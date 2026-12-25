@@ -143,10 +143,14 @@ ptop/
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
 │   │   │   ├── waitclass.bpf.h    what a sleeping thread waits on: the syscall, the fd's class, the kernel's flags; offcpu's and startup's (#228, #243)
 │   │   │   ├── startup.bpf.c      a command's start: thread time by milestone, connects, the first accept (#243)
-│   │   │   ├── dns.bpf.c           DNS messages on port 53, on raw_syscalls: header and question, never an answer's records (#237)
+│   │   │   ├── dns.bpf.c           DNS messages on port 53, on raw_syscalls: header and question (#237); the answers to A and AAAA, for the names of connections (#217)
+│   │   │   ├── dnsmsg.bpf.h       a DNS message's record, and its question copied a label at a time: dns and nodedns (#237)
+│   │   │   ├── resolver.bpf.c     getaddrinfo uprobe + uretprobe, and the entry of Go's dialer → the names no answer on port 53 gave (#217)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216); the socket of an SSL whose fd was never seen set, from the syscalls inside its calls (#297)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
 │   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214); exits, signals, OOM kills, and failed connections counted by interval (#234)
+│   │   │   ├── nodedns.bpf.c      node mode's DNS: fentry/fexit on the four UDP functions; the port is the filter; sampled past 1,000 queries a second (#237)
+│   │   │   ├── nodecost.bpf.h     node mode's programs count their runs and time one in 64 (#220)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
 │   │   ├── available.go           runtime feature flag (build-tag based)
 │   │   ├── target.go              target resolver: pid-namespace + cgroup (shared)
@@ -189,6 +193,9 @@ ptop/
 │   │   ├── startup_spec.go        its records, and the intervals open at the end (build-tag-free)
 │   │   ├── dns.go                 port-53 messages: the loader, the ring read raw (#237)
 │   │   ├── dns_spec.go            the record and its parser (build-tag-free)
+│   │   ├── resolver.go            libc and Go lanes; one that did not attach is a gap (#217)
+│   │   ├── resolver_spec.go       the record, and where each Go version keeps the dialer's network (build-tag-free)
+│   │   ├── libc.go                is a mapped file the libc, by its name (build-tag-free)
 │   │   ├── threads.go             sched_switch loader; Totals() adds the open interval
 │   │   ├── offcpu.go              the classifier, loaded into the threads tracer's tail-call slot (#228)
 │   │   ├── offcpu_spec.go         the class layout and the readings (build-tag-free)
@@ -200,6 +207,8 @@ ptop/
 │   │   ├── security.go            PROT_EXEC + SELinux AVC loader + stack (#59)
 │   │   ├── node.go                node mode's loader: a hook that does not attach is a gap (#214)
 │   │   ├── node_spec.go           its record, parsed (build-tag-free)
+│   │   ├── nodedns.go             its DNS lane: a collection, a ring and a reader of its own (#237)
+│   │   ├── nodedns_spec.go        its record, the limit, the counts' key (build-tag-free)
 │   │   ├── runtime.go             what another process's programs have run for: a capture's cost (#235)
 │   │   └── *_stub.go              stubs for non-Linux / no-ebpf builds
 │   ├── oom/                       whose limit an OOM kill enforced, from memory.events.local; global only on evidence: the lifecycle collector's and node mode's (#241, #265, #234)
@@ -208,6 +217,7 @@ ptop/
 │   │   ├── owner.go               a cgroup id → host, container or pod: the kernel's mkdir records, and a walk for the older ones
 │   │   ├── ring.go                the events held, by bytes and by age, and since when all of them are; one ring a class
 │   │   ├── recorder.go            the read loop, the counted failures filed, the losses placed in time, a window's dump
+│   │   ├── dns.go                 the DNS queries that failed, counted by interval as the kernel counts connections (#237)
 │   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)
 │   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)
 │   │   ├── budget.go              the budget, the order kinds are shed in, the governor that decides: no clock, no I/O (#220)
@@ -305,6 +315,11 @@ ptop/
 │       ├── tlsclassify_ebpf.go    --tls-classify: the reader, a reading every second
 │       ├── dns.go                 queries matched with their answers, re-asks, a search list's misses (build-tag-free, #237)
 │       ├── dns_ebpf.go            DNS every second
+│       ├── resolver.go            the resolver's calls counted; a host told from an address; the search domains (build-tag-free, #217)
+│       ├── resolver_ebpf.go       Resolver every second
+│       ├── connnames.go           which name a connection's peer was resolved from, and what is known of it; an answer's records parsed (build-tag-free, #217)
+│       ├── dnszones.go            what the target asks of each registered domain: new names, their length and entropy (build-tag-free, #217)
+│       ├── dns_node.go            the same rules over every process, for node mode: failures alone, told once (build-tag-free, #237)
 │       ├── startup.go             a start as a document: categories, phases, dependencies (build-tag-free, #243)
 │       ├── startup_ebpf.go        one Startup, when the window ends
 │       ├── gopause_ebpf.go        GoPauses every second (#175)
@@ -1493,18 +1508,19 @@ Each rule undone fails its own check:
 
 `dns` reads the DNS messages the target sends to port 53 and reads back, over UDP
 and TCP, and says of each query what became of it. Target mode: pid, cgroup and
-tree. Node mode's `dns_failure` and its trigger are left for later.
+tree. Node mode has a lane of its own ("DNS on a node", below).
 
 - **It reads the target's own calls,** on `raw_syscalls`: sendto, sendmsg,
   sendmmsg, write and writev, and their reading twins. The issue's first
   candidate was a cgroup socket-buffer program. It needs CAP_NET_ADMIN, runs on
   every packet, sees a TCP segment and not a message, and on receive runs in
-  softirq with no owner (#135). It stays the candidate for node mode, to be
-  measured there.
-- **The header and the question, never a record.** The program copies the
-  question label by label and stops at its end. An answer's count of records is
-  all that is read of them. A reverse lookup's name is an address, so it is
-  shown as `*.in-addr.arpa` or `*.ip6.arpa`.
+  softirq with no owner (#135). Node mode measured both, and
+  took neither (below).
+- **No reading carries an address that was answered.** The program copies the
+  question label by label. Of an answer to A or AAAA it copies the records too,
+  for the names of connections (#217, below), and they stay in a table in ptop.
+  A reverse lookup's name is an address, so it is shown as `*.in-addr.arpa` or
+  `*.ip6.arpa`.
 - **Every query has one outcome:** `queries` = the rows + `pending` +
   `untracked`. So a failure rate has its denominator.
   - A query times out 5s after its send (`DNSTimeout`, on the wire). An answer
@@ -1553,6 +1569,162 @@ On the arm64 dev host (7.3), 13 of 13. Each rule undone fails its own check:
 - no search rule: 20 misses read as failures;
 - no retransmit, a late answer taken as one, truncation ignored, a reverse name
   shown, port 853 or the ring's losses not counted: each its own.
+
+### Which name a connection is for (#217)
+
+An egress row said `1.2.3.4:443`, and an address of a CDN is thousands of names.
+The answers the target read say which name it had asked for. Each connection it
+opened carries them (`NetConn.names`, `name_state`), and so does each connect that
+failed (`NetErrorEvent`).
+
+- **The kernel sends the answers as they are,** up to 1,024 bytes past the
+  question, behind their response, and ptop parses them (`parseDNSAnswers`). A
+  ring is read in the order its records were reserved, not submitted: the first
+  version waited for the answers ahead of their response, and named nothing.
+- **A name is the process's and the connect's.** The table (`connNames`) is keyed
+  by the process that read the answer and the address. A connection takes what
+  its process had read before its connect() (`net_val.tgid`, `syn_sent_ns`). What
+  a child resolved is not its parent's.
+- **The states are what is known,** and there is no best guess:
+  - `RESOLVED`: one name, live at the connect. A name is live for its TTL, or
+    for 30s when that is shorter: a program resolves and then connects, and a TTL
+    of 0 is common.
+  - `AMBIGUOUS`: several, the latest first.
+  - `EXPIRED`: the process kept an address past its TTL.
+  - `UNRESOLVED`: it read no answer with this address, nor did its resolver give
+    it one.
+  - `UNSPECIFIED`: accepted, older than the capture, no dns probe, or an answer
+    that may have named it was lost, cut or not understood. A loss is dated, and
+    spoils only the connections after it.
+- **A connect's name waits for the answers read before it.** They come by another
+  ring, read every 50ms. A connection's row is named again at each reading until
+  they are in. A failed connect is one event, so it waits, 500ms at most.
+- **A name is live for stretches of time,** each from an answer to the end of the
+  last one's time to live. A program that resolves before every connect reads a
+  second answer before its first connection is named. Kept by its latest answer
+  alone, the first connection was told it had no name.
+- **A peer carries every name its address was resolved from** (`PeerHealth.names`),
+  not which of them its connections were for.
+- **What the target asks of each zone** (`Dns.zones`): queries, names it had not
+  asked for before, the bytes in front of the zone, and those names' entropy. A
+  tunnel's names are new each time, long, of many characters. A CDN's hashed ones
+  are few and come back. No verdict. A zone is the registered domain, by the
+  public suffix list (`golang.org/x/net/publicsuffix`, a module gRPC brings
+  already). `Dns.names` is every name asked for.
+- **The program is at the old verifiers' edge.** The answers' place used the
+  length the name's loop had returned, and the verifier then followed each of
+  its 48 ends alone, in each of the 4 messages a call can carry: 5.10 gave up past
+  a million instructions. Read back from the record, the length is any number:
+  292k instructions became 138k on 7.3, against 121k without the answers.
+- **What it cannot say:**
+  - A name from a cache filled before the capture. Its connection is
+    `UNRESOLVED`. One from `/etc/hosts`, DNS over TLS or HTTPS, or a resolver
+    behind a unix socket is the `resolver` probe's, below, and `UNRESOLVED` where
+    that does not run.
+  - A resolver that is another process of the target: the answer is that
+    process's.
+  - The hints of an HTTPS record, and an address past the 1,024 bytes.
+  - A CNI that rewrites the address at connect() shows the backend's.
+
+The selftest's `names` case runs a glibc program (`testdata/names.c`) that
+resolves and connects as told, by pid and in a cgroup. Each planted address is one
+connection, graded by its name and state: one name, two on one address, an alias,
+a TTL of 0, one that is over, a mapped and an IPv6 address, one resolved after the
+connect, one resolved again right after it, one by a child, none, one from before
+the attach, and the first and the last of an answer of 90 addresses. Then two
+refused connects, a peer's names, and 300 queries each of a tunnel's zone and a
+CDN's.
+
+Last, 64 answers read at once into a ring of one page: a connection before the
+loss is `UNRESOLVED`, and one after it is not.
+
+On the arm64 dev host (7.3), 13 of 13. Each rule undone fails its own check:
+- the table by address alone: the child's name is its parent's (in the cgroup);
+- an answer read after the connect taken: the one resolved too late is resolved;
+- a name kept by its latest answer alone: the one resolved again is unresolved;
+- no expiry, or no 30s: the name that is over is live, or the TTL of 0 is over;
+- the latest of several taken as the name: 127.0.0.63 reads resolved;
+- a cut answer not said: its 90th address reads unresolved;
+- a lost answer not said: the connection after it reads unresolved;
+- a connection from before the attach asked about: unresolved;
+- a failed connect that does not wait: no refused connect has a name;
+- AAAA answers left out: the IPv6 connection;
+- every name new, or the dots counted: the CDN's 300 for 20, the entropy.
+
+A mapped address is unmapped in two places, so `connnames_test.go` holds that one.
+
+The losses are read before the table is said to be complete up to a moment
+(`advanceNames`). Read once a second with the snapshot, as they first were, a
+connection opened in that second was told to have no name, for good.
+
+The cost (`bench/results/2026-12-24-aarch64-dns-answers-cost.txt`): +0.2 to +0.5µs
+a query with an answer, and ptop's 2µs a query become 4 to 5.
+
+### The names no answer on port 53 gave (#217)
+
+A connection was `UNRESOLVED` when its name came from `/etc/hosts`, DNS over TLS
+or HTTPS, nscd or systemd-resolved. The program still asked for it by name, and
+`resolver` reads that: a second source of the same table (`connNames`), and a
+reading of its own (`Resolver`). Pid mode.
+
+- **Two lanes, by uprobe:**
+  - `getaddrinfo` of the libc mapped into the target, at its return. glibc and
+    musl lay `struct addrinfo` out alike. It reads the name and up to 48 nodes of
+    the list. A longer list is said to be cut.
+  - Go's `net.(*sysDialer).dialSingle`, at its entry. It has the address it is
+    about to connect to and, in the dialer, the name it was asked for. A uretprobe
+    on Go code is out (#154), so no lookup function would do.
+- **Where Go keeps the dialer's strings moves with `net.Dialer`,** whose size was
+  read from ten toolchains, 1.17 to 1.27 (`goNetworkOffset`). A dialer whose
+  network does not read as one is counted (`dials.unknown`), never guessed at. A
+  Go that passed arguments on the stack is refused.
+- **`gethostbyname` is not read.** Nor is `getnameinfo`.
+- **An address asked for by its number is no lookup** and gives no name. A name
+  never ends in a number, so `127.1` is an address too (`hostName`).
+- **A short name and the answer that completed it are one name.** A pod asks for
+  `web` and port 53 answers `web.shop.svc.cluster.local`. Told apart, every such
+  connection would be ambiguous. They are one only when one of the target's own
+  search domains makes the difference (`sameLookup`): `a.com` is not `a.com.br`.
+  The domains are read from the target's `resolv.conf`, again when it changes.
+- **getaddrinfo gives no time to live,** so its names are live for 30s.
+- **Nothing is told until every source that runs is read up to the connect.** A
+  second name could still be in a ring. `UNRESOLVED` takes both: the probe on port
+  53 alone, where the resolver cannot attach, tells it as before.
+- **A lane that did not attach is a gap** (`partial`), and a target with neither a
+  libc nor a dialer is `unsupported`.
+- **A libc is known by its file's name, exactly.** The first version took any
+  name holding `musl`, and hooked the program built for it instead of its loader.
+  The heap lane used the same rule.
+- **The cost** is per lookup: 2.3µs a `getaddrinfo`, 1.6µs an address a Go
+  program dials (`bench/results/2026-12-24-aarch64-resolver-cost.txt`).
+- **What it cannot say:**
+  - A static C program's lookups, and a resolver of its own (c-ares, which is
+    Node's `dns.resolve`, or Netty's). Their queries on port 53 are the dns probe's.
+  - An address a program resolved and then dialled by its number, in Go. Its
+    name is known only if port 53 gave it.
+  - A name kept by the program longer than 30s, with no time to live to go by,
+    is `EXPIRED`.
+  - In cgroup mode there is no such probe, and the names are port 53's.
+
+The selftest's `resolver` case gives a program a hosts file of its own in a mount
+namespace, and runs it three times: against glibc, against Alpine's musl, and as a
+Go program. It grades each connection's name and state, every name's calls and
+failures, the time in the calls against its own clock, a list of 60 addresses, a
+ring of one page with 64 lookups at once, a dialer looked for a word away
+(`bpf.MislayGoDialerForSelftest`) and a static program.
+
+On the arm64 dev host (7.3), 14 of 14. Each rule undone fails its own check:
+- no search domains: `web` is ambiguous; the short name kept: `resolved web`;
+- an address by its number taken as a name: 12 lookups for 11, and 127.0.0.86 has
+  a name;
+- a name resolved after the connect taken: 127.0.0.87;
+- a cut list not said, in the program or in ptop: the address past it reads
+  `unresolved`;
+- what the ring lost, or a dial that could not be read, not counted, or counted
+  and not told to the table: the connection after it reads `unresolved`;
+- the dialer's place a word off: no name, 6 dials unknown;
+- the errors ignored, IPv6 left out, the time not taken: each its own;
+- a libc known by a part of its name: the musl program has no probe.
 
 ### A probe that attached can still miss calls (#210)
 
@@ -3718,7 +3890,7 @@ gRPC service of its own (`NodeRecorderService`). A client that expects
     after the event;
   - a capability exercised rather than gained, and an executable mapping: both
     hook a path that runs often;
-  - DNS (#217, #237) and credential files read (#225).
+  - the names behind connections (#217) and credential files read (#225).
 
 The selftest's `node` case makes two pods out of cgroups named as the kubelet
 names them. One is older than the recorder. The other is made after it and is
@@ -3764,8 +3936,8 @@ an interval on the wire (`NodeShed`).
     average did not: a two-second burst a minute, half the budget on average,
     had the connections off half the time.
   - Shed again soon after, the cooldown doubles, up to 16 minutes.
-- **The order** (`shedOrder`): the failure class (#234), connections,
-  credential changes, execs. A cgroup's creation is never shed: it fires once a
+- **The order** (`shedOrder`): DNS (#237), the rest of the failure class
+  (#234), connections, credential changes, execs. A cgroup's creation is never shed: it fires once a
   container and names the rest.
 - **The hard stop:** three readings in a row over twice the budget take
   everything but the execs at once. If the execs are the cost, three more take
@@ -3858,8 +4030,9 @@ counts.
   container's id. `Dump` has the rest, and sends the failure kinds only when
   they are named: a client written before them reads the same dump.
 - **Kinds nobody records yet are listed** (failed syscalls, accept overflows,
-  DNS, node events, config swaps), so their absence is not read as nothing.
-- **It goes first** when the budget is spent, before the security core. Each unit
+  node events, config swaps), so their absence is not read as nothing.
+- **It goes first** when the budget is spent (DNS, then the rest of it), before
+  the security core. Each unit
   shed has let a burst through, so a flood's first minute can read a point or two
   over the budget: 6.8% in 60s and 4.4% in 200s
   (`bench/results/2026-12-24-aarch64-node-failures.txt`).
@@ -3897,8 +4070,9 @@ A client arms a condition on one pod or cgroup (`Arm`), and when it happens
 ptop keeps the window around it and may capture the process. It adds no hook:
 conditions are evaluated on the events node mode reads anyway.
 
-- **A closed set, and a refusal has a name.** Five kinds are evaluated: `exit`,
-  `signal_received`, `oom_kill`, `connect_failure`, `reset_received`. The rest
+- **A closed set, and a refusal has a name.** Six kinds are evaluated: `exit`,
+  `signal_received`, `oom_kill`, `connect_failure`, `reset_received`,
+  `dns_failure`. The rest
   of the issue's table is in the enum and refused, `UNSUPPORTED`; `ListTriggers`
   lists both.
   - A refusal is a gRPC status with an `ErrorInfo` whose reason is one of
@@ -3967,6 +4141,82 @@ On the arm64 dev host (7.3), 22 of 22. Each rule undone fails its own check:
 Sixteen armed triggers cost ptop 0.6µs a failed exit and 0.14µs a refused
 connect, and the target nothing
 (`bench/results/2026-12-24-aarch64-node-triggers-cost.txt`).
+
+### DNS on a node (#237)
+
+Node mode records the DNS queries that failed (`dns_failure`), of every process,
+in the failure class. The rules that say what became of a query are target
+mode's (`dnsAgg`), over other hooks.
+
+- **`fentry`/`fexit` on the four UDP functions** (`nodedns.bpf.c`), measured
+  against the rest (`bench/dnshook`, on the thread that makes the call):
+
+  | hook | another UDP datagram | TCP | any other syscall |
+  |---|---|---|---|
+  | cgroup_skb | +45ns | +60ns, ~1.5% of bulk | 0 |
+  | raw_syscalls | +105ns | +95ns | +75ns |
+  | kprobe, kretprobe | +395ns | 0 | 0 |
+  | fentry, fexit | +100ns | 0 | 0 |
+
+  A cgroup program is the cheapest for UDP. It runs for every packet, needs
+  `CAP_NET_ADMIN`, could drop one, and has no process on receive. Here current is
+  who asked, so a node-local cache's leg to its upstream is its own cgroup's.
+- **The port is the filter.** There is no target. A datagram whose port is not 53
+  is let go before anything of the process's is read, and the helper guard holds
+  every read of user memory to a hit in `node_dns_ports`.
+- **It is a lane of its own** (`nodeDNS`): a collection, a ring and a reader. A
+  kernel that refuses it loses DNS alone. arm64 has no BPF trampolines before 6.4,
+  so there the probe says `DNS not attached`, and the kind is
+  `UNSUPPORTED_KERNEL`.
+- **A name that did not exist is a failure once it is told from a step of a
+  walk:** 2s after its answer, 10s at most (`DNSHeldMost`). A count with one of
+  those in its window has no number (`UNDECIDED`, `at_most`), and a dump is
+  incomplete (`DumpHeader.undecided`).
+- **Past 1,000 queries a second** (`NodeDNSLimit`) a part is followed. It is
+  drawn by the cgroup, the name's first label and the second, so a walk is
+  followed whole or not at all. Each carries how many it stands for. The count is
+  then absent (`SAMPLED`), beside `at_least` and `estimated`.
+- **A message lost makes the queries under way unknown.** An answer that was not
+  seen would read as a timeout. So a loss lets go of all of them
+  (`dnsLane.forget`), and spoils the counts from 10s before it to 5s after. A
+  run the kernel skipped is such a loss (#236). On a preemptible kernel, a machine
+  with much UDP can have one often.
+- **Its shed goes last.** A trampoline takes ~0.1s to come off, and there are
+  four. The sheds of one reading open at one instant, and DNS is detached after
+  the rest.
+- **An argument is read at a fixed offset** (`arg`). clang loaded two of them
+  through one moved pointer, and the verifier refused that up to 6.6. The kernel
+  matrix found it: 7.3 loads either.
+- **What it cannot say:**
+  - DNS over TCP, TLS or HTTPS is not read. A truncated answer ends its query.
+  - A send that fails reads as a timeout.
+  - A walk that crosses a second's edge while sampled can read as a failure. So
+    can a cache's own walk whose last step it had in its cache.
+  - A query sent before the attach is not known.
+- **The cost** (`bench/results/2026-12-24-aarch64-node-dns-cost.txt`): ~3.8µs a
+  query and its answer at 500 a second, ~125ns another datagram, nothing on
+  TCP. ptop: 1.1 to 1.6% of a core at 500 queries a second.
+
+The selftest's `nodedns` case has a pod ask planted resolvers by each shape of
+call (connected and not, IPv4, IPv6 and mapped, `readv`), a cache in a pod of its
+own, and a pod whose names all exist. It grades every failure by outcome and type
+in a summary, each leg to its own pod, zeros, no name in the summary and no
+answered address anywhere, the count before it is decided, the trigger, a ring of
+one page with its reader held, and 3,000 failures past a limit of 200 a second.
+The recorder sees the whole machine, so a round in which the kernel skipped a run
+is taken again (`grader.again`), three times at most.
+
+On the arm64 dev host (7.3), 12 of 12. Each rule undone fails its own check:
+- a mapped address counted at both functions: 38 failures for 33;
+- a buffer the iterator has left behind, or a socket's resolver not kept: the
+  pod's outcomes;
+- an unreadable answer, or a failed read, not said: timeouts;
+- a walk's steps taken as failures: 59 for 33;
+- the draw by more than the first label: 74 steps read as failures;
+- the factor, or what was left out, not said: 546 or 540 for 3,000;
+- a loss not counted: a count where there is none; not forgotten: 10 timeouts;
+- a sample taken for a loss: none of the names that did not exist;
+- undecided not said: 26 for 31.
 
 ---
 
@@ -4094,8 +4344,8 @@ get wrong. The level survives only to refuse the root.
 
 Two caveats worth knowing before extending this:
 
-- **The uprobe collectors are pid-bound.** `heap` (#53) and `tls` (#55) attach
-  to a libc/libssl mapped into one process (`resolveLibc`, `resolveLibSSL`,
+- **The uprobe collectors are pid-bound.** `heap` (#53), `tls` (#55) and
+  `resolver` (#217) attach to a libc/libssl mapped into one process (`resolveLibc`, `resolveLibSSL`,
   `link.UprobeOptions{PID: pid}`), so they take a pid, not a `Target`, and have
   no cgroup-wide equivalent.
 - **Cgroup-mode pids are root-namespace pids.** A subtree can span pid
@@ -4605,9 +4855,13 @@ hide a call from a grep:
   written by ONE `bpf_map_update_elem` that two paths reach with different
   maps in R1, so the map a call uses is followed back through every
   predecessor (`mapArgs`), and the call counts for each map it can be.
+- **Node mode has no target, so its filter is the port** (`portFilterName`,
+  #237): a hit in `node_dns_ports`, which the Go loader fills with 53. It counts
+  as a stash only while no program writes it.
 - **The programs that read are pinned** (`userReadPrograms`): the four lanes
   that copy a sampled stack (futex, heap, offcpu, security, #221), dns's two
-  (a message's header and question, #237), startup's two (a poll's one fd, the
+  (a message's header and question, #237), nodedns's four (the same),
+  resolver's two (the name and the list, #217), startup's two (a poll's one fd, the
   address a send names, #243), io's
   `handle_sys_exit`, syscalls' `handle_sys_exit` (a failed path call's path,
   #242), tls's four return probes (#216, #297), and cpuprof's
@@ -4638,8 +4892,8 @@ and only the first looks like a capability question:
   PMU in `perf_event_open(2)`, whose gate is `CAP_SYS_ADMIN`. **`CAP_PERFMON`
   does not satisfy it.** On a kernel that takes the uprobe multi link (#218,
   below), the uprobe probes do not take that path and need no
-  `CAP_SYS_ADMIN`; elsewhere both heap lanes, TLS, gopause and jvmpause need
-  it — and `heap` is the only axis carrying `func` and `file:line`.
+  `CAP_SYS_ADMIN`; elsewhere both heap lanes, TLS, gopause, jvmpause and resolver
+  need it — and `heap` is the only axis carrying `func` and `file:line`.
 - **A kprobe-type program** is loaded with the running kernel's version stamped
   into it, and cilium/ebpf reads that version out of the vDSO through
   `/proc/self/mem` (`internal/vdso.go` upstream). The collectors affected fail
@@ -4754,7 +5008,7 @@ own. `docs/uprobe-multi-caps.md` measured every kind of uprobe ptop attaches
 that way on 7.0 and 7.3 without `CAP_SYS_ADMIN`, at the perf path's cost.
 
 - **Every uprobe tries the multi link first** (`uprobeLinker`,
-  `uprobe_attach.go`): heap's two lanes, tls, gopause, jvmpause and the trap
+  `uprobe_attach.go`): heap's two lanes, tls, gopause, jvmpause, resolver and the trap
   calibration. A site the link refuses is tried on the perf path, and once the
   perf path takes one, later sites skip the link. A site neither takes
   returns the perf error with the link's beside it.

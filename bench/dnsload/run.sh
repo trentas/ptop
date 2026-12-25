@@ -6,6 +6,9 @@
 #
 #   sudo env PATH="$PATH" bench/dnsload/run.sh <ptop>
 #
+# ANSWERS=n has each query answered with n A records, which the probe copies
+# (#217). ARMS picks some of none, dns, three and three+dns.
+#
 # The target and its resolver have a CPU each. Arms rotate within a round. The kernel's own count of the programs' run time
 # is `make probe-cost`'s.
 set -eu
@@ -20,11 +23,11 @@ RESP=$!
 for _ in $(seq 50); do ss -Hlun "src $IP:53" | grep -q . && break; sleep 0.1; done
 ALL=cpu,cpuprof,fd,gopause,heap,jvmpause,lifecycle,memory,modules,network,offcpu,security,signals,threads,waits
 declare -A OFF=([none]="" [dns]="$ALL,syscalls,io,futex" [three]="$ALL,dns" [three+dns]="$ALL")
-NAMES=(none dns three three+dns)
+NAMES=(${ARMS:-none dns three three+dns})
 printf '%5s %-10s %10s %14s %11s %14s\n' round arm "query ns" "write+read ns" "getppid ns" "ptop cpu ms"
 for ((round = 0; round < ROUNDS; round++)); do
-	for i in 0 1 2 3; do
-		name=${NAMES[$(((i + round) % 4))]}
+	for i in "${!NAMES[@]}"; do
+		name=${NAMES[$(((i + round) % ${#NAMES[@]}))]}
 		rm -f "$D/in" "$D/out"; mkfifo "$D/in" "$D/out"
 		taskset -c 0 "$D/dnsload" $IP 45000 900000 <"$D/in" >"$D/out" &
 		LOAD=$!

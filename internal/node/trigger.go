@@ -49,6 +49,7 @@ var supportedTriggers = []pb.NodeTriggerKind{
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_OOM_KILL,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_CONNECT_FAILURE,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE,
 }
 
 func unsupportedTriggers() (out []pb.NodeTriggerKind) {
@@ -212,6 +213,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_SIGNAL_RECEIVED: {"signal"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_CONNECT_FAILURE: {"connect_failure"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED:  {"reset_phase"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE:     {"dns_failure"},
 	}[t.Kind]
 	exitSignal := t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT && t.ExitCause == pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL
 	for _, p := range []struct {
@@ -222,6 +224,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		{"signal", t.Signal != "", slices.Contains(recordedSignals, t.Signal)},
 		{"connect_failure", t.ConnectFailure != 0, pb.NodeConnectFailureKind_name[int32(t.ConnectFailure)] != ""},
 		{"reset_phase", t.ResetPhase != 0, pb.NodeResetPhase_name[int32(t.ResetPhase)] != ""},
+		{"dns_failure", t.DnsFailure != 0, pb.NodeDnsFailureKind_name[int32(t.DnsFailure)] != ""},
 	} {
 		wanted := slices.Contains(takes, p.name)
 		switch {
@@ -274,6 +277,11 @@ func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeE
 		}[t.ConnectFailure]
 		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE},
 			func(ev *pb.NodeEvent) bool { return slices.Contains(reasons, ev.GetConnectionFailure().GetReason()) }
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE:
+		any := t.DnsFailure == pb.NodeDnsFailureKind_NODE_DNS_FAILURE_KIND_ANY
+		outcome := strings.ToLower(strings.TrimPrefix(t.DnsFailure.String(), "NODE_DNS_FAILURE_KIND_"))
+		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE},
+			func(ev *pb.NodeEvent) bool { return any || ev.GetDnsFailure().GetOutcome() == outcome }
 	}
 	// A reset: one that answered a SYN is a connect that failed.
 	kind := pb.NodeEventKind_NODE_EVENT_KIND_RESET
@@ -430,6 +438,7 @@ func (r *Recorder) watchFailures() *Refusal {
 		return refuse("BUDGET", "with the %s class on, %v", ClassFailure, err)
 	}
 	r.owners.watchOOM()
+	r.dns.clear()
 	r.src.WatchFailures(true)
 	r.mu.Lock()
 	defer r.mu.Unlock()

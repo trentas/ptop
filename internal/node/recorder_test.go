@@ -21,6 +21,8 @@ import (
 // until the recorder reads them.
 type fake struct {
 	recs chan bpf.NodeRecord
+	dns  chan bpf.NodeDNSEvent // Factor 0: a flush
+	left uint64
 
 	mu   sync.Mutex
 	lost map[bpf.NodeKind]uint64
@@ -47,7 +49,7 @@ func (f *fake) Attach(h bpf.NodeHook) error {
 }
 func (f *fake) Detach(h bpf.NodeHook) { f.mu.Lock(); f.off[h] = true; f.mu.Unlock() }
 func (f *fake) WatchFailures(on bool) {
-	for _, h := range []bpf.NodeHook{bpf.NodeHookExit, bpf.NodeHookSignal, bpf.NodeHookOOM, bpf.NodeHookTCPFailures} {
+	for _, h := range []bpf.NodeHook{bpf.NodeHookExit, bpf.NodeHookSignal, bpf.NodeHookOOM, bpf.NodeHookTCPFailures, bpf.NodeHookDNS} {
 		if on {
 			_ = f.Attach(h)
 		} else {
@@ -99,7 +101,7 @@ func (f *fake) load(pct float64) { f.mu.Lock(); f.cost = pct; f.mu.Unlock() }
 const flushMark = ^bpf.NodeKind(0)
 
 func newFake() *fake {
-	return &fake{recs: make(chan bpf.NodeRecord, 1000), off: map[bpf.NodeHook]bool{}}
+	return &fake{recs: make(chan bpf.NodeRecord, 1000), dns: make(chan bpf.NodeDNSEvent, 10000), off: map[bpf.NodeHook]bool{}}
 }
 
 func (f *fake) Next() (bpf.NodeRecord, error) {
@@ -112,11 +114,31 @@ func (f *fake) Next() (bpf.NodeRecord, error) {
 	}
 	return r, nil
 }
+func (f *fake) NextDNS() (bpf.NodeDNSEvent, error) {
+	select {
+	case e, ok := <-f.dns:
+		switch {
+		case !ok:
+			return e, io.EOF
+		case e.Factor == 0:
+			return e, bpf.ErrNodeFlushed
+		}
+		return e, nil
+	case <-time.After(time.Millisecond):
+		return bpf.NodeDNSEvent{}, bpf.ErrNodeDNSIdle
+	}
+}
+func (f *fake) DNSLeftOut() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.left
+}
 func (f *fake) Flush() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.shut {
 		f.recs <- bpf.NodeRecord{Kind: flushMark}
+		f.dns <- bpf.NodeDNSEvent{}
 	}
 	return nil
 }
@@ -139,6 +161,7 @@ func (f *fake) Close() error {
 	defer f.mu.Unlock()
 	if !f.shut {
 		close(f.recs)
+		close(f.dns)
 	}
 	f.shut = true
 	return nil

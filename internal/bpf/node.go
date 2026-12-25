@@ -55,6 +55,7 @@ type NodeTracer struct {
 	Gaps    []string
 	missing map[NodeHook]string // the hooks that did not attach, and why
 	refused map[NodeHook]string // the hooks this kernel does not take, wanted or not
+	dns     *nodeDNS            // nil when this kernel does not take it
 }
 
 type nodeHook struct {
@@ -106,7 +107,12 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			points = append(points, ap)
 		}
 	}
-	view, err := loadKernelView(points)
+	symbols := slices.Clone(points)
+	for _, name := range nodeDNSPrograms {
+		ap, _ := attachPointFor(name)
+		symbols = append(symbols, ap)
+	}
+	view, err := loadKernelView(symbols)
 	if err != nil {
 		return nil, fmt.Errorf("node mode reads tasks, files and sockets through the kernel's BTF: %w", err)
 	}
@@ -190,6 +196,9 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			}
 		}
 	}
+	if t.openDNS(view) {
+		attached++
+	}
 	if attached == 0 {
 		gaps := t.Gaps
 		t.Close()
@@ -201,6 +210,40 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 	}
 	t.rb.SetDeadline(time.Now().Add(nodePoll))
 	return t, nil
+}
+
+// openDNS loads the DNS lane and, when the failures are wanted, attaches it.
+func (t *NodeTracer) openDNS(view kernelView) (attached bool) {
+	d, gaps, err := openNodeDNS(view)
+	if err == nil {
+		t.dns = d
+		if !t.opts.wanted(NodeHookDNS) {
+			return false
+		}
+		if err = t.Attach(NodeHookDNS); err == nil {
+			t.Gaps = append(t.Gaps, gaps...)
+			return true
+		}
+	}
+	why := fmt.Sprintf("DNS not attached (%v)", err)
+	t.refused[NodeHookDNS] = why
+	if t.opts.wanted(NodeHookDNS) {
+		t.missing[NodeHookDNS] = why
+		t.Gaps = append(t.Gaps, why+": "+nodeDNSWithout)
+	}
+	return false
+}
+
+// attachDNS is Attach for the DNS lane. The caller holds mu.
+func (t *NodeTracer) attachDNS() error {
+	if t.dns == nil {
+		return errors.New(t.refused[NodeHookDNS])
+	}
+	l, err := t.dns.attach()
+	if err == nil {
+		t.links[NodeHookDNS], t.on[NodeHookDNS] = l, true
+	}
+	return err
 }
 
 // point names where h attaches.
@@ -245,10 +288,13 @@ func hookEntry(hook NodeHook) nodeHook {
 
 // Attach puts a hook back that Detach took off. One that is on stays.
 func (t *NodeTracer) Attach(hook NodeHook) error {
-	h := hookEntry(hook)
-	prog := t.coll.Programs[h.prog]
-	if prog == nil {
-		return errors.New(h.prog + " was not loaded")
+	var h nodeHook
+	var prog *ebpf.Program
+	if hook != NodeHookDNS {
+		h = hookEntry(hook)
+		if prog = t.coll.Programs[h.prog]; prog == nil {
+			return errors.New(h.prog + " was not loaded")
+		}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -257,6 +303,9 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 	}
 	if t.on[hook] {
 		return nil
+	}
+	if hook == NodeHookDNS {
+		return t.attachDNS()
 	}
 	if tcpHooks[hook] != 0 {
 		if _, err := t.setTCP(hook, true); err != nil {
@@ -317,29 +366,33 @@ func (t *NodeTracer) WatchFailures(on bool) {
 	t.opts.Failures = on
 	t.missing = maps.Clone(t.missing)
 	t.mu.Unlock()
+	watch := func(k NodeHook, point string) {
+		if (NodeOptions{Core: true}).wanted(k) {
+			return
+		}
+		if !on {
+			t.Detach(k)
+			return
+		}
+		why := t.refused[k]
+		if why == "" {
+			if err := t.Attach(k); err != nil {
+				why = fmt.Sprintf("%s not attached (%v)", point, err)
+			}
+		}
+		t.mu.Lock()
+		delete(t.missing, k)
+		if why != "" {
+			t.missing[k] = why
+		}
+		t.mu.Unlock()
+	}
 	for _, h := range nodeHooks {
 		for _, k := range h.hooks() {
-			if (NodeOptions{Core: true}).wanted(k) {
-				continue
-			}
-			if !on {
-				t.Detach(k)
-				continue
-			}
-			why := t.refused[k]
-			if why == "" {
-				if err := t.Attach(k); err != nil {
-					why = fmt.Sprintf("%s not attached (%v)", h.point(), err)
-				}
-			}
-			t.mu.Lock()
-			delete(t.missing, k)
-			if why != "" {
-				t.missing[k] = why
-			}
-			t.mu.Unlock()
+			watch(k, h.point())
 		}
 	}
+	watch(NodeHookDNS, "DNS")
 }
 
 // Aggregates reads the failures counted, by interval. done takes the intervals
@@ -397,16 +450,22 @@ func (t *NodeTracer) Skipped() map[NodeHook]uint64 {
 			}
 		}
 	}
+	if n := t.dns.skipped(); n > 0 && opts.wanted(NodeHookDNS) {
+		out[NodeHookDNS] = n
+	}
 	return out
 }
 
 // Cost is what the programs have cost since the attach.
 func (t *NodeTracer) Cost() (NodeCost, error) {
-	progs := make([][]nodeProgCost, nodeKinds)
-	for k := range uint32(nodeKinds) {
-		progs[k] = make([]nodeProgCost, ebpf.MustPossibleCPU())
-		if err := t.coll.Maps["node_cost"].Lookup(k, &progs[k]); err != nil {
-			return NodeCost{}, err
+	var progs [][]nodeProgCost
+	for _, coll := range t.collections() {
+		for k := range uint32(nodeKinds) {
+			cpus := make([]nodeProgCost, ebpf.MustPossibleCPU())
+			if err := coll.Maps["node_cost"].Lookup(k, &cpus); err != nil {
+				return NodeCost{}, err
+			}
+			progs = append(progs, cpus)
 		}
 	}
 	return sumNodeCost(progs), nil
@@ -415,14 +474,23 @@ func (t *NodeTracer) Cost() (NodeCost, error) {
 // MapBytes is the kernel memory the maps are charged.
 func (t *NodeTracer) MapBytes() uint64 {
 	var n uint64
-	for _, m := range t.coll.Maps {
-		if info, err := m.Info(); err == nil {
-			if b, ok := info.Memlock(); ok {
-				n += b
+	for _, coll := range t.collections() {
+		for _, m := range coll.Maps {
+			if info, err := m.Info(); err == nil {
+				if b, ok := info.Memlock(); ok {
+					n += b
+				}
 			}
 		}
 	}
 	return n
+}
+
+func (t *NodeTracer) collections() []*ebpf.Collection {
+	if t.dns == nil {
+		return []*ebpf.Collection{t.coll}
+	}
+	return []*ebpf.Collection{t.coll, t.dns.coll}
 }
 
 func nodeHookOf(prog string) nodeHook {
@@ -474,8 +542,15 @@ func (t *NodeTracer) Next() (NodeRecord, error) {
 // dump does not wait for it: Flush does.
 const nodePoll = 100 * time.Millisecond
 
-// Flush makes Next return ErrNodeFlushed after the records already there.
-func (t *NodeTracer) Flush() error { return t.rb.Flush() }
+// Flush makes Next and NextDNS return ErrNodeFlushed after the records already
+// there.
+func (t *NodeTracer) Flush() error {
+	err := t.rb.Flush()
+	if t.dns != nil {
+		err = errors.Join(err, t.dns.rb.Flush())
+	}
+	return err
+}
 
 // Lost is how many records the kernel's ring had no room for, by kind, since
 // the attach. The kinds that lost none are left out.
@@ -486,6 +561,9 @@ func (t *NodeTracer) Lost() map[NodeKind]uint64 {
 		if err := t.coll.Maps["node_lost"].Lookup(k, &n); err == nil && n > 0 {
 			out[NodeKind(k)] = n
 		}
+	}
+	if n := t.dns.counts().Lost; n > 0 {
+		out[NodeDNSFailure] = n
 	}
 	return out
 }
@@ -503,6 +581,7 @@ func (t *NodeTracer) Close() error {
 	}
 	t.links = nil
 	t.mu.Unlock()
+	t.dns.close()
 	if t.coll != nil {
 		t.coll.Close()
 	}

@@ -5,7 +5,7 @@ package collector
 import "errors"
 
 // DNSEBPFCollector needs eBPF, and has no other source.
-type DNSEBPFCollector struct{}
+type DNSEBPFCollector struct{ names *connNames }
 
 func NewDNSEBPFCollector() *DNSEBPFCollector { return &DNSEBPFCollector{} }
 

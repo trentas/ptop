@@ -53,6 +53,9 @@ var networkBPFObj []byte
 //go:embed programs/obj/amd64/dns.bpf.o
 var dnsBPFObj []byte
 
+//go:embed programs/obj/amd64/resolver.bpf.o
+var resolverBPFObj []byte
+
 //go:embed programs/obj/amd64/startup.bpf.o
 var startupBPFObj []byte
 
@@ -82,3 +85,6 @@ var waitsBPFObj []byte
 
 //go:embed programs/obj/amd64/node.bpf.o
 var nodeBPFObj []byte
+
+//go:embed programs/obj/amd64/nodedns.bpf.o
+var nodeDNSBPFObj []byte

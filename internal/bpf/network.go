@@ -31,7 +31,7 @@ type NetConnKey struct {
 	_      uint16 // pad
 }
 
-// NetConnVal mirrors `struct net_val`. 136 bytes.
+// NetConnVal mirrors `struct net_val`. 144 bytes.
 type NetConnVal struct {
 	FirstSeenNs   uint64
 	LastSeenNs    uint64
@@ -60,6 +60,9 @@ type NetConnVal struct {
 	// the capture, in jiffies.
 	RwndSeen uint32
 	RwndJ    uint32
+	// #217: the process that called connect(); 0 when it was not seen.
+	TGID uint32
+	_    uint32
 }
 
 // Flags on a net_val — must match NET_F_* in programs/network.bpf.c.
@@ -113,6 +116,10 @@ type NetSnapshot struct {
 	RTTMeasured bool
 	// Origin is who opened the connection, when the tracer saw it opened.
 	Origin NetOrigin
+	// TGID is the process that called connect(), and SynSentNs when; both 0
+	// when the call was not seen (#217).
+	TGID      uint32
+	SynSentNs uint64
 	// SRTTUs is the kernel's smoothed round trip at the target's last
 	// sampled send or receive on the connection, or its close (#229). A
 	// reading only where SRTTMeasured: none was read since the attach.
@@ -562,6 +569,8 @@ func (t *NetTracer) Stats() ([]NetSnapshot, error) {
 
 			RTTMeasured: v.Flags&netFlagRTT != 0,
 			Origin:      netOrigin(v.Flags),
+			TGID:        v.TGID,
+			SynSentNs:   v.SynSentNs,
 
 			SRTTUs:       v.SRTTUs,
 			SRTTMeasured: v.Flags&netFlagSRTT != 0,

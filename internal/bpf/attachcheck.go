@@ -58,6 +58,11 @@ type AttachKind string
 
 const (
 	AttachKindKprobe AttachKind = "kprobe"
+	// AttachKindFentry and AttachKindFexit are trampolines at a function's entry
+	// and return, SEC("fentry/<function>"). They see what a kprobe there would,
+	// and miss what it would.
+	AttachKindFentry AttachKind = "fentry"
+	AttachKindFexit  AttachKind = "fexit"
 	// AttachKindRawTP is a BTF-typed raw tracepoint, SEC("tp_btf/<event>").
 	AttachKindRawTP AttachKind = "tp_btf"
 	// AttachKindTracepoint is a tracepoint whose program reads the event's
@@ -65,6 +70,12 @@ const (
 	// is checked (tplayout.go), not its prototype.
 	AttachKindTracepoint AttachKind = "tracepoint"
 )
+
+// atFunction reports whether the kind hooks a kernel function, whose inlined
+// call sites and clones it does not see.
+func (k AttachKind) atFunction() bool {
+	return k == AttachKindKprobe || k == AttachKindFentry || k == AttachKindFexit
+}
 
 // argKind is what a program assumes an argument is.
 type argKind uint8
@@ -88,6 +99,8 @@ const (
 	argTaskPtr
 	// argSiginfoPtr: a pointer to struct kernel_siginfo, or 0 or 1 (#234).
 	argSiginfoPtr
+	// argMsghdrPtr: a pointer to struct msghdr (#237).
+	argMsghdrPtr
 )
 
 // argStructs is the struct each pointer kind points to.
@@ -98,6 +111,7 @@ var argStructs = map[argKind]string{
 	argCgroupPtr:  "cgroup",
 	argTaskPtr:    "task_struct",
 	argSiginfoPtr: "kernel_siginfo",
+	argMsghdrPtr:  "msghdr",
 }
 
 func (k argKind) String() string {
@@ -142,7 +156,7 @@ type attachPoint struct {
 	Args []argWant
 }
 
-// attachPoints is every kprobe and tp_btf program ptop attaches, with what it
+// attachPoints is every kprobe, fentry, fexit and tp_btf program ptop attaches, with what it
 // reads. TestAttachPointsMatchPrograms reads the .bpf.c sources back, so a new
 // SEC("kprobe/…") or SEC("tp_btf/…") without a row here fails.
 var attachPoints = []attachPoint{
@@ -190,7 +204,13 @@ var attachPoints = []attachPoint{
 			{Index: 2, Name: "task", Kind: argTaskPtr},
 			{Index: 4, Name: "result", Kind: argInt},
 		}},
+	{Collector: "node", Kind: AttachKindFentry, Name: "udp_sendmsg", Program: "handle_node_dns_send", Lane: nodeLaneName, Args: udpMessageArgs},
+	{Collector: "node", Kind: AttachKindFentry, Name: "udpv6_sendmsg", Program: "handle_node_dns_send6", Lane: nodeLaneName, Args: udpMessageArgs},
+	{Collector: "node", Kind: AttachKindFexit, Name: "udp_recvmsg", Program: "handle_node_dns_recv", Lane: nodeLaneName, Args: udpMessageArgs},
+	{Collector: "node", Kind: AttachKindFexit, Name: "udpv6_recvmsg", Program: "handle_node_dns_recv6", Lane: nodeLaneName, Args: udpMessageArgs},
 }
+
+var udpMessageArgs = []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 1, Name: "msg", Kind: argMsghdrPtr}}
 
 // netKprobeLaneName is when network's kprobes are used: kernels without the
 // sock_{send,recv}_length tracepoints.
@@ -340,7 +360,7 @@ func loadKernelView(points []attachPoint) (kernelView, error) {
 func (v *kernelView) readSyms(points []attachPoint) {
 	want := map[string]bool{}
 	for _, ap := range points {
-		if ap.Kind == AttachKindKprobe {
+		if ap.Kind.atFunction() {
 			want[ap.Name] = true
 		}
 	}
@@ -390,7 +410,7 @@ func (v kernelView) check(ap attachPoint) AttachVerdict {
 			out.Has[a.Name] = true
 		}
 	}
-	if ap.Kind != AttachKindKprobe {
+	if !ap.Kind.atFunction() {
 		return out
 	}
 	switch {
@@ -418,7 +438,7 @@ func (v kernelView) check(ap attachPoint) AttachVerdict {
 // or why there is none to check against.
 func (v kernelView) prototype(ap attachPoint) ([]btf.FuncParam, string) {
 	switch ap.Kind {
-	case AttachKindKprobe:
+	case AttachKindKprobe, AttachKindFentry, AttachKindFexit:
 		types, err := v.btf.AnyTypesByName(ap.Name)
 		if err != nil && !errors.Is(err, btf.ErrNotFound) {
 			return nil, fmt.Sprintf("its prototype could not be read from the kernel's BTF: %v", err)
@@ -485,7 +505,7 @@ func matches(t btf.Type, k argKind) bool {
 		}
 		c, ok := btf.UnderlyingType(ptr.Target).(*btf.Int)
 		return ok && c.Size == 1
-	case argSockPtr, argReqSockPtr, argCredPtr, argCgroupPtr, argTaskPtr, argSiginfoPtr:
+	case argSockPtr, argReqSockPtr, argCredPtr, argCgroupPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr:
 		want := argStructs[k]
 		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
 		if !ok {

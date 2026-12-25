@@ -63,7 +63,7 @@ func TestOutlookFullSetRunsEverything(t *testing.T) {
 func TestOutlookReadmeSetcapDropsTheVersionStampedCollectors(t *testing.T) {
 	got := blockedCollectors(readmeSetcap(), true)
 	sort.Strings(got)
-	want := []string{"gopause", "heap", "jvmpause", "network", "node", "tls"}
+	want := []string{"gopause", "heap", "jvmpause", "network", "node", "resolver", "tls"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
@@ -93,7 +93,7 @@ func TestOutlookSysAdminAloneRecoversNothing(t *testing.T) {
 	s.HasSysAdmin = true
 	got := blockedCollectors(s, true)
 	sort.Strings(got)
-	if want := "gopause,heap,jvmpause,network,node,tls"; strings.Join(got, ",") != want {
+	if want := "gopause,heap,jvmpause,network,node,resolver,tls"; strings.Join(got, ",") != want {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
 }
@@ -105,7 +105,7 @@ func TestOutlookDACAloneLeavesJustTheUprobePMU(t *testing.T) {
 	s.HasDACReadSearch, s.ProcSelfMemReadable = true, true
 	got := blockedCollectors(s, true)
 	sort.Strings(got)
-	if want := "gopause,heap,jvmpause,tls"; strings.Join(got, ",") != want {
+	if want := "gopause,heap,jvmpause,resolver,tls"; strings.Join(got, ",") != want {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
 	m := outlookFor(t, s)
@@ -148,14 +148,14 @@ func TestOutlookUprobeMultiRefusedKeepsSysAdmin(t *testing.T) {
 	s.HasSysAdmin = false
 	s.UprobeMultiErr = "bpf_link_uprobe_multi not supported (requires >= v6.6)"
 	got := blockedCollectors(s, true)
-	if want := "gopause,heap,jvmpause,tls"; strings.Join(got, ",") != want {
+	if want := "gopause,heap,jvmpause,resolver,tls"; strings.Join(got, ",") != want {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
 	if b := outlookFor(t, s)["heap"].Blocker; !strings.Contains(b, "CAP_SYS_ADMIN") || !strings.Contains(b, s.UprobeMultiErr) {
 		t.Errorf("heap's blocker should name CAP_SYS_ADMIN and why the link did not attach: %q", b)
 	}
 	for _, g := range s.Gates() {
-		if g.Cap == "CAP_SYS_ADMIN" && strings.Join(g.Subsystems, ",") != "gopause,heap,jvmpause,tls" {
+		if g.Cap == "CAP_SYS_ADMIN" && strings.Join(g.Subsystems, ",") != "gopause,heap,jvmpause,resolver,tls" {
 			t.Errorf("CAP_SYS_ADMIN gates %v, want every uprobe probe", g.Subsystems)
 		}
 	}
@@ -285,7 +285,7 @@ func TestStartupAdvisorySkipsWhatWasNotAskedFor(t *testing.T) {
 
 	// With every uprobe lane switched off, CAP_SYS_ADMIN gates nothing anyone
 	// wanted and drops out of the message entirely.
-	adv = startupAdvisory(readmeSetcap(), true, map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true})
+	adv = startupAdvisory(readmeSetcap(), true, map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true, "resolver": true})
 	if strings.Contains(adv, "CAP_SYS_ADMIN") {
 		t.Errorf("CAP_SYS_ADMIN no longer gates anything requested:\n%s", adv)
 	}
@@ -294,7 +294,7 @@ func TestStartupAdvisorySkipsWhatWasNotAskedFor(t *testing.T) {
 	}
 
 	adv = startupAdvisory(readmeSetcap(), true,
-		map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true, "network": true, "node": true})
+		map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true, "resolver": true, "network": true, "node": true})
 	if adv != "" {
 		t.Errorf("nothing requested is blocked; advisory should be empty:\n%s", adv)
 	}
@@ -377,18 +377,18 @@ func TestGatesCarryScopeAndMechanism(t *testing.T) {
 	}
 }
 
-var secRE = regexp.MustCompile(`SEC\("(kprobe|kretprobe|uprobe|uretprobe|tracepoint|tp_btf|perf_event|iter)`)
+var secRE = regexp.MustCompile(`SEC\("(kprobe|kretprobe|uprobe|uretprobe|tracepoint|tp_btf|fentry|fexit|perf_event|iter)`)
 
 // programToCollector maps a BPF object to the subsystem name --disable uses.
 // Two objects feed heap: the libc allocator lane and the Go one.
 var programToCollector = map[string]string{
 	"cpu.bpf.c": "cpu", "cpuprof.bpf.c": "cpuprof",
-	"threads.bpf.c": "threads", "offcpu.bpf.c": "offcpu", "dns.bpf.c": "dns", "startup.bpf.c": "startup", "memory.bpf.c": "memory",
+	"threads.bpf.c": "threads", "offcpu.bpf.c": "offcpu", "dns.bpf.c": "dns", "resolver.bpf.c": "resolver", "startup.bpf.c": "startup", "memory.bpf.c": "memory",
 	"io.bpf.c": "io", "network.bpf.c": "network", "syscalls.bpf.c": "syscalls",
 	"futex.bpf.c": "futex", "security.bpf.c": "security", "proc.bpf.c": "lifecycle",
 	"signal.bpf.c": "signals", "heap.bpf.c": "heap", "goalloc.bpf.c": "heap",
 	"tls.bpf.c": "tls", "gopause.bpf.c": "gopause", "jvmpause.bpf.c": "jvmpause",
-	"waits.bpf.c": "waits", "node.bpf.c": "node",
+	"waits.bpf.c": "waits", "node.bpf.c": "node", "nodedns.bpf.c": "node",
 	// The heap probe's trap cost, calibrated on a ptop function (#154).
 	"calib.bpf.c": "heap",
 }
@@ -426,7 +426,7 @@ func TestEBPFCollectorsMatchPrograms(t *testing.T) {
 				fromSource[name] |= attachPerfEvent
 			case "iter":
 				fromSource[name] |= attachIter
-			case "tp_btf":
+			case "tp_btf", "fentry", "fexit":
 				fromSource[name] |= attachRawTP
 			}
 		}

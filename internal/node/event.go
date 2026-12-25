@@ -22,6 +22,7 @@ var eventKinds = map[bpf.NodeKind]pb.NodeEventKind{
 	bpf.NodeConnectFailure: pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE,
 	bpf.NodeReset:          pb.NodeEventKind_NODE_EVENT_KIND_RESET,
 	bpf.NodeSockError:      pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR,
+	bpf.NodeDNSFailure:     pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE,
 }
 
 // event puts a record on the wire's terms. boot is when the machine booted, on
@@ -97,7 +98,7 @@ func event(rec bpf.NodeRecord, own *owners, boot time.Time) *pb.NodeEvent {
 	return ev
 }
 
-// counted is failures the kernel counted together, on the wire's terms.
+// counted is failures counted together, on the wire's terms.
 func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Time) *pb.NodeEvent {
 	at := func(d time.Duration) *timestamppb.Timestamp { return timestamppb.New(boot.Add(d)) }
 	ev := &pb.NodeEvent{
@@ -112,6 +113,15 @@ func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Ti
 		ev.Detail = &pb.NodeEvent_Exit{Exit: &pb.NodeExit{Status: exitStatus(0)}}
 	case bpf.NodeSignal:
 		ev.Detail = &pb.NodeEvent_Signal{Signal: signal(a.Signal, a.Signal.SenderPID)} // raised on itself
+	case bpf.NodeDNSFailure:
+		d := a.DNS
+		if d.Estimated != a.Count {
+			ev.Counted.Estimated = &d.Estimated
+		}
+		ev.Detail = &pb.NodeEvent_DnsFailure{DnsFailure: &pb.NodeDnsFailure{
+			Outcome: d.Outcome, Rcode: d.Rcode, Errno: d.Errno, QueryType: d.Type, Resolver: d.Resolver,
+			Name: utf8(d.Name), NameOmitted: d.NameOmitted,
+		}}
 	default:
 		ev.Detail = &pb.NodeEvent_ConnectionFailure{ConnectionFailure: &pb.NodeConnectionFailure{
 			Reason: connectionReason(a), Errno: collector.ErrnoName(int(a.Errno)), Handshake: a.Handshake, Remote: a.Peer.String(),

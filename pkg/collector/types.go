@@ -275,6 +275,11 @@ type NetConn struct {
 	// ConnOriginAccepted, or "" when nothing saw the open (#195). "" is
 	// unknown, never a guess either way.
 	Origin string
+	// Names is what the process that opened the connection had resolved to the
+	// peer's address, the latest first, and NameState how they are to be read
+	// (ConnName*, #217). At most four. eBPF lane only.
+	Names     []string
+	NameState string
 	// LatencyMs is the handshake RTT, and a measurement only when RTTMeasured
 	// is set. Unset, it is 0 because nothing was timed — an accepted
 	// connection, one older than the capture, or a source with no RTT at all —
@@ -456,6 +461,11 @@ type PeerHealth struct {
 	// all, counted at their close.
 	RwndTicks uint64 `json:"rwnd_ticks"`
 	RwndConns uint64 `json:"rwnd_conns"`
+	// Names is what the target resolved to this address since the attach, at
+	// most four of TotalNames, in order (#217). Not which of them the
+	// connections were for.
+	Names      []string `json:"names,omitempty"`
+	TotalNames int      `json:"total_names,omitempty"`
 }
 
 // AcceptPort is how many connections the target accepted on one local port,
@@ -491,6 +501,9 @@ type NetError struct {
 	SendGapMs *float64
 	// AfterSend: a reset within a second of that send, which it answered.
 	AfterSend bool
+	// Names and NameState are NetConn's, of the connection that failed (#217).
+	Names     []string
+	NameState string
 }
 
 // TLSPayload is plaintext observed around a TLS call (#55), captured via libssl
@@ -1652,6 +1665,18 @@ type DNS struct {
 	Failures []DNSFailure
 	Search   []DNSSearch // by type
 
+	// What was asked (#217). The names by queries, the zones by the names new
+	// to them. Omitted counts the queries of the ones not listed; Overflowed
+	// says there were more than are kept, so that Total is a floor.
+	Names              []DNSAsked
+	TotalNames         int
+	OmittedNameQueries uint64
+	NamesOverflowed    bool
+	Zones              []DNSZone
+	TotalZones         int
+	OmittedZoneQueries uint64
+	ZonesOverflowed    bool
+
 	LateAnswers uint64 // read after the wait: their queries timed out
 	Unmatched   uint64 // answers to no query seen, older than the attach
 
@@ -1699,6 +1724,31 @@ type DNSName struct {
 }
 
 func (n DNSName) failures() uint64 { return n.Count - n.SearchPath }
+
+// DNSAsked is a name the target asked for, as DNSName shows one.
+type DNSAsked struct {
+	Name     string
+	Count    uint64
+	Answered uint64 // with records
+}
+
+// DNSZone is what the target asked of one registered domain (#217), by the
+// public suffix list. The names under it are not in it.
+type DNSZone struct {
+	Zone    string
+	Queries uint64
+	// NewNames is the names it had not asked for since the attach. Untold is
+	// the queries of which that is not known: too many names are remembered.
+	NewNames uint64
+	Untold   uint64
+	// SubdomainBytes is the length of what is in front of the zone, over the
+	// queries: what they can carry out.
+	SubdomainBytes   uint64
+	LongestSubdomain int
+	// EntropyMillibits sums, over NewNames, the entropy of that part, in
+	// thousandths of a bit a character.
+	EntropyMillibits uint64
+}
 
 // DNSSearch is the lookups of one type that walked a search list to a name
 // that exists. Buckets[i] counts those that took i+1 names that do not, the
@@ -1888,6 +1938,49 @@ type CgroupTargeter interface {
 	Collector
 	StartCgroup(spec string) error
 }
+
+// Resolver is what the target asked its resolver for, cumulative since the
+// attach (#217): the calls to getaddrinfo of its libc, and the names a Go
+// program dialled. An address asked for by its number is in no count.
+type Resolver struct {
+	Timestamp time.Time
+	// LibC and Go say which of the two is watched. The counts of the other are
+	// not measurements.
+	LibC, Go bool
+
+	Lookups  uint64 // getaddrinfo calls that returned
+	LookupNs uint64 // the time in them, summed
+	Failed   uint64 // of Lookups
+	Failures []ResolverFailure
+	// Dials is the addresses a Go program began to connect to for a name: one
+	// name can take several, and none says whether it answered.
+	Dials uint64
+
+	Names            []ResolverName // the most asked for first
+	TotalNames       int
+	OmittedNameCalls uint64 // calls and dials of the names not listed
+	NamesOverflowed  bool   // names past the bound were counted together
+
+	Unread uint64 // calls whose name could not be read
+	// KernelKnown: the two below were read.
+	KernelKnown bool
+	RingLost    uint64 // calls and dials the ring had no room for
+	DialUnknown uint64 // dials whose dialer is laid out in no way ptop knows
+}
+
+// ResolverFailure is getaddrinfo's calls that ended in one EAI_ code.
+type ResolverFailure struct {
+	Code  string
+	Count uint64
+}
+
+// ResolverName is one name, as the program wrote it, in lower case.
+type ResolverName struct {
+	Name   string
+	Count  uint64 // calls and dials
+	Failed uint64 // of the calls
+}
+
 
 // Startup is one start of a program (#243): `ptop -- <command>`, from the
 // command's exec to the first connection a listener of its tree takes, or its

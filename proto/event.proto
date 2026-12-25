@@ -187,6 +187,7 @@ message Event {
     TlsClassification tls_classification = 44; // #216 — what --tls-classify counted in the TLS plaintext, by class and destination; never the text
     LoadedModules loaded_modules = 45; // #290 — the files the target has mapped executable, on change and every minute
     Dns dns = 46; // #237 — the DNS queries the target sent and what became of each, cumulative, every second
+    Resolver resolver = 47; // #217 — the names the target asked its resolver for, cumulative, every second
     Startup startup = 48; // #243 — a command's start, once, when its window ends
   }
 }
@@ -463,6 +464,35 @@ enum ErrorExpectation {
 // A listening socket is not listed on either lane (#195). It has no peer, and
 // on the eBPF lane its row carried `0.0.0.0:0` as `remote`, which a consumer
 // counted as one more peer. The target's listeners are in its fd list.
+// ConnNameState is what is known of a connection's name (#217).
+//
+// The names come from the answers on port 53 the target read since the attach,
+// and, in pid scope, from its resolver: what getaddrinfo returned to it, and the
+// names a Go program dialled (Resolver). So a name out of /etc/hosts, DNS over
+// TLS or a cache is known where the program asked for it in one of these ways. A
+// name it had from elsewhere is not, and its connection is UNRESOLVED.
+//
+// A short name the program asked for, and the name its search domains made of
+// it, are one: the longer.
+enum ConnNameState {
+  // Nothing can be said: the connection was accepted, or is older than the
+  // capture; the dns probe does not run; or an answer that might have named it
+  // was not read. No connection opened after such a loss is said to be
+  // UNRESOLVED.
+  CONN_NAME_STATE_UNSPECIFIED = 0;
+  // One name, whose time to live was not over at the connect, or read within
+  // the 30s before it.
+  CONN_NAME_STATE_RESOLVED = 1;
+  // Several such names: it was for one of them, and which is not known. One
+  // address of a CDN serves many.
+  CONN_NAME_STATE_AMBIGUOUS = 2;
+  // Names, each with its time to live over: the process kept the address.
+  CONN_NAME_STATE_EXPIRED = 3;
+  // The process read no answer with this address, nor was it given it by a
+  // resolver ptop watches.
+  CONN_NAME_STATE_UNRESOLVED = 4;
+}
+
 message NetConn {
   // The target's descriptor for the socket, when the lane knows it. The macOS
   // lane reads it from the fd table. The eBPF lane follows sockets in the
@@ -517,6 +547,12 @@ message NetConn {
   // 100ms (#229). ABSENT when none was read: no send or receive since the
   // attach, or a lane with no such reading.
   optional double srtt_ms = 12;
+
+  // What the peer's address was resolved from (#217): the names the process
+  // that called connect() had read a DNS answer with this address for, the
+  // latest first, at most four. name_state says how to read them.
+  repeated string names = 20;
+  ConnNameState name_state = 21;
 
   // Which side stopped reading (#229). The socket's windows and queues at the
   // reading, read from the target's own fd by an iterator linked to it (pid
@@ -697,6 +733,11 @@ message PeerHealth {
   // connections the target opened that waited at all, at their close.
   uint64 rwnd_limited_ticks = 13;
   uint64 rwnd_limited_conns = 14;
+  // The names any process of the target resolved to this address since the
+  // attach (#217), in order, at most four of total_names. Which of them the
+  // connections were for is not in it. None says nothing: see ConnNameState.
+  repeated string names = 15;
+  uint32 total_names = 16;
 }
 
 // AcceptPort is how many connections the target accepted on one local port,
@@ -786,6 +827,9 @@ message NetErrorEvent {
   // A reset that came within one second of a send nothing had answered: it
   // answered that send. The peer's PeerIdleHistogram counts it in `resets`.
   bool after_send = 11;
+  // As NetConn's (#217): the name the connect that failed was for.
+  repeated string names = 12;
+  ConnNameState name_state = 13;
 }
 
 // TLSPayloadEvent is plaintext observed around a TLS call (#55), captured via
@@ -2190,6 +2234,49 @@ message Dns {
   // Sends on a socket to port 853, DNS over TLS: NOT OBSERVED, as nothing in
   // them is in the clear. Above 0, the target asks questions that are not here.
   optional uint64 encrypted_sends = 16;
+
+  // The names asked for (#217), by queries, whatever became of them. total_names
+  // is a floor when names_overflowed: more than are kept (4096).
+  // omitted_name_queries is of the names not listed.
+  repeated DnsAsked names = 17;
+  uint32 total_names = 18;
+  uint64 omitted_name_queries = 19;
+  bool names_overflowed = 20;
+  // The same by zone, by new names. At most 1024 are kept. A reverse lookup is
+  // in none.
+  repeated DnsZone zones = 21;
+  uint32 total_zones = 22;
+  uint64 omitted_zone_queries = 23;
+  bool zones_overflowed = 24;
+}
+
+message DnsAsked {
+  string name = 1; // as DnsName's
+  uint64 count = 2;
+  uint64 answered = 3; // with records
+}
+
+// DnsZone is what the target asked of one registered domain (#217): the figures
+// by which data carried out in names differs from names. A tunnel's names are
+// each asked for once, long, and of many characters; a CDN's hashed names are
+// few and asked for again. ptop gives no verdict.
+message DnsZone {
+  // By the public suffix list: "example.com.br" of "a.b.example.com.br". A name
+  // under no known suffix is taken by its last two labels, as cluster.local is.
+  string zone = 1;
+  uint64 queries = 2;
+  // Names not asked for before, since the attach. untold_queries: of how many
+  // that is not known, past the 65,536 names remembered.
+  uint64 new_names = 3;
+  uint64 untold_queries = 4;
+  // The bytes in front of the zone, dots included, over the queries: what they
+  // can have carried.
+  uint64 subdomain_bytes = 5;
+  uint32 longest_subdomain = 6;
+  // Summed over new_names: the Shannon entropy of each name's part in front of
+  // the zone, in thousandths of a bit a character. Over new_names it is the
+  // mean: up to log2 of the length, ~3 for words, over 4.5 for long base32.
+  uint64 entropy_millibits = 7;
 }
 
 // DnsRow is the queries of one type to one resolver with one outcome.
@@ -2416,6 +2503,60 @@ message PackageDatabase {
 // TimelineEvent's category and timestamp live on the Event envelope.
 message TimelineEvent {
   string message = 1;
+}
+
+// ─── The resolver (#217) ────────────────────────────────────────────────────
+
+// Resolver is what the target asked its resolver for, cumulative since the
+// attach. Pid scope. Where Dns has the messages on port 53, this has the calls,
+// whatever answered them: /etc/hosts, DNS over TLS or HTTPS, nscd,
+// systemd-resolved or a server. One call can send several queries, or none.
+//
+// An address asked for by its number is in no count. No address that was given
+// is here.
+message Resolver {
+  // getaddrinfo, of the libc mapped into the target. Absent when that was not
+  // watched: it has none.
+  ResolverLookups lookups = 1;
+  // The names a Go program dialled through net.Dialer. Absent when that was not
+  // watched: the target is not a Go program, or never dials.
+  ResolverDials dials = 2;
+  repeated ResolverName names = 3; // the most asked for first
+  uint32 total_names = 4;
+  uint64 omitted_name_calls = 5; // the calls and dials of the names not listed
+  bool names_overflowed = 6; // names past 4,096 were counted together
+  uint64 unread = 7; // calls and dials whose name could not be read
+  // Calls and dials ptop had no room for, in none of the counts above. Absent
+  // when it was not read.
+  optional uint64 ring_lost = 8;
+}
+
+message ResolverLookups {
+  uint64 calls = 1;
+  uint64 sum_ns = 2; // the time in them
+  uint64 failed = 3; // of calls
+  repeated ResolverFailure failures = 4;
+}
+
+// ResolverFailure is the calls that ended in one of getaddrinfo's errors.
+message ResolverFailure {
+  string code = 1; // "EAI_NONAME"
+  uint64 count = 2;
+}
+
+message ResolverDials {
+  // The addresses it began to connect to for a name: one name can take several,
+  // and whether each answered is in the connections.
+  uint64 count = 1;
+  // Dials ptop could not read: the program's Go lays its dialer out in a way it
+  // does not know. Absent when it was not read.
+  optional uint64 unknown = 2;
+}
+
+message ResolverName {
+  string name = 1; // as the program wrote it, in lower case
+  uint64 count = 2;
+  uint64 failed = 3; // of the calls to getaddrinfo
 }
 
 // ─── A start, from exec to the first accepted connection (#243) ───────────

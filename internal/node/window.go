@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -25,9 +26,10 @@ type window struct {
 	from, to, asked time.Time
 	since           map[pb.NodeEventClass]time.Time // of the classes recorded
 	rings           map[pb.NodeEventClass]*pb.NodeRing
-	events          []event1 // of the classes asked for, by time
-	losses          []loss   // that touch it
-	sheds           []shed   // that touch it
+	events          []event1        // of the classes asked for, by time
+	losses          []loss          // that touch it
+	sheds           []shed          // that touch it
+	undecided       []*pb.NodeOwner // of names that did not exist, and may be steps of a walk
 	missing         map[bpf.NodeHook]string
 	budget          *pb.NodeBudget
 }
@@ -63,7 +65,7 @@ func (r *Recorder) window(ctx context.Context, from, to *timestamppb.Timestamp, 
 	defer r.aggMu.Unlock()
 	var ended, open []bpf.NodeAggregate
 	if fail {
-		ended, open = r.readCounted()
+		ended, open = r.readCounted(true)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -92,6 +94,9 @@ func (r *Recorder) window(ctx context.Context, from, to *timestamppb.Timestamp, 
 		if !s.from.After(v.to) && (s.to.IsZero() || !s.to.Before(v.from)) {
 			v.sheds = append(v.sheds, s)
 		}
+	}
+	if fail && r.rings[failures] != nil {
+		v.undecided = r.undecided(v.from, v.to)
 	}
 	v.budget = r.budget()
 	if taken != nil {
@@ -158,6 +163,8 @@ const (
 	intervalCut    = pb.NodeCountAbsence_NODE_COUNT_ABSENCE_INTERVAL_CUT
 	unresolvedKind = pb.NodeCountAbsence_NODE_COUNT_ABSENCE_UNRESOLVED
 	unknown        = pb.NodeCountAbsence_NODE_COUNT_ABSENCE_UNKNOWN_WORKLOAD
+	wasSampled     = pb.NodeCountAbsence_NODE_COUNT_ABSENCE_SAMPLED
+	undecided      = pb.NodeCountAbsence_NODE_COUNT_ABSENCE_UNDECIDED
 )
 
 // status says whether the whole window of a kind was recorded, and if not why.
@@ -183,13 +190,21 @@ func (v *window) status(i kindInfo) (pb.NodeCountAbsence, string) {
 			return wasShed, "not watched for part of the window, to stay within the budget"
 		}
 	}
+	sampled := false
 	for _, l := range v.losses {
 		if l.touches(i.kind) {
+			if l.sampled {
+				sampled = true
+				continue
+			}
 			if l.skipped {
 				return wasLost, "the kernel skipped runs of its program, which may have missed some"
 			}
 			return wasLost, "the kernel had no room for some records"
 		}
+	}
+	if sampled {
+		return wasSampled, fmt.Sprintf("the machine made more than %d DNS queries a second, and a part of them was followed", bpf.NodeDNSLimit)
 	}
 	return whole, ""
 }
@@ -207,7 +222,7 @@ func (v *window) wireLosses(class *pb.NodeEventClass) (out []*pb.NodeLoss) {
 				continue
 			}
 			out = append(out, &pb.NodeLoss{
-				After: timestamppb.New(l.after), Before: timestamppb.New(l.before), Kind: k, Records: l.n, SkippedRuns: l.skipped,
+				After: timestamppb.New(l.after), Before: timestamppb.New(l.before), Kind: k, Records: l.n, SkippedRuns: l.skipped, Sampled: l.sampled,
 			})
 		}
 	}

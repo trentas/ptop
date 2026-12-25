@@ -95,6 +95,9 @@ message CaptureReport {
   // What became of the DNS queries sent in the window (#237). Absent when the
   // dns probe did not run: a 0 in it is a measurement.
   DnsReport dns = 27;
+  // The names the target asked its resolver for in the window (#217). Absent
+  // when the resolver probe did not run: a 0 in it is a measurement.
+  ResolverReport resolver = 28;
   // The command's start (#243), as the stream sent it: with `-- <command>`
   // alone. Absent when its window did not end before the report did.
   Startup startup = 29;
@@ -372,9 +375,20 @@ message DnsReport {
   Dns dns = 3;
   uint32 omitted_rows = 4;
   uint64 omitted_row_queries = 5;
+  // Readings whose names or zones the collector had already cut. While 0, every
+  // name's and zone's figures are exact.
+  uint32 truncated_readings = 6;
+}
+
+// ResolverReport is the resolver's calls of the span (#217): the last reading
+// less the first. The names are cut at the report's top-N.
+message ResolverReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  Resolver resolver = 3;
   // Readings whose names the collector had already cut. While 0, every name's
   // figures are exact.
-  uint32 truncated_readings = 6;
+  uint32 truncated_readings = 4;
 }
 
 // OffCpuReasonSummary is one reason over the span.
@@ -660,6 +674,9 @@ message PeerHealthReport {
   // connections the target opened that waited at all, closed in it.
   optional double rwnd_limited_ms = 14;
   uint64 rwnd_limited_conns = 15;
+  // As PeerHealth has them at the last reading (#217).
+  repeated string names = 16;
+  uint32 total_names = 17;
 }
 
 // AcceptPortReport is the connections the target accepted on one local port
@@ -671,12 +688,15 @@ message AcceptPortReport {
 }
 
 // NetErrorCount is how often one kind of error happened with one peer, in one
-// phase (NetErrorEvent.phase).
+// phase (NetErrorEvent.phase), for one name.
 message NetErrorCount {
   string kind = 1;
   string remote = 2;
   uint64 count = 3;
   string phase = 4;
+  // NetErrorEvent's (#217).
+  repeated string names = 5;
+  ConnNameState name_state = 6;
 }
 
 // ─── Locks ──────────────────────────────────────────────────────────────────

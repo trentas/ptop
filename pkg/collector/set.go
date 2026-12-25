@@ -142,6 +142,7 @@ type Sources struct {
 	Threads   string
 	OffCPU    string
 	DNS       string
+	Resolver  string
 	Waits     string
 	Mem       string
 	Heap      string
@@ -171,10 +172,11 @@ type Set struct {
 	JVMPauseEBPF      *JVMPauseEBPFCollector
 	ThreadsProc       *ThreadsCollector
 	ThreadsEBPF       *ThreadsEBPFCollector
-	OffCPUEBPF        *OffCPUEBPFCollector  // where asleep time went (#228)
-	DNSEBPF           *DNSEBPFCollector     // the queries sent and what became of each (#237)
-	WaitsEBPF         *WaitsEBPFCollector   // the threads blocked right now (#244)
-	StartupEBPF       *StartupEBPFCollector // a command's start (#243)
+	OffCPUEBPF        *OffCPUEBPFCollector   // where asleep time went (#228)
+	DNSEBPF           *DNSEBPFCollector      // the queries sent and what became of each (#237)
+	ResolverEBPF      *ResolverEBPFCollector // the names the target's resolver was asked for (#217)
+	WaitsEBPF         *WaitsEBPFCollector    // the threads blocked right now (#244)
+	StartupEBPF       *StartupEBPFCollector  // a command's start (#243)
 	MemProc           *MemCollector
 	MemEBPF           *MemEBPFCollector
 	HeapEBPF          *HeapEBPFCollector
@@ -424,6 +426,10 @@ func NewSet(cfg SetConfig) *Set {
 					s.probes.unsupported(name, "the target is not a JVM (no libjvm.so mapped)")
 					return
 				}
+				if errors.Is(err, bpf.ErrNoResolver) {
+					s.probes.unsupported(name, bpf.ErrNoResolver.Error())
+					return
+				}
 				// Nor can it run on a kernel older than what its program calls.
 				if errors.Is(err, bpf.ErrKernelTooOld) {
 					s.probes.unsupported(name, bpf.ErrKernelTooOld.Error())
@@ -450,7 +456,10 @@ func NewSet(cfg SetConfig) *Set {
 			s.Sources.IOFiles = "eBPF"
 		})
 
+		// What the target's processes resolve names its connections (#217).
+		names := newConnNames()
 		c3 := NewNetworkEBPFCollector()
+		c3.names = names
 		startEBPF(SubsystemNetwork, c3, func() {
 			s.NetworkEBPF = c3
 			s.Sources.Net = SourceNetworkRich
@@ -459,10 +468,21 @@ func NewSet(cfg SetConfig) *Set {
 		// The DNS queries the target sends and what became of each (#237), at
 		// the system calls that carry them.
 		c15 := NewDNSEBPFCollector()
+		c15.names = names
 		c15.SetListCap(cfg.ListCap)
 		startEBPF(SubsystemDNS, c15, func() {
 			s.DNSEBPF = c15
 			s.Sources.DNS = "eBPF"
+		})
+
+		// The names it asked its resolver for, those never on port 53 included
+		// (#217). Unsupported on a target with no libc and no Go dialer.
+		c16 := NewResolverEBPFCollector()
+		c16.names = names
+		c16.SetListCap(cfg.ListCap)
+		startEBPF(SubsystemResolver, c16, func() {
+			s.ResolverEBPF = c16
+			s.Sources.Resolver = "eBPF"
 		})
 
 		// A process that is running already has no start to follow (#243).
@@ -905,11 +925,15 @@ func (s *Set) startCgroup(cfg SetConfig) {
 		s.IOEBPF = c
 		s.Sources.IOFiles = "eBPF"
 	}
-	if c := NewNetworkEBPFCollector(); s.startCgroupCollector(SubsystemNetwork, c, cfg) {
+	names := newConnNames() // what the processes resolve names their connections (#217)
+	network := NewNetworkEBPFCollector()
+	network.names = names
+	if c := network; s.startCgroupCollector(SubsystemNetwork, c, cfg) {
 		s.NetworkEBPF = c
 		s.Sources.Net = SourceNetworkRich
 	}
 	dns := NewDNSEBPFCollector()
+	dns.names = names
 	dns.SetListCap(cfg.ListCap)
 	if s.startCgroupCollector(SubsystemDNS, dns, cfg) {
 		s.DNSEBPF = dns
@@ -1064,6 +1088,9 @@ func (s *Set) Stop() {
 	if s.DNSEBPF != nil {
 		s.DNSEBPF.Stop()
 	}
+	if s.ResolverEBPF != nil {
+		s.ResolverEBPF.Stop()
+	}
 	if s.SignalEBPF != nil {
 		s.SignalEBPF.Stop()
 	}
@@ -1138,6 +1165,7 @@ func (s *Set) Collectors() []Collector {
 	held(s.NetworkEBPF, s.NetworkEBPF != nil)
 	held(s.FutexEBPF, s.FutexEBPF != nil)
 	held(s.DNSEBPF, s.DNSEBPF != nil)
+	held(s.ResolverEBPF, s.ResolverEBPF != nil)
 	held(s.StartupEBPF, s.StartupEBPF != nil)
 	add(s.SignalEBPF, s.SignalEBPF != nil)
 	held(s.TLSEBPF, s.TLSEBPF != nil)
@@ -1188,6 +1216,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemNetwork, s.NetworkEBPF, s.NetworkEBPF != nil)
 	add(SubsystemFutex, s.FutexEBPF, s.FutexEBPF != nil)
 	add(SubsystemDNS, s.DNSEBPF, s.DNSEBPF != nil)
+	add(SubsystemResolver, s.ResolverEBPF, s.ResolverEBPF != nil)
 	add(SubsystemStartup, s.StartupEBPF, s.StartupEBPF != nil)
 	add(SubsystemSignals, s.SignalEBPF, s.SignalEBPF != nil)
 	add(SubsystemTLS, s.TLSEBPF, s.TLSEBPF != nil)

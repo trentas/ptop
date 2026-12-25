@@ -88,14 +88,22 @@ type dnsReply struct {
 	truncate bool
 	drop     bool
 	after    time.Duration
+	// Instead of the marker (#217): these addresses, behind an alias or not.
+	addrs []string
+	alias bool
+	ttl   uint32
 }
 
 func startDNSServer(ip string, serve func(string, uint16, bool) dnsReply) (*dnsServer, error) {
-	u, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(ip), Port: 53})
+	version := "4"
+	if strings.Contains(ip, ":") {
+		version = "6"
+	}
+	u, err := net.ListenUDP("udp"+version, &net.UDPAddr{IP: net.ParseIP(ip), Port: 53})
 	if err != nil {
 		return nil, err
 	}
-	t, err := net.Listen("tcp4", ip+":53")
+	t, err := net.Listen("tcp"+version, net.JoinHostPort(ip, "53"))
 	if err != nil {
 		u.Close()
 		return nil, err
@@ -186,6 +194,25 @@ func (s *dnsServer) answer(q []byte, tcp bool) ([]byte, time.Duration) {
 		r = append(r, 0xc0, 12, 0, byte(qtype), 0, 1, 0, 0, 0, 1, 0, byte(len(addr)))
 		r = append(r, addr...)
 	}
+	owner := uint16(12)
+	if how.alias {
+		r[7]++
+		r = append(r, 0xc0, 12, 0, 5, 0, 1)
+		r = binary.BigEndian.AppendUint32(r, how.ttl)
+		owner = uint16(len(r) + 2)
+		r = append(r, 0, 10, 4, 'e', 'd', 'g', 'e', 3, 'c', 'd', 'n', 0)
+	}
+	for _, a := range how.addrs {
+		ip := net.ParseIP(a)
+		if v4 := ip.To4(); v4 != nil {
+			ip = v4
+		}
+		binary.BigEndian.PutUint16(r[6:], binary.BigEndian.Uint16(r[6:])+1)
+		r = binary.BigEndian.AppendUint16(r, 0xc000|owner)
+		r = append(r, 0, byte(qtype), 0, 1)
+		r = binary.BigEndian.AppendUint32(r, how.ttl)
+		r = append(append(r, 0, byte(len(ip))), ip...)
+	}
 	return r, how.after
 }
 
@@ -197,7 +224,11 @@ type dnsTarget struct {
 }
 
 func startDNSTarget(bin, dir string, cgroup *os.File) (*dnsTarget, error) {
-	cmd := exec.Command(bin, filepath.Join(dir, "resolv.conf"), filepath.Join(dir, "nsswitch.conf"))
+	return startLineTarget(exec.Command(bin, filepath.Join(dir, "resolv.conf"), filepath.Join(dir, "nsswitch.conf")), cgroup)
+}
+
+// startLineTarget starts a program that says "ready", and then "ok" to each line.
+func startLineTarget(cmd *exec.Cmd, cgroup *os.File) (*dnsTarget, error) {
 	cmd.Stderr = os.Stderr
 	if cgroup != nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cgroup.Fd())}
@@ -544,7 +575,10 @@ func dnsAsk(ip, name string) error {
 func dnsCapture(target serve.Target, cfg collector.SetConfig, window time.Duration, bus *strings.Builder, act func() error) (*pb.CaptureReport, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cfg.Disable, cfg.ListCap = onlySubsystems(collector.SubsystemDNS), report.CollectorListCap
+	cfg.ListCap = report.CollectorListCap
+	if cfg.Disable == nil {
+		cfg.Disable = onlySubsystems(collector.SubsystemDNS)
+	}
 	feed := collector.StartFeed(ctx, cfg)
 	defer feed.Stop()
 	for _, p := range feed.Set.Probes() {
@@ -556,7 +590,9 @@ func dnsCapture(target serve.Target, cfg collector.SetConfig, window time.Durati
 		opened atomic.Bool
 		once   sync.Once
 		first  = make(chan struct{})
-		mu     sync.Mutex
+		// Each axis has its own clock, and its first reading is its baseline.
+		haveDNS, haveResolver bool
+		mu                    sync.Mutex
 	)
 	h := feed.Bus.AddHandler(func(v any) {
 		if d, ok := v.(collector.DNS); ok {
@@ -566,9 +602,12 @@ func dnsCapture(target serve.Target, cfg collector.SetConfig, window time.Durati
 				bus.Write(b)
 			}
 			mu.Unlock()
-			if opened.Load() {
-				once.Do(func() { close(first) })
-			}
+			haveDNS = haveDNS || opened.Load()
+		} else if _, ok := v.(collector.Resolver); ok {
+			haveResolver = haveResolver || opened.Load()
+		}
+		if haveDNS && (haveResolver || cfg.Disable[collector.SubsystemResolver]) {
+			once.Do(func() { close(first) })
 		}
 	})
 	defer feed.Bus.RemoveHandler(h)

@@ -35,6 +35,10 @@
   "functions": [
     "commit_creds",
     "tcp_cleanup_rbuf",
-    "tcp_sendmsg"
+    "tcp_sendmsg",
+    "udp_recvmsg",
+    "udp_sendmsg",
+    "udpv6_recvmsg",
+    "udpv6_sendmsg"
   ]
 }

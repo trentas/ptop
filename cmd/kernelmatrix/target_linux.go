@@ -117,6 +117,16 @@ func runTarget(peer string) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}()
+	// A name dialled.
+	go func() {
+		_, port, _ := net.SplitHostPort(peer)
+		for {
+			if c, err := net.Dial("tcp4", "localhost:"+port); err == nil {
+				_ = c.Close()
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}()
 	fmt.Println("ready")
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }

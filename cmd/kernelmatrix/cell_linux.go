@@ -74,6 +74,14 @@ var probeCases = []probeCase{
 			return r.Resolver == resolverIP && r.QType == "A" && r.Outcome == collector.DNSNXDomain && r.Count > 0
 		})
 	}},
+	{"resolver (libc)", collector.SubsystemResolver, "c", nil, func(v any) bool {
+		r, ok := v.(collector.Resolver)
+		return ok && r.LibC && any1(r.Names, func(n collector.ResolverName) bool { return n.Name == "localhost" && n.Failed < n.Count })
+	}},
+	{"resolver (Go)", collector.SubsystemResolver, "go", nil, func(v any) bool {
+		r, ok := v.(collector.Resolver)
+		return ok && r.Go && any1(r.Names, func(n collector.ResolverName) bool { return n.Name == "localhost" })
+	}},
 	{"syscalls", collector.SubsystemSyscalls, "go", nil, func(v any) bool {
 		s, _ := v.([]collector.SyscallEvent)
 		return any1(s, func(s collector.SyscallEvent) bool { return s.Name == "getppid" && s.Count > 0 && s.LatencyNs > 0 })

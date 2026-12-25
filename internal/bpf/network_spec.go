@@ -199,11 +199,12 @@ type NetErrorRecord struct {
 	Err         int32  // sk_err at the close, a positive errno
 	Reason      uint32 // a sent reset's reason; NetResetReasonUnsupported
 	Flags       uint32
-	_           uint32
+	TGID        uint32 // who called connect(), and when; 0: not seen (#217)
+	SynSentNs   uint64
 }
 
 // netErrorRecordSize is sizeof(struct net_error_event).
-const netErrorRecordSize = 96
+const netErrorRecordSize = 104
 
 // hookOf names the event a program's section hooks: "group:event" for a
 // tracepoint, the event alone for a BTF tracepoint, a kprobe's function.

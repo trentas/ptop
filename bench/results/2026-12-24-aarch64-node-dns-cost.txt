@@ -1,0 +1,134 @@
+What node mode's DNS lane costs (#237)
+======================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM)
+kernel        7.3.8
+ptop          feat/237-dns-node, eBPF build (-tags=ebpf, CGO_ENABLED=0)
+load          bench/dnshook/hookload.c, on a CPU of its own; its resolver on
+              another
+
+Every figure of the two tables is the load's thread CPU time, the fastest of 15
+parts, and everything is on loopback, so a packet is sent and received on it:
+  dns      a query to port 53 and its answer read
+  udp      64 bytes to a UDP socket of its own, read there
+  tcp      64 bytes to a TCP socket of its own, read there
+  1 MiB    through that connection, in 64 KiB writes
+  getppid
+
+1. Where to see DNS from
+------------------------
+sudo env PATH="$PATH" ROUNDS=4 bench/dnshook/run.sh
+
+One small program at each place, that tests the port and copies the header of a
+DNS message to a map. "sent" and "received" are the messages it saw:
+raw_syscalls tells them apart by number alone here, and reads nothing.
+
+round arm             dns ns   udp ns   tcp ns    1MiB ns  getppid
+   r1 none              8039      940     2434     117231      112
+   r1 cgroup_skb        8232      988     2498     118573      111  sent=22500 received=22500
+   r1 kprobe            8805     1337     2424     116674      111  sent=22500 received=22500
+   r1 fentry            8051     1039     2428     117788      111  sent=22500 received=22500
+   r1 raw_syscalls      8076     1054     2552     118701      186  sent=914600 received=0
+   r2 cgroup_skb        8127      985     2507     118947      112  sent=22500 received=22500
+   r2 kprobe            8825     1344     2436     117126      111  sent=22500 received=22500
+   r2 fentry            8167     1052     2444     117131      111  sent=22500 received=22500
+   r2 raw_syscalls      8086     1047     2548     118920      186  sent=914665 received=0
+   r2 none              7999      946     2444     117641      111
+   r3 kprobe            8807     1333     2444     117037      111  sent=22500 received=22500
+   r3 fentry            8223     1046     2437     117012      111  sent=22500 received=22500
+   r3 raw_syscalls      8269     1048     2557     119108      186  sent=914626 received=0
+   r3 none              8056      949     2507     113934      111
+   r3 cgroup_skb        8196      985     2517     118479      112  sent=22500 received=22500
+   r4 fentry            8282     1039     2446     117874      111  sent=22500 received=22500
+   r4 raw_syscalls      8186     1053     2550     119843      185  sent=914635 received=0
+   r4 none              8038      941     2442     115006      112
+   r4 cgroup_skb        7709      994     2503     119167      113  sent=22500 received=22500
+   r4 kprobe            8849     1342     2458     117652      111  sent=22500 received=22500
+
+  cgroup_skb    +45ns a datagram sent and read, +60ns a TCP message, ~1.5% of a
+                bulk transfer: it runs for every packet of the machine
+  raw_syscalls  +105ns a datagram, +95ns a TCP message, +75ns any call at all
+  kprobe        +395ns a datagram, of which most is the kretprobe
+  fentry        fentry on the send, fexit on the receive: +100ns a datagram, and
+                nothing anywhere else
+
+2. ptop --node
+--------------
+sudo ROUNDS=4 bench/nodeload/dns.sh <ptop> <ptop of main at fa16352> <probecost>
+
+"without" is main, whose node mode has no DNS. hookload asks ~100,000 times a
+second, so nearly none of its queries is followed: what is measured is a query
+that is counted and let go. The 500 a second below are all followed. "ptop" is
+its on-CPU time, all threads, the rest of node mode included.
+
+round arm        dns ns   udp ns   tcp ns    1MiB ns  getppid
+   r1 none         8562      944     2451     117337      112
+   r1 without      8691      946     2456     117042      112
+   r1 lane         9099     1066     2454     116458      113
+   r2 without      8478      937     2440     118027      112
+   r2 lane         9473     1075     2458     117156      111
+   r2 none         8067      943     2467     117211      112
+   r3 lane         9537     1062     2429     116154      111
+   r3 none         8364      948     2473     117366      111
+   r3 without      8671      947     2468     117790      111
+   r4 none         8204      942     2472     116961      111
+   r4 without      8081      941     2436     116690      112
+   r4 lane         7377     1065     2442     116986      111
+
+500 queries a second, no lane      ptop 0.43% of a core
+  resident 34 MiB
+500 queries a second, all exist    ptop 1.56% of a core
+  resident 34 MiB
+500 queries a second, none exists  ptop 2.02% of a core
+  resident 35 MiB
+
+program              type             runs/s    ns/run   % of a core
+handle_node_dns_send Tracing            1002      2501        0.251%
+handle_node_dns_recv Tracing            1002      1348        0.135%
+handle_node_dns_recv6 Tracing               2       852        0.000%
+handle_node_dns_send6 Tracing               3       428        0.000%
+
+Reading
+-------
+A query and its answer that are followed: 2.5us at the send, 1.3us at the
+receive, on the thread that makes the calls, by the kernel's count. At 500 a
+second every one of them finds the caches cold.
+
+One that is not followed: about +1us on ~8.3us. One run in four read under the
+bare query.
+
+Another UDP datagram, sent and read: +125ns. TCP and other calls: nothing.
+
+ptop: +1.1 points of a core at 500 queries a second whose names exist, +1.6 when
+none does and each is one more name to keep. Its memory does not move.
+
+3. The budget, with DNS as the first thing shed
+-----------------------------------------------
+sudo bench/nodeload/budget.sh <ptop> 60 idle refused signal
+sudo bench/nodeload/budget.sh <ptop> 200 fail both
+
+Every default: 5% of one core, 160 MiB. None of these loads asks for a name.
+
+idle    60s  ptop  0.73%  programs  0.01%  total  0.74% of a core   peak RSS 40 MiB  maps 12.0 MiB
+refused  60s  ptop  5.37%  programs  0.53%  total  5.90% of a core   peak RSS 117 MiB  maps 12.0 MiB
+         not watching DNS: 48.7% of a core (programs 4.1%, ptop 44.6%), over the budget of 5%
+         not watching failures: 46.5% of a core (programs 4.1%, ptop 42.4%), over the budget of 5%
+         not watching connections: 45.6% of a core (programs 3.0%, ptop 42.6%), over the budget of 5%
+         watching connections again
+         not watching connections: 45.5% of a core (programs 3.1%, ptop 42.4%), over the budget of 5%
+signal  60s  ptop  4.26%  programs  1.41%  total  5.67% of a core   peak RSS 58 MiB  maps 12.0 MiB
+         not watching DNS: 121.7% of a core (programs 25.6%, ptop 96.1%), over the budget of 5%
+         not watching failures: 144.4% of a core (programs 30.1%, ptop 114.3%), over the budget of 5%
+fail   200s  ptop  4.16%  programs  0.69%  total  4.86% of a core   peak RSS 137 MiB  maps 12.0 MiB
+         not watching DNS: 6.4% of a core (programs 0.6%, ptop 5.9%), over the budget of 5%
+         not watching failures: 5.9% of a core (programs 0.6%, ptop 5.3%), over the budget of 5%
+both   200s  ptop  4.17%  programs  0.55%  total  4.72% of a core   peak RSS 116 MiB  maps 12.0 MiB
+         not watching DNS: 52.1% of a core (programs 4.7%, ptop 47.3%), over the budget of 5%
+         not watching failures: 47.9% of a core (programs 4.8%, ptop 43.0%), over the budget of 5%
+         not watching connections: 48.2% of a core (programs 3.8%, ptop 44.4%), over the budget of 5%
+
+DNS is one more thing to shed, and each lets a burst through first. So the first
+minute of a flood reads up to a point over the budget, 0.4 to 1.0 more than
+before it (2026-12-24-aarch64-node-failures.txt), and 200s are within it.
