@@ -255,6 +255,9 @@ func namesRound(g *grader, how, bin, dir string, cg *os.File, path string) {
 	got := map[string]string{}
 	for _, c := range r.GetNetwork().GetConns() {
 		ip, _, _ := net.SplitHostPort(c.GetRemote())
+		if ip == namesServer {
+			continue // the UDP socket of a query under way
+		}
 		got[strings.TrimPrefix(ip, "::ffff:")] = nameOf(c.GetNameState(), c.GetNames())
 	}
 	g.check(axis, how+", each connection's name, and what is known of it", reflect.DeepEqual(got, want), showMap(want), mapDiff(got, want))
@@ -357,7 +360,9 @@ func namesLost(g *grader, bin, dir string) {
 	want, got := map[string]string{"127.0.0.65": "unresolved", "127.0.0.66": "unspecified"}, map[string]string{}
 	for _, c := range r.GetNetwork().GetConns() {
 		ip, _, _ := net.SplitHostPort(c.GetRemote())
-		got[ip] = nameOf(c.GetNameState(), c.GetNames())
+		if ip != namesServer {
+			got[ip] = nameOf(c.GetNameState(), c.GetNames())
+		}
 	}
 	lost := r.GetDns().GetDns().GetRingLost()
 	g.check(axis, claim, lost > 0 && reflect.DeepEqual(got, want), showMap(want)+", some lost", fmt.Sprintf("%s, %d lost", showMap(got), lost))
