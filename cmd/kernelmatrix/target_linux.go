@@ -3,8 +3,12 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"os"
 	"os/exec"
@@ -40,6 +44,7 @@ var (
 const (
 	dataFile         = "/ptop-matrix.data" // below os.TempDir()
 	resolverIP       = "127.0.0.97"
+	matrixSNI        = "matrix.test"
 	futexWaitPrivate = 128 // FUTEX_WAIT | FUTEX_PRIVATE_FLAG
 )
 
@@ -117,6 +122,40 @@ func runTarget(peer string) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}()
+	go matrixTLS()
 	fmt.Println("ready")
 	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+// matrixTLS makes TLS handshakes with a server of its own process: a key and a
+// certificate once, and the cheapest exchange, since a kernel may be emulated.
+func matrixTLS() {
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		return
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1)}
+	der, err := x509.CreateCertificate(nil, tmpl, tmpl, pub, key)
+	if err != nil {
+		return
+	}
+	ln, err := tls.Listen("tcp4", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}})
+	if err != nil {
+		return
+	}
+	go func() {
+		for {
+			if c, err := ln.Accept(); err == nil {
+				_, _ = io.Copy(io.Discard, c)
+				_ = c.Close()
+			}
+		}
+	}()
+	for {
+		c, err := tls.Dial("tcp4", ln.Addr().String(), &tls.Config{ServerName: matrixSNI, InsecureSkipVerify: true, CurvePreferences: []tls.CurveID{tls.X25519}})
+		if err == nil {
+			_ = c.Close()
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }

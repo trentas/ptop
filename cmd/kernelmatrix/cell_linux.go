@@ -74,6 +74,12 @@ var probeCases = []probeCase{
 			return r.Resolver == resolverIP && r.QType == "A" && r.Outcome == collector.DNSNXDomain && r.Count > 0
 		})
 	}},
+	{"tlsmeta", collector.SubsystemTLSMeta, "go", nil, func(v any) bool {
+		h, _ := v.(collector.TLSHandshakes)
+		return any1(h.Rows, func(r collector.TLSHandshakeRow) bool {
+			return r.Role == collector.TLSClient && r.SNI == matrixSNI && r.Version == 0x0304 && r.Group == 0x001d
+		})
+	}},
 	{"syscalls", collector.SubsystemSyscalls, "go", nil, func(v any) bool {
 		s, _ := v.([]collector.SyscallEvent)
 		return any1(s, func(s collector.SyscallEvent) bool { return s.Name == "getppid" && s.Count > 0 && s.LatencyNs > 0 })

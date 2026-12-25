@@ -33,6 +33,7 @@ var compiledObjects = map[string][]byte{
 	"syscalls.bpf.o": syscallsBPFObj,
 	"threads.bpf.o":  threadsBPFObj,
 	"dns.bpf.o":      dnsBPFObj,
+	"tlsmeta.bpf.o":  tlsMetaBPFObj,
 	"offcpu.bpf.o":   offcpuBPFObj,
 	"waits.bpf.o":    waitsBPFObj,
 	"tls.bpf.o":      tlsBPFObj,
@@ -47,6 +48,7 @@ var userReadPrograms = map[string][]string{
 	"futex.bpf.o":    {"handle_enter_futex"},
 	"heap.bpf.o":     {"uretprobe_calloc", "uretprobe_malloc", "uretprobe_realloc"},
 	"dns.bpf.o":      {"handle_dns_enter", "handle_dns_exit"}, // a message's header and question (#237)
+	"tlsmeta.bpf.o":  {"handle_tlsmeta_exit"},                 // a handshake's records (#215)
 	"offcpu.bpf.o":   {"offcpu_classify"},
 	"security.bpf.o": {"handle_sec_sys_enter"},
 	"syscalls.bpf.o": {"handle_sys_exit"}, // a failed path call's path (#242)

@@ -53,6 +53,9 @@ var networkBPFObj []byte
 //go:embed programs/obj/arm64/dns.bpf.o
 var dnsBPFObj []byte
 
+//go:embed programs/obj/arm64/tlsmeta.bpf.o
+var tlsMetaBPFObj []byte
+
 //go:embed programs/obj/arm64/offcpu.bpf.o
 var offcpuBPFObj []byte
 

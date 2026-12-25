@@ -10,6 +10,7 @@ import (
 	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
 	"github.com/trentas/ptop/pkg/symbol"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 func TestToEventCategoriesAndPayloads(t *testing.T) {
@@ -858,5 +859,82 @@ func TestToEventTLSClassification(t *testing.T) {
 	c = toEvent(1, "", in).GetTlsClassification()
 	if c.LostWriteCalls == nil || c.GetLostWriteCalls() != 4 || c.GetLostWriteBytes() != 400 || c.LostReadCalls == nil || c.GetLostReadCalls() != 0 {
 		t.Errorf("lost %v", c)
+	}
+}
+
+// The collector's enums are declared in the wire's order (#215).
+func TestTLSHandshakeEnumsMatchTheWire(t *testing.T) {
+	for got, want := range map[int32]pb.TlsRole{int32(collector.TLSClient): pb.TlsRole_TLS_ROLE_CLIENT, int32(collector.TLSServer): pb.TlsRole_TLS_ROLE_SERVER} {
+		if got != int32(want) {
+			t.Errorf("role %v is %d in the collector", want, got)
+		}
+	}
+	outcomes := map[pb.TlsOutcome]collector.TLSOutcome{
+		pb.TlsOutcome_TLS_OUTCOME_NEGOTIATED: collector.TLSNegotiated, pb.TlsOutcome_TLS_OUTCOME_ALERT: collector.TLSAlerted,
+		pb.TlsOutcome_TLS_OUTCOME_CLOSED: collector.TLSClosed, pb.TlsOutcome_TLS_OUTCOME_UNANSWERED: collector.TLSUnanswered,
+		pb.TlsOutcome_TLS_OUTCOME_UNREAD: collector.TLSUnread,
+	}
+	for want, got := range outcomes {
+		if int32(got) != int32(want) {
+			t.Errorf("outcome %v is %d in the collector", want, got)
+		}
+	}
+	if len(pb.TlsOutcome_name) != len(outcomes)+1 || len(pb.TlsRole_name) != 3 {
+		t.Errorf("the wire has %d outcomes and %d roles", len(pb.TlsOutcome_name), len(pb.TlsRole_name))
+	}
+}
+
+// What a handshake did not say is absent, and an alert whose code is 0 or 10 is
+// one all the same.
+func TestToEventTLSHandshakes(t *testing.T) {
+	in := collector.TLSHandshakes{Timestamp: time.Unix(1000, 0), Handshakes: 3, Pending: 1, NotSeen: 2, HTTPPrivate: 4,
+		HTTP: []collector.PlaintextHTTPRow{{Remote: "8.8.8.8:80", Connections: 5}},
+		Rows: []collector.TLSHandshakeRow{
+			{TLSHandshakeKey: collector.TLSHandshakeKey{Role: collector.TLSClient, Remote: "8.8.8.8:443", SNI: "a.example", Outcome: collector.TLSNegotiated, Version: 0x0303, Cipher: 0x009c, CertKey: "rsa", CertBits: 2048}, Count: 1},
+			{TLSHandshakeKey: collector.TLSHandshakeKey{Role: collector.TLSServer, LocalPort: 443, Outcome: collector.TLSAlerted, Alert: 10, AlertSent: true}, Count: 1},
+		}}
+	ev := toEvent(1, "", in)
+	h := ev.GetTlsHandshakes()
+	if ev.GetCategory() != pb.Category_CATEGORY_NETWORK || h.GetHandshakes() != 3 || h.GetPending() != 1 || h.GetNotSeen() != 2 ||
+		h.GetPlaintextHttpPrivate() != 4 || h.GetPlaintextHttp()[0].GetConnections() != 5 || h.RingLost != nil {
+		t.Errorf("%v", ev)
+	}
+	a, b := h.GetRows()[0], h.GetRows()[1]
+	if a.GetVersion().GetName() != "TLS 1.2" || a.GetCipher().GetName() != "TLS_RSA_WITH_AES_128_GCM_SHA256" || a.Group != nil || a.Signature != nil || a.Alert != nil ||
+		a.GetCertBits() != 2048 {
+		t.Errorf("negotiated: %v", a)
+	}
+	if b.Version != nil || b.Cipher != nil || b.GetAlert().GetName() != "unexpected_message" || !b.GetAlertSent() || b.GetLocalPort() != 443 {
+		t.Errorf("alert: %v", b)
+	}
+	in.KernelKnown = true
+	if h := toEvent(1, "", in).GetTlsHandshakes(); h.RingLost == nil || *h.RingLost != 0 {
+		t.Errorf("a count of 0 is absent: %v", h)
+	}
+}
+
+// No message of the handshake payload has a bytes field: what a record held
+// cannot be put on the wire.
+func TestTLSHandshakesWireHoldsNoBytes(t *testing.T) {
+	seen := map[protoreflect.FullName]bool{}
+	var walk func(protoreflect.MessageDescriptor)
+	walk = func(m protoreflect.MessageDescriptor) {
+		if seen[m.FullName()] {
+			return
+		}
+		seen[m.FullName()] = true
+		for i := range m.Fields().Len() {
+			f := m.Fields().Get(i)
+			if f.Kind() == protoreflect.BytesKind {
+				t.Errorf("%s holds bytes", f.FullName())
+			}
+			if f.Message() != nil {
+				walk(f.Message())
+			}
+		}
+	}
+	walk((&pb.TlsHandshakesReport{}).ProtoReflect().Descriptor())
+	if len(seen) < 5 {
+		t.Errorf("walked %v only", seen)
 	}
 }

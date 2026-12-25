@@ -21,6 +21,7 @@ var jvmpauseBPFObj []byte
 var memoryBPFObj []byte
 var networkBPFObj []byte
 var dnsBPFObj []byte
+var tlsMetaBPFObj []byte
 var offcpuBPFObj []byte
 var procBPFObj []byte
 var securityBPFObj []byte

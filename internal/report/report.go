@@ -101,7 +101,8 @@ type Builder struct {
 	fds     fdAgg
 	tls     tlsAgg // --tls-classify (#216)
 	modules modulesAgg
-	dns     dnsAgg // #237
+	dns     dnsAgg     // #237
+	tlsMeta tlsMetaAgg // #215
 }
 
 // New returns an empty Builder.
@@ -166,6 +167,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.offcpu.add(ts, p.OffCpu)
 	case *pb.Event_Dns:
 		b.dns.add(ts, p.Dns)
+	case *pb.Event_TlsHandshakes:
+		b.tlsMeta.add(ts, p.TlsHandshakes)
 	case *pb.Event_Waits:
 		b.waits.add(ts, p.Waits)
 	case *pb.Event_ConfigReads:
@@ -239,25 +242,26 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 			End:           w.How,
 			TopN:          uint32(n),
 		},
-		ProbeChanges: b.changes,
-		Context:      b.context,
-		Host:         b.host.report(),
-		Cost:         b.cost.report(),
-		CpuProfile:   b.prof.report(n),
-		Threads:      b.threadsReport(n),
-		Memory:       b.mem.report(),
-		Heap:         b.heap.report(n),
-		Syscalls:     b.sys.report(n),
-		Io:           b.ioReport(target, n),
-		Network:      b.netReport(target, n),
-		Locks:        b.locks.report(n),
-		Fds:          b.fds.report(),
-		OffCpu:       b.offcpu.report(n),
-		Waits:        b.waits.report(n, w.End),
-		ConfigReads:  b.config.report(w.End),
-		TlsClassify:  b.tls.report(n),
-		Modules:      modules,
-		Dns:          b.dns.report(n),
+		ProbeChanges:  b.changes,
+		Context:       b.context,
+		Host:          b.host.report(),
+		Cost:          b.cost.report(),
+		CpuProfile:    b.prof.report(n),
+		Threads:       b.threadsReport(n),
+		Memory:        b.mem.report(),
+		Heap:          b.heap.report(n),
+		Syscalls:      b.sys.report(n),
+		Io:            b.ioReport(target, n),
+		Network:       b.netReport(target, n),
+		Locks:         b.locks.report(n),
+		Fds:           b.fds.report(),
+		OffCpu:        b.offcpu.report(n),
+		Waits:         b.waits.report(n, w.End),
+		ConfigReads:   b.config.report(w.End),
+		TlsClassify:   b.tls.report(n),
+		Modules:       modules,
+		Dns:           b.dns.report(n),
+		TlsHandshakes: b.tlsMeta.report(n),
 	}
 	if d := b.cpu.dist(); d != nil {
 		r.Cpu = &pb.CpuReport{UsagePct: d}
@@ -355,6 +359,8 @@ func (b *Builder) retract(name string) {
 		b.tls = tlsAgg{}
 	case collector.SubsystemDNS:
 		b.dns = dnsAgg{}
+	case collector.SubsystemTLSMeta:
+		b.tlsMeta = tlsMetaAgg{}
 	}
 }
 
@@ -396,6 +402,8 @@ func payloadProbe(p any) string {
 		return collector.SubsystemTLS
 	case *pb.Event_Dns:
 		return collector.SubsystemDNS
+	case *pb.Event_TlsHandshakes:
+		return collector.SubsystemTLSMeta
 	}
 	return ""
 }

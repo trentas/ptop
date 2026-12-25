@@ -71,6 +71,9 @@ const (
 	// SubsystemDNS is the DNS queries the target sends and what became of each
 	// (#237).
 	SubsystemDNS = "dns"
+	// SubsystemTLSMeta is how the target negotiates TLS, from the handshakes'
+	// own records (#215). SubsystemTLS is the plaintext.
+	SubsystemTLSMeta = "tlsmeta"
 )
 
 // knownSubsystems is the full set, used to reject a typo rather than let it
@@ -83,7 +86,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemLifecycle: true, SubsystemSecurity: true, SubsystemTLS: true,
 	SubsystemFD: true, SubsystemGoPause: true, SubsystemJVMPause: true,
 	SubsystemOffCPU: true,
-	SubsystemWaits:  true, SubsystemModules: true, SubsystemDNS: true,
+	SubsystemWaits:  true, SubsystemModules: true, SubsystemDNS: true, SubsystemTLSMeta: true,
 }
 
 // ParseDisable turns a comma-separated subsystem list into the set

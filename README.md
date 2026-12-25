@@ -320,6 +320,19 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > io_uring. With a cache on the node, target the cache too (`--cgroup`): each
 > leg is a row of its own, by the resolver it asked.
 
+> **TLS handshakes** (#215): how the target negotiates TLS, on by default and
+> whatever library it uses: a handshake begins in the clear, so ptop reads its
+> records at the target's own calls. Each row is what was agreed with one peer
+> (version, cipher suite, group, the server name asked for, resumed or not) or
+> how it failed: the alert and which side sent it, a close, no answer in 10s.
+> With TLS 1.2 and before, the certificate's key type and size too; TLS 1.3
+> encrypts it. A report's `suites` answers "does anything here still speak TLS
+> 1.0" and "is the exchange post-quantum" over every handshake. HTTP requests sent
+> in the clear are counted, by remote where the address is public. No
+> application data is copied. Not seen: a handshake older than the capture
+> (`not_seen` counts the connections met past it), QUIC and DTLS, io_uring, and
+> whether the target verifies the certificate.
+
 > **TLS classification** (`--tls-classify`, #216): the same probe, reading up
 > to 4,095 bytes of each call and shipping only counts. Each value found is
 > counted by class (CPF, CNPJ, email, card, IBAN, Brazilian phone, JWT, and
@@ -540,6 +553,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a glibc mutex, musl's errorcheck, recursive and robust ones, a priority-inheritance one; musl's default mutex records none), and folds the owners into deadlocks and the roots of convoys. A second iterator walks the target's fds (6.1+): each TCP socket with the kernel's stamps of the last data each way and the last ACK, so a thread blocked on a socket names its peer, and a connection waiting on an answer is listed whether or not a thread waits on it. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
 - `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, never an answer's records. Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
+- `tlsmeta.bpf.c` — the TLS handshakes the target makes, on `raw_syscalls` (#215): the handshake, alert and `change_cipher_spec` records of its TCP sockets, up to where a direction is encrypted, and never an application data record. An HTTP request's method is compared in the kernel and not copied. Needs the kernel's BTF
 - `futex.bpf.c` — wait/wake → lock graph; `signal:signal_deliver` settles a wait a signal stopped (#164)
 - `memory.bpf.c` — mmap/munmap/brk counters, on `raw_syscalls` (#264). Page faults come from `/proc` (#205)
 - `heap.bpf.c` — libc malloc/free uprobes → live-heap + lifetime + leak suspects
@@ -613,6 +627,14 @@ ctx-switch storm sleeping ~550k times a second lost 4-5% of its round trips.
 ~1.2µs a query, and 10-45ns on any other read or write of the target beside the
 default probes (80-110ns with nothing else on `raw_syscalls`). ptop pays ~2µs a
 query. `--disable dns` drops it.
+
+**The tlsmeta probe (#215) costs per handshake, and little per connection.**
+Measured
+([`2026-12-25-aarch64-tlsmeta-cost.txt`](bench/results/2026-12-25-aarch64-tlsmeta-cost.txt)):
+4-8µs a TLS handshake (1-3% of it), and once a connection is encrypted, or known
+not to be TLS, ~40ns a read or write beside the default probes (~140ns with
+nothing else on `raw_syscalls`). ptop pays ~9µs a handshake. `--disable tlsmeta`
+drops it.
 
 **The waits probe (#244) costs ptop, not the target.** A snapshot is a task
 iterator read by ptop once a second, and the wait lengths come from the threads
@@ -1111,6 +1133,7 @@ envelope):
 | `NETWORK` | `TLSPayloadEvent` | pre-encryption / post-decryption plaintext (opt-in `--tls`) |
 | `NETWORK` | `TlsClassification` | the values found in the TLS plaintext, counted by data class and destination, with the calls and bytes read and skipped and the calls the ring lost; never the text (opt-in `--tls-classify`, cumulative, every second) (#216) |
 | `NETWORK` | `Dns` | the DNS queries sent, by resolver, type and what became of each: answered, no data, no such name, SERVFAIL, REFUSED, truncated, timed out (5s), or failed at the socket, with a latency histogram; the names that failed, by kind; the queries sent again and how long after; a search list's misses told from failures; what is not observed (DNS over TLS). Never an address that was answered (cumulative, every second) (#237) |
+| `NETWORK` | `TlsHandshakes` | the TLS handshakes the target made and answered, by role, peer (a caller only by the listener's port), server name, version, cipher suite, group, resumption and outcome: negotiated, alert (which, and who sent it), closed, unanswered or unread; the certificate's key type and size and the signature scheme before TLS 1.3; the connections met past their handshake; the HTTP requests sent in the clear. Never a certificate, a session id or a byte of application data (cumulative, every second) (#215) |
 | `IO` | `FSEvent` | filesystem semantics: permission denials, deletes, renames (real paths) |
 | `IO` | `ConfigReads` | the target's ConfigMap, Secret and projected volumes, found from its mount table: each key's opens since the attach, the kubelet's replacements of each volume (seen by polling `..data`, so placed in an interval), and per key whether its last open got the current payload, told by the inode; sub-path mounts flagged, never a file's content (a snapshot, every second, pid mode) (#245) |
 | `SIGNAL` | `SignalEvent` | signals delivered to the target, with the sending process |

@@ -142,6 +142,7 @@ ptop/
 │   │   │   ├── futex.bpf.c        futex wait/wake on raw_syscalls (#261) → lock graph + acquire site; signal_deliver settles a re-run (#164)
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
 │   │   │   ├── dns.bpf.c           DNS messages on port 53, on raw_syscalls: header and question, never an answer's records (#237)
+│   │   │   ├── tlsmeta.bpf.c      TLS handshakes, on raw_syscalls: handshake, alert and change_cipher_spec records of the target's TCP sockets, never application data (#215)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216); the socket of an SSL whose fd was never seen set, from the syscalls inside its calls (#297)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
 │   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214); exits, signals, OOM kills, and failed connections counted by interval (#234)
@@ -185,6 +186,8 @@ ptop/
 │   │   ├── tls_spec.go            the record's header and its parser, TLSClassifyBytes (build-tag-free, #216)
 │   │   ├── dns.go                 port-53 messages: the loader, the ring read raw (#237)
 │   │   ├── dns_spec.go            the record and its parser (build-tag-free)
+│   │   ├── tlsmeta.go             TLS handshake records: the loader, the ring read raw (#215)
+│   │   ├── tlsmeta_spec.go        the record and its parser (build-tag-free)
 │   │   ├── threads.go             sched_switch loader; Totals() adds the open interval
 │   │   ├── offcpu.go              the classifier, loaded into the threads tracer's tail-call slot (#228)
 │   │   ├── offcpu_spec.go         the class layout and the readings (build-tag-free)
@@ -235,6 +238,9 @@ ptop/
 │   │   ├── stackid.go             wire stack-id namespace + combined resolver (#89)
 │   │   ├── service.go             EventStream gRPC service impl
 │   │   └── mapper.go              collector value → streampb.Event
+│   ├── tlsparams/                 IANA's TLS registries, as published (#215)
+│   │   ├── *.csv                  cipher suites, supported groups, signature schemes, alerts
+│   │   └── gen.go                 → tls_names_gen.go (`make tlsparams`)
 │   ├── syscalltbl/                the kernel's syscall tables and errno headers, pinned (#139, #242)
 │   │   ├── amd64.tbl, arm64.tbl   verbatim from the tag named in gen.go
 │   │   ├── errno-base.h, errno.h  asm-generic's, verbatim: both architectures number errnos with them
@@ -301,6 +307,8 @@ ptop/
 │       ├── tlsclassify_ebpf.go    --tls-classify: the reader, a reading every second
 │       ├── dns.go                 queries matched with their answers, re-asks, a search list's misses (build-tag-free, #237)
 │       ├── dns_ebpf.go            DNS every second
+│       ├── tlsmeta.go             the handshake's records and messages parsed, and what became of it (build-tag-free, #215)
+│       ├── tlsmeta_ebpf.go        TLSHandshakes every second
 │       ├── gopause_ebpf.go        GoPauses every second (#175)
 │       ├── jvmpause_ebpf.go       JVMPauses every second; a lane that did not attach is nil (#189)
 │       ├── iowait_proc.go         field 42 of every thread's stat; fails when the kernel accounts nothing (#204)
@@ -337,6 +345,7 @@ ptop/
 │       ├── syscall_names.go       syscall id → name, table picked by GOARCH (build-tag-free)
 │       ├── syscall_names_gen.go   generated from internal/syscalltbl — do not edit
 │       ├── errno_names_gen.go     errno → name, generated from internal/syscalltbl — do not edit
+│       ├── tls_names_gen.go       cipher suites, groups, signature schemes, alerts, generated from internal/tlsparams — do not edit
 │       ├── syscall_errors.go      failed calls: family, class, table of expected errors (#242, build-tag-free)
 │       ├── pathclass.go           a failed path call's class: system directories, kubelet volumes, the trie's prefixes (#242, build-tag-free)
 │       └── *_test.go, *_stub.go
@@ -1163,7 +1172,8 @@ counted in the kernel where connections open and close. It adds no hook.
   handshake and round trip, and the histograms. It ranks peers by opens,
   then by samples. The accepts come by port, with a rate.
 - **What it cannot say:**
-  - The TLS handshake waits for #215.
+  - The TLS handshake is not timed: `tlsmeta` (#215) says how it was
+    negotiated, by the same remote.
   - A busy connection and a quiet one weigh the same per 100ms of samples.
   - A transition the kernel skipped (#236) is an open, a close or an accept
     not counted. `skipped_runs` says how many.
@@ -1368,7 +1378,8 @@ It runs #55's libssl probe in another mode (`TLSClassifyCollector`), and
     - `no_fd`: a call that touched no socket, on an SSL with none known;
     - `not_inet`: a unix socket or another family;
     - `overflow`: past 512 rows, one row per direction.
-  - `server_name` waits for #215.
+  - `server_name` is not filled: `tlsmeta` (#215) has the names asked for, by
+    the same remote.
 - **The calls:** `SSL_write`, `SSL_read`, `SSL_write_ex` and `SSL_read_ex`.
   The `_ex` pair is what CPython 3.10+ calls. BoringSSL's `SSL_write_ex`
   calls `SSL_write`, which is skipped inside it, so a call counts once.
@@ -1547,6 +1558,75 @@ On the arm64 dev host (7.3), 13 of 13. Each rule undone fails its own check:
 - no search rule: 20 misses read as failures;
 - no retransmit, a late answer taken as one, truncation ignored, a reverse name
   shown, port 853 or the ring's losses not counted: each its own.
+
+### How a target negotiates TLS (#215)
+
+`tlsmeta` reads each TLS handshake the target makes or answers, and says what
+was agreed or how it failed. On by default, in pid, cgroup and tree scope. This is
+the first part: whether the target verifies the certificate, and from which call
+site, needs the libraries' own functions and is left for later.
+
+- **The wire, not the library.** A TLS connection begins in the clear, whatever
+  wrote it: OpenSSL, Go, Java or rustls. The issue proposed uprobes on each
+  library's accessors, one table a library and a version. The target's own calls
+  on its TCP sockets (`raw_syscalls`) need none.
+- **What is copied, and where it stops.** Handshake (22) and alert (21)
+  records, and the header of a `change_cipher_spec` (20). A direction ends at the
+  first `change_cipher_spec` or application data (23), whose bytes are never read
+  past the header. Once both ended, the socket costs one lookup a call.
+  - The issue asked for no read of a payload buffer. This reads the socket's
+    buffer, and only those records of it.
+  - A certificate gives its key's type and size. Its subject, a session id and a
+    random are parsed over and never kept.
+- **TLS that begins late counts too:** STARTTLS, and a tunnel through a proxy's
+  CONNECT. The program looks at 16 calls of a socket before it gives up. One of
+  under 5 bytes weighs a 64th: curl reads a proxy's answer a byte at a time.
+- **When a handshake is over:**
+  - TLS 1.3 at the ServerHello: what follows is encrypted. An alert after it
+    is too, so a certificate refused in TLS 1.3 reads `negotiated`.
+  - TLS 1.2 and before at the first `change_cipher_spec`. The server's with no
+    ServerHelloDone before it is a resumed session.
+  - A fatal alert, a close, or 10s with nothing (`unanswered`).
+  - `unread`: the records could not be followed. Never a guess.
+- **`handshakes` = the rows + `pending` + `untracked`.** A connection first met
+  at an encrypted record is `not_seen`. The report's `suites` are over every row,
+  before the list is cut, so an absent version was not negotiated.
+- **A caller is a listener's port.** Its address is never kept.
+- **HTTP in the clear:** nine bytes of a send are compared with the methods in
+  the kernel, and none is copied. By remote where it is a public address, and
+  one count for the private ones. CONNECT is left out: TLS usually follows it.
+- **The names are IANA's registries**, committed as published
+  (`internal/tlsparams`, `make tlsparams`), #139's rule. A value nobody assigned
+  is its number.
+- **A TLS 1.2 signature scheme fixes the hash alone.** A P-384 key signs under
+  `ecdsa_secp256r1_sha256` there. `cert_bits` has the key.
+- **A copy's length is masked in assembly.** Before 7 or so the verifier lost
+  the bound when the compiler moved it to another register. The kernel matrix
+  found it: 5.10 to 6.6 loaded nothing.
+- **What it cannot say:** DTLS, QUIC, io_uring, and a handshake whose first
+  record header is cut across two reads.
+- **The cost** (`bench/results/2026-12-25-aarch64-tlsmeta-cost.txt`): 4-8µs a
+  handshake, ~40ns a read or write beside the default probes.
+
+The selftest's `tlsmeta` case runs an OpenSSL program (`testdata/tlsmeta.c`) and
+a Go one against `crypto/tls` servers in the selftest. What each row must say is
+what the server's own library says of the connection. It plants TLS 1.0, 1.2 and
+1.3, RSA and ECDSA certificates, resumed sessions, an alert each way, a close, no
+answer, STARTTLS, a proxy, each form of call, a peek, callers on the program's
+listener, a connection older than the capture, and HTTP to a public and a private
+address. A second tracer keeps what the kernel copied. No other row may be
+there, and no secret, subject or caller's address in the reports.
+
+On the arm64 dev host (7.3), 23 of 23. Each rule undone fails its own check:
+- the filter's answer ignored: this process's side of every handshake;
+- application data not told by its type, or a `change_cipher_spec` not the end:
+  the second tracer holds it;
+- a short look weighing a whole one: STARTTLS and the proxy are missing;
+- a peek read as a read: `unread`; one buffer a call: 4 of 6 raw ones missing;
+- a peer's close, a connection met late, or the ring's losses not said;
+- a resumed session not told; an alert given to the wrong side; the name's case
+  kept; a private address listed; a caller's address kept; a second request on
+  one connection counted.
 
 ### A probe that attached can still miss calls (#210)
 
@@ -4198,7 +4278,7 @@ requires eBPF; `checkTargetFlags` in `cmd/ptop/main.go` rejects the rest.
 `bpf.ResolveCgroupSpec` resolves the spec once at startup, so a bad path or an
 ambiguous container id fails before any tracer loads and the log says which
 cgroup an id matched. `Set.startCgroup` starts only the collectors that can
-observe a subtree (syscalls, io, network, dns, futex, cpu, security) — the
+observe a subtree (syscalls, io, network, dns, tlsmeta, futex, cpu, security) — the
 `CgroupTargeter` interface in `types.go` is what marks them, and the ones left
 out are listed there with the reason. Every subscriber gets a `TargetInfo`
 handshake as the first `StreamMeta`, before any event: **the first item on a
@@ -4514,7 +4594,8 @@ hide a call from a grep:
   predecessor (`mapArgs`), and the call counts for each map it can be.
 - **The programs that read are pinned** (`userReadPrograms`): the four lanes
   that copy a sampled stack (futex, heap, offcpu, security, #221), dns's two
-  (a message's header and question, #237), io's
+  (a message's header and question, #237), tlsmeta's exit (a handshake's
+  records, #215), io's
   `handle_sys_exit`, syscalls' `handle_sys_exit` (a failed path call's path,
   #242), tls's four return probes (#216, #297), and cpuprof's
   `handle_cpu_sample` (the stack copy, #221).

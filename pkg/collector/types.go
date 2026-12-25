@@ -509,6 +509,90 @@ type TLSPayload struct {
 	Data      []byte // captured plaintext (≤ cap; empty in metadata-only mode)
 }
 
+// TLSHandshakes is how the target negotiated TLS since the attach (#215), read
+// from the handshakes' own records at the calls that carry them, whatever
+// library wrote them. No byte of a record is here: names, enumerations and
+// sizes. Every handshake whose first record was seen is in one row, pending or
+// untracked: Handshakes is their sum.
+type TLSHandshakes struct {
+	Timestamp  time.Time
+	Handshakes uint64
+	Rows       []TLSHandshakeRow
+	Pending    uint64 // begun and not over
+	Untracked  uint64 // no room for a row, or for the handshake
+	// NotSeen is the TLS connections first seen past their handshake: older
+	// than the capture, usually.
+	NotSeen uint64
+
+	// HTTP is the connections on which the target sent an HTTP request in the
+	// clear to an address that is not private, by remote. HTTPPrivate is those
+	// to private ones, HTTPUntracked those past the rows' cap.
+	HTTP          []PlaintextHTTPRow
+	HTTPPrivate   uint64
+	HTTPUntracked uint64
+
+	// RingLost is records the kernel had no room for. Known is false when the
+	// count could not be read.
+	RingLost    uint64
+	KernelKnown bool
+}
+
+// PlaintextHTTPRow is the connections to one remote that carried an HTTP
+// request in the clear.
+type PlaintextHTTPRow struct {
+	Remote      string
+	Connections uint64
+}
+
+// TLSRole is which side of the handshake the target was.
+type TLSRole uint8
+
+const (
+	TLSRoleUnknown TLSRole = iota
+	TLSClient
+	TLSServer
+)
+
+// TLSOutcome is what became of a handshake.
+type TLSOutcome uint8
+
+const (
+	TLSOutcomeUnknown TLSOutcome = iota
+	TLSNegotiated                // both sides agreed on what the row says
+	TLSAlerted                   // a fatal alert, in the clear, ended it: Alert
+	TLSClosed                    // the peer closed, or a read failed, first
+	TLSUnanswered                // nothing more came for TLSHandshakeTimeout
+	TLSUnread                    // its records could not be followed
+)
+
+// TLSHandshakeKey is what the handshakes of one row have in common. A number is
+// 0 where the handshake did not say it in the clear, and that is unknown, not
+// none: TLS 1.3 encrypts the certificate and the signature.
+type TLSHandshakeKey struct {
+	Role      TLSRole
+	Remote    string // "ip:port", where the target was the client
+	LocalPort uint16 // the port it was called on, where it was the server
+	SNI       string // the name the client asked for; empty: it named none
+	Outcome   TLSOutcome
+	Version   uint16 // as on the wire: 0x0304 is TLS 1.3
+	Cipher    uint16
+	Group     uint16 // the key exchange's
+	DHBits    uint16 // a finite-field exchange of TLS 1.2 or before: its prime's size
+	Signature uint16 // the scheme the server signed the exchange with
+	CertKey   string // the server certificate's key: "rsa", "ecdsa", "ed25519"
+	CertBits  uint16
+	Resumed   bool // of an earlier session: no certificate was sent
+	ECH       bool // the client offered an encrypted name: SNI may be a cover
+	Alert     uint8
+	AlertSent bool // by the target; false: by its peer
+}
+
+// TLSHandshakeRow counts the handshakes of one key.
+type TLSHandshakeRow struct {
+	TLSHandshakeKey
+	Count uint64
+}
+
 // TLSClassification is what --tls-classify counted in the target's TLS
 // plaintext (#216), cumulative since the attach: per destination and
 // direction, how many values of each class, and how many bytes were read and
