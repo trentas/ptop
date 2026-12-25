@@ -27,13 +27,13 @@
           "collector": "offcpu",
           "state": "unsupported",
           "event": "not_run",
-          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel"
         },
         {
           "collector": "waits",
           "state": "unsupported",
           "event": "not_run",
-          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel"
         },
         {
           "collector": "memory",
@@ -79,6 +79,19 @@
           "state": "active",
           "source": "eBPF",
           "event": "seen"
+        },
+        {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel"
         },
         {
           "collector": "syscalls",
@@ -150,7 +163,7 @@
           "collector": "startup",
           "state": "unsupported",
           "event": "not_run",
-          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel"
         },
         {
           "collector": "node",
@@ -188,13 +201,13 @@
           "collector": "offcpu",
           "state": "unsupported",
           "event": "not_run",
-          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel"
         },
         {
           "collector": "waits",
           "state": "unsupported",
           "event": "not_run",
-          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel"
         },
         {
           "collector": "memory",
@@ -240,6 +253,19 @@
           "state": "active",
           "source": "eBPF",
           "event": "seen"
+        },
+        {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel"
         },
         {
           "collector": "syscalls",
@@ -311,7 +337,7 @@
           "collector": "startup",
           "state": "unsupported",
           "event": "not_run",
-          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel"
         },
         {
           "collector": "node",
@@ -401,6 +427,20 @@
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
           "event": "seen"
         },
         {
@@ -564,6 +604,20 @@
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
           "event": "seen"
         },
         {
@@ -728,6 +782,20 @@
           "event": "seen"
         },
         {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -887,6 +955,20 @@
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
           "event": "seen"
         },
         {
@@ -1050,6 +1132,20 @@
           "event": "seen"
         },
         {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1211,6 +1307,20 @@
           "event": "seen"
         },
         {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1368,6 +1478,20 @@
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
           "event": "seen"
         },
         {
@@ -1529,6 +1653,20 @@
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
           "event": "seen"
         },
         {
@@ -1692,6 +1830,20 @@
           "event": "seen"
         },
         {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1850,6 +2002,20 @@
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
           "event": "seen"
         },
         {
@@ -2013,6 +2179,20 @@
           "event": "seen"
         },
         {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -2171,6 +2351,20 @@
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (OpenSSL)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsverify (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
           "event": "seen"
         },
         {

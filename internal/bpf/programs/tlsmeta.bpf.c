@@ -26,15 +26,20 @@
 //   tm_socks       LRU HASH  socket inode → how far its handshake has been read
 //   tm_scratch     PERCPU    a record being built
 //   tm_counters    PERCPU    what was not read, and why
-//   tm_events      RINGBUF   struct tm_event, as long as what it carries
+//   tm_events      RINGBUF   struct tm_head, and what it carries
+//   tv_*           what the TLS library was told, and by whom (tlsverify.bpf.h)
 
 #include <linux/bpf.h>
+#include <linux/ptrace.h>
+#include <linux/bpf_perf_event.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_core_read.h>
 #include <bpf/bpf_endian.h>
 #include <asm/unistd.h>
 #include "target.bpf.h"
 #include "fdfile.bpf.h"
+#include "tlsmeta.bpf.h"
+#include "tlsverify.bpf.h"
 
 char LICENSE[] SEC("license") = "GPL";
 
@@ -65,41 +70,12 @@ char LICENSE[] SEC("license") = "GPL";
 #define TM_STEPS  10         // records, chunks and buffers of one call
 #define TM_VECS   4
 
-// What a record says.
-#define TM_BYTES 0 // handshake bytes of one direction, in order
-#define TM_END   1 // a read failed, or the peer closed, before it was over
-#define TM_LOST  2 // the records could not be followed any further
-#define TM_LATE  3 // the first thing seen was application data
-#define TM_HTTP  4 // an HTTP request in the clear
-
 struct tm_event {
-    __u64 ts_ns;
-    __u64 sock; // the socket's inode number
-    __u32 tgid;
-    __s32 ret;  // TM_END: the errno negated, or 0: the peer closed
-    __u32 len;  // of data
-    __u16 family;
-    __be16 rport;
-    __u16 lport;
-    __u8  kind;
-    __u8  send;
-    __u32 _pad;
-    __u8  raddr[16];
-    __u8  data[TM_CHUNK];
+    struct tm_head h;
+    __u8 data[TM_CHUNK];
 };
 
-#define TM_EVENT_HEADER __builtin_offsetof(struct tm_event, data)
-
-_Static_assert(TM_EVENT_HEADER == 56, "tm_event: bpf.tlsMetaHeaderSize");
-_Static_assert(__builtin_offsetof(struct tm_event, tgid) == 16, "tm_event.tgid");
-_Static_assert(__builtin_offsetof(struct tm_event, ret) == 20, "tm_event.ret");
-_Static_assert(__builtin_offsetof(struct tm_event, len) == 24, "tm_event.len");
-_Static_assert(__builtin_offsetof(struct tm_event, family) == 28, "tm_event.family");
-_Static_assert(__builtin_offsetof(struct tm_event, rport) == 30, "tm_event.rport");
-_Static_assert(__builtin_offsetof(struct tm_event, lport) == 32, "tm_event.lport");
-_Static_assert(__builtin_offsetof(struct tm_event, kind) == 34, "tm_event.kind");
-_Static_assert(__builtin_offsetof(struct tm_event, send) == 35, "tm_event.send");
-_Static_assert(__builtin_offsetof(struct tm_event, raddr) == 40, "tm_event.raddr");
+#define TM_EVENT_HEADER sizeof(struct tm_head)
 
 #define FORM_BUF 0 // address, length
 #define FORM_IOV 1 // iovec, count
@@ -132,11 +108,6 @@ struct tm_sock {
     __u8  _pad[6];
 };
 
-struct tm_counts {
-    __u64 ring_lost; // records the ring had no room for
-    __u64 unread;    // connections whose records could not be followed
-};
-
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
@@ -165,21 +136,14 @@ struct {
     __uint(max_entries, 1);
 } tm_scratch SEC(".maps");
 
-struct {
-    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
-    __type(key, __u32);
-    __type(value, struct tm_counts);
-    __uint(max_entries, 1);
-} tm_counters SEC(".maps");
-
-struct {
-    __uint(type, BPF_MAP_TYPE_RINGBUF);
-    __uint(max_entries, 1 << 21); // 2 MiB: ~600 full TLS 1.2 handshakes, more of 1.3
-} tm_events SEC(".maps");
-
 // Load-time constant, set from the ring's size: past a quarter of it a record
 // wakes the reader, and short of it the reader's poll finds it (#216).
 const volatile __u64 wake_bytes = 1 << 19;
+
+// Load-time constant: the kernel has bpf_task_pt_regs (5.15), which says what
+// goroutine a system call is made on. The verifier never sees the call where it
+// is 0.
+const volatile __u32 tm_task_regs = 0;
 
 struct file___tm {
     void *private_data;
@@ -219,6 +183,34 @@ struct tm_msghdr {
     __u64 iovlen;
 };
 
+static __always_inline void output(struct tm_event *e, __u32 len)
+{
+    __u32 zero = 0;
+    __u64 held = bpf_ringbuf_query(&tm_events, BPF_RB_AVAIL_DATA);
+    __u64 size = TM_EVENT_HEADER + (__u64)len;
+    if (bpf_ringbuf_output(&tm_events, e, size, held >= wake_bytes ? BPF_RB_FORCE_WAKEUP : BPF_RB_NO_WAKEUP) == 0)
+        return;
+    struct tm_counts *n = bpf_map_lookup_elem(&tm_counters, &zero);
+    if (n)
+        n->ring_lost++;
+}
+
+static __always_inline void head(struct tm_event *e, struct tm_call *c, struct tm_sock *s, __u8 kind, __s32 ret, __u32 len)
+{
+    e->h.ts_ns = bpf_ktime_get_ns();
+    e->h.sock = c->sock;
+    e->h.tgid = bpf_get_current_pid_tgid() >> 32;
+    e->h.ret = ret;
+    e->h.len = len;
+    e->h.family = s->family;
+    e->h.rport = s->rport;
+    e->h.lport = s->lport;
+    e->h.kind = kind;
+    e->h.send = c->send;
+    e->h._pad = 0;
+    __builtin_memcpy(e->h.raddr, s->raddr, 16);
+}
+
 static __always_inline void emit(struct tm_call *c, struct tm_sock *s, __u8 kind, __s32 ret, __u64 at, __u32 len)
 {
     __u32 zero = 0;
@@ -235,25 +227,61 @@ static __always_inline void emit(struct tm_call *c, struct tm_sock *s, __u8 kind
         len = 0;
         s->over = 1;
     }
-    e->ts_ns = bpf_ktime_get_ns();
-    e->sock = c->sock;
-    e->tgid = bpf_get_current_pid_tgid() >> 32;
-    e->ret = ret;
-    e->len = len;
-    e->family = s->family;
-    e->rport = s->rport;
-    e->lport = s->lport;
-    e->kind = kind;
-    e->send = c->send;
-    e->_pad = 0;
-    __builtin_memcpy(e->raddr, s->raddr, 16);
-    struct tm_counts *n = bpf_map_lookup_elem(&tm_counters, &zero);
-    if (n && kind == TM_LOST)
-        n->unread++;
-    __u64 held = bpf_ringbuf_query(&tm_events, BPF_RB_AVAIL_DATA);
-    __u64 size = TM_EVENT_HEADER + (__u64)len;
-    if (bpf_ringbuf_output(&tm_events, e, size, held >= wake_bytes ? BPF_RB_FORCE_WAKEUP : BPF_RB_NO_WAKEUP) != 0 && n)
-        n->ring_lost++;
+    head(e, c, s, kind, ret, len);
+    if (kind == TM_LOST) {
+        struct tm_counts *n = bpf_map_lookup_elem(&tm_counters, &zero);
+        if (n)
+            n->unread++;
+    }
+    output(e, len);
+}
+
+// goroutine is the runtime.g the current thread runs, 0 where it cannot be said.
+static __always_inline __u64 goroutine(void)
+{
+    if (!tm_task_regs)
+        return 0;
+    bpf_user_pt_regs_t r;
+    void *saved = (void *)bpf_task_pt_regs(bpf_get_current_task_btf());
+    if (!saved || bpf_probe_read_kernel(&r, sizeof(r), saved))
+        return 0;
+#if defined(__TARGET_ARCH_x86)
+    return r.r14;
+#elif defined(__TARGET_ARCH_arm64)
+    return r.regs[28];
+#endif
+}
+
+// link gives the socket on which a ClientHello was just sent to the handshake
+// the library began on this thread, or this goroutine (tlsverify.bpf.c).
+static __always_inline void link(struct tm_call *c, struct tm_sock *s)
+{
+    struct tv_info info;
+    __u64 key = bpf_get_current_pid_tgid();
+    struct tv_call *v = bpf_map_lookup_elem(&tv_threads, &key);
+    if (v) {
+        info = v->info;
+        struct tv_ssl *x = bpf_map_lookup_elem(&tv_ssls, &v->ssl);
+        if (!x)
+            return;
+        x->linked = 1;
+    } else {
+        key = goroutine();
+        if (!key)
+            return;
+        v = bpf_map_lookup_elem(&tv_goroutines, &key);
+        if (!v)
+            return;
+        info = v->info;
+        bpf_map_delete_elem(&tv_goroutines, &key);
+    }
+    __u32 zero = 0;
+    struct tm_event *e = bpf_map_lookup_elem(&tm_scratch, &zero);
+    if (!e)
+        return;
+    head(e, c, s, TM_VERIFY, 0, sizeof(info));
+    __builtin_memcpy(e->data, &info, sizeof(info));
+    output(e, sizeof(info));
 }
 
 // http_method says whether nine bytes begin an HTTP request in the clear: a
@@ -504,7 +532,10 @@ int handle_tlsmeta_exit(struct sys_exit_args *ctx)
         return 0;
     long ret = ctx->ret;
     if (ret > 0) {
+        __u8 was = s->tls;
         follow(&c, s, ret);
+        if (c.send && !was && s->tls)
+            link(&c, s);
         return 0;
     }
     // Nothing yet, or a signal: the wait goes on. A read of no bytes at the end

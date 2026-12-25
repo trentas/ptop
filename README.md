@@ -359,8 +359,24 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > 1.0" and "is the exchange post-quantum" over every handshake. HTTP requests sent
 > in the clear are counted, by remote where the address is public. No
 > application data is copied. Not seen: a handshake older than the capture
-> (`not_seen` counts the connections met past it), QUIC and DTLS, io_uring, and
-> whether the target verifies the certificate.
+> (`not_seen` counts the connections met past it), QUIC and DTLS, and io_uring.
+
+> **Certificate checks** (`tlsverify`, #215): whether the target's TLS clients
+> refuse a certificate they cannot verify, and which function begins the
+> handshakes that take any. Nothing on the wire says it, so ptop reads the
+> library's own setting as each handshake begins, with `--pid`:
+>
+> | Library | Verify mode | Where from | Limits |
+> |---|---|---|---|
+> | OpenSSL 1.1.1, 3.x, 4.x (shared) | `SSL_VERIFY_PEER` or not, a callback, whether `SSL_get_verify_result` was asked | the function that called into it | not the host name comparison, nor `SSL_CTX_set_cert_verify_callback`; a handshake begun by `SSL_write`/`SSL_read` (Node) is `not_read` |
+> | Go `crypto/tls`, Go 1.17+ (1.18+ on arm64) | `InsecureSkipVerify`, `VerifyPeerCertificate`, `VerifyConnection` | the application's function, where it is on the goroutine that shakes hands: `net/http` does it on one of its own | Linux 5.15+ |
+> | OpenSSL linked statically, BoringSSL, GnuTLS, NSS, rustls, Java | no | no | counted in `not_read` |
+>
+> The TLS 1.3 certificate and signature scheme are known from none of them. A row
+> that is not `checked` is a program that told its library to take anything. It
+> may still check by itself: nginx asks for the verdict and refuses by it, and
+> `curl -k` asks and ignores it. ptop says it was asked (`result_read`) and gives
+> no verdict of its own.
 
 > **TLS classification** (`--tls-classify`, #216): the same probe, reading up
 > to 4,095 bytes of each call and shipping only counts. Each value found is
@@ -407,7 +423,7 @@ sudo setcap cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_ptrace+ep ./bin/ptop
 ```
 
 On one that does not, the uprobe probes (`heap`, `--tls`, `gopause`,
-`jvmpause`, `resolver`) need the fifth:
+`jvmpause`, `resolver`, `tlsverify`) need the fifth:
 
 ```bash
 sudo setcap cap_bpf,cap_perfmon,cap_sys_admin,cap_dac_read_search,cap_sys_ptrace+ep ./bin/ptop
@@ -479,7 +495,7 @@ What each capability buys, and what its absence costs:
 |---|---|---|
 | `cap_bpf` | nothing loads | creates maps and loads programs (`bpf(2)`) |
 | `cap_perfmon` | nothing attaches | opens the perf events tracepoints and kprobes hang off |
-| `cap_sys_admin` | nothing, on a kernel that takes the uprobe multi link without it. Elsewhere **no `heap`**, `gopause`, `jvmpause`, `resolver` or `--tls` | the dynamic `perf_uprobe` PMU in `perf_event_open(2)` is gated on it, and **`CAP_PERFMON` does not satisfy that gate**. A `BPF_TRACE_UPROBE_MULTI` link (6.6+) checks no capability of its own, and ptop takes it first. The heap lanes attach by uprobe, and heap is the only axis carrying `func` and `file:line` |
+| `cap_sys_admin` | nothing, on a kernel that takes the uprobe multi link without it. Elsewhere **no `heap`**, `gopause`, `jvmpause`, `resolver`, `tlsverify` or `--tls` | the dynamic `perf_uprobe` PMU in `perf_event_open(2)` is gated on it, and **`CAP_PERFMON` does not satisfy that gate**. A `BPF_TRACE_UPROBE_MULTI` link (6.6+) checks no capability of its own, and ptop takes it first. The heap lanes attach by uprobe, and heap is the only axis carrying `func` and `file:line` |
 | `cap_dac_read_search` | **most of the set**: every tracepoint collector, plus `heap` and `--tls` | see below — the `setcap` above is itself the cause. Two reads it restores: `<tracefs>/events/…/id`, which every tracepoint attach needs, and `/proc/self/mem`, which every `kprobe`- *and* `uprobe`-type program's load needs |
 | `cap_sys_ptrace` | **nothing at all**, for a target owned by another user | pid-mode targeting stats `/proc/<pid>/ns/pid` to resolve the target's pid namespace, so *every* eBPF collector fails its filter — not just the uprobe and symbolization paths that read `/proc/<pid>/{exe,maps,map_files,root}`. All ptrace-mode reads. The `waits` probe also reads the target's memory (`/proc/<pid>/mem`, a ptrace *attach*), which Yama's `ptrace_scope=1`, Ubuntu's default, refuses for any process that is not ptop's descendant, its own user's included: without it, `waits` names no stack past the registers and no lock owner, and says so |
 
@@ -582,6 +598,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a glibc mutex, musl's errorcheck, recursive and robust ones, a priority-inheritance one; musl's default mutex records none), and folds the owners into deadlocks and the roots of convoys. A second iterator walks the target's fds (6.1+): each TCP socket with the kernel's stamps of the last data each way and the last ACK, so a thread blocked on a socket names its peer, and a connection waiting on an answer is listed whether or not a thread waits on it. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
 - `tlsmeta.bpf.c` — the TLS handshakes the target makes, on `raw_syscalls` (#215): the handshake, alert and `change_cipher_spec` records of its TCP sockets, up to where a direction is encrypted, and never an application data record. An HTTP request's method is compared in the kernel and not copied. Needs the kernel's BTF
+- `tlsverify.bpf.c` — whether the target's TLS clients verify the server's certificate (#215): uprobes on `SSL_do_handshake`, `SSL_get_verify_result` and `SSL_free` of the libssl mapped into it, and on the entry of Go's `crypto/tls.(*Conn).clientHandshake`. Reads the library's setting and samples the stack. Runs beside `tlsmeta`, which finds the socket. The Go lane needs `bpf_task_pt_regs` (5.15). Pid mode only
 - `startup.bpf.c` — a command's start (#243): each thread's time from its fork, at `sched_switch` and `sched_wakeup`, divided at the milestones in the kernel; connects and what became of them; the first connection a listener takes. Needs `bpf_task_pt_regs` (5.15) and the kernel's BTF
 - `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, and of an answer to A or AAAA its records, for the names of connections (#217). Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
 - `resolver.bpf.c` — what the target asks its resolver for (#217): `getaddrinfo` of the libc mapped into it, glibc or musl, and the entry of Go's dialer (`net.(*sysDialer).dialSingle`), by uprobes. The names that never go over port 53 (`/etc/hosts`, DNS over TLS, nscd, systemd-resolved) come from here. Pid mode only
@@ -676,6 +693,11 @@ Measured
 not to be TLS, ~40ns a read or write beside the default probes (~140ns with
 nothing else on `raw_syscalls`). ptop pays ~9µs a handshake. `--disable tlsmeta`
 drops it.
+
+**The tlsverify probe (#215) costs per handshake.** Measured
+([`2026-12-25-aarch64-tlsverify-cost.txt`](bench/results/2026-12-25-aarch64-tlsverify-cost.txt)):
+~4µs an OpenSSL handshake (2% of it) on top of `tlsmeta`'s. Nothing else the
+target does pays anything. `--disable tlsverify` drops it.
 
 **The waits probe (#244) costs ptop, not the target.** A snapshot is a task
 iterator read by ptop once a second, and the wait lengths come from the threads
@@ -1154,7 +1176,7 @@ locks, CPU and security — and the omissions are structural, not unfinished:
 | Not available in cgroup mode | Why |
 |---|---|
 | memory, threads | RSS and thread enumeration come from `/proc/<pid>/statm` and `/proc/<pid>/task` |
-| heap (#53), TLS (#55), the resolver (#217) | uprobes attach into one process's mapped libc/libssl |
+| heap (#53), TLS (#55), the resolver (#217), certificate checks (#215) | uprobes attach into one process's mapped libc/libssl |
 | signals (#58), exec lineage (#60) | they filter on a global pid of their own |
 
 Two collectors that do run lose a pid-shaped detail: I/O reports no file paths
@@ -1174,6 +1196,7 @@ envelope):
 | `NETWORK` | `TLSPayloadEvent` | pre-encryption / post-decryption plaintext (opt-in `--tls`) |
 | `NETWORK` | `TlsClassification` | the values found in the TLS plaintext, counted by data class and destination, with the calls and bytes read and skipped and the calls the ring lost; never the text (opt-in `--tls-classify`, cumulative, every second) (#216) |
 | `NETWORK` | `TlsHandshakes` | the TLS handshakes the target made and answered, by role, peer (a caller only by the listener's port), server name, version, cipher suite, group, resumption and outcome: negotiated, alert (which, and who sent it), closed, unanswered or unread; the certificate's key type and size and the signature scheme before TLS 1.3; the connections met past their handshake; the HTTP requests sent in the clear. Never a certificate, a session id or a byte of application data (cumulative, every second) (#215) |
+| `NETWORK` | `TlsVerification` | the handshakes the target began as a client, by library, whether it verifies the certificate, whether the program checks it itself, peer and server name; of those that take any certificate or check it themselves, the functions that began them, with their stacks; and the handshakes no watched call began (`not_read`) (cumulative, every second) (#215) |
 | `NETWORK` | `Dns` | the DNS queries sent, by resolver, type and what became of each: answered, no data, no such name, SERVFAIL, REFUSED, truncated, timed out (5s), or failed at the socket, with a latency histogram; the names that failed, by kind; the queries sent again and how long after; a search list's misses told from failures; what is not observed (DNS over TLS); the names asked for, and per registered domain the new ones, their length and entropy (#217). Never an address that was answered (cumulative, every second) (#237) |
 | `NETWORK` | `Resolver` | what the target asked its resolver for, whatever answered: the calls to `getaddrinfo` (glibc, musl), the time in them and their failures by code (`EAI_NONAME`…); the names a Go program dialled; the names, most asked first. Never an address that was given (cumulative, every second, pid mode) (#217) |
 | `IO` | `FSEvent` | filesystem semantics: permission denials, deletes, renames (real paths) |

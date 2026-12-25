@@ -44,7 +44,7 @@ func main() {
 	startupPlant := flag.String("startupplant", "", "run as the command whose start is followed: the peer's address, and the one to listen on")
 	cell := flag.String("cell", "", "measure the running kernel into this file")
 	kernel := flag.String("kernel", "host", "the cell's kernel series")
-	only := flag.String("only", "", "measure this row alone")
+	only := flag.String("only", "", "measure this row alone, or this probe's rows")
 	wait := flag.Duration("wait", 20*time.Second, "how long to wait for each planted event")
 	var t targets
 	flag.StringVar(&t.c, "ctarget", "", "the C target, built")

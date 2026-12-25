@@ -942,6 +942,31 @@ func TestToEventTLSHandshakes(t *testing.T) {
 	}
 }
 
+func TestToEventTLSVerification(t *testing.T) {
+	if pb.TlsLibrary_TLS_LIBRARY_OPENSSL != pb.TlsLibrary(collector.TLSLibraryOpenSSL) || pb.TlsLibrary_TLS_LIBRARY_GO != pb.TlsLibrary(collector.TLSLibraryGo) || len(pb.TlsLibrary_name) != 3 {
+		t.Errorf("the libraries are not the wire's")
+	}
+	ev := toEvent(1, "", collector.TLSVerification{Timestamp: time.Unix(1000, 0), OpenSSL: true, Handshakes: 9, NotRead: 1, Pending: 2, Untracked: 3,
+		Rows: []collector.TLSVerifyRow{{TLSVerifyKey: collector.TLSVerifyKey{Library: collector.TLSLibraryOpenSSL, CustomCheck: true, Remote: "8.8.8.8:443", SNI: "a.example"},
+			Count: 3, ResultRead: 2, Copies: 3, OmittedSites: 1, Sites: []collector.TLSVerifySite{
+				{Count: 2, SiteKnown: true, Site: symbol.Frame{Func: "fetch", Module: "app"}, Stack: []symbol.Frame{{Module: "libssl.so.3"}, {Func: "fetch"}}, StackDepth: 9, StackEnd: symbol.StackComplete},
+				{Count: 1, StackEnd: symbol.StackLost}}}}})
+	v := ev.GetTlsVerification()
+	if ev.GetCategory() != pb.Category_CATEGORY_NETWORK || !v.GetOpenssl() || v.GetGo() || v.GetHandshakes() != 9 || v.GetNotRead() != 1 || v.GetPending() != 2 || v.GetUntracked() != 3 {
+		t.Errorf("%v", ev)
+	}
+	r := v.GetRows()[0]
+	if r.GetChecked() || !r.GetCustomCheck() || r.GetResultRead() != 2 || r.GetRemote() != "8.8.8.8:443" || r.GetSni() != "a.example" || r.GetStackCopies() != 3 || r.GetOmittedSites() != 1 {
+		t.Errorf("%v", r)
+	}
+	if s := r.GetSites()[0]; s.GetCallSite().GetFunc() != "fetch" || len(s.GetStack()) != 2 || s.GetStackDepth() != 9 || s.GetStackEnd() != pb.StackEnd_STACK_END_COMPLETE {
+		t.Errorf("%v", s)
+	}
+	if s := r.GetSites()[1]; s.CallSite != nil {
+		t.Errorf("a site nobody knows: %v", s)
+	}
+}
+
 // No message of the handshake payload has a bytes field: what a record held
 // cannot be put on the wire.
 func TestTLSHandshakesWireHoldsNoBytes(t *testing.T) {

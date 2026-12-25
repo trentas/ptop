@@ -1,0 +1,43 @@
+What the tlsverify probe costs (#215)
+=====================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.8
+ptop          feat/215-tls-verify, eBPF build (-tags=ebpf)
+target        bench/tlsmetaload/tlsmetaload.c (OpenSSL 4): 3,000 TLS 1.3
+              handshakes as the client, connect and close included
+command       sudo env PATH="$PATH" ARMS="none tlsmeta tlsmeta+verify" \
+                ROUNDS=12 PAIRS=3000 bench/tlsmetaload/run.sh bin/ptop
+
+The target thread's CPU time a handshake, in ns, the fastest of 15 parts of each
+round, the rounds sorted. The host was busy: the last ones of each arm are its
+other work, and ten rounds of twelve were through in the time given.
+
+none            220678 222547 223771 225340 235826 236079 237591 238092 261441 1029537
+tlsmeta         228268 231592 240445 241617 242390 244606 249486 292731 589103 782793
+tlsmeta+verify  244523 245593 245895 246189 246519 247959 248459 251582 379222
+
+ptop's own CPU over 3,000 handshakes: 20 to 40ms with tlsmeta alone, 30 to 50 with
+both, in 10ms ticks, but for the rounds the host was busy in.
+
+The programs, by the kernel's statistics (kernel.bpf_stats_enabled), over 2,625
+handshakes of the same target, beside tlsmeta:
+
+  SSL_do_handshake, entry     1446 ns a run, a stack copied in some
+  SSL_do_handshake, return     487 ns
+  SSL_free                     189 ns
+
+Reading
+-------
+
+~4us a handshake on top of tlsmeta's: the medians are 243.5 and 246.5us, and the
+spread of an arm is wider than that. The programs' 2.1us and three uprobe traps
+of ~0.5 to 0.7us each say the same: 3.6 to 4.2. That is under 2% of a handshake.
+
+Nothing else the target does passes a hook of it.
+
+Not measured: a Go target's handshake, which has one trap and no return probe, and
+the stack copies on a cold cache (5 to 10us each, #221; at most 25 a CPU each
+100ms).

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
+	"github.com/cilium/ebpf/features"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
@@ -22,6 +24,7 @@ type TLSMetaTracer struct {
 	links    []link.Link
 	rb       *ringbuf.Reader
 	counters *ebpf.Map
+	taskRegs bool
 }
 
 // tlsMetaPoll is how often the reader reads the ring when no record woke it.
@@ -53,11 +56,20 @@ func OpenTLSMetaTracer(target Target) (*TLSMetaTracer, error) {
 	if err := spec.Variables["wake_bytes"].Set(uint64(ring.MaxEntries / 4)); err != nil {
 		return nil, fmt.Errorf("tlsmeta: set wake_bytes: %w", err)
 	}
+	// What goroutine a call is made on, for tlsverify's handshakes of Go.
+	taskRegs := !noTaskRegsForSelftest &&
+		features.HaveProgramHelper(ebpf.TracePoint, asm.FnGetCurrentTaskBtf) == nil &&
+		features.HaveProgramHelper(ebpf.TracePoint, asm.FnTaskPtRegs) == nil
+	if taskRegs {
+		if err := spec.Variables["tm_task_regs"].Set(uint32(1)); err != nil {
+			return nil, fmt.Errorf("tlsmeta: set tm_task_regs: %w", err)
+		}
+	}
 	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load tlsmeta collection: %w", err)
 	}
-	t := &TLSMetaTracer{coll: coll, counters: coll.Maps["tm_counters"]}
+	t := &TLSMetaTracer{coll: coll, counters: coll.Maps["tm_counters"], taskRegs: taskRegs}
 	targetMap := coll.Maps["tm_target_pid"]
 	if targetMap == nil || t.counters == nil {
 		t.Close()

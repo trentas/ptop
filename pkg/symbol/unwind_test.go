@@ -223,13 +223,59 @@ func TestUnwind(t *testing.T) {
 			want:  []uint64{0x1010, 0x2100},
 			end:   StackComplete,
 		},
+		{
+			// Go on arm64: each record is the word below sp and the one at it.
+			name:  "arm64: Go's frame record, under the stack pointer",
+			arch:  archARM64,
+			regs:  Regs{PC: 0x1010, SP: sp, FP: sp - 8, LR: 0x1008}, // it has called
+			stack: newStack(sp-4096, 8192).put(sp-8, sp+0x38).put(sp, 0x2020).put(sp+0x38, sp+0x78).put(sp+0x40, 0x3030).put(sp+0x78, 0),
+			max:   MaxUnwindFrames,
+			want:  []uint64{0x1010, 0x2020, 0x3030},
+			end:   StackComplete,
+		},
+		{
+			name:  "arm64: Go's record before the function's first call",
+			arch:  archARM64,
+			regs:  Regs{PC: 0x1010, SP: sp, FP: sp - 8, LR: 0x2020},
+			stack: newStack(sp-4096, 8192).put(sp-8, sp+0x38).put(sp, 0x2020).put(sp+0x38, 0),
+			max:   MaxUnwindFrames,
+			want:  []uint64{0x1010, 0x2020},
+			end:   StackComplete,
+		},
+		{
+			name:  "arm64: a leaf that keeps no frame, its caller in the link register",
+			arch:  archARM64,
+			regs:  Regs{PC: 0x1010, SP: sp, FP: sp - 8, LR: 0x2020},
+			stack: newStack(sp-4096, 8192).put(sp-8, sp+0x38).put(sp, 0x3030).put(sp+0x38, 0),
+			max:   MaxUnwindFrames,
+			want:  []uint64{0x1010, 0x2020, 0x3030},
+			end:   StackComplete,
+		},
+		{
+			name:  "arm64: a frame pointer further under the stack is another's",
+			arch:  archARM64,
+			regs:  Regs{PC: 0x1010, SP: sp, FP: sp - 16, LR: 0x1008},
+			stack: newStack(sp-4096, 8192).put(sp-16, sp+0x38).put(sp-8, 0x2020),
+			max:   MaxUnwindFrames,
+			want:  []uint64{0x1010},
+			end:   StackLost,
+		},
+		{
+			name:  "amd64: a frame pointer under the stack pointer is lost",
+			arch:  archAMD64,
+			regs:  Regs{PC: 0x1010, SP: sp, FP: sp - 8},
+			stack: newStack(sp-4096, 8192).put(sp-8, sp+0x38).put(sp, 0x2020),
+			max:   MaxUnwindFrames,
+			want:  []uint64{0x1010},
+			end:   StackLost,
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rule := c.rules.at
 			if c.rules == nil {
 				rule = func(uint64) stepRule { return stepRule{kind: stepFramePointer} }
 			}
-			got, end := unwind(c.arch, rule, code, c.regs, c.stack.mem(), c.max, nil)
+			got, end := unwind(c.arch, rule, code, func(pc, lr uint64) bool { return pc>>8 != lr>>8 }, c.regs, c.stack.mem(), c.max, nil)
 			if !slices.Equal(got, c.want) || end != c.end {
 				t.Errorf("got %#x, %v; want %#x, %v", got, end, c.want, c.end)
 			}

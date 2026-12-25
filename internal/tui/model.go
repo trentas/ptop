@@ -280,6 +280,7 @@ type Model struct {
 	dnsSource       string
 	resolverSource  string
 	tlsMetaSource   string
+	tlsVerifySource string
 	waitsSource     string
 	locksSource     string
 	signalsSource   string
@@ -378,6 +379,7 @@ func NewModel(cfg Config) Model {
 	m.dnsSource = m.collectors.Sources.DNS
 	m.resolverSource = m.collectors.Sources.Resolver
 	m.tlsMetaSource = m.collectors.Sources.TLSMeta
+	m.tlsVerifySource = m.collectors.Sources.TLSVerify
 	m.waitsSource = m.collectors.Sources.Waits
 	m.syscallsSource = m.collectors.Sources.Syscalls
 	m.ioFilesSource = m.collectors.Sources.IOFiles
@@ -1680,6 +1682,8 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.resolverSource = ""
 	case collector.SubsystemTLSMeta:
 		m.tlsMetaSource = ""
+	case collector.SubsystemTLSVerify:
+		m.tlsVerifySource = ""
 	case collector.SubsystemWaits:
 		m.waitsSource = ""
 	case collector.SubsystemThreads:

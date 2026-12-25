@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -248,6 +249,85 @@ func checkUnwind(g *grader, _ int) {
 	g.check("unwind", "stripped: the stack ends at the thread's start", s.StackEnd == symbol.StackComplete,
 		"complete", s.StackEnd.String())
 	checkUnwindCensus(g, sr)
+	checkUnwindGo(g)
+}
+
+// ─── Go: frame pointers, and no .eh_frame ───────────────────────────────────
+//
+// On arm64 Go keeps its frame record under the stack pointer, which the unwinder
+// took for another stack's: every stack of a Go program was its leaf. The
+// program is this binary, with a chain whose leaf keeps a frame and one whose
+// leaf keeps none. That one's caller is in no frame record; on arm64 the link
+// register has it.
+
+const unwindGoPeer = "unwindgo:"
+
+var unwindGoSink uint64
+
+//go:noinline
+func goBurnFramed(n uint64) uint64 {
+	var b [64]uint64
+	for i := range n {
+		b[i%64] += i * i
+	}
+	return b[n%64] + goBurnBare(1)
+}
+
+// goBurnBare calls nothing and keeps nothing on the stack.
+//
+//go:noinline
+func goBurnBare(n uint64) uint64 {
+	x := n
+	for i := range n {
+		x = x*31 + i
+	}
+	return x
+}
+
+//go:noinline
+func goFramedCaller() uint64 { return goBurnFramed(1<<16) + 1 }
+
+//go:noinline
+func goBareCaller() uint64 { return goBurnBare(1<<16) + 1 }
+
+//go:noinline
+func goBurnBoth() { unwindGoSink += goFramedCaller() + goBareCaller() }
+
+func runUnwindGo() {
+	fmt.Println("ready")
+	_, _ = os.Stdin.Read(make([]byte, 1))
+	ms, _ := strconv.Atoi(os.Args[2])
+	for end := time.Now().Add(time.Duration(ms) * time.Millisecond); time.Now().Before(end); {
+		goBurnBoth()
+	}
+	fmt.Println("done")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	os.Exit(0)
+}
+
+func checkUnwindGo(g *grader) {
+	r, err := runUnwind("/proc/self/exe", "go", 2*time.Second, peerEnv+"="+unwindGoPeer)
+	if err != nil {
+		g.broken("unwind", "run the Go program", err)
+		return
+	}
+	bare := []string{"main.goBurnBare", "main.goBareCaller", "main.goBurnBoth"}
+	if runtime.GOARCH != "arm64" {
+		// No register names the caller of a leaf with no frame there.
+		bare = bare[:1]
+	}
+	for _, chain := range [][]string{{"main.goBurnFramed", "main.goFramedCaller", "main.goBurnBoth"}, bare} {
+		s, ok := r.sites[chain[0]]
+		if !g.check("unwind", "Go: a site for "+chain[0], ok, chain[0], siteNames(r)) {
+			continue
+		}
+		fs := frameFuncs(s.Stack)
+		g.check("unwind", "Go: its callers, to the program's start", hasPrefix(fs, chain) && slices.Contains(fs, "runtime.main") && s.StackEnd == symbol.StackComplete,
+			strings.Join(chain, " < ")+" … < runtime.main, complete", strings.Join(fs, " < ")+", "+s.StackEnd.String())
+	}
+	g.check("unwind", "Go: nearly every stack is whole", r.total > 0 && r.ends.Complete*100 >= r.total*97,
+		fmt.Sprintf("≥ 97%% of %d", r.total), fmt.Sprint(r.ends.Complete))
+	checkUnwindCensus(g, r)
 }
 
 // buildCXX compiles source as dir/name with the first C++ compiler found.
@@ -289,9 +369,10 @@ func checkUnwindCensus(g *grader, r unwindRun) {
 
 // runUnwind runs the fixture's modes for d under the CPU profile, and keeps
 // what the collector published until two readings after the fixture is done.
-func runUnwind(bin, modes string, d time.Duration) (unwindRun, error) {
+func runUnwind(bin, modes string, d time.Duration, env ...string) (unwindRun, error) {
 	out := unwindRun{sites: map[string]collector.CPUSite{}, byModule: map[string]collector.CPUSite{}}
 	cmd := exec.Command(bin, modes, fmt.Sprint(d.Milliseconds()))
+	cmd.Env = append(os.Environ(), env...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return out, err

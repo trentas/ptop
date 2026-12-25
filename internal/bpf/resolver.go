@@ -111,31 +111,13 @@ func OpenResolverTracer(pid int) (*ResolverTracer, error) {
 	}
 	t.rb.SetDeadline(time.Now().Add(resolverPoll))
 
-	// attach takes the sites of one file, all of them or none.
 	attach := func(path string, sites ...uprobeSite) error {
-		ex, err := link.OpenExecutable(path)
-		if err != nil {
-			return fmt.Errorf("open %s: %w", path, err)
+		u, links, err := attachUprobeSites(spec, coll, path, pid, sites...)
+		if u != nil {
+			t.uprobes = append(t.uprobes, u)
 		}
-		var progs []string
-		for _, s := range sites {
-			progs = append(progs, s.prog)
-		}
-		u := newUprobeLinker(spec, coll, ex, pid, progs...)
-		t.uprobes = append(t.uprobes, u)
-		first := len(t.links)
-		for _, s := range sites {
-			l, err := u.attach(s)
-			if err != nil {
-				for _, l := range t.links[first:] {
-					_ = l.Close()
-				}
-				t.links = t.links[:first]
-				return uprobeAttachError("attach "+s.String(), err)
-			}
-			t.links = append(t.links, l)
-		}
-		return nil
+		t.links = append(t.links, links...)
+		return err
 	}
 	if libcErr == nil {
 		// The return first: a call between the two attaches is not seen.

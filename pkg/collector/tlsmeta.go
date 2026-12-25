@@ -73,14 +73,19 @@ type tlsConn struct {
 	hello   bool // a ClientHello was read
 	done    bool // the server's flight ended (TLS 1.2): it was not resumed
 	counted bool
+
+	verify    bpf.TLSVerifyInfo // what the library was told of it; ID 0: not known
+	verifyDue bool              // a client's, and that is still to come
+	helloAt   uint64
 }
 
 type tlsMetaAgg struct {
-	conns map[uint64]*tlsConn
-	rows  map[TLSHandshakeKey]uint64
-	http  map[netip.AddrPort]uint64
-	out   TLSHandshakes // the totals; no list in it
-	swept uint64
+	verify *tlsVerifyAgg // nil without the tlsverify probe
+	conns  map[uint64]*tlsConn
+	rows   map[TLSHandshakeKey]uint64
+	http   map[netip.AddrPort]uint64
+	out    TLSHandshakes // the totals; no list in it
+	swept  uint64
 }
 
 func newTLSMetaAgg() *tlsMetaAgg {
@@ -116,6 +121,19 @@ func (a *tlsMetaAgg) add(e bpf.TLSMetaEvent) {
 			a.http[r]++
 		} else {
 			a.out.HTTPUntracked++
+		}
+		return
+	}
+	if e.Kind == bpf.TLSMetaVerify || e.Kind == bpf.TLSMetaResult {
+		switch c := a.conns[e.Sock]; {
+		case a.verify == nil:
+		case e.Kind == bpf.TLSMetaResult:
+			a.verify.result(e.Verify.ID)
+		case e.Sock == 0 && e.TsNs >= a.verify.from:
+			a.verify.count(e.Verify, "", "")
+		case c != nil:
+			c.verify = e.Verify
+			a.verify.join(c)
 		}
 		return
 	}
@@ -245,6 +263,7 @@ func (a *tlsMetaAgg) message(c *tlsConn, dir int, typ uint8, b []byte) {
 		c.key.SNI, c.key.ECH = sni, ech
 		if dir == 1 {
 			c.key.Role, c.key.Remote = TLSClient, c.remote.String()
+			a.verify.hello(c)
 		} else {
 			c.key.Role, c.key.LocalPort = TLSServer, c.lport
 		}
@@ -304,6 +323,7 @@ func (a *tlsMetaAgg) advance(now uint64) {
 	}
 	a.swept = now
 	for k, c := range a.conns {
+		a.verify.overdue(c, now)
 		switch {
 		case !c.counted && now > c.last+uint64(TLSHandshakeTimeout):
 			a.settle(c, TLSUnanswered)

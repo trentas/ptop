@@ -33,6 +33,8 @@ own. `ptop --caps` answers for the kernel it runs on.
 | resolver (libc) | active | active | active | active | active | active | active |
 | resolver (Go) | active | active | active | active | active | active | active |
 | tlsmeta | active | active | active | active | active | active | active |
+| tlsverify (OpenSSL) | active | active | active | active | active | active | active |
+| tlsverify (Go) | **unsupported** | active | active | active | active | active | active |
 | syscalls | active | active | active | active | active | active | active |
 | futex | active | active | active | active | active | active | active |
 | security | active | active | active | active | active | active | active |
@@ -48,9 +50,9 @@ own. `ptop --caps` answers for the kernel it runs on.
 
 Notes:
 
-- offcpu, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in
+- offcpu, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
   Kernels: 5.10
-- waits, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in
+- waits, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
   Kernels: 5.10
 - waits, active: every snapshot walks every task on the host: this kernel takes no process to iterate (6.1+); no socket list: unsupported: the socket list needs a kernel that links an iterator to one process (6.1+)
   Kernels: 5.15
@@ -58,9 +60,11 @@ Notes:
   Kernels: 5.10, 5.15
 - network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)
   Kernels: 6.1
+- tlsverify (Go), unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
+  Kernels: 5.10
 - tls, active: --tls-classify: counts by class and destination, never the text
   Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
-- startup, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in
+- startup, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
   Kernels: 5.10
 - node, partial: credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
   Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
@@ -81,6 +85,8 @@ Notes:
 | resolver (libc) | active | active | active | active | active | active | active |
 | resolver (Go) | active | active | active | active | active | active | active |
 | tlsmeta | active | active | active | active | active | active | active |
+| tlsverify (OpenSSL) | active | active | active | active | active | active | active |
+| tlsverify (Go) | **unsupported** | active | active | active | active | active | active |
 | syscalls | active | active | active | active | active | active | active |
 | futex | **active, no event** | active | active | active | active | active | active |
 | security | active | active | active | active | active | active | active |
@@ -96,9 +102,9 @@ Notes:
 
 Notes:
 
-- offcpu, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in
+- offcpu, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
   Kernels: 5.10
-- waits, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in
+- waits, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
   Kernels: 5.10
 - waits, active: every snapshot walks every task on the host: this kernel takes no process to iterate (6.1+); no socket list: unsupported: the socket list needs a kernel that links an iterator to one process (6.1+)
   Kernels: 5.15
@@ -108,9 +114,11 @@ Notes:
   Kernels: 5.10, 5.15
 - network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)
   Kernels: 6.1
+- tlsverify (Go), unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
+  Kernels: 5.10
 - tls, active: --tls-classify: counts by class and destination, never the text
   Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
-- startup, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in
+- startup, unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
   Kernels: 5.10
 - node, partial: credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS not attached (fexit udp_recvmsg: this kernel has no BPF trampolines (arm64 has them since 6.4)): no DNS failure is seen
   Kernels: 5.10, 5.15, 6.1

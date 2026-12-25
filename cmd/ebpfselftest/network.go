@@ -80,6 +80,10 @@ func runPeer(spec string) {
 		runIOWaitReader(strings.TrimPrefix(spec, iowaitPeer)) // the iowait case's reader (#204)
 	case spec == tlsMetaGoPeer:
 		runTLSMetaGo() // the tlsmeta case's Go program (#215)
+	case spec == tlsVerifyGoPeer:
+		runTLSVerifyGo() // the tlsverify case's Go program (#215)
+	case spec == unwindGoPeer:
+		runUnwindGo() // the unwind case's Go program (#221)
 	case strings.HasPrefix(spec, treeLeafPeer):
 		runTreeLeaf(strings.TrimPrefix(spec, treeLeafPeer)) // the tree case's leaf (#226)
 	case strings.HasPrefix(spec, treeExecPeer):

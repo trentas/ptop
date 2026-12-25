@@ -2,6 +2,7 @@ package bpf
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 )
 
@@ -15,6 +16,27 @@ const (
 	TLSMetaLost  uint8 = 2 // the records could not be followed any further
 	TLSMetaLate  uint8 = 3 // the first thing seen was application data
 	TLSMetaHTTP  uint8 = 4 // an HTTP request in the clear; none of it is here
+
+	// Of tlsverify.bpf.c, with a TLSVerifyInfo: Data is empty.
+	TLSMetaVerify uint8 = 5 // what the library was told of a client's handshake
+	TLSMetaResult uint8 = 6 // the program asked for the verdict on one
+)
+
+// TLSVerifyInfo is what a TLS library was told of a handshake: struct tv_info in
+// programs/tlsverify.bpf.h.
+type TLSVerifyInfo struct {
+	ID     uint64 // of the handshake, never 0
+	Copy   uint64 // of the stack it was begun from; 0: none
+	Lib    uint8  // TLSLib*
+	Checks bool   // the library refuses a certificate it cannot verify
+	Custom bool   // the program gave it a check of its own
+}
+
+const (
+	TLSLibOpenSSL uint8 = 1
+	TLSLibGo      uint8 = 2
+
+	tlsVerifyInfoSize = 24
 )
 
 // TLSMetaEvent is one piece of a handshake. Data is whole TLS records of type
@@ -22,7 +44,7 @@ const (
 // program's chunks cut them, and never a record that carries application data.
 type TLSMetaEvent struct {
 	TsNs   uint64
-	Sock   uint64 // the socket's inode number
+	Sock   uint64 // the socket's inode number; 0: a handshake through memory has none
 	TGID   uint32
 	Ret    int32 // TLSMetaEnd: the errno negated, or 0: the peer closed
 	Family uint16
@@ -32,6 +54,7 @@ type TLSMetaEvent struct {
 	Send   bool
 	RAddr  [16]byte
 	Data   []byte // a slice of the record
+	Verify TLSVerifyInfo
 }
 
 const tlsMetaHeaderSize = 56
@@ -58,6 +81,14 @@ func ParseTLSMetaEvent(raw []byte) (TLSMetaEvent, error) {
 		return e, fmt.Errorf("tlsmeta event: %d bytes of data in %d", n, len(raw)-tlsMetaHeaderSize)
 	}
 	e.Data = raw[tlsMetaHeaderSize : tlsMetaHeaderSize+n]
+	if e.Kind == TLSMetaVerify || e.Kind == TLSMetaResult {
+		if n < tlsVerifyInfoSize {
+			return e, fmt.Errorf("short tlsverify event: %d bytes", n)
+		}
+		d := e.Data
+		e.Verify = TLSVerifyInfo{ID: le.Uint64(d), Copy: le.Uint64(d[8:]), Lib: d[16], Checks: d[17] != 0, Custom: d[18] != 0}
+		e.Data = nil
+	}
 	return e, nil
 }
 
@@ -66,3 +97,8 @@ type TLSMetaCounts struct {
 	RingLost uint64 // records the ring had no room for
 	Unread   uint64 // connections whose records could not be followed
 }
+
+// ErrNoTLSVerify is a target whose handshakes nothing here can read the setting
+// of: no OpenSSL is mapped, and its program is not a Go one that calls crypto/tls
+// as a client.
+var ErrNoTLSVerify = errors.New("no libssl is mapped, and the program has no Go TLS client")

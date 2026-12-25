@@ -88,6 +88,8 @@ var probeCases = []probeCase{
 			return r.Role == collector.TLSClient && r.SNI == matrixSNI && r.Version == 0x0304 && r.Group == 0x001d
 		})
 	}},
+	{"tlsverify (OpenSSL)", collector.SubsystemTLSVerify, "c", withTLSMeta, unverified(collector.TLSLibraryOpenSSL, "begin_tls")},
+	{"tlsverify (Go)", collector.SubsystemTLSVerify, "go", withTLSMeta, unverified(collector.TLSLibraryGo, "main.matrixTLS")},
 	{"syscalls", collector.SubsystemSyscalls, "go", nil, func(v any) bool {
 		s, _ := v.([]collector.SyscallEvent)
 		return any1(s, func(s collector.SyscallEvent) bool { return s.Name == "getppid" && s.Count > 0 && s.LatencyNs > 0 })
@@ -127,6 +129,20 @@ var probeCases = []probeCase{
 			return d.Dir == "write" && len(d.Counts) == 1 && d.Counts[0].Class == collector.DataClassEmail
 		})
 	}},
+}
+
+// withTLSMeta runs the probe tlsverify counts beside.
+func withTLSMeta(c *collector.SetConfig) { c.Disable[collector.SubsystemTLSMeta] = false }
+
+// unverified wants a handshake that takes any certificate, and the function that
+// began it.
+func unverified(lib collector.TLSLibrary, site string) func(any) bool {
+	return func(v any) bool {
+		t, _ := v.(collector.TLSVerification)
+		return any1(t.Rows, func(r collector.TLSVerifyRow) bool {
+			return r.Library == lib && !r.Checked && r.Remote != "" && any1(r.Sites, func(s collector.TLSVerifySite) bool { return s.Site.Func == site })
+		})
+	}
 }
 
 // noopExit is what `-noop` exits with.
@@ -182,7 +198,7 @@ func runCell(kernel string, t targets, wait time.Duration, only string) (kernelm
 		fmt.Fprintf(os.Stderr, "kernelmatrix: %-12s %-11s %-8s %-7s %5.1fs %s\n", row.Collector, row.State, row.Source, row.Event, time.Since(t0).Seconds(), row.Detail)
 	}
 	for _, c := range probeCases {
-		if only != "" && c.name != only {
+		if only != "" && c.name != only && c.subsystem != only {
 			continue
 		}
 		t0 := time.Now()

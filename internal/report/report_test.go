@@ -80,6 +80,8 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_TlsClassification{TlsClassification: p}
 	case *pb.TlsHandshakes:
 		e.Payload = &pb.Event_TlsHandshakes{TlsHandshakes: p}
+	case *pb.TlsVerification:
+		e.Payload = &pb.Event_TlsVerification{TlsVerification: p}
 	default:
 		panic("ev: unhandled payload type")
 	}

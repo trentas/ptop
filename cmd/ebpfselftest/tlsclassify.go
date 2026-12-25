@@ -677,7 +677,7 @@ func tlsCaller(port int, msgs [][]byte) error {
 
 // selfSigned makes an ECDSA certificate for 127.0.0.1, as PEM files in dir
 // and as a tls.Certificate.
-func selfSigned(dir string) (tls.Certificate, string, string, error) {
+func selfSigned(dir string, edit ...func(*x509.Certificate)) (tls.Certificate, string, string, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return tls.Certificate{}, "", "", err
@@ -690,6 +690,9 @@ func selfSigned(dir string) (tls.Certificate, string, string, error) {
 		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	for _, f := range edit {
+		f(tmpl)
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {

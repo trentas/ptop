@@ -143,6 +143,9 @@ ptop/
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
 │   │   │   ├── tlsmeta.bpf.c      TLS handshakes, on raw_syscalls: handshake, alert and change_cipher_spec records of the target's TCP sockets, never application data (#215)
 │   │   │   ├── waitclass.bpf.h    what a sleeping thread waits on: the syscall, the fd's class, the kernel's flags; offcpu's and startup's (#228, #243)
+│   │   │   ├── tlsverify.bpf.c    whether a TLS client verifies the certificate: libssl's SSL_do_handshake, Go's clientHandshake (#215)
+│   │   │   ├── tlsverify.bpf.h    a thread's handshake under way, shared with tlsmeta.bpf.c, which finds its socket
+│   │   │   ├── tlsmeta.bpf.h      tlsmeta's record and ring
 │   │   │   ├── startup.bpf.c      a command's start: thread time by milestone, connects, the first accept (#243)
 │   │   │   ├── dns.bpf.c           DNS messages on port 53, on raw_syscalls: header and question (#237); the answers to A and AAAA, for the names of connections (#217)
 │   │   │   ├── dnsmsg.bpf.h       a DNS message's record, and its question copied a label at a time: dns and nodedns (#237)
@@ -199,6 +202,8 @@ ptop/
 │   │   ├── libc.go                is a mapped file the libc, by its name (build-tag-free)
 │   │   ├── tlsmeta.go             TLS handshake records: the loader, the ring read raw (#215)
 │   │   ├── tlsmeta_spec.go        the record and its parser (build-tag-free)
+│   │   ├── tlsverify.go           the libssl and Go lanes, on tlsmeta's maps and ring (#215)
+│   │   ├── openssl.go             where a libssl keeps its verify mode, read from its own accessors' code; Go's Conn by version (build-tag-free)
 │   │   ├── threads.go             sched_switch loader; Totals() adds the open interval
 │   │   ├── offcpu.go              the classifier, loaded into the threads tracer's tail-call slot (#228)
 │   │   ├── offcpu_spec.go         the class layout and the readings (build-tag-free)
@@ -330,6 +335,8 @@ ptop/
 │       ├── startup_ebpf.go        one Startup, when the window ends
 │       ├── tlsmeta.go             the handshake's records and messages parsed, and what became of it (build-tag-free, #215)
 │       ├── tlsmeta_ebpf.go        TLSHandshakes every second
+│       ├── tlsverify.go           handshakes joined with what their library was told (build-tag-free, #215)
+│       ├── tlsverify_ebpf.go      TLSVerification every second
 │       ├── gopause_ebpf.go        GoPauses every second (#175)
 │       ├── jvmpause_ebpf.go       JVMPauses every second; a lane that did not attach is nil (#189)
 │       ├── iowait_proc.go         field 42 of every thread's stat; fails when the kernel accounts nothing (#204)
@@ -732,6 +739,13 @@ OpenTelemetry eBPF profiler's design) and this one, and why.
     there could name a wrong caller.
   - On arm64 the leaf's caller can be in LR, and only the first frame's is.
     PAC bits are masked.
+    - A frame-pointer step takes LR when it names another function than the
+      pc's, and the frame record does not name the same caller. After a call,
+      LR holds an address of the function's own.
+  - Go on arm64 keeps its frame record in the word below sp and the one at it,
+    so the frame pointer is `sp - 8`. The first version took any frame pointer
+    under sp for lost: 196 of 197 stacks of a Go program were its leaf, in the
+    CPU profile and in every copied lane. Its own fixtures were C and C++.
   - Every step must raise sp and land in code, or the stack ends `lost`.
   - Rules are cached by address, up to 65,536.
 - **How a stack ended is on the wire** (`StackEnd`): `complete` (the thread's
@@ -767,12 +781,12 @@ OpenTelemetry eBPF profiler's design) and this one, and why.
   CPU the target runs on at 99Hz. ptop pays +0.1 to +0.2 points of a core.
   Other tasks' samples return at the filter as before.
 - **What it cannot do:**
-  - The vDSO's `.eh_frame` is not read. On arm64 its frame-pointer step loses
-    the exact sp, and the next CFI rule ends the stack: 5–17 lost in ~4,300
-    samples on the fixture.
-  - An arm64 PLT stub has no FDE. Its frame-pointer step skips the stub's
-    caller, the one known case of a stack that reads `complete` and misses a
-    frame.
+  - The vDSO's `.eh_frame` is not read. On arm64 a sample past its first call
+    takes a frame-pointer step, which loses the exact sp, and the next CFI rule
+    ends the stack.
+  - A stack that reads `complete` can miss one frame, its leaf's caller:
+    - on x86-64, where a Go leaf keeps no frame. No register names its caller;
+    - on arm64, in a PLT stub, which has neither an FDE nor a name.
   - A 32-bit process gets the leaf alone.
   - Interpreted and JIT frames are the runtime's until their issues land.
 
@@ -795,8 +809,14 @@ Its controls:
 - stripped, the fixture's frames must be `module_offset` with its build-id,
   the stack still `complete`.
 
+A Go program (this binary) plants two more chains, one whose leaf keeps a frame
+and one whose leaf keeps none. Both must reach `runtime.main`, and 97% of its
+stacks be `complete`.
+
 On the arm64 dev host (7.3), 30 of 30. Each rule undone fails its own check:
 - the reader woken per record: 1059 samples for 1170;
+- a frame pointer under sp lost: every Go stack is its leaf;
+- LR not looked at: the bare leaf's caller is skipped, on arm64;
 - the personality pointer refused: the qsort chain ends `lost`, and the C++
   chain reads `cxx_level_b` straight into libc's thread start, a wrong stack;
 - `cpukernel`'s arithmetic burn read 6.4% kernel-mode with the reader woken
@@ -1805,6 +1825,73 @@ On the arm64 dev host (7.3), 23 of 23. Each rule undone fails its own check:
 - a resumed session not told; an alert given to the wrong side; the name's case
   kept; a private address listed; a caller's address kept; a second request on
   one connection counted.
+
+### Whether a client verifies the certificate (#215)
+
+A client that takes any certificate sends what a careful one sends. `tlsverify`
+reads it from the library, as each handshake begins, and names the function that
+began the ones that take anything. Pid mode, beside `tlsmeta`.
+
+- **At the handshake, not where it was set.** A service sets its context at its
+  start, long before ptop attaches. So the site is where the connection is made,
+  not where `SSL_CTX_set_verify` was called.
+- **OpenSSL's field is found in its own code** (`internal/bpf/openssl.go`). The
+  verify mode is at 0x560 of an SSL in 1.1.1, 0x968 in 3.0, 0x950 in 3.5 and
+  0x9a0 in 4.1. `SSL_get_verify_mode` is a load of it, so its machine code says
+  where. Ten builds are in the test, and BoringSSL's accessor is refused. An
+  accessor that is not a load is a gap, never a guess.
+- **Go's is in the Conn's Config,** at a place that moved in 1.21 with QUIC's
+  field. An ENTRY uprobe on `clientHandshake` (#154).
+- **`tlsmeta` finds the socket.** The library's call notes what it was told by its
+  thread, or its goroutine, and the ClientHello's send takes it
+  (`tlsverify.bpf.h`). A goroutine can wake on another thread before it writes.
+  - A handshake through a memory BIO has no socket on its thread. It is reported
+    at its end, with no remote, and its ClientHello is `not_read`.
+- **`handshakes` = the rows with a remote + `not_read` + `pending` +
+  `untracked`.** One made by a library nobody watches is in `not_read`, so
+  "0 unchecked" can be read against what was seen.
+- **They count from the attach** (`tlsVerifyAgg.from`). The ring still holds
+  ClientHellos of before it, and a Python client that dialled 100 times a second
+  read 1 to 5 of those as `not_read`.
+- **A callback counts only with `SSL_VERIFY_PEER`.** Without it the library goes on
+  whatever the callback answers. CPython 3.12 has one on every context, and
+  `CERT_NONE` read as a program that checks by itself.
+- **No verdict.** nginx sets `SSL_VERIFY_NONE`, asks `SSL_get_verify_result` and
+  refuses by it. `curl -k` asks and goes on. `result_read` says it was asked.
+- **What it cannot say:**
+  - A handshake `SSL_write` or `SSL_read` begins by itself, after
+    `SSL_set_connect_state`, does not go through `SSL_do_handshake`: Node's. An
+    OpenSSL in a static binary, BoringSSL, rustls, Java. All `not_read`.
+  - A libssl loaded after the attach.
+  - Whether the host's name is compared, and
+    `SSL_CTX_set_cert_verify_callback`.
+  - `net/http` shakes hands on a goroutine of its own, which has no frame of the
+    application's: such a site has a stack and no `call_site`.
+- **The cost** (`bench/results/2026-12-25-aarch64-tlsverify-cost.txt`): ~4µs an
+  OpenSSL handshake.
+
+The selftest's `tlsverify` case runs an OpenSSL program (`testdata/tlsverify.c`)
+and a Go one against TLS servers in the selftest. It plants, each a count of its
+own: any certificate taken, from two functions and with the verdict asked, a
+verified one, a refused one, a callback, a non-blocking handshake in turns, one
+through memory, one that `SSL_write` begins, and callers of the program's own
+listener by both ways. In Go: the same with `InsecureSkipVerify`,
+`VerifyConnection` and `VerifyPeerCertificate`, and `net/http`.
+
+On the arm64 dev host (7.3), 15 of 15. Each rule undone fails its own check:
+- a server's handshakes taken: rows nobody made;
+- the end of a call not noted: what `SSL_write` begins is given the last call's;
+- a call made again taken for a new handshake: the one through memory has no
+  site;
+- a callback counted without `SSL_VERIFY_PEER`: a program that takes anything
+  reads as checking by itself;
+- the verdict asked twice counted twice;
+- a freed SSL not forgotten: the next one at its address is not read;
+- one through memory not reported, or one with a socket reported twice;
+- the mode, `InsecureSkipVerify` or a callback ignored;
+- a goroutine told by its thread: no Go handshake is read;
+- the TLS library's own frames kept: `crypto/tls` is the site;
+- one with no library never given up on: 12 pending.
 
 ### A probe that attached can still miss calls (#210)
 
@@ -4425,7 +4512,7 @@ get wrong. The level survives only to refuse the root.
 Two caveats worth knowing before extending this:
 
 - **The uprobe collectors are pid-bound.** `heap` (#53), `tls` (#55) and
-  `resolver` (#217) attach to a libc/libssl mapped into one process (`resolveLibc`, `resolveLibSSL`,
+  `resolver` (#217) and `tlsverify` (#215) attach to a libc/libssl mapped into one process (`resolveLibc`, `resolveLibSSL`,
   `link.UprobeOptions{PID: pid}`), so they take a pid, not a `Target`, and have
   no cgroup-wide equivalent.
 - **Cgroup-mode pids are root-namespace pids.** A subtree can span pid
@@ -4939,7 +5026,8 @@ hide a call from a grep:
   #237): a hit in `node_dns_ports`, which the Go loader fills with 53. It counts
   as a stash only while no program writes it.
 - **The programs that read are pinned** (`userReadPrograms`): the four lanes
-  that copy a sampled stack (futex, heap, offcpu, security, #221), dns's two
+  that copy a sampled stack (futex, heap, offcpu, security, #221), tlsverify's
+  two (a library's setting, and the stack, #215), dns's two
   (a message's header and question, #237), nodedns's four (the same),
   resolver's two (the name and the list, #217), startup's two (a poll's one fd, the
   address a send names, #243), tlsmeta's exit (a handshake's records, #215), io's
@@ -4972,7 +5060,7 @@ and only the first looks like a capability question:
   PMU in `perf_event_open(2)`, whose gate is `CAP_SYS_ADMIN`. **`CAP_PERFMON`
   does not satisfy it.** On a kernel that takes the uprobe multi link (#218,
   below), the uprobe probes do not take that path and need no
-  `CAP_SYS_ADMIN`; elsewhere both heap lanes, TLS, gopause, jvmpause and resolver
+  `CAP_SYS_ADMIN`; elsewhere both heap lanes, TLS, gopause, jvmpause, resolver and tlsverify
   need it — and `heap` is the only axis carrying `func` and `file:line`.
 - **A kprobe-type program** is loaded with the running kernel's version stamped
   into it, and cilium/ebpf reads that version out of the vDSO through
@@ -5088,7 +5176,7 @@ own. `docs/uprobe-multi-caps.md` measured every kind of uprobe ptop attaches
 that way on 7.0 and 7.3 without `CAP_SYS_ADMIN`, at the perf path's cost.
 
 - **Every uprobe tries the multi link first** (`uprobeLinker`,
-  `uprobe_attach.go`): heap's two lanes, tls, gopause, jvmpause, resolver and the trap
+  `uprobe_attach.go`): heap's two lanes, tls, gopause, jvmpause, resolver, tlsverify and the trap
   calibration. A site the link refuses is tried on the perf path, and once the
   perf path takes one, later sites skip the link. A site neither takes
   returns the perf error with the link's beside it.

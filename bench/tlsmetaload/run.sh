@@ -6,6 +6,9 @@
 # set. And what ptop pays. As root:
 #
 #   sudo env PATH="$PATH" bench/tlsmetaload/run.sh <ptop>
+#   sudo env PATH="$PATH" ARMS="none tlsmeta tlsmeta+verify" ROUNDS=12 PAIRS=3000 bench/tlsmetaload/run.sh <ptop>
+#
+# The second is what tlsverify adds to a handshake.
 #
 # The target and its TLS server have a CPU each. Arms rotate within a round.
 set -eu
@@ -16,14 +19,15 @@ trap 'rm -rf "$D"' EXIT
 cc -O2 -o "$D/load" "$HERE/tlsmetaload.c" -lssl -lcrypto
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$D/key" -out "$D/cert" -subj /CN=bench -days 2 2>/dev/null
 ALL=cpu,cpuprof,dns,fd,gopause,heap,jvmpause,lifecycle,memory,modules,network,offcpu,security,signals,threads,waits
-declare -A OFF=([none]="" [tlsmeta]="$ALL,syscalls,io,futex" [three]="$ALL,tlsmeta" [three+tlsmeta]="$ALL")
-NAMES=(none tlsmeta three three+tlsmeta)
+declare -A OFF=([none]="" [tlsmeta]="$ALL,tlsverify,syscalls,io,futex" [three]="$ALL,tlsverify,tlsmeta" [three+tlsmeta]="$ALL,tlsverify" [tlsmeta+verify]="$ALL,syscalls,io,futex")
+read -ra NAMES <<<"${ARMS:-none tlsmeta three three+tlsmeta}"
+N=${#NAMES[@]}
 printf '%5s %-14s %13s %14s %15s %11s %12s\n' round arm "handshake ns" "write+read ns" "connection ns" "getppid ns" "ptop cpu ms"
 for ((round = 0; round < ROUNDS; round++)); do
-	for i in 0 1 2 3; do
-		name=${NAMES[$(((i + round) % 4))]}
+	for ((i = 0; i < N; i++)); do
+		name=${NAMES[$(((i + round) % N))]}
 		rm -f "$D/in" "$D/out"; mkfifo "$D/in" "$D/out"
-		taskset -c 0 "$D/load" "$D/cert" "$D/key" 3000 300000 <"$D/in" >"$D/out" &
+		taskset -c 0 "$D/load" "$D/cert" "$D/key" "${HANDSHAKES:-3000}" "${PAIRS:-300000}" <"$D/in" >"$D/out" &
 		LOAD=$!
 		exec 7>"$D/in" 8<"$D/out"
 		read -r _ <&8

@@ -2023,6 +2023,71 @@ type CgroupTargeter interface {
 	StartCgroup(spec string) error
 }
 
+// TLSVerification is whether the target's TLS clients verify the server's
+// certificate, cumulative since the attach (#215): what the library was told, read
+// as each handshake began. The handshakes are those of TLSHandshakes the target
+// made as a client:
+//
+//	Handshakes = the rows' with a Remote + NotRead + Pending + Untracked
+type TLSVerification struct {
+	Timestamp time.Time
+	// OpenSSL and Go say which of the two is watched. The handshakes of another
+	// library are in NotRead.
+	OpenSSL, Go bool
+
+	Handshakes uint64
+	Rows       []TLSVerifyRow // the ones that verify nothing first, then most first
+	NotRead    uint64         // made by no call that is watched
+	Pending    uint64
+	Untracked  uint64 // no room for a row
+}
+
+// TLSLibrary is what made a handshake: bpf.TLSLib*.
+type TLSLibrary uint8
+
+const (
+	TLSLibraryOpenSSL TLSLibrary = 1
+	TLSLibraryGo      TLSLibrary = 2 // crypto/tls
+)
+
+// TLSVerifyKey is what a row's handshakes agree in.
+type TLSVerifyKey struct {
+	Library TLSLibrary
+	// Checked: the library refuses a certificate it cannot verify. Whether the
+	// name in it is compared too is not said: OpenSSL is told that apart.
+	Checked bool
+	// CustomCheck: the program gave the library a check of its own that it runs,
+	// which can take what the library would refuse, or refuse what it would take.
+	// Of OpenSSL, only with Checked: a callback changes nothing without it.
+	CustomCheck bool
+	Remote      string // "ip:port"; empty: a handshake through memory
+	SNI         string
+}
+
+type TLSVerifyRow struct {
+	TLSVerifyKey
+	Count uint64
+	// ResultRead is the handshakes whose verdict the program asked OpenSSL for.
+	// What it did with it is not known.
+	ResultRead uint64
+	// Sites is where the handshakes that are not Checked, or have a CustomCheck,
+	// were begun, by stack copies: Copies of the Count have one.
+	Sites        []TLSVerifySite
+	OmittedSites int
+	Copies       uint64
+}
+
+// TLSVerifySite is one call that begins handshakes.
+type TLSVerifySite struct {
+	Count     uint64
+	Site      symbol.Frame // the first frame that is not the TLS library's
+	SiteKnown bool
+	Stack     []symbol.Frame // leaf first, 32 at most
+	// StackDepth is how many frames there were, and StackEnd how they ended.
+	StackDepth int
+	StackEnd   symbol.StackEnd
+}
+
 // Resolver is what the target asked its resolver for, cumulative since the
 // attach (#217): the calls to getaddrinfo of its libc, and the names a Go
 // program dialled. An address asked for by its number is in no count.

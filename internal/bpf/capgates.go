@@ -252,6 +252,8 @@ var ebpfCollectors = []struct {
 	{"startup", attachTracepoint, false},
 	// The TLS handshakes' records, at the same calls (#215).
 	{"tlsmeta", attachTracepoint, false},
+	// The library's side of them, by uprobes, beside tlsmeta's programs (#215).
+	{"tlsverify", attachUprobe, false},
 	// A task iterator, plus the threads probe's tracepoints, which say when
 	// each wait began (#244).
 	{"waits", attachIter | attachTracepoint, false},
@@ -644,7 +646,7 @@ func trailer(s CapStatus) string {
 	if s.UprobeMulti {
 		fmt.Fprintln(&b, "  This kernel took a uprobe multi link without CAP_SYS_ADMIN, so the set leaves")
 		fmt.Fprintln(&b, "  it out. A kernel that refuses the link (before 6.6, or one that gates it later)")
-		fmt.Fprintln(&b, "  needs it back for heap, tls, gopause, jvmpause and resolver: run --caps on each kernel.")
+		fmt.Fprintln(&b, "  needs it back for heap, tls, gopause, jvmpause, resolver and tlsverify: run --caps on each kernel.")
 		return b.String()
 	}
 	fmt.Fprintln(&b, "  CAP_SYS_ADMIN is close to root in practice, and in a container sharing the")

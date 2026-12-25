@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"strconv"
-	"strings"
 )
 
 // The records of resolver.bpf.c, and what its loader has to know of a Go
@@ -88,25 +86,13 @@ type ResolverCounts struct {
 // counts the dials it cannot read. An error for a version whose functions take
 // their arguments on the stack.
 func goNetworkOffset(version, goarch string) (uint64, error) {
-	minor := -1
-	if rest, ok := strings.CutPrefix(version, "go1."); ok {
-		end := 0
-		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
-			end++
-		}
-		if n, err := strconv.Atoi(rest[:end]); err == nil {
-			minor = n
-		}
-	}
-	oldest := 17 // the register calling convention
-	if goarch == "arm64" {
-		oldest = 18
+	minor, err := goRegisterABI(version, goarch)
+	if err != nil {
+		return 0, err
 	}
 	switch {
 	case minor == -1: // a development build
 		return 144, nil
-	case minor < oldest:
-		return 0, fmt.Errorf("%s passes arguments on the stack", version)
 	case minor <= 19:
 		return 96, nil
 	case minor == 20: // ControlContext
