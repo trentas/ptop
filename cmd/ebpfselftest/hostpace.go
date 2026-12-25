@@ -250,10 +250,16 @@ func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error),
 		var fastPace, fastKHz float64
 		if fastPace, fastKHz, err = at(hi); err == nil {
 			want, got := fastKHz/slowKHz, slowPace/fastPace
-			if !clockFollowed(slowKHz, fastKHz) {
+			why := ""
+			if cpuinfo, _ := os.ReadFile("/proc/cpuinfo"); underHypervisor(string(cpuinfo)) {
+				why = "a guest's cpufreq files do not set the clock"
+			} else if !clockFollowed(slowKHz, fastKHz) {
+				why = fmt.Sprintf("CPU %d's clock did not follow its limits", cpu)
+			}
+			if why != "" {
 				g.skip("hostpace", claim, fmt.Sprintf(
-					"CPU %d's clock did not follow its limits: %.0f MHz at the minimum, %.0f at the maximum, %d and %d asked; the pace read %.2f (%.0f / %.0f ns)",
-					cpu, slowKHz/1000, fastKHz/1000, lo/1000, hi/1000, got, slowPace, fastPace))
+					"%s: %.0f MHz at the minimum, %.0f at the maximum, %d and %d asked; the pace read %.2f (%.0f / %.0f ns)",
+					why, slowKHz/1000, fastKHz/1000, lo/1000, hi/1000, got, slowPace, fastPace))
 				return
 			}
 			g.check("hostpace", claim, within(got/want, 1, paceTolerance),
@@ -269,12 +275,23 @@ func within(v, want, tol float64) bool { return v >= want*(1-tol) && v <= want*(
 
 // clockFollowed says the CPU's observed frequency rose by more than the
 // grade's tolerance from its minimum limit to its maximum. Otherwise the
-// grade has nothing to divide by: a governor that ignores the limits, or a
-// VM whose cpufreq files move while the host keeps the clock (#277). An
-// Azure runner read 3902 MHz at the minimum and 3544 at the maximum, and the
-// pace did not move, 11756 against 11749 ns.
+// grade has nothing to divide by: a governor that ignores the limits (#277).
 func clockFollowed(slowKHz, fastKHz float64) bool {
 	return slowKHz > 0 && fastKHz/slowKHz > 1+paceTolerance
+}
+
+// underHypervisor reads x86's own answer, a CPU flag the hypervisor sets. In a
+// guest the cpufreq files are the hypervisor's, and what they say is no evidence
+// of the clock (#277). Two Azure runners: 3902 MHz at the minimum and 3544 at
+// the maximum, with a pace of 11756 and 11749 ns; then 800 and 2993 MHz, with
+// 16450 and 16448. arm64 has no such flag: clockFollowed is all there is.
+func underHypervisor(cpuinfo string) bool {
+	for line := range strings.Lines(cpuinfo) {
+		if name, flags, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(name) == "flags" {
+			return slices.Contains(strings.Fields(flags), "hypervisor")
+		}
+	}
+	return false
 }
 
 func medianOf(v []float64) float64 {

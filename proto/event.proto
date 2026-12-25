@@ -1213,9 +1213,10 @@ message OffCpu {
   uint32 total_sites = 4;
   uint64 omitted_count = 5;
   uint64 omitted_ns = 6;
-  // Some waits that were due a site have none: their stack walk failed or the
-  // stack map was full (stack_lost_*), or the site table was full
-  // (site_overflow_*). Their time is still in their reason. While false, the
+  // Some waits that were due a site have none: the kernel's stack walk failed
+  // or its stack map refused it (stack_lost_*), or the site table was full
+  // (site_overflow_*), and no copy of their stack named them (stack_copies).
+  // Their time is still in their reason. While false, the
   // sites of every reason but LOCK hold all of its time except
   // since_attach_ns.
   bool partial = 7;

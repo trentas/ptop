@@ -5761,9 +5761,10 @@ type OffCpu struct {
 	TotalSites   uint32 `protobuf:"varint,4,opt,name=total_sites,json=totalSites,proto3" json:"total_sites,omitempty"`
 	OmittedCount uint64 `protobuf:"varint,5,opt,name=omitted_count,json=omittedCount,proto3" json:"omitted_count,omitempty"`
 	OmittedNs    uint64 `protobuf:"varint,6,opt,name=omitted_ns,json=omittedNs,proto3" json:"omitted_ns,omitempty"`
-	// Some waits that were due a site have none: their stack walk failed or the
-	// stack map was full (stack_lost_*), or the site table was full
-	// (site_overflow_*). Their time is still in their reason. While false, the
+	// Some waits that were due a site have none: the kernel's stack walk failed
+	// or its stack map refused it (stack_lost_*), or the site table was full
+	// (site_overflow_*), and no copy of their stack named them (stack_copies).
+	// Their time is still in their reason. While false, the
 	// sites of every reason but LOCK hold all of its time except
 	// since_attach_ns.
 	Partial           bool   `protobuf:"varint,7,opt,name=partial,proto3" json:"partial,omitempty"`

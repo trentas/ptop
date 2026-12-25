@@ -207,8 +207,11 @@ int offcpu_classify(struct offcpu_switch_args *ctx)
         long id = bpf_get_stackid(ctx, &offcpu_stacks, BPF_F_USER_STACK);
         stack = id < 0 ? OFFCPU_STACK_LOST : (__s32)id;
     }
+    // The copy does not need the kernel's walk. A program that keeps no frame
+    // pointer can walk to another stack at every sleep, until the map refuses
+    // them all: the copies are then all there is.
     __u64 copy = 0;
-    if (stack >= 0) {
+    if (stack != OFFCPU_STACK_NONE) {
         struct stackcopy_state *sc = stackcopy_begin();
         if (sc) {
             __u32 prob = stackcopy_draw(sc, 0);
