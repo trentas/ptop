@@ -71,6 +71,9 @@ const (
 	// SubsystemDNS is the DNS queries the target sends and what became of each
 	// (#237).
 	SubsystemDNS = "dns"
+	// SubsystemStartup is a command's start, from its exec to the first
+	// connection it takes (#243): `ptop -- <command>` alone.
+	SubsystemStartup = "startup"
 )
 
 // knownSubsystems is the full set, used to reject a typo rather than let it
@@ -84,6 +87,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemFD: true, SubsystemGoPause: true, SubsystemJVMPause: true,
 	SubsystemOffCPU: true,
 	SubsystemWaits:  true, SubsystemModules: true, SubsystemDNS: true,
+	SubsystemStartup: true,
 }
 
 // ParseDisable turns a comma-separated subsystem list into the set

@@ -274,6 +274,10 @@ func treeEnv(plant, leaf, sleepFile string) (restore func()) {
 // runTree runs serve.RunCommand as `ptop --report -- args` does, with the
 // command's stdout and stderr on pipes.
 func runTree(m treeMembership, args []string, keep []string, sigs <-chan os.Signal, started chan<- int) (*serve.CommandRun, string, string, error) {
+	return runTreeWith(m, args, collector.SetConfig{Disable: onlySubsystems(keep...)}, sigs, started)
+}
+
+func runTreeWith(m treeMembership, args []string, set collector.SetConfig, sigs <-chan os.Signal, started chan<- int) (*serve.CommandRun, string, string, error) {
 	outR, outW, err := os.Pipe()
 	if err != nil {
 		return nil, "", "", err
@@ -291,7 +295,7 @@ func runTree(m treeMembership, args []string, keep []string, sigs <-chan os.Sign
 	run, rerr := serve.RunCommand(context.Background(), serve.CommandOptions{
 		Membership: m.how,
 		Args:       args,
-		Set:        collector.SetConfig{Disable: onlySubsystems(keep...)},
+		Set:        set,
 		Capture:    serve.CaptureOptions{TopN: report.MaxTopN, ListCap: report.CollectorListCap},
 		Stdout:     outW, Stderr: errW,
 		Signals: sigs, Started: started,

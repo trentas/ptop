@@ -1888,3 +1888,137 @@ type CgroupTargeter interface {
 	Collector
 	StartCgroup(spec string) error
 }
+
+// Startup is one start of a program (#243): `ptop -- <command>`, from the
+// command's exec to the first connection a listener of its tree takes, or its
+// exit, or the end of the time allowed. Published once, when the window ends.
+//
+// The times are of every thread of the tree, idle ones included. The first
+// accept is a handshake the kernel completed on a listener of the tree: what a
+// client sees, and not that the program is ready.
+type Startup struct {
+	End        StartupEnd
+	Duration   time.Duration // from the exec to the end
+	Limit      time.Duration
+	Milestones []StartupMilestone // in order; the last is the end's, but for StartupDeadline
+	Phases     []StartupPhase     // from each milestone to the next: their Walls add up to Duration
+	Total      StartupTime
+
+	Dependencies        []StartupDependency // by Waited, then Connecting
+	OmittedDependencies int
+
+	NoAccept StartupNoAccept // why there is no first accept; 0 where there is one
+	Exit     *ExitStatus     // with StartupExited
+
+	Threads         uint64
+	Execs           uint64
+	SelfConnections uint64 // its listeners took from the tree itself: they do not end the window
+	Lost            StartupLost
+}
+
+// StartupEnd is why a start's window ended.
+type StartupEnd uint8
+
+// The wire's values: TestStartupEnumsMatchTheWire holds them.
+const (
+	StartupAccepted StartupEnd = iota + 1
+	StartupDeadline
+	StartupExited
+)
+
+// StartupNoAccept is why nobody was accepted.
+type StartupNoAccept uint8
+
+const (
+	StartupNoListener   StartupNoAccept = iota + 1 // nothing listened
+	StartupNoConnection                            // it listened, and nobody outside the tree connected
+)
+
+// StartupMilestoneKind is what a milestone is.
+type StartupMilestoneKind uint8
+
+const (
+	StartupMilestoneExec StartupMilestoneKind = iota + 1 // of the command's own process
+	StartupMilestoneFirstDNS
+	StartupMilestoneFirstConnect
+	StartupMilestoneListen // the first on a port
+	StartupMilestoneFirstAccept
+	StartupMilestoneExit
+)
+
+// StartupMilestone is a moment of a start, from its first exec.
+type StartupMilestone struct {
+	Kind   StartupMilestoneKind
+	Offset time.Duration
+	PID    int // global; 0 on a first accept, which no process of the tree runs
+	Comm   string
+	Port   uint16
+}
+
+// StartupPhase is the time from Milestones[Milestone] to the next.
+type StartupPhase struct {
+	Milestone int
+	Wall      time.Duration
+	Time      StartupTime
+	Peers     []StartupPeerWait // Time.Network by address
+}
+
+// StartupPeerWait is thread time asleep on one address.
+type StartupPeerWait struct {
+	Address string
+	Wait    time.Duration
+}
+
+// StartupTime is thread time in ns, each instant of each thread in one
+// category.
+type StartupTime struct {
+	OnCPU               uint64
+	Runnable            uint64 // waiting for a CPU
+	Sleeping            uint64 // a timer
+	Network             uint64
+	NetworkUnattributed uint64 // of Network: no address to name
+	Disk                uint64
+	Other               StartupOther
+	Unclassified        uint64
+}
+
+// Sum is the threads' whole time.
+func (t StartupTime) Sum() uint64 {
+	return t.OnCPU + t.Runnable + t.Sleeping + t.Network + t.Disk + t.Other.Sum() + t.Unclassified
+}
+
+// StartupOther is the rest of StartupTime, by what it was.
+type StartupOther struct {
+	Lock        uint64
+	Poll        uint64 // several fds: an event loop
+	Fault       uint64
+	Accept      uint64 // a listener with nobody calling
+	Child       uint64
+	LocalSocket uint64
+	Other       uint64
+}
+
+// Sum is all of it.
+func (o StartupOther) Sum() uint64 {
+	return o.Lock + o.Poll + o.Fault + o.Accept + o.Child + o.LocalSocket + o.Other
+}
+
+// StartupDependency is an address the tree connected to, or waited on.
+type StartupDependency struct {
+	Address  string
+	Protocol string // "tcp" or "udp"
+
+	Attempts, Established, Refused, TimedOut, Unreachable uint64
+	Abandoned                                             uint64 // closed by the tree while it connected
+	Failed                                                uint64 // any other error
+	Pending                                               uint64 // no result yet at the end
+	Reset                                                 uint64 // of Established
+	Retries                                               uint64 // made after one that failed
+
+	Connecting  time.Duration // the attempts' own, whatever the threads did meanwhile
+	Waited      time.Duration // thread time asleep on it
+	FirstOffset time.Duration
+}
+
+// StartupLost is what found no room.
+type StartupLost struct{ Threads, Dependencies, Milestones, Listens uint64 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -381,26 +382,31 @@ func TestCheckCommandFlags(t *testing.T) {
 		report  string
 		export  bool
 		given   []string
-		want    string // "" accepted
+		want    string        // "" accepted
+		startup time.Duration // 0: the default
 	}{
-		{false, "", false, nil, ""},
-		{false, "r.json", false, nil, "--report goes with -- <command>"},
-		{true, "r.json", false, []string{"report", "probes", "top"}, ""},
-		{true, "", true, []string{"export"}, ""},
-		{true, "", false, nil, "needs somewhere to put"},
-		{true, "r.json", false, []string{"pid"}, "--pid does not go with -- <command>"},
-		{true, "r.json", false, []string{"for"}, "--for does not go"},
-		{true, "r.json", false, []string{"no-ebpf"}, "--no-ebpf does not go"},
-		{true, "r.json", false, []string{"serve"}, "--serve does not go"},
-		{true, "r.json", false, []string{"tls-classify"}, "--tls-classify does not go"},
-		{true, "r.json", false, []string{"probes", "disable"}, "pass one"},
+		{false, "", false, nil, "", 0},
+		{false, "r.json", false, nil, "--report goes with -- <command>", 0},
+		{true, "r.json", false, []string{"report", "probes", "top"}, "", 0},
+		{true, "", true, []string{"export"}, "", 0},
+		{true, "", false, nil, "needs somewhere to put", 0},
+		{true, "r.json", false, []string{"pid"}, "--pid does not go with -- <command>", 0},
+		{true, "r.json", false, []string{"for"}, "--for does not go", 0},
+		{true, "r.json", false, []string{"no-ebpf"}, "--no-ebpf does not go", 0},
+		{true, "r.json", false, []string{"serve"}, "--serve does not go", 0},
+		{true, "r.json", false, []string{"tls-classify"}, "--tls-classify does not go", 0},
+		{true, "r.json", false, []string{"probes", "disable"}, "pass one", 0},
+		{true, "r.json", false, []string{"startup-window"}, "", 0},
+		{false, "", false, []string{"startup-window"}, "--startup-window goes with -- <command>", 0},
+		{true, "r.json", false, []string{"startup-window"}, "at most 10m0s", time.Hour},
+		{true, "r.json", false, []string{"startup-window"}, "more than 0", -1},
 	}
 	for _, c := range cases {
 		given := map[string]bool{}
 		for _, f := range c.given {
 			given[f] = true
 		}
-		err := checkCommandFlags(c.command, c.report, c.export, given)
+		err := checkCommandFlags(c.command, c.report, c.export, cmp.Or(c.startup, collector.StartupDefaultWindow), given)
 		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%+v: %v, want %q", c, err, c.want)
 		}

@@ -94,6 +94,7 @@ BPF_SRCS := \
 	internal/bpf/programs/threads.bpf.c \
 	internal/bpf/programs/offcpu.bpf.c \
 	internal/bpf/programs/dns.bpf.c \
+	internal/bpf/programs/startup.bpf.c \
 	internal/bpf/programs/waits.bpf.c \
 	internal/bpf/programs/memory.bpf.c \
 	internal/bpf/programs/heap.bpf.c \

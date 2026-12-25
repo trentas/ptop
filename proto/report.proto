@@ -95,6 +95,9 @@ message CaptureReport {
   // What became of the DNS queries sent in the window (#237). Absent when the
   // dns probe did not run: a 0 in it is a measurement.
   DnsReport dns = 27;
+  // The command's start (#243), as the stream sent it: with `-- <command>`
+  // alone. Absent when its window did not end before the report did.
+  Startup startup = 29;
 }
 
 // WindowEnd is how a capture window ended.

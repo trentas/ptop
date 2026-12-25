@@ -1,0 +1,200 @@
+package bpf
+
+// The startup probe's records (#243), build-tag-free so that what is made of
+// them tests on every platform. The layouts mirror programs/startup.bpf.c.
+
+// StartupMarks is SU_MARKS: the milestones, and so the phases, of a window.
+const StartupMarks = 16
+
+// The milestones that begin a phase.
+const (
+	StartupMarkExec    = 1
+	StartupMarkDNS     = 2
+	StartupMarkConnect = 3
+	StartupMarkListen  = 4
+)
+
+// Why the kernel ended the window. 0 is a window it did not: the time ran out.
+const (
+	StartupEndAccept = 1
+	StartupEndExit   = 2
+)
+
+// What a thread does in its open interval.
+const (
+	startupOnCPU    = 0
+	startupRunnable = 1
+	startupAsleep   = 2
+)
+
+// Two flags more of a wait's class, from the startup probe alone.
+const (
+	StartupWaitInet      OffCPUClass = 1 << 23 // the one fd waited on is an IPv4 or IPv6 socket
+	StartupWaitListening OffCPUClass = 1 << 24 // ...and a listener
+)
+
+// StartupPhases is a time, in ns, by phase: phase i begins at milestone i.
+type StartupPhases [StartupMarks]uint64
+
+// Sum is the whole window's.
+func (p StartupPhases) Sum() uint64 {
+	var n uint64
+	for _, v := range p {
+		n += v
+	}
+	return n
+}
+
+func (p *StartupPhases) add(q StartupPhases) {
+	for i, v := range q {
+		p[i] += v
+	}
+}
+
+// StartupMark mirrors `struct su_mark`.
+type StartupMark struct {
+	TsNs uint64
+	Kind uint32
+	TGID uint32
+	Port uint16
+	_    uint16
+	Comm [16]byte
+	_    uint32
+}
+
+// StartupWindow mirrors `struct su_window`.
+type StartupWindow struct {
+	MarkNs      [StartupMarks]uint64
+	EndNs       uint64 // 0: the kernel has not ended it
+	Marks       uint32
+	Root        uint32
+	EndWhy      uint32
+	ExitCode    int32
+	EndPort     uint32
+	_           uint32
+	Threads     uint64
+	Execs       uint64
+	Listens     uint64
+	SelfAccepts uint64
+	LostThreads uint64
+	LostPeers   uint64
+	LostMarks   uint64
+	LostListens uint64
+}
+
+// StartupPeerKey mirrors `struct su_peer_key`: an address, IPv4 mapped, and a
+// port. Port 0 is none.
+type StartupPeerKey struct {
+	Addr  [16]byte
+	Port  uint16
+	Proto uint16
+}
+
+// StartupPeer mirrors `struct su_peer`.
+type StartupPeer struct {
+	Blocked     StartupPhases // threads asleep on it
+	ConnectNs   uint64
+	FirstNs     uint64
+	Attempts    uint64
+	Established uint64
+	Refused     uint64
+	TimedOut    uint64
+	Unreachable uint64
+	Abandoned   uint64
+	Failed      uint64
+	Reset       uint64
+	Retries     uint64
+	LastFailed  uint64
+}
+
+// startupThread mirrors `struct su_thread`.
+type startupThread struct {
+	Since uint64
+	State uint32
+	Class OffCPUClass
+	Peer  StartupPeerKey
+	_     uint32
+}
+
+// startupSock mirrors `struct su_sock`.
+type startupSock struct {
+	StartNs     uint64
+	Peer        StartupPeerKey
+	Established uint32
+}
+
+// addConnecting adds the time of a connect() with no result at the end.
+func (r *StartupReading) addConnecting(s startupSock) {
+	p, ok := r.Peers[s.Peer]
+	if s.Established != 0 || !ok || s.StartNs >= r.EndNs {
+		return
+	}
+	p.ConnectNs += r.EndNs - s.StartNs
+	r.Peers[s.Peer] = p
+}
+
+// startupTime mirrors `struct su_time`, one CPU's.
+type startupTime struct {
+	OnCPU        StartupPhases
+	Runnable     StartupPhases
+	Unclassified StartupPhases
+}
+
+// StartupReading is a window that has ended, whole: every interval its threads
+// were in, the ones open at the end included.
+type StartupReading struct {
+	Window StartupWindow
+	// EndNs is when it ended: Window.EndNs, or when its time ran out.
+	EndNs uint64
+	Marks []StartupMark
+
+	OnCPU        StartupPhases
+	Runnable     StartupPhases
+	Unclassified StartupPhases
+	Waits        map[OffCPUClass]StartupPhases
+	Peers        map[StartupPeerKey]StartupPeer
+}
+
+// addOpen adds the interval a thread was in when the window ended.
+func (r *StartupReading) addOpen(t startupThread) {
+	var ns StartupPhases
+	r.spread(&ns, t.Since, r.EndNs)
+	switch t.State {
+	case startupOnCPU:
+		r.OnCPU.add(ns)
+	case startupRunnable:
+		r.Runnable.add(ns)
+	default:
+		w := r.Waits[t.Class]
+		w.add(ns)
+		r.Waits[t.Class] = w
+		if t.Peer.Port == 0 {
+			return
+		}
+		// An address the program had no room for is in no row, and its wait
+		// stays in the class's.
+		p, ok := r.Peers[t.Peer]
+		if !ok && r.Window.LostPeers > 0 {
+			return
+		}
+		if !ok {
+			p.FirstNs = t.Since
+		}
+		p.Blocked.add(ns)
+		r.Peers[t.Peer] = p
+	}
+}
+
+// spread is the program's: [from, to) divided at the milestones, from the last
+// one back.
+func (r *StartupReading) spread(ns *StartupPhases, from, to uint64) {
+	for i := StartupMarks - 1; i >= 0 && to > from; i-- {
+		at := r.Window.MarkNs[i]
+		if at == 0 || at >= to {
+			continue
+		}
+		start := max(from, at)
+		ns[i] += to - start
+		to = start
+	}
+}

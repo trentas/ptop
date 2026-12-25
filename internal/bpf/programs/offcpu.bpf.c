@@ -28,10 +28,9 @@
 
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
-#include <bpf/bpf_core_read.h>
 #include <asm/unistd.h>
 #include "threads.bpf.h"
-#include "fdfile.bpf.h"
+#include "waitclass.bpf.h"
 #include "target.bpf.h"
 #define STACKCOPY_TASK_REGS
 #include "stackcopy.bpf.h"
@@ -53,80 +52,6 @@ struct {
     __uint(value_size, OFFCPU_STACK_DEPTH * sizeof(__u64));
     __uint(max_entries, 16384);
 } offcpu_stacks SEC(".maps");
-
-// prev_state as sched_switch reports it: 1 << (index - 1) of the state's
-// letter in TASK_REPORT order (S, D, T, t, X, Z, P, I).
-#define REPORT_UNINTERRUPTIBLE 0x2
-#define REPORT_STOPPED         0x4
-#define REPORT_TRACED          0x8
-
-struct task_struct___offcpu {
-    unsigned int in_iowait:1;
-} __attribute__((preserve_access_index));
-
-#if defined(__TARGET_ARCH_arm64)
-// syscallno is NO_SYSCALL (-1) for every entry from user space but an SVC.
-struct pt_regs___offcpu {
-    __u64 orig_x0;
-    int syscallno;
-} __attribute__((preserve_access_index));
-#elif defined(__TARGET_ARCH_x86)
-// orig_ax holds the syscall number on a syscall, and the error code or -1 on
-// an exception: a page fault's error code is a small number, and so is a
-// syscall's. ax tells them apart: the syscall entry stores -ENOSYS there, and
-// the call's return value replaces it only when the call returns.
-struct pt_regs___offcpu {
-    unsigned long di;
-    unsigned long ax;
-    unsigned long orig_ax;
-} __attribute__((preserve_access_index));
-#define PTOP_ENOSYS 38
-#else
-#error "offcpu.bpf.c reads the syscall from pt_regs: define __TARGET_ARCH_arm64 or __TARGET_ARCH_x86"
-#endif
-
-// syscall_of is the syscall the current task is in, and its first argument;
-// -1 when it entered the kernel some other way.
-static __always_inline long syscall_of(long *arg0)
-{
-    struct pt_regs___offcpu *regs = (void *)bpf_task_pt_regs(bpf_get_current_task_btf());
-    if (!regs)
-        return -1;
-#if defined(__TARGET_ARCH_arm64)
-    *arg0 = (long)BPF_CORE_READ(regs, orig_x0);
-    return (long)BPF_CORE_READ(regs, syscallno);
-#else
-    *arg0 = (long)BPF_CORE_READ(regs, di);
-    if ((long)BPF_CORE_READ(regs, ax) != -PTOP_ENOSYS)
-        return -1;
-    return (long)BPF_CORE_READ(regs, orig_ax);
-#endif
-}
-
-// rw_family is the calls whose wait depends on what their fd is: a read on a
-// socket waits for the network, one on a file for the disk.
-static __always_inline int rw_family(long nr)
-{
-    switch (nr) {
-    case __NR_read:
-    case __NR_write:
-    case __NR_readv:
-    case __NR_writev:
-    case __NR_pread64:
-    case __NR_pwrite64:
-    case __NR_preadv:
-    case __NR_pwritev:
-#ifdef __NR_preadv2
-    case __NR_preadv2:
-#endif
-#ifdef __NR_pwritev2
-    case __NR_pwritev2:
-#endif
-        return 1;
-    default:
-        return 0;
-    }
-}
 
 // futex_family is the calls the futex probe takes its stacks at.
 static __always_inline int futex_family(long nr)
@@ -179,28 +104,9 @@ int offcpu_classify(struct offcpu_switch_args *ctx)
     if (!s)
         return 0;
 
-    __u32 cls = OFFCPU_CLASSIFIED;
-    long state = ctx->prev_state;
-    int stopped = (state & (REPORT_STOPPED | REPORT_TRACED)) != 0;
-    if (stopped)
-        cls |= OFFCPU_F_STOPPED;
-    if (state & REPORT_UNINTERRUPTIBLE)
-        cls |= OFFCPU_F_UNINTERRUPTIBLE;
-
-    struct task_struct___offcpu *task = (void *)bpf_get_current_task();
-    if (bpf_core_field_exists(task->in_iowait) && BPF_CORE_READ_BITFIELD_PROBED(task, in_iowait))
-        cls |= OFFCPU_F_IOWAIT;
-
-    long arg0 = 0;
-    long nr = syscall_of(&arg0);
-    if (nr < 0 || nr >= OFFCPU_NO_SYSCALL) {
-        cls |= OFFCPU_NO_SYSCALL;
-        nr = -1;
-    } else {
-        cls |= (__u32)nr;
-        if (rw_family(nr))
-            cls |= (fd_class(arg0) & OFFCPU_FD_MASK) << OFFCPU_FD_SHIFT;
-    }
+    long nr, arg0;
+    __u32 cls = wait_class(ctx->prev_state, &nr, &arg0);
+    int stopped = (cls & OFFCPU_F_STOPPED) != 0;
 
     __s32 stack = OFFCPU_STACK_NONE;
     if (!stopped && !futex_family(nr)) {

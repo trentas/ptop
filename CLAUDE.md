@@ -141,6 +141,8 @@ ptop/
 │   │   │   ├── jvmpause.bpf.c     HotSpot safepoint uprobes + gc__begin/gc__end USDT → JVM pauses, two lanes (#189)
 │   │   │   ├── futex.bpf.c        futex wait/wake on raw_syscalls (#261) → lock graph + acquire site; signal_deliver settles a re-run (#164)
 │   │   │   ├── signal.bpf.c       signal_generate → signals with origin (#58); the sender's cgroup (#241)
+│   │   │   ├── waitclass.bpf.h    what a sleeping thread waits on: the syscall, the fd's class, the kernel's flags; offcpu's and startup's (#228, #243)
+│   │   │   ├── startup.bpf.c      a command's start: thread time by milestone, connects, the first accept (#243)
 │   │   │   ├── dns.bpf.c           DNS messages on port 53, on raw_syscalls: header and question, never an answer's records (#237)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216); the socket of an SSL whose fd was never seen set, from the syscalls inside its calls (#297)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
@@ -183,6 +185,8 @@ ptop/
 │   │   ├── stackcopy_spec.go      the record's parser, each CPU's budget, the ring's size (build-tag-free)
 │   │   ├── tls.go                 libssl uprobe loader → TLS plaintext (#55); records read in place (#216)
 │   │   ├── tls_spec.go            the record's header and its parser, TLSClassifyBytes (build-tag-free, #216)
+│   │   ├── startup.go             a start's window: attached before the exec, read once it has ended (#243)
+│   │   ├── startup_spec.go        its records, and the intervals open at the end (build-tag-free)
 │   │   ├── dns.go                 port-53 messages: the loader, the ring read raw (#237)
 │   │   ├── dns_spec.go            the record and its parser (build-tag-free)
 │   │   ├── threads.go             sched_switch loader; Totals() adds the open interval
@@ -301,6 +305,8 @@ ptop/
 │       ├── tlsclassify_ebpf.go    --tls-classify: the reader, a reading every second
 │       ├── dns.go                 queries matched with their answers, re-asks, a search list's misses (build-tag-free, #237)
 │       ├── dns_ebpf.go            DNS every second
+│       ├── startup.go             a start as a document: categories, phases, dependencies (build-tag-free, #243)
+│       ├── startup_ebpf.go        one Startup, when the window ends
 │       ├── gopause_ebpf.go        GoPauses every second (#175)
 │       ├── jvmpause_ebpf.go       JVMPauses every second; a lane that did not attach is nil (#189)
 │       ├── iowait_proc.go         field 42 of every thread's stat; fails when the kernel accounts nothing (#204)
@@ -3561,6 +3567,92 @@ fails its own check:
 - no `old_pid` removal: one member left after the tree is gone;
 - the start not waited for: the kernel takes no command in, 3 runs of 3.
 
+### A command's start, from its exec to its first connection (#243)
+
+`ptop -- <command>` also reports `Startup`: how long the start took, and where
+every thread's time went between its milestones. One document, when the window
+ends: a listener of the tree took a connection, the command exited, or
+`--startup-window` passed. Node mode's (`container` starts, a cap of 32 windows)
+and the files read by path class are left for later.
+
+- **Thread by thread, from the fork** (`su_threads`, global tids). The root is
+  the first exec the target filter matches. A thread is taken in at the fork
+  that made it, and leaves at its last switch-out. So the scheduler's programs
+  look a pid up and stop there for every other task on the host.
+- **Every instant is in one category.** An interval closes at the instant the
+  next opens, at `sched_switch` and `sched_wakeup`, so the categories add up to
+  the threads' lives to the nanosecond. The ones still open at the end are added
+  in Go, with the program's own rule (`StartupReading.addOpen`).
+- **Divided at the milestones in the kernel** (`spread`). A total read at each
+  milestone would be as late as ptop's wakeup. An interval that spans one is
+  split at it. The boundary is good to the few microseconds the milestone took
+  to write: an interval that ends on another CPU meanwhile is the phase
+  before's. The sum is exact either way.
+- **Once it has ended, the programs leave the maps as they are.** The reader
+  comes up to 100ms later, detaches them and reads. Nothing after the end is in
+  a figure.
+- **The categories begin from offcpu's reasons** (`waitclass.bpf.h`,
+  `classReason`), and part where a start needs it (`chargeStartupWait`,
+  `StartupCategoriesVersion`). A unix socket is not the network, a listener with
+  nobody calling is no dependency, a shell waits for a child, and a poll of ONE
+  socket waits for its peer. glibc's resolver waits that way, so without it a
+  slow DNS server read as an event loop's idling.
+- **`first_accept` is a handshake completed on a listener of the tree,** not
+  `accept()`. It is what a client sees, and runs in softirq, so whose it is comes
+  from the endpoint (#135). ptop does not say "ready".
+  - A connection of the tree to itself does not end the window: its client's end
+    was established first, on the same machine, and noted (`su_self`). It is
+    noted when the address has no room in `su_peers` too. The first version did
+    not, and with the table full a health check of its own ended the window.
+- **An attempt's result is `sk_err` at its CLOSE** (#236). `connect_ns` is the
+  attempts' own time, so an event loop stuck on a dependency shows it although
+  no thread slept on it.
+- **An exec from a thread that is not the leader** takes the leader's pid. The
+  leader's last switch-out can come before the exec's tracepoint, and remove
+  the entry under either number, so the exec looks both up.
+- **After the lifecycle probe in `startCgroup`.** Where the kernel follows the
+  tree, that program takes the root in at the same tracepoint, and programs run
+  in the order they attached.
+- **Its event is no reading** (`readingWatch.Emit`): one that came once would
+  hold every command's window open for the 5s of `treeSettleMax`.
+- **What finds no room is counted** (`StartupLost`): threads, addresses,
+  milestones, listeners.
+- **The cost** (`bench/results/2026-12-25-aarch64-startup-cost.txt`): ~88ns a
+  switch in the tree and ~47 outside it, while the window is open. Then nothing.
+- **What it cannot say:**
+  - Which thread mattered. Ten parked workers are ten seconds of lock a second.
+  - Which dependency an epoll waited for.
+  - Before 5.15 it is `unsupported` (`bpf_task_pt_regs`).
+
+The selftest's `startup` case runs `sh -c 'exec …'` of a C program that stamps
+each step on the probe's clock, by both ways of following a tree. What it turns
+to is outside the tree. It plants:
+- a query answered 120ms later, two refused connects with a back-off, an answer
+  of 180ms, a child, a listener it checks itself, and the client's connection.
+  Beside them a parked thread and a burner that exits;
+- a dependency that never answers, with an event loop that gives up and a thread
+  that does not, under a window of 2s;
+- a worker with no listener, and a listener nobody calls after an exec from a
+  second thread;
+- a SCHED_IDLE thread that wakes to a busy CPU;
+- the first again, with room for one address and two threads.
+
+On the arm64 dev host (7.3), 63 of 63. Each rule undone fails its own check:
+- an interval not split: the shell's phase holds 0 of its time;
+- the open intervals not added: the last phase holds 0.6ms of 405;
+- no freeze at the end: 4187ms for 3992;
+- no `sched_wakeup`: 201ms asleep, for 69 naps of 1ms;
+- a poll of one socket read as a poll: the resolver has no wait;
+- its own connection ending the window, or not noted with the table full;
+- attached before the lifecycle probe: the root's first exec is missing where
+  the kernel follows the tree;
+- the listener's wildcard address, `sk_err`, the retries, a pending attempt's
+  time, the listener's and the child's categories: each its own.
+
+The phases the case grades to the nanosecond must hold no thread on its way
+out: a child reaped still has a last switch-out to make, 0.3ms into the next
+phase. The program naps 20ms before that phase.
+
 ### Node mode: a recorder with no target (#214)
 
 `ptop --node --serve <addr>` records what every process on the machine does in
@@ -4163,6 +4255,7 @@ ptop --pid <PID> --pprof localhost:6060   dev: serve net/http/pprof to profile p
 ptop --pid <PID> --for 10s  one fixed window, then a JSON CaptureReport on stdout and exit (#156)
 ptop --pid <PID> --for 30s --probes cpu,syscalls,io --top 20   only those probes; up to 20 rows per list
 ptop --report out.json -- make test   run a command under observation, everything it starts included; exit as it did (#226)
+ptop --report out.json --startup-window 60s -- ./server   follow its start for 60s at most (default 2m, #243)
 ptop --node --serve unix:///run/ptop.sock   record every process on the machine in memory; send a window when a client asks (#214)
 ptop --node ... --events security-core --node-ring-bytes N --node-ring-age 15m   its event class (the one there is) and its bounds
 ptop --node ... --node-max-cpu 5 --node-max-memory 160   its budget: % of one core, and MiB (#220)
@@ -4514,7 +4607,8 @@ hide a call from a grep:
   predecessor (`mapArgs`), and the call counts for each map it can be.
 - **The programs that read are pinned** (`userReadPrograms`): the four lanes
   that copy a sampled stack (futex, heap, offcpu, security, #221), dns's two
-  (a message's header and question, #237), io's
+  (a message's header and question, #237), startup's two (a poll's one fd, the
+  address a send names, #243), io's
   `handle_sys_exit`, syscalls' `handle_sys_exit` (a failed path call's path,
   #242), tls's four return probes (#216, #297), and cpuprof's
   `handle_cpu_sample` (the stack copy, #221).

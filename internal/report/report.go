@@ -101,7 +101,8 @@ type Builder struct {
 	fds     fdAgg
 	tls     tlsAgg // --tls-classify (#216)
 	modules modulesAgg
-	dns     dnsAgg // #237
+	startup *pb.Startup // sent once
+	dns     dnsAgg      // #237
 }
 
 // New returns an empty Builder.
@@ -166,6 +167,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.offcpu.add(ts, p.OffCpu)
 	case *pb.Event_Dns:
 		b.dns.add(ts, p.Dns)
+	case *pb.Event_Startup:
+		b.startup = p.Startup
 	case *pb.Event_Waits:
 		b.waits.add(ts, p.Waits)
 	case *pb.Event_ConfigReads:
@@ -257,6 +260,7 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 		ConfigReads:  b.config.report(w.End),
 		TlsClassify:  b.tls.report(n),
 		Modules:      modules,
+		Startup:      b.startup,
 		Dns:          b.dns.report(n),
 	}
 	if d := b.cpu.dist(); d != nil {
@@ -355,6 +359,8 @@ func (b *Builder) retract(name string) {
 		b.tls = tlsAgg{}
 	case collector.SubsystemDNS:
 		b.dns = dnsAgg{}
+	case collector.SubsystemStartup:
+		b.startup = nil
 	}
 }
 
@@ -396,6 +402,8 @@ func payloadProbe(p any) string {
 		return collector.SubsystemTLS
 	case *pb.Event_Dns:
 		return collector.SubsystemDNS
+	case *pb.Event_Startup:
+		return collector.SubsystemStartup
 	}
 	return ""
 }

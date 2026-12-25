@@ -189,11 +189,18 @@ func runCell(kernel string, t targets, wait time.Duration, only string) (kernelm
 		}
 		add(row, t0)
 	}
-	if only == "" || only == nodeRow {
+	// The two whose target is no process that is running already.
+	for _, c := range []struct {
+		name string
+		run  func(string, time.Duration) (kernelmatrix.Row, error)
+	}{{startupRow, runStartupCase}, {nodeRow, runNodeCase}} {
+		if only != "" && only != c.name {
+			continue
+		}
 		t0 := time.Now()
-		row, err := runNodeCase(peer, wait)
+		row, err := c.run(peer, wait)
 		if err != nil {
-			return cell, fmt.Errorf("%s: %w", nodeRow, err)
+			return cell, fmt.Errorf("%s: %w", c.name, err)
 		}
 		add(row, t0)
 	}

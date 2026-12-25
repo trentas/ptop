@@ -549,8 +549,8 @@ func TestMeasureTracepointsAgainstTheObjects(t *testing.T) {
 		t.Errorf("%d verdicts for %d tracepoint programs", n, want)
 	}
 
-	// sched_switch's prev_pid moved: cpu and threads each refused, and each
-	// says where. offcpu reads prev_state alone, and runs.
+	// sched_switch's prev_pid moved: cpu, threads and startup each refused, and
+	// each says where. offcpu reads prev_state alone, and runs.
 	moved := maps.Clone(formats)
 	moved["sched/sched_switch"] = maps.Clone(formats["sched/sched_switch"])
 	moved["sched/sched_switch"]["prev_pid"] = tpField{28, 4}
@@ -567,7 +567,7 @@ func TestMeasureTracepointsAgainstTheObjects(t *testing.T) {
 			}
 		}
 	}
-	if !refused["cpu sched:sched_switch"] || !refused["threads sched:sched_switch"] || len(refused) != 2 {
+	if !refused["cpu sched:sched_switch"] || !refused["threads sched:sched_switch"] || !refused["startup sched:sched_switch"] || len(refused) != 3 {
 		t.Errorf("refused: %v", refused)
 	}
 

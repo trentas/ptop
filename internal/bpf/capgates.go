@@ -247,6 +247,8 @@ var ebpfCollectors = []struct {
 	{"offcpu", attachTracepoint, false},
 	// The DNS messages, at the system calls that carry them (#237).
 	{"dns", attachTracepoint, false},
+	// A command's start (#243).
+	{"startup", attachTracepoint, false},
 	// A task iterator, plus the threads probe's tracepoints, which say when
 	// each wait began (#244).
 	{"waits", attachIter | attachTracepoint, false},
