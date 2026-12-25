@@ -46,7 +46,7 @@ import (
 // A tracer of its own, read twice, grades the one invariant the reasons rest
 // on: over any span, the reasons add up to the threads probe's asleep time,
 // exactly, since the kernel charges both at the same three points. Then a
-// stack map shrunk to two entries must make a reading partial.
+// stack map shrunk to two entries, with no copies, must make a reading partial.
 
 const offRounds = 12
 
@@ -837,14 +837,17 @@ func checkOffCPU(g *grader, pid int) {
 	checkOffCPUPartial(g, pid)
 }
 
-// checkOffCPUPartial shrinks the stack map to two entries, so the waits whose
-// stacks find no room are lost: they keep their reason and the reading says it
-// is partial.
+// checkOffCPUPartial shrinks the stack map to two entries, with no copies of the
+// stacks to stand in for it: the waits whose stacks find no room are lost. They
+// keep their reason, and the reading says it is partial. With copies nothing is
+// lost, which unwindlanes grades.
 func checkOffCPUPartial(g *grader, pid int) {
 	const axis = "offcpu"
 	restore := bpf.ShrinkOffCPUStacksForSelftest(2)
+	bpf.NoTaskRegsForSelftest(true)
 	c := collector.NewOffCPUEBPFCollector(nil)
 	err := c.Start(pid)
+	bpf.NoTaskRegsForSelftest(false)
 	restore()
 	if err != nil {
 		g.broken(axis, "attach with a two-entry stack map", err)

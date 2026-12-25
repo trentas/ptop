@@ -62,6 +62,9 @@ func OpenThreadsTracerWith(target Target, opts ThreadsOptions) (*ThreadsTracer, 
 	if err != nil {
 		return nil, err
 	}
+	if n := offcpuSitesForSelftest.Load(); n > 0 && spec.Maps["offcpu_sites"] != nil {
+		spec.Maps["offcpu_sites"].MaxEntries = uint32(n)
+	}
 	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load threads collection: %w", err)

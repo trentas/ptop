@@ -79,7 +79,7 @@ type OffCPUClassStat struct {
 	Count         uint64
 	SumNs         uint64
 	Bucket        [OffCPUBuckets]uint64
-	LostCount     uint64 // a stack was due and the walk failed
+	LostCount     uint64 // a stack was due, and the walk failed or the map refused it
 	LostNs        uint64
 	OverflowCount uint64 // a stack was taken and offcpu_sites had no room for it
 	OverflowNs    uint64
