@@ -131,7 +131,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -266,7 +266,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS not attached (fexit udp_recvmsg: this kernel has no BPF trampolines (arm64 has them since 6.4)): no DNS failure is seen"
         }
       ]
     },
@@ -402,7 +402,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -539,7 +539,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS not attached (fexit udp_recvmsg: this kernel has no BPF trampolines (arm64 has them since 6.4)): no DNS failure is seen"
         }
       ]
     },
@@ -674,7 +674,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -810,7 +810,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS not attached (fexit udp_recvmsg: this kernel has no BPF trampolines (arm64 has them since 6.4)): no DNS failure is seen"
         }
       ]
     },
@@ -944,7 +944,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1079,7 +1079,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1213,7 +1213,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1348,7 +1348,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1482,7 +1482,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1617,7 +1617,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1751,7 +1751,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1886,7 +1886,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     }

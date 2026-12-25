@@ -4,6 +4,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -316,6 +317,11 @@ func (r *Recorder) takeCounted(ended, open []bpf.NodeAggregate, wanted bool) (re
 			r.match(ev, last, newest(a))
 		}
 	}
+	// In the order a trigger remembers them by: past one told later, one told
+	// before it reads as having fired.
+	for _, rows := range [][]bpf.NodeAggregate{ended, open} {
+		slices.SortFunc(rows, func(a, b bpf.NodeAggregate) int { return cmp.Compare(newest(a), newest(b)) })
+	}
 	for _, a := range ended {
 		take(a, r.file)
 	}
@@ -350,9 +356,6 @@ func (r *Recorder) readCounted(wanted bool) (ended, open []bpf.NodeAggregate) {
 	}
 	dnsEnded, dnsOpen := r.dns.aggregates(done, wanted)
 	ended, open = append(ended, dnsEnded...), append(open, dnsOpen...)
-	for _, rows := range [][]bpf.NodeAggregate{ended, open} {
-		slices.SortFunc(rows, func(a, b bpf.NodeAggregate) int { return int(a.Last - b.Last) })
-	}
 	return ended, open
 }
 
