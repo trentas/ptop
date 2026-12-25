@@ -241,18 +241,22 @@ windows), up to 16,384 stacks and 65,536 (row, stack) pairs.
 
 - **The vDSO.** ptop does not read its `.eh_frame`, so a sample there takes a
   frame-pointer step. On arm64 that step cannot restore an exact stack
-  pointer, and the next rule that needs one ends the stack as `lost`. On the
-  fixture that is 5–17 samples in ~4,300. Reading ptop's own vDSO image would
+  pointer, and the next rule that needs one ends the stack as `lost`, unless the
+  link register still names the caller. Reading ptop's own vDSO image would
   close it.
 - **A frame `.eh_frame` describes by an expression** (x86-64's PLT, a signal
   trampoline) ends the stack as `lost`. A frame-pointer step there would be a
   guess, and the module says the frame is not laid out that way.
 - **Code with no `.eh_frame` at all** takes frame-pointer steps:
-  - Go, which keeps frame pointers;
+  - Go, which keeps frame pointers. On x86-64 a Go leaf that keeps no frame
+    has its caller skipped: no register names it. On arm64 the link register
+    does;
   - JIT code;
-  - an arm64 PLT stub, whose step skips the stub's caller. That is the one
-    known case of a frame missing from a stack that reads `complete`. A
-    sample has to land in the stub's few instructions to meet it.
+  - an arm64 PLT stub, whose step skips the stub's caller. A sample has to land
+    in the stub's few instructions to meet it.
+
+  These two are the known cases of a frame missing from a stack that reads
+  `complete`.
 - **20 KiB of stack.** A deeper stack ends as `copy`, or as `depth` at 128
   frames.
 - **A 32-bit process:** the leaf, and no step.

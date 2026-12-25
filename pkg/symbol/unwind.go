@@ -107,6 +107,10 @@ type unwindArch struct {
 	// rbp, rsp). On arm64 the frame record sits wherever the function put
 	// it, so a CFI rule based on the stack pointer cannot follow one.
 	exactFPStep bool
+	// fpBelow is how far under the stack pointer a function can keep its frame
+	// record. Go on arm64 saves the frame pointer in the word below sp, and
+	// points it there.
+	fpBelow uint64
 	// addrMask strips what a return address carries above the user address
 	// space: arm64's pointer authentication code.
 	addrMask uint64
@@ -114,7 +118,7 @@ type unwindArch struct {
 
 var (
 	archAMD64 = unwindArch{machine: elf.EM_X86_64, sp: 7, fp: 6, exactFPStep: true, addrMask: ^uint64(0)}
-	archARM64 = unwindArch{machine: elf.EM_AARCH64, sp: 31, fp: 29, lr: true, addrMask: 1<<48 - 1}
+	archARM64 = unwindArch{machine: elf.EM_AARCH64, sp: 31, fp: 29, lr: true, fpBelow: 8, addrMask: 1<<48 - 1}
 )
 
 // archFor is the unwinding description of a GOARCH, false for one ptop does
@@ -139,8 +143,9 @@ type stepRule struct {
 // first: the leaf's pc, then each return address. rule says how to step
 // over the frame at an address (a return address less one, so a call at the
 // end of a function finds that function); inCode says whether an address is
-// in code, which a frame-pointer step must land in.
-func unwind(a unwindArch, rule func(pc uint64) stepRule, inCode func(pc uint64) bool, r Regs, mem StackMemory, max int, out []uint64) ([]uint64, StackEnd) {
+// in code, which a frame-pointer step must land in. leftOf says whether two
+// addresses are known to be in different functions.
+func unwind(a unwindArch, rule func(pc uint64) stepRule, inCode func(pc uint64) bool, leftOf func(pc, lr uint64) bool, r Regs, mem StackMemory, max int, out []uint64) ([]uint64, StackEnd) {
 	pc, sp, fp, lr := r.PC, r.SP, r.FP, r.LR
 	lrLive, spExact := a.lr, true
 	for i := 0; ; i++ {
@@ -200,7 +205,17 @@ func unwind(a unwindArch, rule func(pc uint64) stepRule, inCode func(pc uint64) 
 			if fp == 0 {
 				return out, StackComplete
 			}
-			if spExact && fp < sp {
+			// The frame pointer is still the caller's in a function that keeps no
+			// frame, or is about to make one: the chain would skip the caller,
+			// which the link register names. After a call the register holds an
+			// address of the function's own.
+			if l := lr & a.addrMask; lrLive && l != 0 && inCode(l) && leftOf(pc, l) {
+				if own, ok := mem.word(fp + 8); !ok || own&a.addrMask != l {
+					ra, nfp, cfa, fromLR = l, fp, sp, true
+					break
+				}
+			}
+			if spExact && fp+a.fpBelow < sp {
 				return out, StackLost
 			}
 			if nfp, ok = mem.word(fp); !ok {

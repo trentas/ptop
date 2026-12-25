@@ -702,6 +702,13 @@ OpenTelemetry eBPF profiler's design) and this one, and why.
     there could name a wrong caller.
   - On arm64 the leaf's caller can be in LR, and only the first frame's is.
     PAC bits are masked.
+    - A frame-pointer step takes LR when it names another function than the
+      pc's, and the frame record does not name the same caller. After a call,
+      LR holds an address of the function's own.
+  - Go on arm64 keeps its frame record in the word below sp and the one at it,
+    so the frame pointer is `sp - 8`. The first version took any frame pointer
+    under sp for lost: 196 of 197 stacks of a Go program were its leaf, in the
+    CPU profile and in every copied lane. Its own fixtures were C and C++.
   - Every step must raise sp and land in code, or the stack ends `lost`.
   - Rules are cached by address, up to 65,536.
 - **How a stack ended is on the wire** (`StackEnd`): `complete` (the thread's
@@ -737,12 +744,12 @@ OpenTelemetry eBPF profiler's design) and this one, and why.
   CPU the target runs on at 99Hz. ptop pays +0.1 to +0.2 points of a core.
   Other tasks' samples return at the filter as before.
 - **What it cannot do:**
-  - The vDSO's `.eh_frame` is not read. On arm64 its frame-pointer step loses
-    the exact sp, and the next CFI rule ends the stack: 5–17 lost in ~4,300
-    samples on the fixture.
-  - An arm64 PLT stub has no FDE. Its frame-pointer step skips the stub's
-    caller, the one known case of a stack that reads `complete` and misses a
-    frame.
+  - The vDSO's `.eh_frame` is not read. On arm64 a sample past its first call
+    takes a frame-pointer step, which loses the exact sp, and the next CFI rule
+    ends the stack.
+  - A stack that reads `complete` can miss one frame, its leaf's caller:
+    - on x86-64, where a Go leaf keeps no frame. No register names its caller;
+    - on arm64, in a PLT stub, which has neither an FDE nor a name.
   - A 32-bit process gets the leaf alone.
   - Interpreted and JIT frames are the runtime's until their issues land.
 
@@ -765,8 +772,14 @@ Its controls:
 - stripped, the fixture's frames must be `module_offset` with its build-id,
   the stack still `complete`.
 
+A Go program (this binary) plants two more chains, one whose leaf keeps a frame
+and one whose leaf keeps none. Both must reach `runtime.main`, and 97% of its
+stacks be `complete`.
+
 On the arm64 dev host (7.3), 30 of 30. Each rule undone fails its own check:
 - the reader woken per record: 1059 samples for 1170;
+- a frame pointer under sp lost: every Go stack is its leaf;
+- LR not looked at: the bare leaf's caller is skipped, on arm64;
 - the personality pointer refused: the qsort chain ends `lost`, and the C++
   chain reads `cxx_level_b` straight into libc's thread start, a wrong stack;
 - `cpukernel`'s arithmetic burn read 6.4% kernel-mode with the reader woken
