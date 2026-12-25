@@ -84,6 +84,7 @@ BPF_OBJ_DIR := internal/bpf/programs/obj/$(GOARCH)
 # List of eBPF programs to compile. Add new .bpf.c files here.
 BPF_SRCS := \
 	internal/bpf/programs/node.bpf.c \
+	internal/bpf/programs/nodedns.bpf.c \
 	internal/bpf/programs/syscalls.bpf.c \
 	internal/bpf/programs/gopause.bpf.c \
 	internal/bpf/programs/jvmpause.bpf.c \
@@ -94,6 +95,8 @@ BPF_SRCS := \
 	internal/bpf/programs/threads.bpf.c \
 	internal/bpf/programs/offcpu.bpf.c \
 	internal/bpf/programs/dns.bpf.c \
+	internal/bpf/programs/resolver.bpf.c \
+	internal/bpf/programs/startup.bpf.c \
 	internal/bpf/programs/tlsmeta.bpf.c \
 	internal/bpf/programs/waits.bpf.c \
 	internal/bpf/programs/memory.bpf.c \
@@ -230,7 +233,7 @@ tlsparams:
 # kprobe target ptop's programs hook, in each 5.8+ kernel the dataset
 # describes. Needs network; the test never does — the excerpt is committed.
 # Run it after adding a SEC("tracepoint/…"), SEC("tp_btf/…") or
-# SEC("kprobe/…"), or after moving the pin in its gen.go.
+# SEC("kprobe/…"), SEC("fentry/…") or SEC("fexit/…"), or after moving the pin in its gen.go.
 depsurf:
 	$(GO) run ./internal/bpf/testdata/depsurf/gen.go
 

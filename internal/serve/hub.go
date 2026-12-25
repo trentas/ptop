@@ -175,6 +175,8 @@ var probeCategories = map[string]pb.Category{
 	collector.SubsystemIO:        pb.Category_CATEGORY_IO,
 	collector.SubsystemNetwork:   pb.Category_CATEGORY_NETWORK,
 	collector.SubsystemTLS:       pb.Category_CATEGORY_NETWORK,
+	collector.SubsystemDNS:       pb.Category_CATEGORY_NETWORK,
+	collector.SubsystemResolver:  pb.Category_CATEGORY_NETWORK,
 	collector.SubsystemFutex:     pb.Category_CATEGORY_LOCK,
 	collector.SubsystemSignals:   pb.Category_CATEGORY_SIGNAL,
 	collector.SubsystemLifecycle: pb.Category_CATEGORY_PROCESS,
@@ -183,6 +185,7 @@ var probeCategories = map[string]pb.Category{
 	collector.SubsystemGoPause:   pb.Category_CATEGORY_THREAD,
 	collector.SubsystemJVMPause:  pb.Category_CATEGORY_THREAD,
 	collector.SubsystemModules:   pb.Category_CATEGORY_PROCESS,
+	collector.SubsystemStartup:   pb.Category_CATEGORY_PROCESS,
 }
 
 func probeCategory(name string) pb.Category {

@@ -90,6 +90,7 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 				Type: c.Type, Local: c.Local, Remote: c.Remote, State: c.State,
 				Dir: c.Dir, TxBytes: c.TxBytes, RxBytes: c.RxBytes,
 				Preexisting: c.Preexisting, Origin: connOrigins[c.Origin],
+				Names: c.Names, NameState: connNameStates[c.NameState],
 			}
 			// Absent unless measured: an untimed handshake is not a 0ms one.
 			if c.SRTTMeasured {
@@ -139,6 +140,7 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			Retransmits: x.Retransmits, DetailMs: x.DetailMs,
 			Errno: x.Errno, Reason: x.Reason,
 			IdleMs: x.IdleMs, SendGapMs: x.SendGapMs, AfterSend: x.AfterSend,
+			Names: x.Names, NameState: connNameStates[x.NameState],
 		}}
 
 	case collector.TLSPayload:
@@ -335,6 +337,16 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
 		ev.Payload = &pb.Event_Dns{Dns: toDNS(x)}
+
+	case collector.Resolver:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_NETWORK
+		ev.Payload = &pb.Event_Resolver{Resolver: toResolver(x)}
+
+	case collector.Startup:
+		ev.TsUnixNano = tsNano(time.Now()) // when it was read; its own times are offsets
+		ev.Category = pb.Category_CATEGORY_PROCESS
+		ev.Payload = &pb.Event_Startup{Startup: toStartup(x)}
 
 	case collector.TLSHandshakes:
 		ev.TsUnixNano = tsNano(x.Timestamp)
@@ -586,6 +598,13 @@ func toOffCPU(x collector.OffCPU) *pb.OffCpu {
 	return out
 }
 
+var connNameStates = map[string]pb.ConnNameState{
+	collector.ConnNameResolved:   pb.ConnNameState_CONN_NAME_STATE_RESOLVED,
+	collector.ConnNameAmbiguous:  pb.ConnNameState_CONN_NAME_STATE_AMBIGUOUS,
+	collector.ConnNameExpired:    pb.ConnNameState_CONN_NAME_STATE_EXPIRED,
+	collector.ConnNameUnresolved: pb.ConnNameState_CONN_NAME_STATE_UNRESOLVED,
+}
+
 // tlsParam is a registry's value on the wire, absent where the handshake did not
 // say it: 0 is no version, no group and no signature scheme, and the cipher
 // suite TLS_NULL_WITH_NULL_NULL, which is never negotiated.
@@ -628,6 +647,30 @@ func toTLSHandshakes(x collector.TLSHandshakes) *pb.TlsHandshakes {
 
 // toDNS maps a DNS reading (#237). The outcomes are declared in the wire's
 // order, which TestDNSOutcomesMatchTheWire pins.
+func toResolver(x collector.Resolver) *pb.Resolver {
+	out := &pb.Resolver{TotalNames: uint32(x.TotalNames), OmittedNameCalls: x.OmittedNameCalls,
+		NamesOverflowed: x.NamesOverflowed, Unread: x.Unread}
+	if x.LibC {
+		out.Lookups = &pb.ResolverLookups{Calls: x.Lookups, SumNs: x.LookupNs, Failed: x.Failed}
+		for _, f := range x.Failures {
+			out.Lookups.Failures = append(out.Lookups.Failures, &pb.ResolverFailure{Code: f.Code, Count: f.Count})
+		}
+	}
+	if x.Go {
+		out.Dials = &pb.ResolverDials{Count: x.Dials}
+	}
+	if x.KernelKnown {
+		out.RingLost = &x.RingLost
+		if x.Go {
+			out.Dials.Unknown = &x.DialUnknown
+		}
+	}
+	for _, n := range x.Names {
+		out.Names = append(out.Names, &pb.ResolverName{Name: n.Name, Count: n.Count, Failed: n.Failed})
+	}
+	return out
+}
+
 func toDNS(x collector.DNS) *pb.Dns {
 	out := &pb.Dns{
 		TimeoutNs: x.TimeoutNs, Queries: x.Queries, TcpQueries: x.TCPQueries,
@@ -656,6 +699,16 @@ func toDNS(x collector.DNS) *pb.Dns {
 	for _, s := range x.Search {
 		out.Search = append(out.Search, &pb.DnsSearch{Qtype: s.QType, Lookups: s.Lookups,
 			Expansions: s.Expansions, Buckets: s.Buckets})
+	}
+	out.TotalNames, out.OmittedNameQueries, out.NamesOverflowed = uint32(x.TotalNames), x.OmittedNameQueries, x.NamesOverflowed
+	for _, n := range x.Names {
+		out.Names = append(out.Names, &pb.DnsAsked{Name: n.Name, Count: n.Count, Answered: n.Answered})
+	}
+	out.TotalZones, out.OmittedZoneQueries, out.ZonesOverflowed = uint32(x.TotalZones), x.OmittedZoneQueries, x.ZonesOverflowed
+	for _, z := range x.Zones {
+		out.Zones = append(out.Zones, &pb.DnsZone{Zone: z.Zone, Queries: z.Queries, NewNames: z.NewNames,
+			UntoldQueries: z.Untold, SubdomainBytes: z.SubdomainBytes, LongestSubdomain: uint32(z.LongestSubdomain),
+			EntropyMillibits: z.EntropyMillibits})
 	}
 	return out
 }
@@ -1035,7 +1088,8 @@ func peerHealthPB(in []collector.PeerHealth) []*pb.PeerHealth {
 			Closed: p.Closed, Lifetime: append([]uint64(nil), p.Lifetime[:]...),
 			Bytes: append([]uint64(nil), p.Bytes[:]...), Requests: append([]uint64(nil), p.Requests[:]...),
 			RttSamples: p.RTTSamples, RttSumUs: p.RTTSumUs, Rtt: append([]uint64(nil), p.RTT[:]...),
-			RwndLimitedTicks: p.RwndTicks, RwndLimitedConns: p.RwndConns}
+			RwndLimitedTicks: p.RwndTicks, RwndLimitedConns: p.RwndConns,
+			Names: p.Names, TotalNames: uint32(p.TotalNames)}
 		if p.Origin == collector.ConnOriginConnected {
 			h.Origin = pb.ConnOrigin_CONN_ORIGIN_CONNECTED
 		}
@@ -1153,4 +1207,56 @@ func dataClassPB(c collector.DataClass) pb.DataClass {
 		return pb.DataClass(c)
 	}
 	return pb.DataClass_DATA_CLASS_UNSPECIFIED
+}
+
+// toStartup maps a command's start (#243). Its enums are declared in the wire's
+// order, which TestStartupEnumsMatchTheWire pins.
+func toStartup(x collector.Startup) *pb.Startup {
+	out := &pb.Startup{
+		End: pb.StartupEnd(x.End), DurationNs: uint64(x.Duration), LimitNs: uint64(x.Limit),
+		Total: startupTimePB(x.Total), OmittedDependencies: uint32(x.OmittedDependencies),
+		NoAccept: pb.StartupNoAccept(x.NoAccept), Exit: ExitStatusPB(x.Exit),
+		Threads: x.Threads, Execs: x.Execs, SelfConnections: x.SelfConnections,
+		Lost: &pb.StartupLost{
+			Threads: x.Lost.Threads, Dependencies: x.Lost.Dependencies,
+			Milestones: x.Lost.Milestones, Listens: x.Lost.Listens,
+		},
+		CategoriesVersion: collector.StartupCategoriesVersion,
+	}
+	for _, m := range x.Milestones {
+		p := &pb.StartupMilestone{Kind: pb.StartupMilestoneKind(m.Kind), OffsetNs: uint64(m.Offset), Comm: m.Comm, Port: uint32(m.Port)}
+		if m.PID != 0 {
+			pid := int32(m.PID)
+			p.Pid = &pid
+		}
+		out.Milestones = append(out.Milestones, p)
+	}
+	for _, ph := range x.Phases {
+		p := &pb.StartupPhase{Milestone: uint32(ph.Milestone), WallNs: uint64(ph.Wall), Time: startupTimePB(ph.Time)}
+		for _, w := range ph.Peers {
+			p.Peers = append(p.Peers, &pb.StartupPeerWait{Address: w.Address, Ns: uint64(w.Wait)})
+		}
+		out.Phases = append(out.Phases, p)
+	}
+	for _, d := range x.Dependencies {
+		out.Dependencies = append(out.Dependencies, &pb.StartupDependency{
+			Address: d.Address, Protocol: d.Protocol, Attempts: d.Attempts, Established: d.Established,
+			Refused: d.Refused, TimedOut: d.TimedOut, Unreachable: d.Unreachable, Abandoned: d.Abandoned,
+			Failed: d.Failed, Pending: d.Pending, Reset_: d.Reset, Retries: d.Retries,
+			ConnectNs: uint64(d.Connecting), WaitedNs: uint64(d.Waited), FirstOffsetNs: uint64(d.FirstOffset),
+		})
+	}
+	return out
+}
+
+func startupTimePB(t collector.StartupTime) *pb.StartupTime {
+	return &pb.StartupTime{
+		OnCpuNs: t.OnCPU, RunnableNs: t.Runnable, SleepingNs: t.Sleeping, NetworkNs: t.Network,
+		NetworkUnattributedNs: t.NetworkUnattributed, DiskNs: t.Disk, OtherNs: t.Other.Sum(),
+		Other: &pb.StartupOther{
+			LockNs: t.Other.Lock, PollNs: t.Other.Poll, FaultNs: t.Other.Fault, AcceptNs: t.Other.Accept,
+			ChildNs: t.Other.Child, LocalSocketNs: t.Other.LocalSocket, OtherNs: t.Other.Other,
+		},
+		UnclassifiedNs: t.Unclassified,
+	}
 }

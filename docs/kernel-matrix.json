@@ -61,6 +61,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -127,11 +147,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -196,6 +222,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -262,11 +308,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads the syscall a thread sleeps in"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS not attached (fexit udp_recvmsg: this kernel has no BPF trampolines (arm64 has them since 6.4)): no DNS failure is seen"
         }
       ]
     },
@@ -332,6 +384,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -398,11 +470,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -469,6 +547,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -535,11 +633,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS not attached (fexit udp_recvmsg: this kernel has no BPF trampolines (arm64 has them since 6.4)): no DNS failure is seen"
         }
       ]
     },
@@ -604,6 +708,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -670,11 +794,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -740,6 +870,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -806,11 +956,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS not attached (fexit udp_recvmsg: this kernel has no BPF trampolines (arm64 has them since 6.4)): no DNS failure is seen"
         }
       ]
     },
@@ -874,6 +1030,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -940,11 +1116,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1009,6 +1191,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1075,11 +1277,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1143,6 +1351,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1209,11 +1437,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1278,6 +1512,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1344,11 +1598,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1412,6 +1672,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1478,11 +1758,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1547,6 +1833,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1613,11 +1919,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1681,6 +1993,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1747,11 +2079,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     },
@@ -1816,6 +2154,26 @@
           "event": "seen"
         },
         {
+          "collector": "resolver (libc)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "resolver (Go)",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
+        },
+        {
+          "collector": "tlsmeta",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "syscalls",
           "state": "active",
           "source": "eBPF",
@@ -1882,11 +2240,17 @@
           "detail": "--tls-classify: counts by class and destination, never the text"
         },
         {
+          "collector": "startup",
+          "state": "active",
+          "source": "eBPF",
+          "event": "seen"
+        },
+        {
           "collector": "node",
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+          "detail": "credential changes, at a kprobe on commit_creds: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; DNS queries, at the UDP functions: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         }
       ]
     }

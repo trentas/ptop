@@ -48,6 +48,7 @@ func main() {
 	debuginfod := flag.Bool("debuginfod", false, "Resolve symbols for STRIPPED modules from the debuginfod servers in $DEBUGINFOD_URLS, keyed by build-id. Network lookup is off unless asked for")
 	debuginfodURLs := flag.String("debuginfod-urls", "", "debuginfod servers to query, comma/space separated (implies --debuginfod; overrides $DEBUGINFOD_URLS)")
 	symbolCache := flag.String("symbol-cache", "", "Local symbol store, <dir>/<build-id>/debuginfo — read before any network and written after a fetch. Alone it resolves offline from an unpacked vendor bundle")
+	startupWindow := flag.Duration("startup-window", collector.StartupDefaultWindow, "With -- <command>: how long to follow its start for, if nobody connects to it and it does not exit first (at most 10m) (#243)")
 	overheadBudget := flag.Float64("overhead-budget", 0, "Detach the heap probe when its estimated cost stays above this % of the target's own CPU for three windows in a row, and say so on the stream (e.g. 5). 0 never detaches")
 	heapSample := flag.Uint64("heap-sample-bytes", bpf.GoAllocDefaultSampleBytes, "Go allocation lane: bytes allocated between recorded call-site samples. 0 records every allocation — exact per site, and a large multiple of the target's own CPU time")
 	cpuProfHz := flag.Int("cpu-sample-hz", bpf.CPUProfDefaultHz, "CPU attribution axis: stack samples per second per CPU. Names the functions the target runs in, beside the exact on-CPU nanoseconds")
@@ -87,7 +88,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(2)
 	}
-	if err := checkCommandFlags(len(cmdArgs) > 0, *reportPath, *export, given); err != nil {
+	if err := checkCommandFlags(len(cmdArgs) > 0, *reportPath, *export, *startupWindow, given); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(exitPtopFailed)
 	}
@@ -333,7 +334,7 @@ func main() {
 	base := collector.SetConfig{
 		NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap, TLSClassify: *tlsClassify,
 		Disable: disable, HeapSampleBytes: heapSampleBytes, Symbols: symbolOpts,
-		CPUProfHz: *cpuProfHz, OverheadBudgetPct: budget,
+		CPUProfHz: *cpuProfHz, OverheadBudgetPct: budget, StartupWindow: *startupWindow,
 	}
 
 	// Transport security of the event stream (#95) — distinct from --tls, which
@@ -898,8 +899,11 @@ func commandArgs(raw, rest []string) ([]string, error) {
 // checkCommandFlags validates `ptop [flags] -- <command>` (#226). The command
 // is the target, so nothing else may name one, and its stdout is its own, so
 // the report needs a file.
-func checkCommandFlags(command bool, reportPath string, export bool, given map[string]bool) error {
+func checkCommandFlags(command bool, reportPath string, export bool, startup time.Duration, given map[string]bool) error {
 	if !command {
+		if given["startup-window"] {
+			return errors.New("--startup-window goes with -- <command>: only a command ptop runs has a start to follow")
+		}
 		if reportPath != "" {
 			return errors.New("--report goes with -- <command>; --for prints its report on stdout")
 		}
@@ -913,6 +917,9 @@ func checkCommandFlags(command bool, reportPath string, export bool, given map[s
 	}
 	if reportPath == "" && !export {
 		return errors.New("-- <command> needs somewhere to put what it sees: --report <file> (the command's stdout is its own), or --export for the raw events")
+	}
+	if startup <= 0 || startup > collector.StartupMaxWindow {
+		return fmt.Errorf("--startup-window %v: more than 0 and at most %v", startup, collector.StartupMaxWindow)
 	}
 	if given["probes"] && given["disable"] {
 		return errors.New("--probes and --disable both choose what runs; pass one")

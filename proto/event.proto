@@ -187,6 +187,8 @@ message Event {
     TlsClassification tls_classification = 44; // #216 — what --tls-classify counted in the TLS plaintext, by class and destination; never the text
     LoadedModules loaded_modules = 45; // #290 — the files the target has mapped executable, on change and every minute
     Dns dns = 46; // #237 — the DNS queries the target sent and what became of each, cumulative, every second
+    Resolver resolver = 47; // #217 — the names the target asked its resolver for, cumulative, every second
+    Startup startup = 48; // #243 — a command's start, once, when its window ends
     TlsHandshakes tls_handshakes = 49; // #215 — how the target negotiated TLS, by peer and by what was agreed, cumulative, every second; never a byte of a record
   }
 }
@@ -463,6 +465,35 @@ enum ErrorExpectation {
 // A listening socket is not listed on either lane (#195). It has no peer, and
 // on the eBPF lane its row carried `0.0.0.0:0` as `remote`, which a consumer
 // counted as one more peer. The target's listeners are in its fd list.
+// ConnNameState is what is known of a connection's name (#217).
+//
+// The names come from the answers on port 53 the target read since the attach,
+// and, in pid scope, from its resolver: what getaddrinfo returned to it, and the
+// names a Go program dialled (Resolver). So a name out of /etc/hosts, DNS over
+// TLS or a cache is known where the program asked for it in one of these ways. A
+// name it had from elsewhere is not, and its connection is UNRESOLVED.
+//
+// A short name the program asked for, and the name its search domains made of
+// it, are one: the longer.
+enum ConnNameState {
+  // Nothing can be said: the connection was accepted, or is older than the
+  // capture; the dns probe does not run; or an answer that might have named it
+  // was not read. No connection opened after such a loss is said to be
+  // UNRESOLVED.
+  CONN_NAME_STATE_UNSPECIFIED = 0;
+  // One name, whose time to live was not over at the connect, or read within
+  // the 30s before it.
+  CONN_NAME_STATE_RESOLVED = 1;
+  // Several such names: it was for one of them, and which is not known. One
+  // address of a CDN serves many.
+  CONN_NAME_STATE_AMBIGUOUS = 2;
+  // Names, each with its time to live over: the process kept the address.
+  CONN_NAME_STATE_EXPIRED = 3;
+  // The process read no answer with this address, nor was it given it by a
+  // resolver ptop watches.
+  CONN_NAME_STATE_UNRESOLVED = 4;
+}
+
 message NetConn {
   // The target's descriptor for the socket, when the lane knows it. The macOS
   // lane reads it from the fd table. The eBPF lane follows sockets in the
@@ -517,6 +548,12 @@ message NetConn {
   // 100ms (#229). ABSENT when none was read: no send or receive since the
   // attach, or a lane with no such reading.
   optional double srtt_ms = 12;
+
+  // What the peer's address was resolved from (#217): the names the process
+  // that called connect() had read a DNS answer with this address for, the
+  // latest first, at most four. name_state says how to read them.
+  repeated string names = 20;
+  ConnNameState name_state = 21;
 
   // Which side stopped reading (#229). The socket's windows and queues at the
   // reading, read from the target's own fd by an iterator linked to it (pid
@@ -697,6 +734,11 @@ message PeerHealth {
   // connections the target opened that waited at all, at their close.
   uint64 rwnd_limited_ticks = 13;
   uint64 rwnd_limited_conns = 14;
+  // The names any process of the target resolved to this address since the
+  // attach (#217), in order, at most four of total_names. Which of them the
+  // connections were for is not in it. None says nothing: see ConnNameState.
+  repeated string names = 15;
+  uint32 total_names = 16;
 }
 
 // AcceptPort is how many connections the target accepted on one local port,
@@ -786,6 +828,9 @@ message NetErrorEvent {
   // A reset that came within one second of a send nothing had answered: it
   // answered that send. The peer's PeerIdleHistogram counts it in `resets`.
   bool after_send = 11;
+  // As NetConn's (#217): the name the connect that failed was for.
+  repeated string names = 12;
+  ConnNameState name_state = 13;
 }
 
 // TLSPayloadEvent is plaintext observed around a TLS call (#55), captured via
@@ -2190,6 +2235,49 @@ message Dns {
   // Sends on a socket to port 853, DNS over TLS: NOT OBSERVED, as nothing in
   // them is in the clear. Above 0, the target asks questions that are not here.
   optional uint64 encrypted_sends = 16;
+
+  // The names asked for (#217), by queries, whatever became of them. total_names
+  // is a floor when names_overflowed: more than are kept (4096).
+  // omitted_name_queries is of the names not listed.
+  repeated DnsAsked names = 17;
+  uint32 total_names = 18;
+  uint64 omitted_name_queries = 19;
+  bool names_overflowed = 20;
+  // The same by zone, by new names. At most 1024 are kept. A reverse lookup is
+  // in none.
+  repeated DnsZone zones = 21;
+  uint32 total_zones = 22;
+  uint64 omitted_zone_queries = 23;
+  bool zones_overflowed = 24;
+}
+
+message DnsAsked {
+  string name = 1; // as DnsName's
+  uint64 count = 2;
+  uint64 answered = 3; // with records
+}
+
+// DnsZone is what the target asked of one registered domain (#217): the figures
+// by which data carried out in names differs from names. A tunnel's names are
+// each asked for once, long, and of many characters; a CDN's hashed names are
+// few and asked for again. ptop gives no verdict.
+message DnsZone {
+  // By the public suffix list: "example.com.br" of "a.b.example.com.br". A name
+  // under no known suffix is taken by its last two labels, as cluster.local is.
+  string zone = 1;
+  uint64 queries = 2;
+  // Names not asked for before, since the attach. untold_queries: of how many
+  // that is not known, past the 65,536 names remembered.
+  uint64 new_names = 3;
+  uint64 untold_queries = 4;
+  // The bytes in front of the zone, dots included, over the queries: what they
+  // can have carried.
+  uint64 subdomain_bytes = 5;
+  uint32 longest_subdomain = 6;
+  // Summed over new_names: the Shannon entropy of each name's part in front of
+  // the zone, in thousandths of a bit a character. Over new_names it is the
+  // mean: up to log2 of the length, ~3 for words, over 4.5 for long base32.
+  uint64 entropy_millibits = 7;
 }
 
 // DnsRow is the queries of one type to one resolver with one outcome.
@@ -2501,4 +2589,216 @@ message PlaintextHttp {
 // TimelineEvent's category and timestamp live on the Event envelope.
 message TimelineEvent {
   string message = 1;
+}
+
+// ─── The resolver (#217) ────────────────────────────────────────────────────
+
+// Resolver is what the target asked its resolver for, cumulative since the
+// attach. Pid scope. Where Dns has the messages on port 53, this has the calls,
+// whatever answered them: /etc/hosts, DNS over TLS or HTTPS, nscd,
+// systemd-resolved or a server. One call can send several queries, or none.
+//
+// An address asked for by its number is in no count. No address that was given
+// is here.
+message Resolver {
+  // getaddrinfo, of the libc mapped into the target. Absent when that was not
+  // watched: it has none.
+  ResolverLookups lookups = 1;
+  // The names a Go program dialled through net.Dialer. Absent when that was not
+  // watched: the target is not a Go program, or never dials.
+  ResolverDials dials = 2;
+  repeated ResolverName names = 3; // the most asked for first
+  uint32 total_names = 4;
+  uint64 omitted_name_calls = 5; // the calls and dials of the names not listed
+  bool names_overflowed = 6; // names past 4,096 were counted together
+  uint64 unread = 7; // calls and dials whose name could not be read
+  // Calls and dials ptop had no room for, in none of the counts above. Absent
+  // when it was not read.
+  optional uint64 ring_lost = 8;
+}
+
+message ResolverLookups {
+  uint64 calls = 1;
+  uint64 sum_ns = 2; // the time in them
+  uint64 failed = 3; // of calls
+  repeated ResolverFailure failures = 4;
+}
+
+// ResolverFailure is the calls that ended in one of getaddrinfo's errors.
+message ResolverFailure {
+  string code = 1; // "EAI_NONAME"
+  uint64 count = 2;
+}
+
+message ResolverDials {
+  // The addresses it began to connect to for a name: one name can take several,
+  // and whether each answered is in the connections.
+  uint64 count = 1;
+  // Dials ptop could not read: the program's Go lays its dialer out in a way it
+  // does not know. Absent when it was not read.
+  optional uint64 unknown = 2;
+}
+
+message ResolverName {
+  string name = 1; // as the program wrote it, in lower case
+  uint64 count = 2;
+  uint64 failed = 3; // of the calls to getaddrinfo
+}
+
+// ─── A start, from exec to the first accepted connection (#243) ───────────
+
+// Startup is one start of a program: `ptop -- <command>`, from the command's
+// exec to the first connection a listener of its tree takes, or its exit, or
+// the end of the time allowed. Sent once, when the window ends.
+//
+// What it does not say:
+//   - Ready. first_accept is a handshake the kernel completed on a listening
+//     socket of the tree: what a client, or a TCP probe, sees. The program may
+//     not have called accept() yet, and one that listens before it is ready
+//     looks ready here.
+//   - Which thread mattered. The times are of every thread of the tree, idle
+//     ones included: ten parked workers are ten seconds of lock wait a second.
+//     Read a phase's wall_ns beside them.
+message Startup {
+  StartupEnd end = 1;
+  // From the exec to the end, and the most it could have been.
+  uint64 duration_ns = 2;
+  uint64 limit_ns = 3;
+  // In order. The last is the end's: first_accept or exit, and none for
+  // STARTUP_END_DEADLINE.
+  repeated StartupMilestone milestones = 4;
+  // The time between milestones, in order: the wall times add up to
+  // duration_ns.
+  repeated StartupPhase phases = 5;
+  // The phases together.
+  StartupTime total = 6;
+  // By the threads' time spent waiting on each, then by the connects' own.
+  // Empty is none contacted.
+  repeated StartupDependency dependencies = 7;
+  uint32 omitted_dependencies = 8;
+  // Why there is no first_accept. Unspecified where there is one.
+  StartupNoAccept no_accept = 9;
+  // How the command exited, with STARTUP_END_EXITED.
+  ExitStatus exit = 10;
+  uint64 threads = 11; // alive in the window, the first one included
+  uint64 execs = 12; // by any process of the tree
+  // Connections its listeners took from the tree itself, a health check of its
+  // own say. They do not end the window.
+  uint64 self_connections = 13;
+  // What found no room. Every field 0: the document is whole.
+  StartupLost lost = 14;
+  // Two documents compare their categories only under one version.
+  uint32 categories_version = 15;
+}
+
+enum StartupEnd {
+  STARTUP_END_UNSPECIFIED = 0;
+  STARTUP_END_ACCEPTED = 1; // a listener of the tree took a connection
+  STARTUP_END_DEADLINE = 2; // limit_ns passed
+  STARTUP_END_EXITED = 3; // the command exited
+}
+
+enum StartupNoAccept {
+  STARTUP_NO_ACCEPT_UNSPECIFIED = 0;
+  STARTUP_NO_ACCEPT_NO_LISTENER = 1; // nothing listened: a worker, a job, or a start that did not get there
+  STARTUP_NO_ACCEPT_NO_CONNECTION = 2; // it listened, and nobody outside the tree connected
+}
+
+message StartupMilestone {
+  StartupMilestoneKind kind = 1;
+  uint64 offset_ns = 2; // from the first exec
+  // The process it is of, as the kernel numbers it globally, and its name
+  // then. Absent on first_accept: the kernel completes a handshake in whatever
+  // task it interrupted.
+  optional int32 pid = 3;
+  string comm = 4;
+  uint32 port = 5; // listen, first_accept
+}
+
+enum StartupMilestoneKind {
+  STARTUP_MILESTONE_KIND_UNSPECIFIED = 0;
+  // An exec of the command's own process: a shell, and then what it became.
+  // The execs of its children are in Startup.execs.
+  STARTUP_MILESTONE_KIND_EXEC = 1;
+  STARTUP_MILESTONE_KIND_FIRST_DNS = 2; // the first message to port 53
+  STARTUP_MILESTONE_KIND_FIRST_CONNECT = 3; // the first TCP connect()
+  STARTUP_MILESTONE_KIND_LISTEN = 4; // the first listen() on a port
+  STARTUP_MILESTONE_KIND_FIRST_ACCEPT = 5;
+  STARTUP_MILESTONE_KIND_EXIT = 6;
+}
+
+// StartupPhase is the time from one milestone to the next, or to the end.
+message StartupPhase {
+  uint32 milestone = 1; // the one it begins at, by its place in Startup.milestones
+  uint64 wall_ns = 2;
+  StartupTime time = 3;
+  // time.network_ns by address, the ones in Startup.dependencies.
+  repeated StartupPeerWait peers = 4;
+}
+
+message StartupPeerWait {
+  string address = 1;
+  uint64 ns = 2;
+}
+
+// StartupTime is thread time: each instant of each thread of the tree is in one
+// category, and together they are the threads' lives inside the span.
+message StartupTime {
+  uint64 on_cpu_ns = 1;
+  uint64 runnable_ns = 2; // waiting for a CPU
+  uint64 sleeping_ns = 3; // nanosleep and clock_nanosleep: a back-off
+  // A call that waits on one IPv4 or IPv6 socket: connect, a read, a send, a
+  // poll of that socket alone.
+  uint64 network_ns = 4;
+  // Of network_ns, on a socket with no address to name: a UDP one not
+  // connected, or a connection the tree did not open.
+  uint64 network_unattributed_ns = 5;
+  uint64 disk_ns = 6; // what the kernel accounts as I/O wait inside a call, a file read, a sync
+  uint64 other_ns = 7; // the sum of other
+  StartupOther other = 8;
+  uint64 unclassified_ns = 9; // asleep, on what is not known
+}
+
+message StartupOther {
+  uint64 lock_ns = 1; // a futex: a parked thread too
+  // epoll, select, or a poll of several fds. An event loop waits for its
+  // dependencies here, and which one is not known. StartupDependency.connect_ns
+  // is.
+  uint64 poll_ns = 2;
+  uint64 fault_ns = 3; // outside a system call: a page read in, a file mapped
+  uint64 accept_ns = 4; // a listener with nobody calling
+  uint64 child_ns = 5; // a shell's wait for what it runs
+  uint64 local_socket_ns = 6; // a unix or netlink socket
+  uint64 other_ns = 7; // a pipe, a signal, a stop…
+}
+
+// StartupDependency is an address the tree connected to, or waited on.
+message StartupDependency {
+  string address = 1; // ip:port
+  string protocol = 2; // "tcp", "udp"
+  // TCP connects, and what became of each: attempts = established + refused +
+  // timed_out + unreachable + abandoned + failed + pending.
+  uint64 attempts = 3;
+  uint64 established = 4;
+  uint64 refused = 5;
+  uint64 timed_out = 6;
+  uint64 unreachable = 7;
+  uint64 abandoned = 8; // the program closed it while it connected: its own timeout, usually
+  uint64 failed = 9; // any other error
+  uint64 pending = 10; // still connecting when the window ended
+  uint64 reset = 11; // of the established ones, by the end of the window
+  uint64 retries = 12; // attempts made after one that had failed
+  // The attempts' own time, from connect() to their result, or to the end for
+  // the pending ones: what an event loop waited for, though no thread slept on
+  // it.
+  uint64 connect_ns = 13;
+  uint64 waited_ns = 14; // thread time asleep on it
+  uint64 first_offset_ns = 15; // when the tree first turned to it
+}
+
+message StartupLost {
+  uint64 threads = 1; // their time is in no category
+  uint64 dependencies = 2; // connects to, and waits on, an address past the table
+  uint64 milestones = 3; // the phase before went on
+  uint64 listens = 4; // a connection there did not end the window
 }

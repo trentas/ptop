@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -199,6 +200,31 @@ func TestAttachCheckKprobeIsPartialForInlining(t *testing.T) {
 	}
 	if len(got.Gaps) != 1 || got.Gaps[0] != inliningGap {
 		t.Errorf("gaps = %q, want only the inlining one", got.Gaps)
+	}
+}
+
+// The functions node mode's DNS lane reads at (#237): a hook on a function's
+// entry or its return misses what a kprobe there would, and one that moved is
+// refused.
+func TestAttachCheckFentry(t *testing.T) {
+	params := []btf.FuncParam{{Name: "sk", Type: ptr(tSock)}, {Name: "msg", Type: ptr(tMsghdr)}, {Name: "len", Type: tSizeT}}
+	view := func(ps []btf.FuncParam, symbols ...string) kernelView {
+		return kernelView{btf: (&fakeKernel{}).fn("udp_sendmsg", ps...).spec(t), syms: syms(symbols...)}
+	}
+	got := view(params, "udp_sendmsg").check(point(t, "handle_node_dns_send"))
+	if got.Refused != "" || !slices.Equal(got.Gaps, []string{inliningGap}) {
+		t.Errorf("it attaches, and call sites may be inlined: %+v", got)
+	}
+	if got.Kind != AttachKindFentry || got.Point() != "udp_sendmsg" {
+		t.Errorf("%s %s, want fentry udp_sendmsg", got.Kind, got.Point())
+	}
+	if got := view(params).check(point(t, "handle_node_dns_send")); got.Refused == "" {
+		t.Errorf("a function that is not in the kernel: %+v", got)
+	}
+	// Before 4.1 an iocb came first. Any such move has to be refused.
+	moved := append([]btf.FuncParam{{Name: "iocb", Type: ptr(tInt)}}, params...)
+	if got := view(moved, "udp_sendmsg").check(point(t, "handle_node_dns_send")); got.Refused == "" {
+		t.Errorf("an argument in another place: %+v", got)
 	}
 }
 

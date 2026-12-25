@@ -4,6 +4,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/trentas/ptop/internal/bpf"
+	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
 
@@ -45,6 +47,8 @@ const (
 // source is the kernel's side: *bpf.NodeTracer.
 type source interface {
 	Next() (bpf.NodeRecord, error)
+	NextDNS() (bpf.NodeDNSEvent, error)
+	DNSLeftOut() uint64
 	Flush() error
 	Lost() map[bpf.NodeKind]uint64
 	Skipped() map[bpf.NodeHook]uint64
@@ -85,6 +89,7 @@ type Recorder struct {
 	probe  *pb.ProbeInfo
 	owners *owners
 
+	dns     *dnsLane
 	flushed chan struct{}
 	syncMu  sync.Mutex // one flush at a time
 	done    chan struct{}
@@ -99,6 +104,7 @@ type Recorder struct {
 	losses   []loss
 	lost     map[bpf.NodeKind]uint64 // as last read
 	skipped  map[bpf.NodeHook]uint64 // as last read
+	leftOut  uint64                  // DNS queries, as last read
 	lostRead time.Time
 	sheds    []shed
 	usage    usage  // the last readings
@@ -158,6 +164,7 @@ type loss struct {
 	mkdir   bool
 	n       uint64
 	skipped bool
+	sampled bool // left out, to keep the pace
 }
 
 // touches reports whether the loss can leave k short. A cgroup's creation is
@@ -222,6 +229,7 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 		skipped:  map[bpf.NodeHook]uint64{},
 		lostRead: now, started: now, news: make(chan struct{}),
 	}
+	r.dns = newDNSLane(src)
 	if opts.Watch.Core {
 		r.rings[core] = &ring{maxBytes: opts.RingBytes, maxAge: opts.RingAge, since: now}
 	}
@@ -241,7 +249,7 @@ func (r *Recorder) failureRing(since time.Time) *ring {
 	// Counted failures are filed by their last one, once their interval is
 	// over.
 	return &ring{maxBytes: r.opts.FailureRingBytes, maxAge: r.opts.RingAge, since: since,
-		disorder: 2*r.src.AggInterval() + 2*countedSettle}
+		disorder: 2*r.src.AggInterval() + 2*countedSettle + collector.DNSHeldMost}
 }
 
 // Probe is the probe's outcome, as a dump's header carries it.
@@ -306,32 +314,48 @@ func (r *Recorder) takeCounted(ended, open []bpf.NodeAggregate, wanted bool) (re
 		ev, last := counted(a, every, r.owners, boot), boot.Add(a.Last)
 		if msg, err := proto.Marshal(ev); err == nil {
 			to(ev, last, msg)
-			r.match(ev, last, a.Last)
+			r.match(ev, last, newest(a))
 		}
+	}
+	// In the order a trigger remembers them by: past one told later, one told
+	// before it reads as having fired.
+	for _, rows := range [][]bpf.NodeAggregate{ended, open} {
+		slices.SortFunc(rows, func(a, b bpf.NodeAggregate) int { return cmp.Compare(newest(a), newest(b)) })
 	}
 	for _, a := range ended {
 		take(a, r.file)
 	}
 	for _, a := range open {
-		if wanted || r.waiting(boot.Add(a.Last), a.Last) {
+		if wanted || r.waiting(boot.Add(a.Last), newest(a)) {
 			take(a, func(_ *pb.NodeEvent, at time.Time, msg []byte) { rest = append(rest, event1{at, msg}) })
 		}
 	}
 	return rest
 }
 
-// readCounted reads the kernel's counts. An error leaves rows for next time.
-func (r *Recorder) readCounted() (ended, open []bpf.NodeAggregate) {
+// newest tells the last failure of a row from the ones that have fired: when it
+// was, or for one that took a while to tell, when it was told.
+func newest(a bpf.NodeAggregate) time.Duration {
+	if a.Kind == bpf.NodeDNSFailure {
+		return a.DNS.Decided
+	}
+	return a.Last
+}
+
+// readCounted reads the counts, the kernel's and the DNS lane's. An error leaves
+// rows for next time. Of the DNS lane, the intervals that have not ended are
+// thousands of rows, and are read when somebody wants them.
+func (r *Recorder) readCounted(wanted bool) (ended, open []bpf.NodeAggregate) {
 	if r.rings[failures] == nil {
 		return nil, nil
 	}
-	ended, open, err := r.src.Aggregates(time.Since(bootWall()) - countedSettle)
+	done := time.Since(bootWall()) - countedSettle
+	ended, open, err := r.src.Aggregates(done)
 	if err != nil {
 		r.aggErr.Do(func() { fmt.Fprintf(os.Stderr, "[ptop] node: reading the counted failures: %v\n", err) })
 	}
-	for _, rows := range [][]bpf.NodeAggregate{ended, open} {
-		slices.SortFunc(rows, func(a, b bpf.NodeAggregate) int { return int(a.Last - b.Last) })
-	}
+	dnsEnded, dnsOpen := r.dns.aggregates(done, wanted)
+	ended, open = append(ended, dnsEnded...), append(open, dnsOpen...)
 	return ended, open
 }
 
@@ -345,7 +369,10 @@ func (r *Recorder) watchLosses() {
 		case now := <-t.C:
 			r.readLosses()
 			r.aggMu.Lock()
-			ended, open := r.readCounted()
+			r.mu.Lock()
+			watched := len(r.armed) > 0
+			r.mu.Unlock()
+			ended, open := r.readCounted(watched)
 			r.mu.Lock()
 			r.takeCounted(ended, open, false)
 			r.aggMu.Unlock()
@@ -367,19 +394,37 @@ func (r *Recorder) readLosses() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	lost, skipped, now := r.src.Lost(), r.src.Skipped(), time.Now()
+	add := func(l loss) {
+		l.after, l.before = r.lostRead, now
+		if slices.Contains(l.kinds, pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE) {
+			// A message lost now is a failure missed up to a wait later, and
+			// a walk that began before it is not told any more.
+			l.after, l.before = l.after.Add(-dnsBefore), now.Add(collector.DNSTimeout)
+			if !l.sampled {
+				r.dns.forget()
+			}
+		}
+		r.losses = append(r.losses, l)
+	}
 	for k, n := range lost {
 		if gained := n - r.lost[k]; gained > 0 {
-			r.losses = append(r.losses, loss{after: r.lostRead, before: now, n: gained, mkdir: k == bpf.NodeMkdir,
-				kinds: kindsWhere(func(i kindInfo) bool { return i.rec == k })})
+			add(loss{n: gained, mkdir: k == bpf.NodeMkdir, kinds: kindsWhere(func(i kindInfo) bool { return i.rec == k })})
 		}
 		r.lost[k] = n
 	}
 	for h, n := range skipped {
 		if gained := n - r.skipped[h]; gained > 0 {
-			r.losses = append(r.losses, loss{after: r.lostRead, before: now, n: gained, mkdir: h == bpf.NodeHookMkdir,
-				kinds: kindsOfHooks(h), skipped: true})
+			add(loss{n: gained, mkdir: h == bpf.NodeHookMkdir, kinds: kindsOfHooks(h), skipped: true})
 		}
 		r.skipped[h] = n
+	}
+	if n := r.dns.takeDropped(); n > 0 {
+		r.losses = append(r.losses, loss{after: r.lostRead.Add(-dnsBefore), before: now.Add(collector.DNSTimeout), n: n,
+			kinds: kindsOfHooks(bpf.NodeHookDNS)})
+	}
+	if n := r.src.DNSLeftOut(); n > r.leftOut {
+		add(loss{n: n - r.leftOut, kinds: kindsOfHooks(bpf.NodeHookDNS), sampled: true})
+		r.leftOut = n
 	}
 	r.lostRead = now
 	for len(r.losses) > maxLosses {
@@ -388,7 +433,7 @@ func (r *Recorder) readLosses() {
 		if a.mkdir != b.mkdir || !slices.Equal(a.kinds, b.kinds) {
 			b.kinds, b.mkdir = nil, false
 		}
-		b.skipped = a.skipped && b.skipped
+		b.skipped, b.sampled = a.skipped && b.skipped, a.sampled && b.sampled
 		b.n += a.n
 		r.losses = r.losses[1:]
 	}
@@ -402,19 +447,25 @@ func (r *Recorder) sync(ctx context.Context) error {
 	case <-r.flushed:
 	default:
 	}
+	r.dns.flushing()
 	if err := r.src.Flush(); err != nil {
 		return err
 	}
-	select {
-	case <-r.flushed:
-		return nil
-	case <-r.done:
-		return errors.New("the recorder has stopped")
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(syncTimeout):
-		return errors.New("the recorder is behind: the records the kernel holds were not read in time")
+	late := time.After(syncTimeout)
+	for _, lane := range []struct{ flushed, done chan struct{} }{{r.flushed, r.done}, {r.dns.flushed, r.dns.done}} {
+		select {
+		case <-lane.flushed:
+		case <-lane.done:
+			if lane.done == r.done {
+				return errors.New("the recorder has stopped")
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-late:
+			return errors.New("the recorder is behind: the records the kernel holds were not read in time")
+		}
 	}
+	return nil
 }
 
 // Dump sends a window of the rings: a header, then its events.
@@ -480,6 +531,14 @@ func (r *Recorder) header(v *window, req *pb.DumpRequest) (*pb.DumpHeader, []eve
 		}
 	}
 	h.Events = uint64(len(picked))
+	if wantsKind(req, pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE) {
+		for _, u := range v.undecided {
+			if wantsOwner(req, u) || u.Attribution == pb.NodeAttribution_NODE_ATTRIBUTION_UNRESOLVED {
+				h.Undecided++
+			}
+		}
+	}
+	h.Complete = h.Complete && h.Undecided == 0
 	return h, picked, nil
 }
 

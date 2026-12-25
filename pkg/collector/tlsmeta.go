@@ -403,7 +403,7 @@ func parseClientHello(b []byte) (sni string, ech, ok bool) {
 			for n.ok && len(n.b) > 0 {
 				kind, name := n.u8(), n.vec16()
 				if n.ok && kind == 0 {
-					sni = hostName(name)
+					sni = sniName(name)
 				}
 			}
 		case tlsExtECH:
@@ -413,8 +413,8 @@ func parseClientHello(b []byte) (sni string, ech, ok bool) {
 	return sni, ech, r.ok
 }
 
-// hostName is a server name as asked for, in lower case; empty when it is none.
-func hostName(b []byte) string {
+// sniName is a server name as asked for, in lower case; empty when it is none.
+func sniName(b []byte) string {
 	if len(b) == 0 || len(b) > 253 {
 		return ""
 	}

@@ -374,9 +374,9 @@ func TestTLSHandshakesHoldNoBytes(t *testing.T) {
 	walk(reflect.TypeFor[TLSHandshakes](), "")
 }
 
-func TestHostName(t *testing.T) {
+func TestSNIName(t *testing.T) {
 	for in, want := range map[string]string{"A.Example-1_x": "a.example-1_x", "": "", "a b": "", "a\x00b": "", "é": "", strings.Repeat("a", 254): ""} {
-		if got := hostName([]byte(in)); got != want {
+		if got := sniName([]byte(in)); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}

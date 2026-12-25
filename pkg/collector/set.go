@@ -74,6 +74,10 @@ type SetConfig struct {
 	// blocked in the waits snapshot (#244). 0 takes WaitsDefaultThreshold.
 	WaitsThreshold time.Duration
 
+	// StartupWindow is how long a command's start is followed at most (#243).
+	// 0 takes StartupDefaultWindow; StartupMaxWindow is the most.
+	StartupWindow time.Duration
+
 	// CPUProfHz is the per-CPU sampling rate of the CPU attribution axis
 	// (#125), in Hz. 0 takes bpf.CPUProfDefaultHz — see NormalizeCPUProfHz for
 	// why the default is 99 and not 100.
@@ -138,6 +142,7 @@ type Sources struct {
 	Threads   string
 	OffCPU    string
 	DNS       string
+	Resolver  string
 	TLSMeta   string
 	Waits     string
 	Mem       string
@@ -152,6 +157,7 @@ type Sources struct {
 	Lifecycle string
 	Security  string
 	Modules   string
+	Startup   string
 }
 
 // Set owns the live collectors for a single target PID, chosen by the
@@ -167,10 +173,12 @@ type Set struct {
 	JVMPauseEBPF      *JVMPauseEBPFCollector
 	ThreadsProc       *ThreadsCollector
 	ThreadsEBPF       *ThreadsEBPFCollector
-	OffCPUEBPF        *OffCPUEBPFCollector  // where asleep time went (#228)
-	DNSEBPF           *DNSEBPFCollector     // the queries sent and what became of each (#237)
-	TLSMetaEBPF       *TLSMetaEBPFCollector // the TLS handshakes made (#215)
-	WaitsEBPF         *WaitsEBPFCollector   // the threads blocked right now (#244)
+	OffCPUEBPF        *OffCPUEBPFCollector   // where asleep time went (#228)
+	DNSEBPF           *DNSEBPFCollector      // the queries sent and what became of each (#237)
+	ResolverEBPF      *ResolverEBPFCollector // the names the target's resolver was asked for (#217)
+	WaitsEBPF         *WaitsEBPFCollector    // the threads blocked right now (#244)
+	StartupEBPF       *StartupEBPFCollector  // a command's start (#243)
+	TLSMetaEBPF       *TLSMetaEBPFCollector  // the TLS handshakes made (#215)
 	MemProc           *MemCollector
 	MemEBPF           *MemEBPFCollector
 	HeapEBPF          *HeapEBPFCollector
@@ -420,6 +428,10 @@ func NewSet(cfg SetConfig) *Set {
 					s.probes.unsupported(name, "the target is not a JVM (no libjvm.so mapped)")
 					return
 				}
+				if errors.Is(err, bpf.ErrNoResolver) {
+					s.probes.unsupported(name, bpf.ErrNoResolver.Error())
+					return
+				}
 				// Nor can it run on a kernel older than what its program calls.
 				if errors.Is(err, bpf.ErrKernelTooOld) {
 					s.probes.unsupported(name, bpf.ErrKernelTooOld.Error())
@@ -446,7 +458,10 @@ func NewSet(cfg SetConfig) *Set {
 			s.Sources.IOFiles = "eBPF"
 		})
 
+		// What the target's processes resolve names its connections (#217).
+		names := newConnNames()
 		c3 := NewNetworkEBPFCollector()
+		c3.names = names
 		startEBPF(SubsystemNetwork, c3, func() {
 			s.NetworkEBPF = c3
 			s.Sources.Net = SourceNetworkRich
@@ -455,16 +470,32 @@ func NewSet(cfg SetConfig) *Set {
 		// The DNS queries the target sends and what became of each (#237), at
 		// the system calls that carry them.
 		c15 := NewDNSEBPFCollector()
+		c15.names = names
 		c15.SetListCap(cfg.ListCap)
 		startEBPF(SubsystemDNS, c15, func() {
 			s.DNSEBPF = c15
 			s.Sources.DNS = "eBPF"
 		})
 
+		// The names it asked its resolver for, those never on port 53 included
+		// (#217). Unsupported on a target with no libc and no Go dialer.
+		c16 := NewResolverEBPFCollector()
+		c16.names = names
+		c16.SetListCap(cfg.ListCap)
+		startEBPF(SubsystemResolver, c16, func() {
+			s.ResolverEBPF = c16
+			s.Sources.Resolver = "eBPF"
+		})
+
+		// A process that is running already has no start to follow (#243).
+		if s.enabled(cfg, SubsystemStartup) {
+			s.probes.unsupported(SubsystemStartup, startupNeedsCommand)
+		}
+
 		// How the target negotiates TLS (#215), from the handshakes' records.
-		c16 := NewTLSMetaEBPFCollector()
-		startEBPF(SubsystemTLSMeta, c16, func() {
-			s.TLSMetaEBPF = c16
+		c17 := NewTLSMetaEBPFCollector()
+		startEBPF(SubsystemTLSMeta, c17, func() {
+			s.TLSMetaEBPF = c17
 			s.Sources.TLSMeta = "eBPF"
 		})
 
@@ -903,11 +934,15 @@ func (s *Set) startCgroup(cfg SetConfig) {
 		s.IOEBPF = c
 		s.Sources.IOFiles = "eBPF"
 	}
-	if c := NewNetworkEBPFCollector(); s.startCgroupCollector(SubsystemNetwork, c, cfg) {
+	names := newConnNames() // what the processes resolve names their connections (#217)
+	network := NewNetworkEBPFCollector()
+	network.names = names
+	if c := network; s.startCgroupCollector(SubsystemNetwork, c, cfg) {
 		s.NetworkEBPF = c
 		s.Sources.Net = SourceNetworkRich
 	}
 	dns := NewDNSEBPFCollector()
+	dns.names = names
 	dns.SetListCap(cfg.ListCap)
 	if s.startCgroupCollector(SubsystemDNS, dns, cfg) {
 		s.DNSEBPF = dns
@@ -949,6 +984,16 @@ func (s *Set) startCgroup(cfg SetConfig) {
 			s.markActive(SubsystemLifecycle, c)
 		}
 	}
+	// After the lifecycle probe: in a tree the kernel follows, that one takes
+	// the command in at the exec this one begins at (bpf.OpenStartupTracer).
+	if cfg.Tree {
+		startup := NewStartupEBPFCollector(startupWindow(cfg))
+		startup.SetListCap(cfg.ListCap)
+		if s.startCgroupCollector(SubsystemStartup, startup, cfg) {
+			s.StartupEBPF = startup
+			s.Sources.Startup = "eBPF"
+		}
+	}
 	// No heap probe over a subtree, but ptop's own CPU is still worth saying.
 	s.startCost(cfg)
 	s.startFilterCheck(cfg)
@@ -977,6 +1022,10 @@ func (s *Set) startCgroupCollector(name string, c CgroupTargeter, cfg SetConfig)
 		}
 	}
 	if err := start(); err != nil {
+		if errors.Is(err, bpf.ErrKernelTooOld) {
+			s.probes.unsupported(name, bpf.ErrKernelTooOld.Error())
+			return false
+		}
 		warnEBPFFailure(name, err)
 		s.probes.failed(name, err, bpf.Available)
 		return false
@@ -1053,6 +1102,9 @@ func (s *Set) Stop() {
 	if s.DNSEBPF != nil {
 		s.DNSEBPF.Stop()
 	}
+	if s.ResolverEBPF != nil {
+		s.ResolverEBPF.Stop()
+	}
 	if s.TLSMetaEBPF != nil {
 		s.TLSMetaEBPF.Stop()
 	}
@@ -1073,6 +1125,9 @@ func (s *Set) Stop() {
 	}
 	if s.Cost != nil {
 		s.Cost.Stop()
+	}
+	if s.StartupEBPF != nil {
+		s.StartupEBPF.Stop()
 	}
 	if s.ProcLifecycleEBPF != nil {
 		s.ProcLifecycleEBPF.Stop()
@@ -1127,6 +1182,8 @@ func (s *Set) Collectors() []Collector {
 	held(s.NetworkEBPF, s.NetworkEBPF != nil)
 	held(s.FutexEBPF, s.FutexEBPF != nil)
 	held(s.DNSEBPF, s.DNSEBPF != nil)
+	held(s.ResolverEBPF, s.ResolverEBPF != nil)
+	held(s.StartupEBPF, s.StartupEBPF != nil)
 	held(s.TLSMetaEBPF, s.TLSMetaEBPF != nil)
 	add(s.SignalEBPF, s.SignalEBPF != nil)
 	held(s.TLSEBPF, s.TLSEBPF != nil)
@@ -1177,6 +1234,8 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemNetwork, s.NetworkEBPF, s.NetworkEBPF != nil)
 	add(SubsystemFutex, s.FutexEBPF, s.FutexEBPF != nil)
 	add(SubsystemDNS, s.DNSEBPF, s.DNSEBPF != nil)
+	add(SubsystemResolver, s.ResolverEBPF, s.ResolverEBPF != nil)
+	add(SubsystemStartup, s.StartupEBPF, s.StartupEBPF != nil)
 	add(SubsystemTLSMeta, s.TLSMetaEBPF, s.TLSMetaEBPF != nil)
 	add(SubsystemSignals, s.SignalEBPF, s.SignalEBPF != nil)
 	add(SubsystemTLS, s.TLSEBPF, s.TLSEBPF != nil)

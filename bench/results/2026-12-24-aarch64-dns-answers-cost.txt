@@ -1,0 +1,42 @@
+What copying the answers costs the dns probe (#217)
+===================================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.8
+arms          old: the branch before #217 (be428ae); new: with the answers to A
+              and AAAA copied, and the names, zones and entropy kept in ptop
+target        bench/dnsload/dnsload.c on CPU 0: 45,000 queries for one name, as
+              fast as they are answered. bench/dnsload/responder.py on CPU 1,
+              with ANSWERS=1 (a 44-byte response) and ANSWERS=8 (156)
+ptop          --serve, the dns probe alone
+
+programs      the kernel's own run time of handle_dns_enter and handle_dns_exit
+              (bench/probecost), over the queries. The resolver's calls and the
+              host's others are in it, in both arms
+ptop          its CPU time over the queries, in 10ms ticks (0.2us a query)
+
+                 programs, ns a query          ptop, us a query
+round            old        new                old      new
+1 answer   r1    1744       2081               2.0      4.0
+1 answer   r2    1759       2016               2.0      4.2
+1 answer   r3    1768       1929               2.2      4.0
+1 answer   r4    1771       2182               2.0      4.9
+8 answers  r1    1778       2164               2.2      4.9
+8 answers  r2    1751       2254               2.2      5.3
+8 answers  r3    1715       2080               2.2      4.7
+8 answers  r4    2227       1991               2.9      4.4
+
+Reading
+-------
+
+The target pays +0.2 to +0.5us a query that is answered with addresses, on the
+thread that reads the answer: one more record and one more copy. Round 4 of
+eight answers has the old arm slower, and is noise.
+
+ptop pays +2 to +3us a query. At 100 queries a second that is 0.05% of a core,
+against 0.02%.
+
+What a connection pays was not measured. The network programs gained one helper
+call and two stores at a connect.

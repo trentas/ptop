@@ -70,7 +70,7 @@ type Manifest struct {
 var (
 	tracepointSEC = regexp.MustCompile(`SEC\("(?:tracepoint|tp)/([^/"]+)/([^/"]+)"\)`)
 	rawTPSEC      = regexp.MustCompile(`SEC\("tp_btf/([^/"]+)"\)`)
-	kprobeSEC     = regexp.MustCompile(`SEC\("k(?:ret)?probe/([^/"]+)"\)`)
+	kprobeSEC     = regexp.MustCompile(`SEC\("(?:k(?:ret)?probe|fentry|fexit)/([^/"]+)"\)`)
 )
 
 func main() {

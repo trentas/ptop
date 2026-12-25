@@ -1,6 +1,7 @@
 package node
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -196,24 +197,25 @@ func TestDumpSaysWhatWasShedAndWhen(t *testing.T) {
 		t.Error("the execs went with the connections")
 	}
 	h, _ := dump(t, r, &pb.DumpRequest{})
-	if h.Complete || len(h.Sheds) != 3 || h.Sheds[0].To != nil || h.Sheds[0].Reason != hard ||
-		h.Probe.State != pb.ProbeState_PROBE_STATE_PARTIAL || !strings.Contains(h.Probe.Detail, "failures, connections, credential changes") {
+	if h.Complete || len(h.Sheds) != 4 || h.Sheds[0].To != nil || h.Sheds[0].Reason != hard ||
+		h.Probe.State != pb.ProbeState_PROBE_STATE_PARTIAL || !strings.Contains(h.Probe.Detail, "DNS, failures, connections, credential changes") {
 		t.Errorf("shed: complete %v, %v, probe %v", h.Complete, h.Sheds, h.Probe)
 	}
-	if h, _ = dump(t, r, &pb.DumpRequest{Kinds: []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_EXEC}}); !h.Complete || len(h.Sheds) != 3 {
+	if h, _ = dump(t, r, &pb.DumpRequest{Kinds: []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_EXEC}}); !h.Complete || len(h.Sheds) != 4 {
 		t.Errorf("the execs alone, which were watched: complete %v, %v", h.Complete, h.Sheds)
 	}
 	f.load(0)
 	waitFor(t, func() bool {
-		return f.Attached(bpf.NodeHookOOM) && f.Attached(bpf.NodeHookTCP) && f.Attached(bpf.NodeHookCred)
+		return f.Attached(bpf.NodeHookDNS) && f.Attached(bpf.NodeHookOOM) && f.Attached(bpf.NodeHookTCP) && f.Attached(bpf.NodeHookCred)
 	})
 	time.Sleep(5 * time.Millisecond)
 	after := time.Now()
 	h, _ = dump(t, r, &pb.DumpRequest{})
-	if h.Complete || h.Sheds[0].To == nil || h.Sheds[0].To.AsTime().After(after) || h.Sheds[0].From.AsTime().Before(before) {
+	if h.Complete || h.Sheds[0].To == nil || h.Sheds[1].To == nil || h.Sheds[1].To.AsTime().After(after) || h.Sheds[1].From.AsTime().Before(before) {
 		t.Errorf("back: complete %v, %v", h.Complete, h.Sheds)
 	}
-	if h, _ = dump(t, r, &pb.DumpRequest{From: timestamppb.New(after)}); !h.Complete || len(h.Sheds) != 0 || h.Probe.State != pb.ProbeState_PROBE_STATE_ACTIVE {
+	// But for DNS, whose queries of then have failed up to 5 seconds later.
+	if h, _ = dump(t, r, &pb.DumpRequest{From: timestamppb.New(after)}); !h.Complete || len(h.Sheds) != 1 || !slices.Equal(h.Sheds[0].Kinds, []pb.NodeEventKind{kDNS}) {
 		t.Errorf("a window after it: complete %v, %v, probe %v", h.Complete, h.Sheds, h.Probe.State)
 	}
 }
@@ -226,7 +228,7 @@ func TestAHookThatDoesNotComeBackStaysShed(t *testing.T) {
 	f.stay, f.cost = true, 0
 	f.mu.Unlock()
 	time.Sleep(400 * time.Millisecond)
-	if h, _ := dump(t, r, &pb.DumpRequest{}); h.Complete || len(h.Sheds) != 3 || h.Sheds[0].To != nil || h.Sheds[2].To != nil {
+	if h, _ := dump(t, r, &pb.DumpRequest{}); h.Complete || len(h.Sheds) != 4 || h.Sheds[0].To != nil || h.Sheds[3].To != nil {
 		t.Errorf("complete %v, %v", h.Complete, h.Sheds)
 	}
 }

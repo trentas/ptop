@@ -1,0 +1,46 @@
+What the resolver probe costs (#217)
+====================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.8, glibc
+getaddrinfo   bench/resolverload/run.sh: a thread that looks one name up without
+              a pause, its /etc/hosts answering, on CPU 0. Its own CPU time a
+              call, the median of the halves of a second in the middle
+Go            a loop of net.Dial("tcp4", "localhost:<port>") and a close with a
+              reset, CGO_ENABLED=0; the process's CPU time a dial, and the
+              program's run time from the kernel (bench/probecost)
+ptop          --serve, the resolver probe alone, on CPUs 1 to 3
+
+getaddrinfo, ns a call
+                     round     off      on
+1 address            1        3950    6278
+                     2        3918    6274
+                     3        4048    6238
+                     4        3917    6250
+40 addresses         1       54948   57986
+                     2       54637   57401
+                     3       54514   57529
+                     4       54539   57552
+
+a Go dial, ns
+                     round     off      on    of it, the program
+                     1       26990   28549    303
+                     2       26837   28611    311
+                     3       26761   28335    303
+
+Reading
+-------
+
+The target pays 2.3us a call to getaddrinfo: two traps, one of them a return, and
+the copy. An answer of 40 addresses costs 3us. This is a call a file answers; one
+that asks a server takes hundreds of microseconds and more.
+
+A Go program pays 1.6us an address it dials for a name, one trap and 0.3us of
+program, on a connect of 27us over loopback.
+
+Nothing that is not a call of these pays anything: no tracepoint, no syscall.
+
+ptop: 12 to 15% of a core at 160,000 calls a second, under 1us a call. At 208,000
+a second no record was lost, and the program's own count and the report's agreed.

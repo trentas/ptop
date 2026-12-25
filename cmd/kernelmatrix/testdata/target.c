@@ -1,7 +1,8 @@
-// The matrix's C target (#219): what the libc heap and TLS probes have to
-// see, over and over until stdin closes. Two threads speak TLS to each other
+// The matrix's C target (#219): what the libc heap, TLS and resolver probes have
+// to see, over and over until stdin closes. Two threads speak TLS to each other
 // over loopback. The anonymous cipher needs no certificate.
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <openssl/ssl.h>
 #include <poll.h>
 #include <pthread.h>
@@ -64,6 +65,9 @@ int main(void)
         }
         if (SSL_write(s, "to: someone@example.com\n", 24) != 24)
             die("SSL_write");
+        struct addrinfo *res;
+        if (i % 8 == 0 && getaddrinfo("localhost", "80", NULL, &res) == 0)
+            freeaddrinfo(res);
     }
     return 0;
 }

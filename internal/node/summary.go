@@ -45,6 +45,7 @@ type tally struct {
 	// Those inside the window are lo at least and hi at most. They differ only
 	// for failures counted together across an edge of it.
 	lo, hi      uint64
+	est         uint64    // what lo stands for, when only a part was followed
 	first, last time.Time // that are known to be inside
 }
 
@@ -53,6 +54,7 @@ func (t *tally) add(ev *pb.NodeEvent, v *window) {
 	if ev.Counted != nil {
 		n = ev.Counted.Count
 	}
+	est := max(n, ev.Counted.GetEstimated())
 	first, last := span(ev)
 	in, out := uint64(0), uint64(0) // of the two whose time is known
 	for _, at := range []time.Time{first, last} {
@@ -69,10 +71,11 @@ func (t *tally) add(ev *pb.NodeEvent, v *window) {
 		}
 	}
 	if out == 0 {
-		t.lo, t.hi = t.lo+n, t.hi+n
+		t.lo, t.hi, t.est = t.lo+n, t.hi+n, t.est+est
 		return
 	}
 	t.lo += in
+	t.est += est / n * in
 	t.hi += n - min(out, n)
 }
 
@@ -101,6 +104,7 @@ type workload struct {
 	events     uint64
 	counts     map[pb.NodeEventKind]*kindTally
 	unresolved map[pb.NodeEventKind]bool // some may be its own; one that was named
+	undecided  uint64                    // names that did not exist, and may be steps of a walk
 }
 
 func (w *workload) add(ev *pb.NodeEvent, v *window) {
@@ -157,6 +161,9 @@ func failureRow(ev *pb.NodeEvent) *pb.NodeFailureRow {
 		row.Fields = &pb.NodeFailureRow_Connection{Connection: &pb.NodeConnectionFields{
 			Reason: c.Reason, Errno: c.Errno, Handshake: c.Handshake,
 		}}
+	case *pb.NodeEvent_DnsFailure:
+		f := d.DnsFailure
+		row.Fields = &pb.NodeFailureRow_Dns{Dns: &pb.NodeDnsFields{Outcome: f.Outcome, Rcode: f.Rcode, Errno: f.Errno, QueryType: f.QueryType}}
 	default:
 		return nil
 	}
@@ -273,10 +280,19 @@ func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb
 				}
 			}
 		}
+		for _, o := range v.undecided {
+			for _, w := range all {
+				if w.matches(o) {
+					w.undecided++
+				} else if o.Attribution == pb.NodeAttribution_NODE_ATTRIBUTION_UNRESOLVED {
+					w.unresolved[pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE] = true
+				}
+			}
+		}
 	} else {
 		by, unresolved := map[string]*workload{}, map[pb.NodeEventKind]bool{}
-		for _, ev := range events {
-			key, owner := workloadOf(ev.Owner)
+		of := func(o *pb.NodeOwner) *workload {
+			key, owner := workloadOf(o)
 			w := by[key]
 			if w == nil {
 				w = &workload{owner: owner, known: true, counts: map[pb.NodeEventKind]*kindTally{}, unresolved: unresolved}
@@ -286,9 +302,18 @@ func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb
 				by[key] = w
 				all = append(all, w)
 			}
-			w.add(ev, v)
-			if owner.Attribution == pb.NodeAttribution_NODE_ATTRIBUTION_UNRESOLVED {
+			return w
+		}
+		for _, ev := range events {
+			of(ev.Owner).add(ev, v)
+			if ev.Owner.Attribution == pb.NodeAttribution_NODE_ATTRIBUTION_UNRESOLVED {
 				unresolved[ev.Kind] = true
+			}
+		}
+		for _, o := range v.undecided {
+			of(o).undecided++
+			if o.Attribution == pb.NodeAttribution_NODE_ATTRIBUTION_UNRESOLVED {
+				unresolved[pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE] = true
 			}
 		}
 		slices.SortStableFunc(all, func(a, b *workload) int { return cmp.Compare(b.events, a.events) })
@@ -322,6 +347,10 @@ func (w *workload) count(kind pb.NodeEventKind, why pb.NodeCountAbsence) *pb.Nod
 	if k == nil {
 		k = &kindTally{}
 	}
+	most := k.hi
+	if kind == pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE {
+		most += w.undecided
+	}
 	switch {
 	case why == disabled || why == notImplemented || why == unsupported:
 		return out // nothing could have been recorded
@@ -331,7 +360,12 @@ func (w *workload) count(kind pb.NodeEventKind, why pb.NodeCountAbsence) *pb.Nod
 	case w.unresolved[kind]:
 		out.Absence = unresolvedKind
 	case k.lo != k.hi:
-		out.Absence, out.AtMost = intervalCut, &k.hi
+		out.Absence, out.AtMost = intervalCut, &most
+	case most != k.hi:
+		out.Absence, out.AtMost = undecided, &most
+	}
+	if why == wasSampled {
+		out.Estimated = &k.est
 	}
 	if out.Absence == whole {
 		out.Count = &k.lo
@@ -355,6 +389,9 @@ func (w *workload) count(kind pb.NodeEventKind, why pb.NodeCountAbsence) *pb.Nod
 		r.row.Count = r.lo
 		if r.lo != r.hi {
 			r.row.AtMost = &r.hi
+		}
+		if why == wasSampled {
+			r.row.Estimated = &r.est
 		}
 		r.row.First, r.row.Last = r.times()
 		out.Rows = append(out.Rows, r.row)

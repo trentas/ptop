@@ -862,6 +862,35 @@ func TestToEventTLSClassification(t *testing.T) {
 	}
 }
 
+// Every state of a connection's name is on the wire as one of its own (#217).
+func TestConnNameStatesMatchTheWire(t *testing.T) {
+	for state, want := range map[string]string{collector.ConnNameUnknown: "UNSPECIFIED", collector.ConnNameResolved: "RESOLVED",
+		collector.ConnNameAmbiguous: "AMBIGUOUS", collector.ConnNameExpired: "EXPIRED", collector.ConnNameUnresolved: "UNRESOLVED"} {
+		c := toEvent(1, "", []collector.NetConn{{Names: []string{"a.test"}, NameState: state}}).GetNetwork().GetConns()[0]
+		e := toEvent(1, "", collector.NetError{Names: []string{"a.test"}, NameState: state}).GetNetError()
+		if got := strings.TrimPrefix(c.GetNameState().String(), "CONN_NAME_STATE_"); got != want || e.GetNameState() != c.GetNameState() || c.GetNames()[0] != "a.test" {
+			t.Errorf("%q is %s and %s on the wire, want %s", state, got, e.GetNameState(), want)
+		}
+	}
+}
+
+func TestToEventResolver(t *testing.T) {
+	in := collector.Resolver{Timestamp: time.Unix(1000, 0), LibC: true, Lookups: 5, LookupNs: 9, Failed: 2,
+		Failures: []collector.ResolverFailure{{Code: "EAI_NONAME", Count: 2}},
+		Names:    []collector.ResolverName{{Name: "web", Count: 5, Failed: 2}}, TotalNames: 3, OmittedNameCalls: 4, NamesOverflowed: true, Unread: 1}
+	ev := toEvent(7, "", in)
+	want := &pb.Resolver{Lookups: &pb.ResolverLookups{Calls: 5, SumNs: 9, Failed: 2, Failures: []*pb.ResolverFailure{{Code: "EAI_NONAME", Count: 2}}},
+		Names: []*pb.ResolverName{{Name: "web", Count: 5, Failed: 2}}, TotalNames: 3, OmittedNameCalls: 4, NamesOverflowed: true, Unread: 1}
+	if got := ev.GetResolver(); !proto.Equal(got, want) || ev.GetCategory() != pb.Category_CATEGORY_NETWORK || ev.GetTsUnixNano() != 1000e9 {
+		t.Errorf("no dialer, and the losses not read:\ngot  %v\nwant %v", ev, want)
+	}
+	in.LibC, in.Go, in.Dials, in.KernelKnown = false, true, 3, true
+	want.Lookups, want.Dials, want.RingLost = nil, &pb.ResolverDials{Count: 3, Unknown: proto.Uint64(0)}, proto.Uint64(0)
+	if got := toEvent(7, "", in).GetResolver(); !proto.Equal(got, want) {
+		t.Errorf("a Go program, nothing lost:\ngot  %v\nwant %v", got, want)
+	}
+}
+
 // The collector's enums are declared in the wire's order (#215).
 func TestTLSHandshakeEnumsMatchTheWire(t *testing.T) {
 	for got, want := range map[int32]pb.TlsRole{int32(collector.TLSClient): pb.TlsRole_TLS_ROLE_CLIENT, int32(collector.TLSServer): pb.TlsRole_TLS_ROLE_SERVER} {

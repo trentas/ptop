@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/trentas/ptop/internal/bpf"
+	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
 
@@ -80,9 +81,7 @@ func (r *Recorder) govern() {
 
 		switch {
 		case level > was:
-			for _, unit := range units[was:level] {
-				r.shed(unit, why, u)
-			}
+			r.shed(units[was:level], why, u)
 		case level < was:
 			if err := r.restore(units[level]); err != nil {
 				fmt.Fprintf(os.Stderr, "[ptop] node: %s could not be watched again, and stay off: %v\n", units[level].name, err)
@@ -126,7 +125,7 @@ func (r *Recorder) spent() spent {
 	s := spent{at: time.Now()}
 	r.mu.Lock() // not beside Close, which unloads the maps
 	c, err := r.src.Cost()
-	s.records = r.records
+	s.records = r.records + r.dns.records.Load()
 	cap := r.captureSpent()
 	s.capture, s.captureRSS = cap.cpu+cap.programs, cap.rss
 	r.mu.Unlock()
@@ -135,17 +134,32 @@ func (r *Recorder) spent() spent {
 	return s
 }
 
-// shed takes a unit off. Its time off begins before the detach and ends after
-// the attach, so that nothing it missed is outside.
-func (r *Recorder) shed(u shedUnit, why pb.NodeShedReason, use usage) {
+// shed takes units off. Their time off begins before the detach and ends after
+// the attach, so that nothing they missed is outside.
+func (r *Recorder) shed(units []shedUnit, why pb.NodeShedReason, use usage) {
+	now := time.Now()
 	r.mu.Lock()
-	r.sheds = append(r.sheds, shed{unit: u, from: time.Now(), reason: why})
-	r.mu.Unlock()
-	for _, h := range u.hooks {
-		r.src.Detach(h)
+	for _, u := range units {
+		s := shed{unit: u, from: now, reason: why}
+		if slices.Contains(u.hooks, bpf.NodeHookDNS) {
+			s.from = s.from.Add(-dnsBefore)
+		}
+		r.sheds = append(r.sheds, s)
 	}
-	fmt.Fprintf(os.Stderr, "[ptop] node: not watching %s: %.1f%% of a core (programs %.1f%%, ptop %.1f%%), over the budget of %.3g%%\n",
-		u.name, use.programs+use.ptop, use.programs, use.ptop, r.opts.Budget.MaxCPUPct)
+	r.mu.Unlock()
+	// The DNS lane last: the kernel takes ~0.4s to let it go.
+	for _, u := range slices.Backward(units) {
+		for _, h := range u.hooks {
+			r.src.Detach(h)
+		}
+		if slices.Contains(u.hooks, bpf.NodeHookDNS) {
+			r.dns.forget()
+		}
+	}
+	for _, u := range units {
+		fmt.Fprintf(os.Stderr, "[ptop] node: not watching %s: %.1f%% of a core (programs %.1f%%, ptop %.1f%%), over the budget of %.3g%%\n",
+			u.name, use.programs+use.ptop, use.programs, use.ptop, r.opts.Budget.MaxCPUPct)
+	}
 }
 
 func (r *Recorder) restore(u shedUnit) error {
@@ -168,6 +182,9 @@ func (r *Recorder) restore(u shedUnit) error {
 	for i := range r.sheds {
 		if s := &r.sheds[i]; s.unit.name == u.name && s.to.IsZero() {
 			s.to = time.Now()
+			if slices.Contains(u.hooks, bpf.NodeHookDNS) {
+				s.to = s.to.Add(collector.DNSTimeout)
+			}
 		}
 	}
 	r.mu.Unlock()

@@ -21,12 +21,15 @@ var jvmpauseBPFObj []byte
 var memoryBPFObj []byte
 var networkBPFObj []byte
 var dnsBPFObj []byte
+var resolverBPFObj []byte
+var startupBPFObj []byte
 var tlsMetaBPFObj []byte
 var offcpuBPFObj []byte
 var procBPFObj []byte
 var securityBPFObj []byte
 var signalBPFObj []byte
 var nodeBPFObj []byte
+var nodeDNSBPFObj []byte
 var syscallsBPFObj []byte
 var threadsBPFObj []byte
 var tlsBPFObj []byte

@@ -35,13 +35,14 @@ const (
 	// in a walk of the search list.
 	dnsFormGap = 2 * time.Second
 
-	dnsMaxTracked  = 16384 // queries with no answer yet, and as many timed out
-	dnsMaxRows     = 512   // (resolver, type, outcome, detail)
-	dnsMaxNames    = 2048  // names of one kind of failure
-	dnsMaxForms    = 64    // names that did not exist, by first label
-	dnsMaxSameID   = 16    // queries of one socket and id
-	dnsMaxResends  = 8     // unanswered sends of one question
-	dnsHistBuckets = 32
+	dnsMaxTracked   = 16384 // queries with no answer yet, and as many timed out
+	dnsMaxRows      = 512   // (resolver, type, outcome, detail)
+	dnsMaxNames     = 2048  // names of one kind of failure
+	dnsMaxForms     = 64    // names that did not exist, by first label
+	dnsMaxNodeForms = 1024  // the same, of a process that may be the node's cache
+	dnsMaxSameID    = 16    // queries of one socket and id
+	dnsMaxResends   = 8     // unanswered sends of one question
+	dnsHistBuckets  = 32
 	// DNSSearchBuckets is the length of DNSSearch.Buckets.
 	DNSSearchBuckets = 8
 )
@@ -72,6 +73,8 @@ type dnsQuery struct {
 	tid      uint32
 	index    uint8
 	id       uint16
+	cgroup   uint64 // node mode's alone
+	weight   uint32
 	resolver netip.Addr
 	name     string // as asked, in lower case, whatever it holds
 	qtype    uint16
@@ -101,7 +104,9 @@ type dnsFormKey struct {
 type dnsAbsent struct {
 	name    string
 	qtype   uint16
+	at      uint64 // of its answer
 	until   uint64
+	q       *dnsQuery
 	row     *DNSRow
 	failure *DNSName
 }
@@ -131,6 +136,19 @@ type dnsAgg struct {
 	open    int         // of waiting, not settled
 	past    []*dnsQuery // timed out, until forgotten
 	swept   uint64
+	node    *DNSMatcher // nil: a target's
+	// A target's alone (#217): what it asked, the addresses it was answered,
+	// and the answer each thread read last, until its records come.
+	zones *dnsZones
+	peers *connNames
+	named map[uint32]dnsNamed
+}
+
+// newTargetDNSAgg is a target's, whose answers name its connections in peers.
+func newTargetDNSAgg(peers *connNames) *dnsAgg {
+	a := newDNSAgg()
+	a.zones, a.peers, a.named = newDNSZones(), peers, map[uint32]dnsNamed{}
+	return a
 }
 
 func newDNSAgg() *dnsAgg {
@@ -143,6 +161,14 @@ func newDNSAgg() *dnsAgg {
 		asked:  map[dnsQuestion][]*dnsQuery{},
 		absent: map[dnsFormKey][]*dnsAbsent{},
 	}
+}
+
+// dnsNamed is an answer read, whose records come in the event behind it.
+type dnsNamed struct {
+	sock uint64
+	id   uint16
+	name string
+	at   uint64
 }
 
 // add takes one record.
@@ -158,7 +184,39 @@ func (a *dnsAgg) add(e bpf.DNSEvent) {
 		a.broken(e)
 	case bpf.DNSOpaque:
 		a.opaque(e)
+	case bpf.DNSAnswers:
+		a.records(e)
 	}
+}
+
+// learn awaits the records of an answer: the addresses it gave the process
+// that read it. The program sends them when there are any (dns.bpf.c, answers),
+// and counts the ones it had no room for.
+func (a *dnsAgg) learn(name string, qtype uint16, e bpf.DNSEvent) {
+	if a.named == nil || (qtype != 1 && qtype != 28) {
+		return
+	}
+	if o, _ := dnsOutcome(e); o != DNSAnswered {
+		return
+	}
+	if len(a.named) >= dnsMaxTracked {
+		clear(a.named) // of threads whose records were lost
+	}
+	a.named[e.TID] = dnsNamed{e.Sock, e.ID, maskDNSName(name), e.TsNs}
+}
+
+func (a *dnsAgg) records(e bpf.DNSEvent) {
+	n, ok := a.named[e.TID]
+	delete(a.named, e.TID)
+	if !ok || n.sock != e.Sock || n.id != e.ID {
+		a.peers.missed(e.TsNs)
+		return
+	}
+	addrs, whole := parseDNSAnswers(e.Answers, int(e.ANCount))
+	if !whole {
+		a.peers.missed(n.at)
+	}
+	a.peers.resolved(e.TGID, n.name, n.at, addrs)
 }
 
 func (a *dnsAgg) query(e bpf.DNSEvent) {
@@ -169,9 +227,15 @@ func (a *dnsAgg) query(e bpf.DNSEvent) {
 	}
 	q := &dnsQuery{ts: e.TsNs, sock: e.Sock, tgid: e.TGID, tid: e.TID, index: e.Index,
 		id: e.ID, resolver: dnsAddr(e.Family, e.Addr), name: name, qtype: qtype}
+	if a.node != nil {
+		q.cgroup, q.weight = a.node.cgroup, a.node.weight
+	}
 	a.out.Queries++
 	if e.TCP {
 		a.out.TCPQueries++
+	}
+	if a.zones != nil {
+		a.zones.query(q.name)
 	}
 	k := dnsQuestion{q.tgid, q.name, q.qtype}
 	if gap, again := resent(a.asked[k], q); again {
@@ -244,6 +308,7 @@ func (a *dnsAgg) response(e bpf.DNSEvent) {
 			a.out.Unread++
 			return
 		}
+		a.learn(name, qtype, e)
 	}
 	resolver := dnsAddr(e.Family, e.Addr)
 	var q, late *dnsQuery
@@ -263,11 +328,17 @@ func (a *dnsAgg) response(e bpf.DNSEvent) {
 	if q == nil {
 		if late == nil {
 			a.out.Unmatched++ // its query is older than the attach
+			if !named {
+				a.peers.missed(e.TsNs)
+			}
 			return
 		}
 		a.out.LateAnswers++
+		if !named {
+			a.learn(late.name, late.qtype, e)
+		}
 		if late.state == dnsWaiting {
-			a.count(late, DNSTimedOut, "")
+			a.count(late, DNSTimedOut, "", late.ts+uint64(DNSTimeout))
 		}
 		a.settle(late)
 		delete(a.asked, dnsQuestion{late.tgid, late.name, late.qtype})
@@ -279,7 +350,13 @@ func (a *dnsAgg) response(e bpf.DNSEvent) {
 		}
 	}
 	outcome, detail := dnsOutcome(e)
-	row := a.count(q, outcome, detail)
+	row := a.count(q, outcome, detail, e.TsNs)
+	if !named {
+		a.learn(q.name, q.qtype, e)
+	}
+	if outcome == DNSAnswered && a.zones != nil {
+		a.zones.answered(q.name)
+	}
 	// Two sends of one id, and one answer: which of them it answers is not
 	// known, nor how long it took.
 	if waiting == 1 {
@@ -298,6 +375,11 @@ func (a *dnsAgg) response(e bpf.DNSEvent) {
 		a.notThere(q, row, e.TsNs)
 	case DNSAnswered, DNSNoData:
 		a.found(q)
+	case DNSTruncated:
+		// Asked again over TCP, which node mode does not read.
+		if a.node != nil && e.Flags&0xf == 0 {
+			a.found(q)
+		}
 	}
 }
 
@@ -333,7 +415,7 @@ func (a *dnsAgg) unsent(e bpf.DNSEvent) {
 		if e.Ret >= 0 && int32(q.index) < e.Ret {
 			continue // sendmmsg sent the first of them
 		}
-		a.socketError(q, e.Ret)
+		a.socketError(q, e.Ret, e.TsNs)
 	}
 }
 
@@ -341,7 +423,7 @@ func (a *dnsAgg) unsent(e bpf.DNSEvent) {
 func (a *dnsAgg) broken(e bpf.DNSEvent) {
 	for _, q := range a.waiting {
 		if q.sock == e.Sock && q.state == dnsWaiting && q.ts <= e.TsNs {
-			a.socketError(q, e.Ret)
+			a.socketError(q, e.Ret, e.TsNs)
 		}
 	}
 }
@@ -349,16 +431,17 @@ func (a *dnsAgg) broken(e bpf.DNSEvent) {
 // opaque ends the queries of an answer that came and could not be read. With no
 // id, that is every one the socket has open.
 func (a *dnsAgg) opaque(e bpf.DNSEvent) {
+	a.peers.missed(e.TsNs)
 	for _, q := range a.waiting {
 		if q.sock == e.Sock && q.state == dnsWaiting && q.ts <= e.TsNs && (e.Ret < 0 || e.Ret == int32(q.id)) {
-			a.count(q, DNSUnread, "")
+			a.count(q, DNSUnread, "", e.TsNs)
 			a.settle(q)
 			delete(a.asked, dnsQuestion{q.tgid, q.name, q.qtype}) // it had its answer
 		}
 	}
 }
 
-func (a *dnsAgg) socketError(q *dnsQuery, ret int32) {
+func (a *dnsAgg) socketError(q *dnsQuery, ret int32, at uint64) {
 	detail := "unsent"
 	switch {
 	case ret < 0 && ret > -512:
@@ -368,7 +451,7 @@ func (a *dnsAgg) socketError(q *dnsQuery, ret int32) {
 	case ret == 0:
 		detail = "closed"
 	}
-	a.count(q, DNSSocketError, detail)
+	a.count(q, DNSSocketError, detail, at)
 	a.settle(q)
 }
 
@@ -383,9 +466,9 @@ func (a *dnsAgg) advance(now uint64) {
 			q.state = dnsTimedOut
 			a.open--
 			if q.moot {
-				a.count(q, DNSSuperseded, "")
+				a.count(q, DNSSuperseded, "", now)
 			} else {
-				a.count(q, DNSTimedOut, "")
+				a.count(q, DNSTimedOut, "", q.ts+uint64(DNSTimeout))
 			}
 			a.past = append(a.past, q)
 		}
@@ -399,7 +482,7 @@ func (a *dnsAgg) advance(now uint64) {
 	if now-a.swept > uint64(time.Second) {
 		a.swept = now
 		for k, forms := range a.absent {
-			if forms = live(forms, now); len(forms) == 0 {
+			if forms = a.live(forms, now); len(forms) == 0 {
 				delete(a.absent, k)
 			} else {
 				a.absent[k] = forms
@@ -435,7 +518,8 @@ func (a *dnsAgg) unask(q *dnsQuery) {
 	}
 }
 
-func (a *dnsAgg) count(q *dnsQuery, o DNSOutcome, detail string) *DNSRow {
+// count ends q, at the time given.
+func (a *dnsAgg) count(q *dnsQuery, o DNSOutcome, detail string, at uint64) *DNSRow {
 	k := dnsRowKey{q.resolver, q.qtype, o, detail}
 	row := a.rows[k]
 	if row == nil {
@@ -452,8 +536,12 @@ func (a *dnsAgg) count(q *dnsQuery, o DNSOutcome, detail string) *DNSRow {
 		}
 	}
 	row.Count++
-	if o.Failure() {
+	switch {
+	case !o.Failure():
+	case a.node == nil:
 		a.failed(o, q.name)
+	case o != DNSNXDomain: // which may be a step of a walk
+		a.node.failed(q.failure(o, detail, at))
 	}
 	return row
 }
@@ -488,14 +576,33 @@ func (a *dnsAgg) formKey(q *dnsQuery) dnsFormKey {
 	return dnsFormKey{q.tgid, label}
 }
 
-func live(forms []*dnsAbsent, now uint64) []*dnsAbsent {
+// live drops the forms whose walk is over, and was not one.
+func (a *dnsAgg) live(forms []*dnsAbsent, now uint64) []*dnsAbsent {
 	kept := forms[:0]
 	for _, f := range forms {
 		if f.until >= now {
 			kept = append(kept, f)
+		} else {
+			a.lapse(f)
 		}
 	}
 	return kept
+}
+
+// lapse is the end of a form that nothing followed: a failure.
+func (a *dnsAgg) lapse(f *dnsAbsent) {
+	if a.node != nil {
+		a.node.failed(f.q.failure(DNSNXDomain, "", f.at))
+	}
+}
+
+// extend keeps a form until a time. Node mode has to say what failed while
+// somebody still asks, and a name asked for in a loop would never lapse.
+func (a *dnsAgg) extend(f *dnsAbsent, until uint64) {
+	f.until = max(f.until, until)
+	if a.node != nil {
+		f.until = min(f.until, f.at+uint64(DNSHeldMost))
+	}
 }
 
 // nextForm keeps the walk q may go on with until q is answered. Any name that
@@ -504,22 +611,29 @@ func live(forms []*dnsAbsent, now uint64) []*dnsAbsent {
 func (a *dnsAgg) nextForm(q *dnsQuery) {
 	for _, f := range a.absent[a.formKey(q)] {
 		if f.until >= q.ts {
-			f.until = q.ts + uint64(DNSTimeout+dnsFormGap)
+			a.extend(f, q.ts+uint64(DNSTimeout+dnsFormGap))
 		}
 	}
 }
 
 func (a *dnsAgg) notThere(q *dnsQuery, row *DNSRow, ts uint64) {
 	k := a.formKey(q)
-	forms := live(a.absent[k], ts)
+	forms := a.live(a.absent[k], ts)
 	for _, f := range forms {
-		f.until = max(ts+uint64(dnsFormGap), f.until)
+		a.extend(f, ts+uint64(dnsFormGap))
 	}
-	if len(forms) >= dnsMaxForms {
+	most := dnsMaxForms
+	form := &dnsAbsent{name: q.name, qtype: q.qtype, at: ts, until: ts + uint64(dnsFormGap), row: row, q: q}
+	if a.node != nil {
+		most = dnsMaxNodeForms
+	} else {
+		form.failure = a.names[DNSNXDomain].rows[maskDNSName(q.name)]
+	}
+	if len(forms) >= most {
+		a.lapse(forms[0])
 		forms = forms[1:]
 	}
-	a.absent[k] = append(forms, &dnsAbsent{name: q.name, qtype: q.qtype, until: ts + uint64(dnsFormGap),
-		row: row, failure: a.names[DNSNXDomain].rows[maskDNSName(q.name)]})
+	a.absent[k] = append(forms, form)
 }
 
 // found ends a walk: one answer of each form that did not exist, of the same
@@ -634,6 +748,9 @@ func (a *dnsAgg) snapshot(listCap int) DNS {
 		out.Search = append(out.Search, c)
 	}
 	sort.Slice(out.Search, func(i, j int) bool { return out.Search[i].QType < out.Search[j].QType })
+	if a.zones != nil {
+		a.zones.fill(&out, listCap)
+	}
 	return out
 }
 
@@ -642,6 +759,19 @@ func dnsAddr(family uint16, b [16]byte) netip.Addr {
 		return netip.AddrFrom4([4]byte(b[:4]))
 	}
 	return netip.AddrFrom16(b).Unmap()
+}
+
+// writeNameByte writes a character of a name: in lower case, and escaped where
+// it is not one to print.
+func writeNameByte(b *strings.Builder, c byte) {
+	switch {
+	case c >= 'A' && c <= 'Z':
+		b.WriteByte(c + 'a' - 'A')
+	case c <= ' ' || c >= 0x7f || c == '\\':
+		fmt.Fprintf(b, "\\%03d", c)
+	default:
+		b.WriteByte(c)
+	}
 }
 
 // parseDNSQuestion reads a question as the wire has it: labels, type, class.
@@ -664,14 +794,11 @@ func parseDNSQuestion(b []byte) (string, uint16, bool) {
 			name.WriteByte('.')
 		}
 		for _, c := range b[i : i+n] {
-			switch {
-			case c >= 'A' && c <= 'Z':
-				name.WriteByte(c + 'a' - 'A')
-			case c <= ' ' || c >= 0x7f || c == '.' || c == '\\':
-				fmt.Fprintf(&name, "\\%03d", c)
-			default:
-				name.WriteByte(c)
+			if c == '.' {
+				name.WriteString("\\046") // within a label
+				continue
 			}
+			writeNameByte(&name, c)
 		}
 		i += n
 	}

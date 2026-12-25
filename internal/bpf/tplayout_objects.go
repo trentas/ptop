@@ -21,6 +21,7 @@ func tracepointObjects() []tpObject {
 		{"threads", threadsBPFObj},
 		{"offcpu", offcpuBPFObj},
 		{"dns", dnsBPFObj},
+		{"startup", startupBPFObj},
 		{"tlsmeta", tlsMetaBPFObj},
 		{"memory", memoryBPFObj},
 		{"io", ioBPFObj},

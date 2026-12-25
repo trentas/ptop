@@ -11,13 +11,15 @@
 #
 # bpf_probe_read_user and bpf_probe_read_user_str read a process's memory.
 # They are listed for io (the paths a call passed), syscalls (a failed path
-# call's path, #242), dns (the header and the question of a message on port 53,
-# #237), tls (the plaintext), tlsmeta (a TLS handshake's own records, never one
-# that carries application data, #215), and cpuprof, futex, heap, offcpu
+# call's path, #242), dns and nodedns (the header and the question of a message
+# on port 53, #237), startup (the one fd a poll waits on, and the port a
+# message is sent to, #243), tls (the plaintext), tlsmeta (a TLS handshake's own
+# records, never one that carries application data, #215), and cpuprof, futex, heap, offcpu
 # and security (the top of the stack, which ptop unwinds and never sends on,
 # #221) only. TestUserReadsAreFiltered
-# proves every such call is reached through the target filter, and pins the
-# programs that make one.
+# proves every such call is reached through the target filter, or in nodedns,
+# which has no target, through the lookup of the port, and pins the programs
+# that make one.
 #
 # One "<object> <helper>" per line; an object alone calls no helper. Every
 # program under internal/bpf/programs has its entry. The release publishes
@@ -162,6 +164,19 @@ proc.bpf.o      bpf_ringbuf_reserve
 proc.bpf.o      bpf_ringbuf_submit
 proc.bpf.o      bpf_seq_write
 
+resolver.bpf.o  bpf_current_task_under_cgroup
+resolver.bpf.o  bpf_get_current_pid_tgid
+resolver.bpf.o  bpf_get_ns_current_pid_tgid
+resolver.bpf.o  bpf_ktime_get_ns
+resolver.bpf.o  bpf_map_delete_elem
+resolver.bpf.o  bpf_map_lookup_elem
+resolver.bpf.o  bpf_map_update_elem
+resolver.bpf.o  bpf_probe_read_user
+resolver.bpf.o  bpf_probe_read_user_str
+resolver.bpf.o  bpf_ringbuf_query
+resolver.bpf.o  bpf_ringbuf_reserve
+resolver.bpf.o  bpf_ringbuf_submit
+
 security.bpf.o  bpf_current_task_under_cgroup
 security.bpf.o  bpf_get_current_pid_tgid
 security.bpf.o  bpf_get_current_task_btf
@@ -183,6 +198,20 @@ signal.bpf.o    bpf_ktime_get_ns
 signal.bpf.o    bpf_map_lookup_elem
 signal.bpf.o    bpf_ringbuf_reserve
 signal.bpf.o    bpf_ringbuf_submit
+
+startup.bpf.o   bpf_current_task_under_cgroup
+startup.bpf.o   bpf_get_current_comm
+startup.bpf.o   bpf_get_current_pid_tgid
+startup.bpf.o   bpf_get_current_task
+startup.bpf.o   bpf_get_current_task_btf
+startup.bpf.o   bpf_get_ns_current_pid_tgid
+startup.bpf.o   bpf_ktime_get_ns
+startup.bpf.o   bpf_map_delete_elem
+startup.bpf.o   bpf_map_lookup_elem
+startup.bpf.o   bpf_map_update_elem
+startup.bpf.o   bpf_probe_read_kernel
+startup.bpf.o   bpf_probe_read_user
+startup.bpf.o   bpf_task_pt_regs
 
 syscalls.bpf.o  bpf_current_task_under_cgroup
 syscalls.bpf.o  bpf_get_current_pid_tgid
@@ -211,6 +240,20 @@ node.bpf.o      bpf_probe_read_kernel_str
 node.bpf.o      bpf_ringbuf_query
 node.bpf.o      bpf_ringbuf_reserve
 node.bpf.o      bpf_ringbuf_submit
+
+nodedns.bpf.o   bpf_get_current_cgroup_id
+nodedns.bpf.o   bpf_get_current_pid_tgid
+nodedns.bpf.o   bpf_get_prandom_u32
+nodedns.bpf.o   bpf_ktime_get_boot_ns
+nodedns.bpf.o   bpf_ktime_get_ns
+nodedns.bpf.o   bpf_map_lookup_elem
+nodedns.bpf.o   bpf_map_update_elem
+nodedns.bpf.o   bpf_probe_read_kernel
+nodedns.bpf.o   bpf_probe_read_user
+nodedns.bpf.o   bpf_ringbuf_discard
+nodedns.bpf.o   bpf_ringbuf_query
+nodedns.bpf.o   bpf_ringbuf_reserve
+nodedns.bpf.o   bpf_ringbuf_submit
 
 offcpu.bpf.o    bpf_current_task_under_cgroup
 offcpu.bpf.o    bpf_get_current_pid_tgid

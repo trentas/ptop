@@ -210,8 +210,9 @@ func (r *readingWatch) Emit(ev *pb.Event) {
 	if ev == nil || isPerOccurrence(ev) {
 		return
 	}
-	if _, ok := ev.GetPayload().(*pb.Event_ProbeChange); ok {
-		return // a change, not a reading
+	switch ev.GetPayload().(type) {
+	case *pb.Event_ProbeChange, *pb.Event_Startup:
+		return // sent once, not a reading that comes again
 	}
 	t := reflect.TypeOf(ev.GetPayload())
 	r.mu.Lock()

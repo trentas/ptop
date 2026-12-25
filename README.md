@@ -171,6 +171,8 @@ sudo ./bin/ptop --pid <PID> --for 30s --probes cpu,cpuprof,syscalls --top 20
 
 # Observe a command and everything it starts, from its first instruction; exit as it did
 sudo ./bin/ptop --report report.json -- make test
+# A server's start: where the time went from its exec to the first connection it took
+sudo ./bin/ptop --report start.json --probes startup --startup-window 60s -- ./server
 
 # The same capture as an MCP tool, over stdio, for an agent host (a scope is required)
 ./bin/ptop --mcp --mcp-allow-uid 1000                         # processes running only as uid 1000
@@ -218,6 +220,21 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > command that did not run: `127` not found, `126` not executable, `125`
 > ptop's own failure, `130` interrupted while the probes attached. Under
 > `sudo`, the command runs as root.
+
+> **A start** (#243): the report of a command carries `startup`, from its exec
+> to the first connection a listener of its tree takes, or its exit, or
+> `--startup-window` (2m by default, 10m at most). It has the milestones (each
+> exec of the command's own process, the first DNS query, the first connect,
+> each port's listen, the first accept or the exit), and between each two of
+> them where the time of every thread went: on a CPU, waiting for one, asleep in
+> a timer, on the network (by address), on the disk, or on something else (a
+> lock, a poll, a child…). The categories of a phase add up to its threads'
+> lives in it. Each dependency has its attempts, what became of them, the
+> retries, and the time waited on it. The first accept is a handshake the kernel
+> completed on the command's listener, what a client sees: not that the program
+> is ready. A connection of the program's to itself does not count, and is
+> reported. Without one, `no_accept` says whether nothing listened or nobody
+> called. The times are of every thread, idle ones included.
 
 > **MCP tool** (`--mcp`, #187): `ptop --mcp` serves that capture to an agent
 > over the Model Context Protocol, on stdin and stdout, as two tools:
@@ -312,13 +329,25 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > **DNS** (#237): every query the target sends to port 53 has one outcome, so
 > the rows add up to `queries`. A name asked for through a search list misses
 > once a domain before it is found: those answers are counted in `search_path`,
-> and `count - search_path` are the failures. The names of failed lookups are on
-> the stream, but no address is: ptop does not read an answer's records, and a
-> reverse lookup's name is `*.in-addr.arpa`. Not seen: DNS over HTTPS, a port
+> and `count - search_path` are the failures. The names asked for are on
+> the stream, but no address that was answered is: ptop keeps those in memory, to
+> name the target's connections, and a reverse lookup's name is
+> `*.in-addr.arpa`. Not seen: DNS over HTTPS, a port
 > other than 53, an answer from a cache inside the process, a resolver reached
 > over a unix socket (nscd, systemd-resolved's own API), and a socket driven by
 > io_uring. With a cache on the node, target the cache too (`--cgroup`): each
 > leg is a row of its own, by the resolver it asked.
+>
+> Each connection the target opened carries the **name** it had resolved to that
+> address (#217), and `name_state` says how sure that is: one name, several (an
+> address of a CDN serves many), one whose time to live was over, or none. The
+> names also come from the target's own resolver, with `--pid`: what
+> `getaddrinfo` returned to it (glibc and musl), and the names a Go program
+> dialled. So one from `/etc/hosts`, nscd or systemd-resolved is known
+> too. A program with a DNS client of its own (Netty's, Node's
+> `dns.resolve`, c-ares) is known by port 53 alone. A failed connect carries its
+> name too. `zones` has what the target asked of each registered domain: how many
+> names were new, how long and how random. A DNS tunnel stands out there, and ptop gives no verdict.
 
 > **TLS handshakes** (#215): how the target negotiates TLS, on by default and
 > whatever library it uses: a handshake begins in the clear, so ptop reads its
@@ -378,7 +407,7 @@ sudo setcap cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_ptrace+ep ./bin/ptop
 ```
 
 On one that does not, the uprobe probes (`heap`, `--tls`, `gopause`,
-`jvmpause`) need the fifth:
+`jvmpause`, `resolver`) need the fifth:
 
 ```bash
 sudo setcap cap_bpf,cap_perfmon,cap_sys_admin,cap_dac_read_search,cap_sys_ptrace+ep ./bin/ptop
@@ -450,7 +479,7 @@ What each capability buys, and what its absence costs:
 |---|---|---|
 | `cap_bpf` | nothing loads | creates maps and loads programs (`bpf(2)`) |
 | `cap_perfmon` | nothing attaches | opens the perf events tracepoints and kprobes hang off |
-| `cap_sys_admin` | nothing, on a kernel that takes the uprobe multi link without it. Elsewhere **no `heap`**, `gopause`, `jvmpause` or `--tls` | the dynamic `perf_uprobe` PMU in `perf_event_open(2)` is gated on it, and **`CAP_PERFMON` does not satisfy that gate**. A `BPF_TRACE_UPROBE_MULTI` link (6.6+) checks no capability of its own, and ptop takes it first. The heap lanes attach by uprobe, and heap is the only axis carrying `func` and `file:line` |
+| `cap_sys_admin` | nothing, on a kernel that takes the uprobe multi link without it. Elsewhere **no `heap`**, `gopause`, `jvmpause`, `resolver` or `--tls` | the dynamic `perf_uprobe` PMU in `perf_event_open(2)` is gated on it, and **`CAP_PERFMON` does not satisfy that gate**. A `BPF_TRACE_UPROBE_MULTI` link (6.6+) checks no capability of its own, and ptop takes it first. The heap lanes attach by uprobe, and heap is the only axis carrying `func` and `file:line` |
 | `cap_dac_read_search` | **most of the set**: every tracepoint collector, plus `heap` and `--tls` | see below — the `setcap` above is itself the cause. Two reads it restores: `<tracefs>/events/…/id`, which every tracepoint attach needs, and `/proc/self/mem`, which every `kprobe`- *and* `uprobe`-type program's load needs |
 | `cap_sys_ptrace` | **nothing at all**, for a target owned by another user | pid-mode targeting stats `/proc/<pid>/ns/pid` to resolve the target's pid namespace, so *every* eBPF collector fails its filter — not just the uprobe and symbolization paths that read `/proc/<pid>/{exe,maps,map_files,root}`. All ptrace-mode reads. The `waits` probe also reads the target's memory (`/proc/<pid>/mem`, a ptrace *attach*), which Yama's `ptrace_scope=1`, Ubuntu's default, refuses for any process that is not ptop's descendant, its own user's included: without it, `waits` names no stack past the registers and no lock owner, and says so |
 
@@ -552,8 +581,10 @@ eBPF programs in `internal/bpf/programs/`:
 - `threads.bpf.c` — sched_switch → per-thread time on-CPU, asleep and runnable (by `prev_state`), with the interval still open counted at read time (#150); sched_wakeup ends a sleep where it ends, and every wait for a CPU goes into a log2 histogram (#151)
 - `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a glibc mutex, musl's errorcheck, recursive and robust ones, a priority-inheritance one; musl's default mutex records none), and folds the owners into deadlocks and the roots of convoys. A second iterator walks the target's fds (6.1+): each TCP socket with the kernel's stamps of the last data each way and the last ACK, so a thread blocked on a socket names its peer, and a connection waiting on an answer is listed whether or not a thread waits on it. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
-- `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, never an answer's records. Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
 - `tlsmeta.bpf.c` — the TLS handshakes the target makes, on `raw_syscalls` (#215): the handshake, alert and `change_cipher_spec` records of its TCP sockets, up to where a direction is encrypted, and never an application data record. An HTTP request's method is compared in the kernel and not copied. Needs the kernel's BTF
+- `startup.bpf.c` — a command's start (#243): each thread's time from its fork, at `sched_switch` and `sched_wakeup`, divided at the milestones in the kernel; connects and what became of them; the first connection a listener takes. Needs `bpf_task_pt_regs` (5.15) and the kernel's BTF
+- `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, and of an answer to A or AAAA its records, for the names of connections (#217). Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
+- `resolver.bpf.c` — what the target asks its resolver for (#217): `getaddrinfo` of the libc mapped into it, glibc or musl, and the entry of Go's dialer (`net.(*sysDialer).dialSingle`), by uprobes. The names that never go over port 53 (`/etc/hosts`, DNS over TLS, nscd, systemd-resolved) come from here. Pid mode only
 - `futex.bpf.c` — wait/wake → lock graph; `signal:signal_deliver` settles a wait a signal stopped (#164)
 - `memory.bpf.c` — mmap/munmap/brk counters, on `raw_syscalls` (#264). Page faults come from `/proc` (#205)
 - `heap.bpf.c` — libc malloc/free uprobes → live-heap + lifetime + leak suspects
@@ -579,6 +610,7 @@ stream's probe set reports it `disabled`.
 - `signal.bpf.c` — `signal:signal_generate` → signals delivered, with sender
 - `proc.bpf.c` — `sched_process_{fork,exec,exit}` → exec-lineage subtree
 - `node.bpf.c` — node mode's hooks (`--node`, #214): every exec, TCP connect and accept, and credential change on the machine, each with its cgroup's id; and each cgroup's creation, so a container that has ended still has a name. Every failed exit, signal and OOM kill too, and failed connections counted by interval (#234). No target filter, and nothing on the path of a syscall, a packet or a context switch. Needs the kernel's BTF
+- `nodedns.bpf.c` — node mode's DNS (#237): `fentry`/`fexit` on the kernel's UDP send and receive, so a TCP packet and any other syscall cost nothing. A datagram that is not to or from port 53 stops at its port; of one that is, the header and the question are read. Needs the kernel's BTF and BPF trampolines (arm64: 6.4+)
 - `security.bpf.c` — PROT_EXEC `mmap`/`mprotect` + SELinux AVC denials
 - `tls.bpf.c` — libssl `SSL_write`/`SSL_read` (and `_ex`) uprobes → plaintext (opt-in `--tls`), or counts by data class and destination (`--tls-classify`, #216). Reads each call's socket endpoints through the kernel's BTF, and finds the socket of an SSL whose fd it never saw set on `raw_syscalls/sys_enter` (#297)
 
@@ -626,7 +658,16 @@ ctx-switch storm sleeping ~550k times a second lost 4-5% of its round trips.
 ([`2026-12-24-aarch64-dns-cost.txt`](bench/results/2026-12-24-aarch64-dns-cost.txt)):
 ~1.2µs a query, and 10-45ns on any other read or write of the target beside the
 default probes (80-110ns with nothing else on `raw_syscalls`). ptop pays ~2µs a
-query. `--disable dns` drops it.
+query. Reading the addresses of an answer (#217) adds 0.2-0.5µs to a query, and
+2-3µs to ptop's
+([`2026-12-24-aarch64-dns-answers-cost.txt`](bench/results/2026-12-24-aarch64-dns-answers-cost.txt)).
+`--disable dns` drops it all.
+
+**The resolver probe (#217) costs per lookup.** Measured
+([`2026-12-24-aarch64-resolver-cost.txt`](bench/results/2026-12-24-aarch64-resolver-cost.txt)):
+2.3µs a call to `getaddrinfo`, 3µs when it returns 40 addresses, and 1.6µs an
+address a Go program dials for a name. Nothing else the target does pays
+anything. `--disable resolver` drops it.
 
 **The tlsmeta probe (#215) costs per handshake, and little per connection.**
 Measured
@@ -1113,7 +1154,7 @@ locks, CPU and security — and the omissions are structural, not unfinished:
 | Not available in cgroup mode | Why |
 |---|---|
 | memory, threads | RSS and thread enumeration come from `/proc/<pid>/statm` and `/proc/<pid>/task` |
-| heap (#53), TLS (#55) | uprobes attach into one process's mapped libc/libssl |
+| heap (#53), TLS (#55), the resolver (#217) | uprobes attach into one process's mapped libc/libssl |
 | signals (#58), exec lineage (#60) | they filter on a global pid of their own |
 
 Two collectors that do run lose a pid-shaped detail: I/O reports no file paths
@@ -1129,11 +1170,12 @@ envelope):
 | `MEMORY` | `HeapEvent` / `HeapSnapshot` | allocations by call site (symbolized). libc lane: malloc/free paired → live-heap, lifetime, leak suspects. Go lane: rate + volume, `live_measured=false` |
 | `NETWORK` | `NetErrorEvent` | TCP failures, by phase: refused, timeout, unreachable, abandoned, reset, a reset sent with its reason, retransmits, repeated SYN-ACKs (#236) |
 | `NETWORK` | `NetThroughputSample.peer_health` | each peer the target connects to, counted in the kernel as connections open and close: handshakes and their lengths, round trips (the kernel's smoothed RTT, sampled at the sends and receives), lives, bytes and requests per connection (histograms, cumulative), and the time the target's data waited on the peer's window (`tcp_info`'s `rwnd_limited`, in the kernel's ticks, `tick_ns` beside); and the connections the target accepted, by local port (#229) |
-| `NETWORK` | `NetworkSnapshot` | the target's connections; on Linux 6.1+ in pid mode each carries its windows and queues: unread and unsent bytes, the target's receive window and the peer's, how long the target's window has been full, how long its data has waited on the peer's, and the time waited since the capture. A report lists the connections a zero window held at its end (`window_stalls`) (#229) |
+| `NETWORK` | `NetworkSnapshot` | the target's connections; on Linux 6.1+ in pid mode each carries its windows and queues: unread and unsent bytes, the target's receive window and the peer's, how long the target's window has been full, how long its data has waited on the peer's, and the time waited since the capture. A report lists the connections a zero window held at its end (`window_stalls`) (#229). Each connection the target opened carries the name it had resolved to the peer's address, from an answer on port 53 or from its resolver, and how sure that is (#217) |
 | `NETWORK` | `TLSPayloadEvent` | pre-encryption / post-decryption plaintext (opt-in `--tls`) |
 | `NETWORK` | `TlsClassification` | the values found in the TLS plaintext, counted by data class and destination, with the calls and bytes read and skipped and the calls the ring lost; never the text (opt-in `--tls-classify`, cumulative, every second) (#216) |
-| `NETWORK` | `Dns` | the DNS queries sent, by resolver, type and what became of each: answered, no data, no such name, SERVFAIL, REFUSED, truncated, timed out (5s), or failed at the socket, with a latency histogram; the names that failed, by kind; the queries sent again and how long after; a search list's misses told from failures; what is not observed (DNS over TLS). Never an address that was answered (cumulative, every second) (#237) |
 | `NETWORK` | `TlsHandshakes` | the TLS handshakes the target made and answered, by role, peer (a caller only by the listener's port), server name, version, cipher suite, group, resumption and outcome: negotiated, alert (which, and who sent it), closed, unanswered or unread; the certificate's key type and size and the signature scheme before TLS 1.3; the connections met past their handshake; the HTTP requests sent in the clear. Never a certificate, a session id or a byte of application data (cumulative, every second) (#215) |
+| `NETWORK` | `Dns` | the DNS queries sent, by resolver, type and what became of each: answered, no data, no such name, SERVFAIL, REFUSED, truncated, timed out (5s), or failed at the socket, with a latency histogram; the names that failed, by kind; the queries sent again and how long after; a search list's misses told from failures; what is not observed (DNS over TLS); the names asked for, and per registered domain the new ones, their length and entropy (#217). Never an address that was answered (cumulative, every second) (#237) |
+| `NETWORK` | `Resolver` | what the target asked its resolver for, whatever answered: the calls to `getaddrinfo` (glibc, musl), the time in them and their failures by code (`EAI_NONAME`…); the names a Go program dialled; the names, most asked first. Never an address that was given (cumulative, every second, pid mode) (#217) |
 | `IO` | `FSEvent` | filesystem semantics: permission denials, deletes, renames (real paths) |
 | `IO` | `ConfigReads` | the target's ConfigMap, Secret and projected volumes, found from its mount table: each key's opens since the attach, the kubelet's replacements of each volume (seen by polling `..data`, so placed in an interval), and per key whether its last open got the current payload, told by the inode; sub-path mounts flagged, never a file's content (a snapshot, every second, pid mode) (#245) |
 | `SIGNAL` | `SignalEvent` | signals delivered to the target, with the sending process |
@@ -1142,6 +1184,7 @@ envelope):
 | `THREAD` | `Waits` | the threads blocked right now, at least 5s long: what each waits on (lock, condition, socket, poll, disk, sleep, fault), how long (exact, or since the attach and flagged), its stack; the locks they wait on and who holds each, or why that is unknown; deadlocks; and where each chain of owners ends, with the threads behind it. A thread blocked on a TCP socket carries its peer and how long since each side last spoke; the connections waiting on an answer are listed, sent without reply (acknowledged by the peer's kernel or not) or received without reply, longest first, whether or not a thread waits on them (a snapshot, every second) (#244) |
 | `THREAD` | `OffCpu` | where the threads' asleep time went: by reason (lock, disk, net, poll, sleep, fault, other) with a histogram each, and by call site; the reasons add up to the threads' asleep time, a futex wait's site is the lock probe's, `partial` when a stack was lost (cumulative) (#228) |
 | `PROCESS` | `LoadedModules` | every file the target has mapped executable, with its build-id, its package, whether it was replaced on disk, and when it was loaded or unloaded (the whole list on each change and every minute, pid mode, no eBPF) (#290) |
+| `PROCESS` | `Startup` | a command's start, with `-- <command>` alone: its milestones, each thread's time between them by category and by address, its dependencies' attempts and retries, and why it ended (once, when the window ends) (#243) |
 | `PROCESS` | `CaptureCost` | the heap probe's estimated cost to the target and ptop's own CPU, every second, with the estimate's basis (#154) |
 | `PROCESS` | `HostSample` | host steal per second; the target cgroup's limits re-read (#153), its CPU throttling and its PSI for cpu, memory and io (#151); the host's pace (#273) |
 | `PROCESS` | `ProcLifecycleEvent` | exec lineage: fork/exec/exit across the descendant subtree |
@@ -1183,8 +1226,9 @@ names a pod and a minute, and what ran there is still held.
 | every signal that ends, stops or faults a process | who sent it, and whose they are |
 | every OOM kill | whose limit was reached, the limit, and the victim's memory |
 | every TCP connection refused, timed out, reset, unreachable or given up | counted by 10s intervals, with the address |
+| every DNS query that failed, over UDP | counted by 10s intervals: what became of it, its type, the name and the resolver |
 
-The last four are the failure class (#234), in a ring of its own.
+The last five are the failure class (#234), in a ring of its own.
 `--events security-core` leaves it off.
 
 Each event says whose it is: a pod (namespace, name and uid), a container, or
@@ -1208,10 +1252,19 @@ and no address in it. A 0 there means it was watched all through the window and
 did not happen. Where that cannot be said there is no number but a reason: the
 ring does not go back that far, the kind was shed, this kernel cannot see it.
 
+**DNS failures** (#237) are told by the rules of the `dns` probe: a name that
+did not exist, SERVFAIL, REFUSED, no answer in 5s, or an error at the socket.
+A step of a search list is not one, and it takes 2 seconds to tell (10 at
+most): a count that may yet change has no number, and says `UNDECIDED`. A cache
+on the node and the pod that asked it each have their own failures. Past 1,000
+queries a second on the machine a part is followed, and the count is replaced
+by an estimate marked as one (`SAMPLED`). Not seen: DNS over TCP, TLS or HTTPS.
+arm64 kernels before 6.4 cannot run it, and the probe says so.
+
 **Triggers keep the evidence of what comes and goes** (#235). A client arms a
 condition on one pod or cgroup with `Arm`, for up to 14 days: a process that
 ends badly (`exit`), a signal, an OOM kill, a connect that fails, a connection
-that is reset. When it happens ptop:
+that is reset, a DNS query that fails. When it happens ptop:
 
 - keeps the window around it, which the ring would otherwise overwrite: the
   workload's events from a minute before to ten seconds after, by default;
@@ -1231,7 +1284,7 @@ the rings smaller.
 
 Sixteen armed triggers add under 1µs of ptop's CPU to each failure
 ([raw data](bench/results/2026-12-24-aarch64-node-triggers-cost.txt)). The other
-conditions of #235 (failed syscalls, long waits, DNS, latency and more) are
+conditions of #235 (failed syscalls, long waits, latency and more) are
 refused as unsupported until node mode records what they need. Triggers live in
 memory: after a restart, arm them again.
 
@@ -1241,27 +1294,29 @@ What it costs, measured
 3µs a program start, 1 to 2µs a TCP connection, and about 1µs a signal, on the
 thread that makes them. On an idle machine it all takes 0.4% of a core. ptop
 itself takes ~4% of a core at 11,000 program starts a second, and ~135 MiB with
-both rings full.
+both rings full. DNS costs ~3.8µs a query, on the thread that asks, and ~125ns
+any other UDP datagram sent and read; ptop takes 1.1 to 1.6% of a core at 500
+queries a second ([raw data](bench/results/2026-12-24-aarch64-node-dns-cost.txt)).
 
 **It has a budget** (#220): 5% of one core (`--node-max-cpu`), the probes and
 ptop together, and 160 MiB (`--node-max-memory`). Past a burst it stops
-watching one kind at a time: the failures first, then connections, credential
-changes and program starts. Far past it, everything but program
+watching one kind at a time: DNS first, then the other failures, connections,
+credential changes and program starts. Far past it, everything but program
 starts goes at once. Each comes back when the excess has been paid for. A dump
 that overlaps such a time lists it, so "no connection" and "not watching
 between 14:02 and 14:09" do not read the same. `ptop --node --dry-run` prints
 the budget and the order.
 
 Measured from outside ptop, with every default
-([raw data](bench/results/2026-12-24-aarch64-node-failures.txt)):
+([raw data](bench/results/2026-12-24-aarch64-node-dns-cost.txt)):
 
 | Load | CPU, of one core | What was shed |
 |---|---:|---|
-| an idle machine | 0.4% | nothing |
-| 7,500 failed program starts a second, 200s | 4.1% | failures |
-| connections and program starts at once, 200s | 4.4% | failures, connections |
-| 160,000 refused connects a second, 60s | 4.9% | failures, connections |
-| 1.1 million signals a second, 60s | 5.3% | failures |
+| an idle machine | 0.7% | nothing |
+| 7,500 failed program starts a second, 200s | 4.9% | DNS, failures |
+| connections and program starts at once, 200s | 4.7% | DNS, failures, connections |
+| 160,000 refused connects a second, 60s | 5.9% | DNS, failures, connections |
+| 1.1 million signals a second, 60s | 5.7% | DNS, failures |
 
 The first minute of a flood can go a point or two over, by the bursts it lets
 through before it sheds. That is paid back before anything is watched again.
@@ -1270,7 +1325,7 @@ It takes the capabilities of the default grant (`ptop --caps` has its row), and
 in a container the host's pid namespace too: cgroup paths and pod names are read
 through pid 1's root. Without it, what is older than ptop stays unresolved.
 
-Not there yet: DNS names (#217, #237), credential-file reads (#225), failed
+Not there yet: the names behind connections (#217), credential-file reads (#225), failed
 syscalls and accept overflows (#234). There is no dump
 command in the CLI either: a client speaks gRPC. On a host whose containers are
 in cgroup v1 most events stay unresolved, and the probe says so.

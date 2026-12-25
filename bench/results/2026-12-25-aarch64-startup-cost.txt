@@ -1,0 +1,41 @@
+What the startup probe costs while a start's window is open (#243)
+==================================================================
+
+Host
+----
+arch          aarch64, 4 CPUs (Arch Linux, Parallels VM, shared with other work)
+kernel        7.3.8
+ptop          feat/243-startup, eBPF build (-tags=ebpf)
+target        bench/startup/pingpong.c: two processes on one CPU hand a byte
+              back and forth through pipes. A round trip is two context
+              switches, two wakeups and four system calls.
+command       sudo bench/startup/run.sh bin/ptop
+
+A program's run, from the kernel's own statistics, which time their accounting
+too (ns, one figure a round):
+
+  program             in the tree           outside it
+  startup_switch      88.6  87.3  86.1      47.3  50.8
+  startup_wakeup      47.4  46.5  46.8      20.3  19.1
+  startup_sys_enter   47.1  48.2  46.7      25.0  23.8
+
+Round trips a second, the statistics off:
+
+  round   cpu alone   cpu + startup
+  1         441,524         375,964
+  2         470,129         376,029
+  3         464,392         346,311
+
+Reading
+-------
+- The worst case there is loses 15 to 25% of its round trips, about 0.5us each:
+  a program that does nothing but switch. At 10,000 switches a second in the
+  tree it is 0.1 to 0.2% of a core.
+- Another process's switch, wakeup and call pay the lookup that finds it is not
+  of the tree, for as long as the window is open.
+- The window ends at the first connection, at the exit, or after
+  --startup-window, and the programs are detached then: from there on nothing
+  is paid. An hour's service under `ptop -- <command>` pays for its start.
+- The calls are the figure for a program that has not sent its first DNS query.
+  After it a write or a send ends one lookup sooner.
+- Not measured: a start of 50 containers at once, which is node mode's.
