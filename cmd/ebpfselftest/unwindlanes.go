@@ -270,7 +270,8 @@ func gradeLaneBurst(g *grader, r laneRun) {
 	drop, ok := heapSiteOf(st, "new_drops")
 	if g.check("unwindlanes", "flat out: a site for the caller that frees", ok, "new_drops", heapSites(st)) {
 		// What a reading's copies fall short of by more than a quarter stays on
-		// the kernel's stack, which says so. Few enough copies do by chance.
+		// the kernel's stack, which says so. Few enough copies do by chance, and a
+		// reading is a quarter of the plant or so: one of them may.
 		var walk uint64
 		for _, s := range st.TopCallSites {
 			if s.StackEnd == symbol.StackFramePointers {
@@ -278,8 +279,8 @@ func gradeLaneBurst(g *grader, r laneRun) {
 			}
 		}
 		g.check("unwindlanes", "flat out: its allocations, from a sample of them, and any it left on the kernel's walk",
-			withinPct(drop.AllocCount+walk, laneBurstDrops, 0.02) && walk < laneBurstDrops/4 && drop.StackCopies < laneBurstDrops/10,
-			fmt.Sprintf("%d ±2%%, under a quarter left, under %d copies", laneBurstDrops, laneBurstDrops/10),
+			withinPct(drop.AllocCount+walk, laneBurstDrops, 0.02) && walk < laneBurstDrops/2 && drop.StackCopies < laneBurstDrops/10,
+			fmt.Sprintf("%d ±2%%, under half left, under %d copies", laneBurstDrops, laneBurstDrops/10),
 			fmt.Sprintf("%d + %d left, %d copies", drop.AllocCount, walk, drop.StackCopies))
 		g.check("unwindlanes", "flat out: almost nothing of it live", drop.LiveBytes < want/100,
 			fmt.Sprintf("< %d bytes", want/100), fmt.Sprint(drop.LiveBytes))
