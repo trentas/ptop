@@ -51,11 +51,12 @@ enum NodeEventKind {
   NODE_EVENT_KIND_RESET = 10;
   // Another error ended an established connection: a timeout, an ICMP.
   NODE_EVENT_KIND_SOCK_ERROR = 11;
+  // A DNS query over UDP to port 53 that failed. Counted by interval.
+  NODE_EVENT_KIND_DNS_FAILURE = 14;
   // Kinds of the class that no ptop records yet. A summary lists them, so that
   // their absence is not read as nothing.
   NODE_EVENT_KIND_SYSCALL_ERROR = 12;
   NODE_EVENT_KIND_ACCEPT_OVERFLOW = 13;
-  NODE_EVENT_KIND_DNS_FAILURE = 14;
   NODE_EVENT_KIND_NODE_EVENT = 15;
   NODE_EVENT_KIND_CONFIG_REPLACED = 16;
 }
@@ -112,6 +113,7 @@ message NodeEvent {
     NodeSignal signal = 9;
     NodeOomKill oom_kill = 10;
     NodeConnectionFailure connection_failure = 11;
+    NodeDnsFailure dns_failure = 13;
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -125,6 +127,25 @@ message NodeCounted {
   uint64 count = 3;
   google.protobuf.Timestamp first = 4;
   google.protobuf.Timestamp last = 5;
+  // Set when only a part of them was followed: how many count stands for.
+  optional uint64 estimated = 6;
+}
+
+// NodeDnsFailure is DNS queries over UDP to port 53 that failed, at whoever
+// asked: a pod's, or those a cache on the node made of its own upstream. A name
+// that did not exist is one only when it was no step of a search list's walk,
+// which takes 2 seconds to tell, and 10 at most.
+message NodeDnsFailure {
+  // "nxdomain", "servfail", "refused", "other_error", "timeout" (no answer in 5
+  // seconds) or "socket_error" (the read failed: its errno).
+  string outcome = 1;
+  string rcode = 2; // of other_error
+  string errno = 3; // of socket_error
+  string query_type = 4; // "A", "AAAA", ...
+  string resolver = 5; // its address
+  // As asked, in lower case. An address asked for in reverse is masked.
+  string name = 6;
+  bool name_omitted = 7; // there was no room for one more name
 }
 
 // NodeExit is a process's end.
@@ -254,8 +275,8 @@ message DumpHeader {
   // recorder's start, or the last record evicted for room or age.
   google.protobuf.Timestamp covered_from = 3;
   // The window is whole for the kinds asked for: it begins no earlier than
-  // covered_from, does not end in the future, and none of them was lost or
-  // shed in it. A probe that is PARTIAL can still have missed an event; probe
+  // covered_from, does not end in the future, none of them was lost, left out
+  // or shed in it, and none is undecided. A probe that is PARTIAL can still have missed an event; probe
   // says which.
   bool complete = 4;
   uint64 events = 5; // that follow
@@ -273,6 +294,9 @@ message DumpHeader {
   repeated NodeShed sheds = 11;
   NodeBudget budget = 12;
   NodeRing failure_ring = 13;
+  // Names that did not exist, in the window, and may yet be steps of a search
+  // list's walk: they are not among the events. Of the owners asked for.
+  uint64 undecided = 14;
 }
 
 enum NodeShedReason {
@@ -303,7 +327,7 @@ message NodeBudget {
   repeated string shed_order = 7; // what goes first, first
 }
 
-// NodeLoss is records lost between two readings of the kernel's counters.
+// NodeLoss is records lost, or events left out, between two readings of the kernel's counters.
 message NodeLoss {
   google.protobuf.Timestamp after = 1;
   google.protobuf.Timestamp before = 2;
@@ -315,6 +339,9 @@ message NodeLoss {
   // Runs of the kind's program the kernel skipped, because it was already
   // running on that CPU: each may be an event missed, or none.
   bool skipped_runs = 5;
+  // DNS queries not followed: the machine made more than ptop follows. The
+  // counts of the failures are estimates.
+  bool sampled = 6;
 }
 
 // NodeRing is the ring's bounds and what it holds.
@@ -355,6 +382,12 @@ enum NodeCountAbsence {
   NODE_COUNT_ABSENCE_UNRESOLVED = 8;
   // No cgroup of this pod, or of this id, is known.
   NODE_COUNT_ABSENCE_UNKNOWN_WORKLOAD = 9;
+  // Only a part of the events was followed: estimated says how many there were,
+  // about.
+  NODE_COUNT_ABSENCE_SAMPLED = 10;
+  // Names that did not exist may yet be steps of a search list's walk. Asked
+  // again 10 seconds later, it is told.
+  NODE_COUNT_ABSENCE_UNDECIDED = 11;
 }
 
 // SummarizeResponse is a window's counts. It holds no path, argument or address:
@@ -401,7 +434,7 @@ message NodeKindCount {
   optional uint64 count = 2;
   NodeCountAbsence absence = 3;
   // What was recorded in the window, when count is not given. at_most is given
-  // for INTERVAL_CUT alone.
+  // for INTERVAL_CUT and UNDECIDED alone.
   optional uint64 at_least = 4;
   optional uint64 at_most = 5;
   google.protobuf.Timestamp first = 6;
@@ -409,6 +442,7 @@ message NodeKindCount {
   // The same events by their fields, the most first. Failure kinds only.
   repeated NodeFailureRow rows = 8;
   uint64 omitted_rows = 9; // past the first 64
+  optional uint64 estimated = 10; // with SAMPLED
 }
 
 // NodeFailureRow is a kind's events that share every field below.
@@ -423,7 +457,9 @@ message NodeFailureRow {
     NodeSignalFields signal = 7;
     NodeOomFields oom_kill = 8;
     NodeConnectionFields connection = 9;
+    NodeDnsFields dns = 10;
   }
+  optional uint64 estimated = 11; // when only a part was followed
 }
 
 message NodeExitFields {
@@ -459,6 +495,13 @@ message NodeConnectionFields {
   bool handshake = 3;
 }
 
+message NodeDnsFields {
+  string outcome = 1; // NodeDnsFailure's
+  string rcode = 2;
+  string errno = 3;
+  string query_type = 4;
+}
+
 // NodeTriggerKind is a condition a trigger waits for (#235).
 enum NodeTriggerKind {
   NODE_TRIGGER_KIND_UNSPECIFIED = 0;
@@ -467,10 +510,10 @@ enum NodeTriggerKind {
   NODE_TRIGGER_KIND_OOM_KILL = 3;
   NODE_TRIGGER_KIND_CONNECT_FAILURE = 4; // connect_failure
   NODE_TRIGGER_KIND_RESET_RECEIVED = 5; // reset_phase
+  NODE_TRIGGER_KIND_DNS_FAILURE = 8; // dns_failure
   // No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
   NODE_TRIGGER_KIND_SYSCALL_ERROR = 6;
   NODE_TRIGGER_KIND_ACCEPT_OVERFLOW = 7;
-  NODE_TRIGGER_KIND_DNS_FAILURE = 8;
   NODE_TRIGGER_KIND_BLOCKED_WAIT = 9;
   NODE_TRIGGER_KIND_LATENCY_ABOVE = 10;
   NODE_TRIGGER_KIND_PACKET_DROP = 11;
@@ -494,6 +537,15 @@ enum NodeConnectFailureKind {
   NODE_CONNECT_FAILURE_KIND_TIMEOUT = 3;
   NODE_CONNECT_FAILURE_KIND_UNREACHABLE = 4;
   NODE_CONNECT_FAILURE_KIND_RESET = 5;
+}
+
+enum NodeDnsFailureKind {
+  NODE_DNS_FAILURE_KIND_UNSPECIFIED = 0;
+  NODE_DNS_FAILURE_KIND_ANY = 1; // of those NodeDnsFailure lists
+  NODE_DNS_FAILURE_KIND_NXDOMAIN = 2;
+  NODE_DNS_FAILURE_KIND_SERVFAIL = 3;
+  NODE_DNS_FAILURE_KIND_REFUSED = 4;
+  NODE_DNS_FAILURE_KIND_TIMEOUT = 5;
 }
 
 enum NodeResetPhase {
@@ -534,6 +586,8 @@ message NodeTrigger {
   // Watch the class the condition needs, when --events left it out, for as long
   // as a trigger needs it. Otherwise such a condition is refused, COLLECTOR_OFF.
   bool enable_collectors = 14;
+
+  NodeDnsFailureKind dns_failure = 15;
 }
 
 // NodeTriggerCapture asks for a capture as the trigger fires: of the process,

@@ -377,7 +377,7 @@ func TestGatesCarryScopeAndMechanism(t *testing.T) {
 	}
 }
 
-var secRE = regexp.MustCompile(`SEC\("(kprobe|kretprobe|uprobe|uretprobe|tracepoint|tp_btf|perf_event|iter)`)
+var secRE = regexp.MustCompile(`SEC\("(kprobe|kretprobe|uprobe|uretprobe|tracepoint|tp_btf|fentry|fexit|perf_event|iter)`)
 
 // programToCollector maps a BPF object to the subsystem name --disable uses.
 // Two objects feed heap: the libc allocator lane and the Go one.
@@ -388,7 +388,7 @@ var programToCollector = map[string]string{
 	"futex.bpf.c": "futex", "security.bpf.c": "security", "proc.bpf.c": "lifecycle",
 	"signal.bpf.c": "signals", "heap.bpf.c": "heap", "goalloc.bpf.c": "heap",
 	"tls.bpf.c": "tls", "gopause.bpf.c": "gopause", "jvmpause.bpf.c": "jvmpause",
-	"waits.bpf.c": "waits", "node.bpf.c": "node",
+	"waits.bpf.c": "waits", "node.bpf.c": "node", "nodedns.bpf.c": "node",
 	// The heap probe's trap cost, calibrated on a ptop function (#154).
 	"calib.bpf.c": "heap",
 }
@@ -426,7 +426,7 @@ func TestEBPFCollectorsMatchPrograms(t *testing.T) {
 				fromSource[name] |= attachPerfEvent
 			case "iter":
 				fromSource[name] |= attachIter
-			case "tp_btf":
+			case "tp_btf", "fentry", "fexit":
 				fromSource[name] |= attachRawTP
 			}
 		}

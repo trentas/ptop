@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -45,6 +46,11 @@ var userReadHelpers = map[asm.BuiltinFunc]bool{
 // treeMapName is target.bpf.h's map of a tree's members (#226), named here
 // in a file every build compiles.
 const treeMapName = "ptop_tree"
+
+// portFilterName is nodedns.bpf.c's map of the ports whose messages it reads
+// (#237), which the Go loader fills with 53 alone. Node mode has no target, so
+// this is the filter there: a read of user memory must be behind a hit in it.
+const portFilterName = "node_dns_ports"
 
 // filterHelpers are the calls pid_is_target makes: one per mode
 // (target.bpf.h) but TREE, whose filter is a lookup in treeMapName. A path
@@ -163,7 +169,8 @@ func sortedPrograms(spec *ebpf.CollectionSpec) []string {
 // filter, or after a lookup in another stash map, so a hit in
 // it means a filtered path wrote it first: the io exits and the TLS return
 // probe read through stashes their entries made. Stashes are found from the
-// bytecode, never declared.
+// bytecode, never declared, but for one: node mode's map of ports
+// (portFilterName), which no program may write.
 //
 // What this proves is that the filter runs before the read, not that its
 // answer is obeyed: the selftest's filter cases grade that. A map that Go code
@@ -185,7 +192,7 @@ func UserReads(spec *ebpf.CollectionSpec) (reads, unfiltered []HelperCall, err e
 	// write whose map the block does not name could be to any of them, and
 	// then none is.
 	stashes := map[string]bool{}
-	unnamed := false
+	unnamed, written := false, false
 	for _, name := range sortedPrograms(spec) {
 		g := graphs[name]
 		for i, ins := range g.insns {
@@ -193,8 +200,13 @@ func UserReads(spec *ebpf.CollectionSpec) (reads, unfiltered []HelperCall, err e
 				if _, ok := g.mapArgs(i); !ok {
 					unnamed = true
 				}
+				ms, _ := g.mapArgs(i)
+				written = written || slices.Contains(ms, portFilterName)
 			}
 		}
+	}
+	if spec.Maps[portFilterName] != nil && !written && !unnamed {
+		stashes[portFilterName] = true
 	}
 	for changed := !unnamed; changed; {
 		changed = false

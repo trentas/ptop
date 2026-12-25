@@ -224,7 +224,8 @@ const (
 	// its link, which nothing fires. It loads as BPF_PROG_TYPE_TRACING, so it
 	// needs the kernel's BTF and no kernel version or tracefs read.
 	attachIter
-	// attachRawTP is a BTF-typed raw tracepoint, SEC("tp_btf/…") (#210). It
+	// attachRawTP is a BTF-typed raw tracepoint, SEC("tp_btf/…") (#210), or a
+	// trampoline at a function, SEC("fentry/…") or SEC("fexit/…") (#237). It
 	// loads as BPF_PROG_TYPE_TRACING too, against the event's prototype in the
 	// kernel's BTF, and attaches by name: no event id, so no tracefs read.
 	attachRawTP
@@ -581,7 +582,7 @@ func attachPointReport(a *AttachOutlook) string {
 			mark(true), AttachKindTracepoint, len(whole), events)
 	}
 	fmt.Fprintln(&b, "")
-	fmt.Fprintln(&b, "  A kprobe is partial wherever it attaches: a call site the compiler inlined")
+	fmt.Fprintln(&b, "  A kprobe, fentry or fexit is partial wherever it attaches: a call site the compiler inlined")
 	fmt.Fprintln(&b, "  into its caller never reaches it, and only the kernel's DWARF records one.")
 	fmt.Fprintln(&b, "  A tracepoint is part of the code wherever the compiler put it. Its program")
 	fmt.Fprintln(&b, "  reads the event's record at fixed offsets, checked here against the event's")

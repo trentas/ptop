@@ -225,7 +225,7 @@ func checkNodeFail(g *grader, _ int) {
 			unwatched++
 		}
 	}
-	g.check(axis, "the kinds this ptop does not record are listed, with no count", unwatched == 5, "5", strconv.Itoa(unwatched))
+	g.check(axis, "the kinds this ptop does not record are listed, with no count", unwatched == 4, "4", strconv.Itoa(unwatched))
 
 	// What stands in the way of a count takes it away.
 	before := sum(&pb.SummarizeRequest{From: timestamppb.New(from.Add(-time.Hour)), To: window.To, PodUids: []string{pod.uid}})
@@ -339,11 +339,11 @@ func checkFailuresOff(g *grader, axis string) {
 	}
 	got := map[string]int{}
 	for _, c := range s.Workloads[0].Counts {
-		if c.Kind >= pb.NodeEventKind_NODE_EVENT_KIND_EXIT && c.Kind <= pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR {
+		if c.Kind >= pb.NodeEventKind_NODE_EVENT_KIND_EXIT && c.Kind <= pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR || c.Kind == pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE {
 			got[strings.Fields(failSay(c))[0]]++
 		}
 	}
-	g.check(axis, "with the class off its kinds say so", len(got) == 1 && got["DISABLED"] == 7, "map[DISABLED:7]", fmt.Sprint(got))
+	g.check(axis, "with the class off its kinds say so", len(got) == 1 && got["DISABLED"] == 8, "map[DISABLED:8]", fmt.Sprint(got))
 }
 
 func failCgroups(base string, pod, greedy, quiet nodePod) error {
@@ -471,6 +471,8 @@ func failRows(c *pb.NodeKindCount) string {
 			if f.Connection.Handshake != (c.Kind == pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE) {
 				s += " in the wrong phase"
 			}
+		case *pb.NodeFailureRow_Dns:
+			s = strings.Join(strings.Fields(f.Dns.Outcome+" "+f.Dns.Rcode+f.Dns.Errno+" "+f.Dns.QueryType), " ")
 		}
 		out = append(out, fmt.Sprintf("%d×%s", r.Count, s))
 	}

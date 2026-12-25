@@ -79,3 +79,6 @@ var waitsBPFObj []byte
 
 //go:embed programs/obj/amd64/node.bpf.o
 var nodeBPFObj []byte
+
+//go:embed programs/obj/amd64/nodedns.bpf.o
+var nodeDNSBPFObj []byte

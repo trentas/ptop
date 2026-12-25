@@ -30,7 +30,10 @@ const (
 	NodeReset          NodeKind = 10
 	NodeSockError      NodeKind = 11
 
-	nodeKinds = 12
+	// NodeDNSFailure is made in ptop, from the DNS lane's messages (#237).
+	NodeDNSFailure NodeKind = 12
+
+	nodeKinds = 12 // node.bpf.c's
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -60,6 +63,8 @@ func (k NodeKind) String() string {
 		return "reset"
 	case NodeSockError:
 		return "sock_error"
+	case NodeDNSFailure:
+		return "dns_failure"
 	}
 	return fmt.Sprintf("kind_%d", uint32(k))
 }
@@ -153,6 +158,8 @@ type NodeAggregate struct {
 	Errno     int32          // connections: 0 for a connect given up
 	Handshake bool           // the connection never established
 	Peer      netip.AddrPort // the port only in the handshake
+
+	DNS NodeDNSCount
 }
 
 // nodeAggKey and nodeAggVal mirror struct agg_key and struct agg_val.
@@ -273,6 +280,8 @@ const (
 	NodeHookOOM
 	// NodeHookTCPFailures is NodeHookTCP's program, for the other class.
 	NodeHookTCPFailures
+	// NodeHookDNS is four programs in an object of their own (#237).
+	NodeHookDNS
 )
 
 // NodeCost is what the programs have cost since the attach: every run

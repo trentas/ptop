@@ -91,11 +91,15 @@ type dnsReply struct {
 }
 
 func startDNSServer(ip string, serve func(string, uint16, bool) dnsReply) (*dnsServer, error) {
-	u, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(ip), Port: 53})
+	version := "4"
+	if strings.Contains(ip, ":") {
+		version = "6"
+	}
+	u, err := net.ListenUDP("udp"+version, &net.UDPAddr{IP: net.ParseIP(ip), Port: 53})
 	if err != nil {
 		return nil, err
 	}
-	t, err := net.Listen("tcp4", ip+":53")
+	t, err := net.Listen("tcp"+version, net.JoinHostPort(ip, "53"))
 	if err != nil {
 		u.Close()
 		return nil, err

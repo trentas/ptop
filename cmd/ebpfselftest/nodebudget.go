@@ -147,7 +147,7 @@ func checkNodeBudget(g *grader, _ int) {
 		}
 	}()
 	defer func() { close(asking); <-done }()
-	off := func() bool { return len(sheds(time.Now())) >= 3 }
+	off := func() bool { return len(sheds(time.Now())) >= 4 }
 	if !waitUntil(10*time.Second, off) {
 		g.check(axis, "a flood over twice the budget sheds", false, "all but the execs off", fmt.Sprintf("%v after 10s", sheds(started)))
 		return
@@ -176,13 +176,13 @@ func checkNodeBudget(g *grader, _ int) {
 		}
 		reasons[s.Reason]++
 	}
-	want := []string{"EXIT", "CLEAN_EXIT", "SIGNAL", "OOM_KILL", "CONNECT_FAILURE", "RESET", "SOCK_ERROR", "CONNECT", "ACCEPT", "CRED_CHANGE"}
+	want := []string{"DNS_FAILURE", "EXIT", "CLEAN_EXIT", "SIGNAL", "OOM_KILL", "CONNECT_FAILURE", "RESET", "SOCK_ERROR", "CONNECT", "ACCEPT", "CRED_CHANGE"}
 	g.check(axis, "a flood over twice the budget sheds everything but the execs, at once",
 		slices.Equal(kinds, want) && reasons[pb.NodeShedReason_NODE_SHED_REASON_HARD_STOP] == len(h.Sheds),
 		fmt.Sprintf("%v, by the hard stop", want), fmt.Sprintf("%v, %v", kinds, reasons))
 	g.check(axis, "a window that overlaps it says so", !h.Complete && h.Probe.State == pb.ProbeState_PROBE_STATE_PARTIAL &&
-		strings.Contains(h.Probe.Detail, "failures, connections, credential changes"),
-		"incomplete, partial, naming the three", fmt.Sprintf("complete %v, %v: %s", h.Complete, h.Probe.State, h.Probe.Detail))
+		strings.Contains(h.Probe.Detail, "DNS, failures, connections, credential changes"),
+		"incomplete, partial, naming the four", fmt.Sprintf("complete %v, %v: %s", h.Complete, h.Probe.State, h.Probe.Detail))
 	planted, other := 0, 0
 	for _, e := range events {
 		switch {
@@ -211,8 +211,8 @@ func checkNodeBudget(g *grader, _ int) {
 	for _, x := range s {
 		least = min(least, x.To.AsTime().Sub(x.From.AsTime()))
 	}
-	g.check(axis, "the flood over, all are watched again, no sooner than the cooldown", len(s) == 3 && least >= nodeBudgetOff-nodeBudgetEvery,
-		fmt.Sprintf("3 sheds, each of %v or more, less a reading", nodeBudgetOff), fmt.Sprintf("%d sheds, the shortest %v", len(s), least.Round(time.Millisecond)))
+	g.check(axis, "the flood over, all are watched again, no sooner than the cooldown", len(s) == 4 && least >= nodeBudgetOff-nodeBudgetEvery,
+		fmt.Sprintf("4 sheds, each of %v or more, less a reading", nodeBudgetOff), fmt.Sprintf("%d sheds, the shortest %v", len(s), least.Round(time.Millisecond)))
 	from = time.Now()
 	const connects = 50
 	for range connects {
