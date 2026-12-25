@@ -248,9 +248,9 @@ func TestADNSFailureFiresOnceItIsTold(t *testing.T) {
 		return fmt.Sprintf("any %d, nxdomain %d", by[any], by[nx])
 	}
 	// The name that did not exist is told seconds after the later failure.
-	pod.lookup(2500*time.Millisecond, "gone.example.com", nxdomain)
-	pod.lookup(2400*time.Millisecond, "gone.other.example.com", nxdomain)
-	pod.lookup(2300*time.Millisecond, "db.example.com", servfail)
+	pod.lookup(500*time.Millisecond, "gone.example.com", nxdomain)
+	pod.lookup(400*time.Millisecond, "gone.other.example.com", nxdomain)
+	pod.lookup(300*time.Millisecond, "db.example.com", servfail)
 	if g := got(); !strings.HasPrefix(g, "any 1, ") {
 		t.Errorf("after the SERVFAIL: %s", g)
 	}
