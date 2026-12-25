@@ -200,3 +200,29 @@ func (l *uprobeLinker) close() {
 		l.multi = nil
 	}
 }
+
+// attachUprobeSites attaches the sites of one file, all of them or none. The
+// linker is the caller's to close, after the links, on an error too.
+func attachUprobeSites(spec *ebpf.CollectionSpec, coll *ebpf.Collection, path string, pid int, sites ...uprobeSite) (*uprobeLinker, []link.Link, error) {
+	ex, err := link.OpenExecutable(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	var progs []string
+	for _, s := range sites {
+		progs = append(progs, s.prog)
+	}
+	u := newUprobeLinker(spec, coll, ex, pid, progs...)
+	var links []link.Link
+	for _, s := range sites {
+		l, err := u.attach(s)
+		if err != nil {
+			for _, l := range links {
+				_ = l.Close()
+			}
+			return u, nil, uprobeAttachError("attach "+s.String(), err)
+		}
+		links = append(links, l)
+	}
+	return u, links, nil
+}

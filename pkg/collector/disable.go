@@ -81,6 +81,9 @@ const (
 	// SubsystemTLSMeta is how the target negotiates TLS, from the handshakes'
 	// own records (#215). SubsystemTLS is the plaintext.
 	SubsystemTLSMeta = "tlsmeta"
+	// SubsystemTLSVerify is whether its TLS clients verify the certificate, at the
+	// library (#215). It counts beside tlsmeta, and does not run without it.
+	SubsystemTLSVerify = "tlsverify"
 )
 
 // knownSubsystems is the full set, used to reject a typo rather than let it
@@ -93,7 +96,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemLifecycle: true, SubsystemSecurity: true, SubsystemTLS: true,
 	SubsystemFD: true, SubsystemGoPause: true, SubsystemJVMPause: true,
 	SubsystemOffCPU: true,
-	SubsystemWaits:  true, SubsystemModules: true, SubsystemDNS: true, SubsystemTLSMeta: true,
+	SubsystemWaits:  true, SubsystemModules: true, SubsystemDNS: true, SubsystemTLSMeta: true, SubsystemTLSVerify: true,
 	SubsystemResolver: true,
 	SubsystemStartup:  true,
 }

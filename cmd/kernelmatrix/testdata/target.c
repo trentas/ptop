@@ -2,6 +2,7 @@
 // to see, over and over until stdin closes. Two threads speak TLS to each other
 // over loopback. The anonymous cipher needs no certificate.
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <openssl/ssl.h>
 #include <poll.h>
@@ -34,6 +35,23 @@ static SSL *ssl_on(int fd, int server)
     return s;
 }
 
+// A handshake begun, and left: its ClientHello is what tlsverify joins (#215).
+__attribute__((noinline)) static void begin_tls(SSL_CTX *ctx, int ls, const struct sockaddr_in *a)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (connect(fd, (const void *)a, sizeof(*a)))
+        die("loopback");
+    int peer = accept(ls, 0, 0);
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    SSL *s = SSL_new(ctx);
+    SSL_set_fd(s, fd);
+    if (SSL_connect(s) == 1)
+        die("a handshake nobody answered");
+    SSL_free(s);
+    close(peer);
+    close(fd);
+}
+
 static void *serve(void *arg)
 {
     SSL *s = ssl_on(pair[1], 1);
@@ -57,6 +75,7 @@ int main(void)
     SSL *s = ssl_on(pair[0], 0);
     puts("ready");
     fflush(stdout);
+    SSL_CTX *ctx = SSL_CTX_new(TLS_method());
     struct pollfd in = {.fd = 0, .events = POLLIN};
     for (unsigned i = 0; poll(&in, 1, 20) == 0; i++) {
         for (int k = 0; k < 64; k++) {
@@ -68,6 +87,8 @@ int main(void)
         struct addrinfo *res;
         if (i % 8 == 0 && getaddrinfo("localhost", "80", NULL, &res) == 0)
             freeaddrinfo(res);
+        if (i % 8 == 0)
+            begin_tls(ctx, ls, &a);
     }
     return 0;
 }

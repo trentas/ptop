@@ -196,6 +196,8 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// The TLS handshakes (#215): eBPF-only, no panel yet.
 		statusRowProbe("tlsmeta", collector.SubsystemTLSMeta, m.tlsMetaSource,
 			"needs eBPF (raw_syscalls, BTF)"),
+		statusRowProbe("tlsverify", collector.SubsystemTLSVerify, m.tlsVerifySource,
+			"needs eBPF (uprobes on libssl or crypto/tls)"),
 		// The threads blocked right now (#244): eBPF-only, no panel yet.
 		statusRowProbe("waits", collector.SubsystemWaits, m.waitsSource,
 			"needs eBPF (task iterator, BTF)"),

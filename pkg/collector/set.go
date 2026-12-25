@@ -144,6 +144,7 @@ type Sources struct {
 	DNS       string
 	Resolver  string
 	TLSMeta   string
+	TLSVerify string
 	Waits     string
 	Mem       string
 	Heap      string
@@ -173,12 +174,13 @@ type Set struct {
 	JVMPauseEBPF      *JVMPauseEBPFCollector
 	ThreadsProc       *ThreadsCollector
 	ThreadsEBPF       *ThreadsEBPFCollector
-	OffCPUEBPF        *OffCPUEBPFCollector   // where asleep time went (#228)
-	DNSEBPF           *DNSEBPFCollector      // the queries sent and what became of each (#237)
-	ResolverEBPF      *ResolverEBPFCollector // the names the target's resolver was asked for (#217)
-	WaitsEBPF         *WaitsEBPFCollector    // the threads blocked right now (#244)
-	StartupEBPF       *StartupEBPFCollector  // a command's start (#243)
-	TLSMetaEBPF       *TLSMetaEBPFCollector  // the TLS handshakes made (#215)
+	OffCPUEBPF        *OffCPUEBPFCollector    // where asleep time went (#228)
+	DNSEBPF           *DNSEBPFCollector       // the queries sent and what became of each (#237)
+	ResolverEBPF      *ResolverEBPFCollector  // the names the target's resolver was asked for (#217)
+	WaitsEBPF         *WaitsEBPFCollector     // the threads blocked right now (#244)
+	StartupEBPF       *StartupEBPFCollector   // a command's start (#243)
+	TLSMetaEBPF       *TLSMetaEBPFCollector   // the TLS handshakes made (#215)
+	TLSVerifyEBPF     *TLSVerifyEBPFCollector // whether they verify the certificate (#215)
 	MemProc           *MemCollector
 	MemEBPF           *MemEBPFCollector
 	HeapEBPF          *HeapEBPFCollector
@@ -428,6 +430,10 @@ func NewSet(cfg SetConfig) *Set {
 					s.probes.unsupported(name, "the target is not a JVM (no libjvm.so mapped)")
 					return
 				}
+				if errors.Is(err, bpf.ErrNoTLSVerify) {
+					s.probes.unsupported(name, bpf.ErrNoTLSVerify.Error())
+					return
+				}
 				if errors.Is(err, bpf.ErrNoResolver) {
 					s.probes.unsupported(name, bpf.ErrNoResolver.Error())
 					return
@@ -498,6 +504,17 @@ func NewSet(cfg SetConfig) *Set {
 			s.TLSMetaEBPF = c17
 			s.Sources.TLSMeta = "eBPF"
 		})
+		// And whether it verifies who answers, at the library (#215). What it
+		// counts is tlsmeta's handshakes.
+		if s.TLSMetaEBPF == nil && s.enabled(cfg, SubsystemTLSVerify) {
+			s.probes.unsupported(SubsystemTLSVerify, "the tlsmeta probe, whose handshakes it is about, does not run")
+		} else {
+			c18 := NewTLSVerifyEBPFCollector(c17, syms)
+			startEBPF(SubsystemTLSVerify, c18, func() {
+				s.TLSVerifyEBPF = c18
+				s.Sources.TLSVerify = "eBPF"
+			})
+		}
 
 		// CPU attribution (#125): WHERE the target's CPU time goes, sampled,
 		// beside the exact nanoseconds the cpu subsystem publishes. Its own
@@ -1105,6 +1122,9 @@ func (s *Set) Stop() {
 	if s.ResolverEBPF != nil {
 		s.ResolverEBPF.Stop()
 	}
+	if s.TLSVerifyEBPF != nil { // before tlsmeta: it counts with it
+		s.TLSVerifyEBPF.Stop()
+	}
 	if s.TLSMetaEBPF != nil {
 		s.TLSMetaEBPF.Stop()
 	}
@@ -1185,6 +1205,7 @@ func (s *Set) Collectors() []Collector {
 	held(s.ResolverEBPF, s.ResolverEBPF != nil)
 	held(s.StartupEBPF, s.StartupEBPF != nil)
 	held(s.TLSMetaEBPF, s.TLSMetaEBPF != nil)
+	held(s.TLSVerifyEBPF, s.TLSVerifyEBPF != nil)
 	add(s.SignalEBPF, s.SignalEBPF != nil)
 	held(s.TLSEBPF, s.TLSEBPF != nil)
 	held(s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)
@@ -1237,6 +1258,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemResolver, s.ResolverEBPF, s.ResolverEBPF != nil)
 	add(SubsystemStartup, s.StartupEBPF, s.StartupEBPF != nil)
 	add(SubsystemTLSMeta, s.TLSMetaEBPF, s.TLSMetaEBPF != nil)
+	add(SubsystemTLSVerify, s.TLSVerifyEBPF, s.TLSVerifyEBPF != nil)
 	add(SubsystemSignals, s.SignalEBPF, s.SignalEBPF != nil)
 	add(SubsystemTLS, s.TLSEBPF, s.TLSEBPF != nil)
 	add(SubsystemTLS, s.TLSClassifyEBPF, s.TLSClassifyEBPF != nil)

@@ -62,6 +62,9 @@ var startupBPFObj []byte
 //go:embed programs/obj/arm64/tlsmeta.bpf.o
 var tlsMetaBPFObj []byte
 
+//go:embed programs/obj/arm64/tlsverify.bpf.o
+var tlsVerifyBPFObj []byte
+
 //go:embed programs/obj/arm64/offcpu.bpf.o
 var offcpuBPFObj []byte
 

@@ -104,6 +104,9 @@ message CaptureReport {
   // The TLS handshakes made in the window (#215). Absent when the tlsmeta probe
   // did not run: a 0 in it is a measurement.
   TlsHandshakesReport tls_handshakes = 30;
+  // Whether the TLS clients of the window verified who answered (#215). Absent when
+  // the tlsverify probe did not run: 0 unchecked in it is a measurement.
+  TlsVerificationReport tls_verification = 31;
 }
 
 // WindowEnd is how a capture window ended.
@@ -393,6 +396,23 @@ message TlsSuite {
   TlsParam cipher = 3;
   optional TlsParam group = 4;
   uint64 count = 5;
+}
+
+// TlsVerificationReport is what the span's TLS clients verified (#215): the last
+// reading less the first.
+message TlsVerificationReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  // As TlsVerification has it, over the span, the rows cut at the report's top-N.
+  // pending is the last reading's.
+  TlsVerification verification = 3;
+  uint32 omitted_rows = 4;
+  uint64 omitted_handshakes = 5;
+  // Over every row, uncut: the handshakes whose library was told to take any
+  // certificate, and of them the ones with no check of the program's own that is
+  // known: no custom_check, and the verdict never asked for.
+  uint64 unchecked = 6;
+  uint64 unchecked_no_custom = 7;
 }
 
 // DnsReport is the DNS of the span (#237): the last reading less the first.

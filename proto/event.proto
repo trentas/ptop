@@ -190,6 +190,7 @@ message Event {
     Resolver resolver = 47; // #217 — the names the target asked its resolver for, cumulative, every second
     Startup startup = 48; // #243 — a command's start, once, when its window ends
     TlsHandshakes tls_handshakes = 49; // #215 — how the target negotiated TLS, by peer and by what was agreed, cumulative, every second; never a byte of a record
+    TlsVerification tls_verification = 50; // #215 — whether its TLS clients verify the certificate, cumulative, every second
   }
 }
 
@@ -2578,6 +2579,78 @@ message TlsHandshakeRow {
 message TlsParam {
   uint32 id = 1;
   string name = 2;
+}
+
+// TlsVerification is whether the target's TLS clients verify the server's
+// certificate (#215), cumulative since the attach: what the TLS library was told,
+// read as each handshake began, whoever set it and however long before. Pid scope.
+// OpenSSL's libssl and Go's crypto/tls.
+//
+// The handshakes are those of TlsHandshakes that the target made as a client:
+// handshakes = the counts of the rows with a remote + not_read + pending +
+// untracked.
+message TlsVerification {
+  // Which of the two is watched. The handshakes of any other library (BoringSSL,
+  // rustls, Java's, an OpenSSL linked into the program) are in not_read.
+  bool openssl = 1;
+  bool go = 2;
+  uint64 handshakes = 3;
+  repeated TlsVerificationRow rows = 4; // the ones not checked first, then most first
+  // Handshakes no watched call began. Besides another library's: one OpenSSL made
+  // inside SSL_read or SSL_write, with no call to connect.
+  uint64 not_read = 5;
+  uint64 pending = 6;
+  uint64 untracked = 7; // no room for a row
+}
+
+enum TlsLibrary {
+  TLS_LIBRARY_UNSPECIFIED = 0;
+  TLS_LIBRARY_OPENSSL = 1;
+  TLS_LIBRARY_GO = 2; // crypto/tls
+}
+
+message TlsVerificationRow {
+  uint64 count = 1;
+  TlsLibrary library = 2;
+  // The library refuses a certificate it cannot verify: SSL_VERIFY_PEER, or a
+  // tls.Config without InsecureSkipVerify. False: any certificate is taken, unless
+  // the program checks it itself: see custom_check and result_read.
+  //
+  // OpenSSL compares the certificate's name with the host's only where it was told
+  // the host, which is not read here. Go always does.
+  bool checked = 3;
+  // The program gave the library a check of its own, which it runs. Of OpenSSL: a
+  // verify callback, only where checked is true (without SSL_VERIFY_PEER the
+  // library goes on whatever the callback answers). Of Go: VerifyPeerCertificate
+  // or VerifyConnection, whatever checked says. It can take what the library
+  // would refuse, and refuse what the library would take. CPython has a callback
+  // on every handshake it verifies: this says there is one, not what it does.
+  bool custom_check = 4;
+  // Of count, the handshakes whose verdict the program then asked OpenSSL for
+  // (SSL_get_verify_result). What it did with it is not known: nginx refuses the
+  // server by it, and curl -k prints it.
+  uint64 result_read = 5;
+  // ip:port. Empty: the handshake went through memory (a memory BIO: Python's
+  // asyncio), and the socket that carried it is in not_read.
+  string remote = 6;
+  string sni = 7;
+  // Where the handshakes were begun, most first, for those that are not checked or
+  // have a custom check: stack_copies of count had their stack copied.
+  repeated TlsVerificationSite sites = 8;
+  uint32 omitted_sites = 9;
+  uint64 stack_copies = 10;
+}
+
+// TlsVerificationSite is a call that begins handshakes, and not the one that set
+// what they verify.
+message TlsVerificationSite {
+  uint64 count = 1;
+  // The first frame outside the TLS library, libc and Go's standard library.
+  // Absent where the stack has none: Go's net/http dials on a goroutine of its own.
+  StackFrame call_site = 2;
+  repeated StackFrame stack = 3; // leaf first, 32 frames at most
+  uint32 stack_depth = 4;
+  StackEnd stack_end = 5;
 }
 
 message PlaintextHttp {

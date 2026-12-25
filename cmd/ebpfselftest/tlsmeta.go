@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cilium/ebpf/ringbuf"
@@ -251,9 +252,10 @@ func tlsMetaSuites(hi uint16) []uint16 {
 }
 
 // tlsMetaWindow attaches to the program, opens a --for window, plants, and
-// returns the report and what a second tracer saw the kernel copy.
-func tlsMetaWindow(pid int, plant func() error) (*pb.CaptureReport, []bpf.TLSMetaEvent, error) {
-	beside, err := bpf.OpenTLSMetaTracer(bpf.TargetPID(pid))
+// returns the report and what a second tracer saw the kernel copy. The probes
+// named beside it run too, and have to have read their baseline before the plant.
+func tlsMetaWindow(pid int, plant func() error, beside ...string) (*pb.CaptureReport, []bpf.TLSMetaEvent, error) {
+	second, err := bpf.OpenTLSMetaTracer(bpf.TargetPID(pid))
 	if err != nil {
 		return nil, nil, fmt.Errorf("the second tracer: %w", err)
 	}
@@ -262,7 +264,7 @@ func tlsMetaWindow(pid int, plant func() error) (*pb.CaptureReport, []bpf.TLSMet
 	go func() {
 		defer close(read)
 		for rec := new(ringbuf.Record); ; {
-			err := beside.ReadRaw(rec)
+			err := second.ReadRaw(rec)
 			if errors.Is(err, io.EOF) {
 				return
 			}
@@ -275,17 +277,26 @@ func tlsMetaWindow(pid int, plant func() error) (*pb.CaptureReport, []bpf.TLSMet
 			}
 		}
 	}()
-	defer beside.Close()
+	defer second.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	feed := collector.StartFeed(ctx, collector.SetConfig{PID: pid, Disable: onlySubsystems(collector.SubsystemTLSMeta), ListCap: report.CollectorListCap})
+	feed := collector.StartFeed(ctx, collector.SetConfig{PID: pid, Disable: onlySubsystems(append(beside, collector.SubsystemTLSMeta)...), ListCap: report.CollectorListCap})
 	defer feed.Stop()
-	readings := make(chan struct{}, 64)
+	var opened atomic.Bool
+	meta, verify := make(chan struct{}, 1), make(chan struct{}, 1)
 	h := feed.Bus.AddHandler(func(v any) {
-		if _, ok := v.(collector.TLSHandshakes); ok {
+		c := meta
+		switch v.(type) {
+		case collector.TLSHandshakes:
+		case collector.TLSVerification:
+			c = verify
+		default:
+			return
+		}
+		if opened.Load() {
 			select {
-			case readings <- struct{}{}:
+			case c <- struct{}{}:
 			default:
 			}
 		}
@@ -302,19 +313,23 @@ func tlsMetaWindow(pid int, plant func() error) (*pb.CaptureReport, []bpf.TLSMet
 	case x := <-res:
 		return nil, nil, fmt.Errorf("open the window: %w", x.err)
 	}
-	for len(readings) > 0 {
-		<-readings
+	opened.Store(true)
+	baselines := []chan struct{}{meta}
+	if feed.Set.TLSVerifyEBPF != nil {
+		baselines = append(baselines, verify)
 	}
-	select {
-	case <-readings: // the baseline
-	case <-time.After(3 * time.Second):
-		return nil, nil, errors.New("no reading within 3s of the window opening")
+	for _, c := range baselines {
+		select {
+		case <-c:
+		case <-time.After(3 * time.Second):
+			return nil, nil, errors.New("no reading within 3s of the window opening")
+		}
 	}
 	if err := plant(); err != nil {
 		return nil, nil, err
 	}
 	x := <-res
-	beside.Interrupt()
+	second.Interrupt()
 	<-read
 	return x.r, copied, x.err
 }

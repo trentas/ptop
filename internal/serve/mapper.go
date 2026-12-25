@@ -338,6 +338,10 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.Category = pb.Category_CATEGORY_NETWORK
 		ev.Payload = &pb.Event_Dns{Dns: toDNS(x)}
 
+	case collector.TLSVerification:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_NETWORK
+		ev.Payload = &pb.Event_TlsVerification{TlsVerification: toTLSVerification(x)}
 	case collector.Resolver:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
@@ -645,8 +649,28 @@ func toTLSHandshakes(x collector.TLSHandshakes) *pb.TlsHandshakes {
 	return out
 }
 
-// toDNS maps a DNS reading (#237). The outcomes are declared in the wire's
-// order, which TestDNSOutcomesMatchTheWire pins.
+// toTLSVerification maps a tlsverify reading (#215).
+func toTLSVerification(x collector.TLSVerification) *pb.TlsVerification {
+	out := &pb.TlsVerification{Openssl: x.OpenSSL, Go: x.Go, Handshakes: x.Handshakes,
+		NotRead: x.NotRead, Pending: x.Pending, Untracked: x.Untracked}
+	for _, r := range x.Rows {
+		row := &pb.TlsVerificationRow{Count: r.Count, Library: pb.TlsLibrary(r.Library), Checked: r.Checked, CustomCheck: r.CustomCheck,
+			ResultRead: r.ResultRead, Remote: r.Remote, Sni: r.SNI, OmittedSites: uint32(r.OmittedSites), StackCopies: r.Copies}
+		for _, s := range r.Sites {
+			site := &pb.TlsVerificationSite{Count: s.Count, StackDepth: uint32(s.StackDepth), StackEnd: stackEnds[s.StackEnd]}
+			if s.SiteKnown {
+				site.CallSite = stackFrame(s.Site)
+			}
+			for _, f := range s.Stack {
+				site.Stack = append(site.Stack, stackFrame(f))
+			}
+			row.Sites = append(row.Sites, site)
+		}
+		out.Rows = append(out.Rows, row)
+	}
+	return out
+}
+
 func toResolver(x collector.Resolver) *pb.Resolver {
 	out := &pb.Resolver{TotalNames: uint32(x.TotalNames), OmittedNameCalls: x.OmittedNameCalls,
 		NamesOverflowed: x.NamesOverflowed, Unread: x.Unread}
@@ -671,6 +695,8 @@ func toResolver(x collector.Resolver) *pb.Resolver {
 	return out
 }
 
+// toDNS maps a DNS reading (#237). The outcomes are declared in the wire's
+// order, which TestDNSOutcomesMatchTheWire pins.
 func toDNS(x collector.DNS) *pb.Dns {
 	out := &pb.Dns{
 		TimeoutNs: x.TimeoutNs, Queries: x.Queries, TcpQueries: x.TCPQueries,

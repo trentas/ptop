@@ -271,11 +271,12 @@ var cgroupUnsupported = map[string]string{
 	// against one process's memory map, so across a subtree the same address
 	// names a different function in every process and folding them would
 	// produce a confident lie rather than a gap (#125).
-	SubsystemCPUProf:  "cgroup scope: sample sites are folded per function against one process's memory map",
-	SubsystemGoPause:  "cgroup scope: the pause uprobes attach into one process's Go runtime",
-	SubsystemJVMPause: "cgroup scope: the pause uprobes attach into one process's libjvm.so",
-	SubsystemResolver: "cgroup scope: the resolver uprobes attach into one process's libc or Go program",
-	SubsystemStartup:  "cgroup scope: " + startupNeedsCommand,
+	SubsystemCPUProf:   "cgroup scope: sample sites are folded per function against one process's memory map",
+	SubsystemGoPause:   "cgroup scope: the pause uprobes attach into one process's Go runtime",
+	SubsystemJVMPause:  "cgroup scope: the pause uprobes attach into one process's libjvm.so",
+	SubsystemTLSVerify: "cgroup scope: the tlsverify uprobes attach into one process's libssl or Go program",
+	SubsystemResolver:  "cgroup scope: the resolver uprobes attach into one process's libc or Go program",
+	SubsystemStartup:   "cgroup scope: " + startupNeedsCommand,
 }
 
 // startupNeedsCommand is why only a command has a start (#243).
@@ -302,7 +303,7 @@ var filterSubsystems = []string{
 	SubsystemCPU, SubsystemCPUProf, SubsystemThreads, SubsystemOffCPU, SubsystemWaits, SubsystemMemory, SubsystemHeap,
 	SubsystemSyscalls, SubsystemIO, SubsystemNetwork, SubsystemFutex, SubsystemSecurity,
 	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause, SubsystemDNS, SubsystemTLSMeta,
-	SubsystemResolver, SubsystemStartup,
+	SubsystemTLSVerify, SubsystemResolver, SubsystemStartup,
 }
 
 // FilterSubsystems returns the probes behind the shared target filter, the ones

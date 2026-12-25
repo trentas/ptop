@@ -15,31 +15,32 @@ import (
 
 // compiledObjects are the objects this build embeds, by file name.
 var compiledObjects = map[string][]byte{
-	"calib.bpf.o":    calibBPFObj,
-	"cpu.bpf.o":      cpuBPFObj,
-	"cpuprof.bpf.o":  cpuprofBPFObj,
-	"futex.bpf.o":    futexBPFObj,
-	"goalloc.bpf.o":  goallocBPFObj,
-	"gopause.bpf.o":  gopauseBPFObj,
-	"heap.bpf.o":     heapBPFObj,
-	"io.bpf.o":       ioBPFObj,
-	"jvmpause.bpf.o": jvmpauseBPFObj,
-	"memory.bpf.o":   memoryBPFObj,
-	"network.bpf.o":  networkBPFObj,
-	"proc.bpf.o":     procBPFObj,
-	"security.bpf.o": securityBPFObj,
-	"signal.bpf.o":   signalBPFObj,
-	"node.bpf.o":     nodeBPFObj,
-	"nodedns.bpf.o":  nodeDNSBPFObj,
-	"syscalls.bpf.o": syscallsBPFObj,
-	"threads.bpf.o":  threadsBPFObj,
-	"dns.bpf.o":      dnsBPFObj,
-	"resolver.bpf.o": resolverBPFObj,
-	"startup.bpf.o":  startupBPFObj,
-	"tlsmeta.bpf.o":  tlsMetaBPFObj,
-	"offcpu.bpf.o":   offcpuBPFObj,
-	"waits.bpf.o":    waitsBPFObj,
-	"tls.bpf.o":      tlsBPFObj,
+	"calib.bpf.o":     calibBPFObj,
+	"cpu.bpf.o":       cpuBPFObj,
+	"cpuprof.bpf.o":   cpuprofBPFObj,
+	"futex.bpf.o":     futexBPFObj,
+	"goalloc.bpf.o":   goallocBPFObj,
+	"gopause.bpf.o":   gopauseBPFObj,
+	"heap.bpf.o":      heapBPFObj,
+	"io.bpf.o":        ioBPFObj,
+	"jvmpause.bpf.o":  jvmpauseBPFObj,
+	"memory.bpf.o":    memoryBPFObj,
+	"network.bpf.o":   networkBPFObj,
+	"proc.bpf.o":      procBPFObj,
+	"security.bpf.o":  securityBPFObj,
+	"signal.bpf.o":    signalBPFObj,
+	"node.bpf.o":      nodeBPFObj,
+	"nodedns.bpf.o":   nodeDNSBPFObj,
+	"syscalls.bpf.o":  syscallsBPFObj,
+	"threads.bpf.o":   threadsBPFObj,
+	"dns.bpf.o":       dnsBPFObj,
+	"resolver.bpf.o":  resolverBPFObj,
+	"startup.bpf.o":   startupBPFObj,
+	"tlsmeta.bpf.o":   tlsMetaBPFObj,
+	"tlsverify.bpf.o": tlsVerifyBPFObj,
+	"offcpu.bpf.o":    offcpuBPFObj,
+	"waits.bpf.o":     waitsBPFObj,
+	"tls.bpf.o":       tlsBPFObj,
 }
 
 // userReadPrograms pins the programs that read a process's memory. A new one
@@ -54,10 +55,11 @@ var userReadPrograms = map[string][]string{
 	// The same, of any process, behind a lookup of the port (#237).
 	"nodedns.bpf.o": {"handle_node_dns_recv", "handle_node_dns_recv6",
 		"handle_node_dns_send", "handle_node_dns_send6"},
-	"startup.bpf.o":  {"startup_switch", "startup_sys_enter"}, // a poll's one fd, a send's address (#243)
-	"tlsmeta.bpf.o":  {"handle_tlsmeta_exit"},                 // a handshake's records (#215)
-	"offcpu.bpf.o":   {"offcpu_classify"},
-	"security.bpf.o": {"handle_sec_sys_enter"},
+	"startup.bpf.o":   {"startup_switch", "startup_sys_enter"},                   // a poll's one fd, a send's address (#243)
+	"tlsmeta.bpf.o":   {"handle_tlsmeta_exit"},                                   // a handshake's records (#215)
+	"tlsverify.bpf.o": {"uprobe_go_client_handshake", "uprobe_ssl_do_handshake"}, // a library's setting, and the stack (#215)
+	"offcpu.bpf.o":    {"offcpu_classify"},
+	"security.bpf.o":  {"handle_sec_sys_enter"},
 	// The name asked for and the addresses given (#217).
 	"resolver.bpf.o": {"uprobe_go_dial_single", "uretprobe_getaddrinfo"},
 	"syscalls.bpf.o": {"handle_sys_exit"}, // a failed path call's path (#242)

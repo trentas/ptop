@@ -24,6 +24,7 @@ var dnsBPFObj []byte
 var resolverBPFObj []byte
 var startupBPFObj []byte
 var tlsMetaBPFObj []byte
+var tlsVerifyBPFObj []byte
 var offcpuBPFObj []byte
 var procBPFObj []byte
 var securityBPFObj []byte
