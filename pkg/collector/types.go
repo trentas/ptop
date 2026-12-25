@@ -872,9 +872,10 @@ type OffCPU struct {
 	TotalSites   int
 	OmittedCount uint64
 	OmittedNs    uint64
-	// Partial is true when some waits that were due a site have none: their
-	// stack walk failed or the stack map was full (StackLost*), or the site
-	// table was full (SiteOverflow*). Their time is still in their reason.
+	// Partial is true when some waits that were due a site have none: the
+	// kernel's stack walk failed or the stack map refused it (StackLost*), or
+	// the site table was full (SiteOverflow*), and no copy of their stack
+	// (#221) named them. Their time is still in their reason.
 	Partial           bool
 	StackLostCount    uint64
 	StackLostNs       uint64

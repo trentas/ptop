@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -133,7 +134,7 @@ func checkUnwindLanes(g *grader, _ int) {
 	gradeLaneHeap(g, runs["heap"])
 	gradeLaneBurst(g, runs["burst"])
 	gradeLaneFutex(g, runs["futex"])
-	gradeLaneOffCPU(g, runs["offcpu"])
+	gradeLaneOffCPU(g, "offcpu", runs["offcpu"])
 	gradeLaneSecurity(g, runs["security"])
 
 	// Unwound by frame pointers alone: the names are lost.
@@ -157,6 +158,34 @@ func checkUnwindLanes(g *grader, _ int) {
 		}
 		g.check("unwindlanes", lane+", frame pointers only: no stack reaches the thread's function (control)",
 			whole == 0 && len(r.stacks) > 0, "0 stacks", fmt.Sprintf("%d of %d", whole, len(r.stacks)))
+	}
+
+	// Tables with room for one entry, as they are once a program with no frame
+	// pointer has filled them, a walk to nowhere at a time: the main thread's
+	// sleep takes it, and the copies name every other wait all the same. Without
+	// copies, those waits are lost: the control.
+	for _, t := range []struct {
+		what   string
+		shrink func(int) func()
+		short  func(collector.OffCPU) uint64
+	}{
+		{"offcpu, no room for its stacks", bpf.ShrinkOffCPUStacksForSelftest, func(o collector.OffCPU) uint64 { return o.StackLostCount }},
+		{"offcpu, no room for its rows", bpf.ShrinkOffCPUSitesForSelftest, func(o collector.OffCPU) uint64 { return o.SiteOverflowCount }},
+	} {
+		restore := t.shrink(1)
+		r := runLane(bin, lanePlant{"first offcpu", newOff})
+		bpf.NoTaskRegsForSelftest(true)
+		bare := runLane(bin, lanePlant{"first offcpu", newOff})
+		bpf.NoTaskRegsForSelftest(false)
+		restore()
+		gradeLaneOffCPU(g, t.what, r)
+		if r.err != nil || bare.err != nil {
+			g.broken("unwindlanes", t.what, errors.Join(r.err, bare.err))
+			continue
+		}
+		o, b := r.last.(collector.OffCPU), bare.last.(collector.OffCPU)
+		g.check("unwindlanes", t.what+": nothing lost, and waits are lost without copies", !o.Partial && t.short(o) == 0 && b.Partial && t.short(b) > 0,
+			"0, and some", fmt.Sprintf("%d, and %d", t.short(o), t.short(b)))
 	}
 
 	// A kernel without bpf_task_pt_regs: no copies, and the counts as ever.
@@ -270,9 +299,9 @@ func gradeLaneFutex(g *grader, r laneRun) {
 		"libc… < waits_most < futex_thread…, complete", fmt.Sprintf("%s, %s", strings.Join(fs, " < "), l.StackEnd))
 }
 
-func gradeLaneOffCPU(g *grader, r laneRun) {
+func gradeLaneOffCPU(g *grader, lane string, r laneRun) {
 	if r.err != nil {
-		g.broken("unwindlanes", "offcpu", r.err)
+		g.broken("unwindlanes", lane, r.err)
 		return
 	}
 	sites := map[string]collector.OffCPUSite{}
@@ -290,16 +319,16 @@ func gradeLaneOffCPU(g *grader, r laneRun) {
 		{"naps_long", r.longs, r.longs * laneLongNs, r.longNs},
 	} {
 		s, ok := sites[p.fn]
-		if !g.check("unwindlanes", "offcpu: a site for "+p.fn, ok, p.fn, strings.Join(names, ", ")) {
+		if !g.check("unwindlanes", lane+": a site for "+p.fn, ok, p.fn, strings.Join(names, ", ")) {
 			continue
 		}
-		g.check("unwindlanes", "offcpu: "+p.fn+"'s sleeps, and their time by the thread's own clock",
+		g.check("unwindlanes", lane+": "+p.fn+"'s sleeps, and their time by the thread's own clock",
 			s.Count == p.n && s.SumNs >= p.floor && s.SumNs <= p.clock,
 			fmt.Sprintf("%d, %.1f to %.1fms", p.n, float64(p.floor)/1e6, float64(p.clock)/1e6),
 			fmt.Sprintf("%d, %.1fms (every sleep: %s)", s.Count, float64(s.SumNs)/1e6, laneSleeps(r)))
 		fs := r.frames(s.StackID)
 		at := slices.Index(fs, p.fn)
-		g.check("unwindlanes", "offcpu: "+p.fn+"'s stack to the thread's start",
+		g.check("unwindlanes", lane+": "+p.fn+"'s stack to the thread's start",
 			at >= 1 && hasPrefix(fs[at:], []string{p.fn, "offcpu_thread"}) && s.StackEnd == symbol.StackComplete,
 			"libc… < "+p.fn+" < offcpu_thread…, complete", fmt.Sprintf("%s, %s", strings.Join(fs, " < "), s.StackEnd))
 	}
@@ -319,7 +348,8 @@ func laneSleeps(r laneRun) string {
 				out = append(out, fmt.Sprintf("%d of %d-%dµs", n, 1<<b, 2<<b))
 			}
 		}
-		return fmt.Sprintf("%d, %s", x.Count, strings.Join(out, ", "))
+		o := r.last.(collector.OffCPU)
+		return fmt.Sprintf("%d, %s; with no site: %d by stack, %d by row", x.Count, strings.Join(out, ", "), o.StackLostCount, o.SiteOverflowCount)
 	}
 	return "none"
 }
@@ -411,7 +441,7 @@ func runLanes(bin string, plants map[string]lanePlant) map[string]laneRun {
 
 func runLane(bin string, p lanePlant) (out laneRun) {
 	out.stacks = map[int32][]symbol.Frame{}
-	cmd := exec.Command(bin, p.mode)
+	cmd := exec.Command(bin, strings.Fields(p.mode)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return laneRun{err: err}

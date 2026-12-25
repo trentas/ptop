@@ -334,25 +334,28 @@ static __always_inline void charge_wait(struct thread_state *s, __u64 ns)
     __sync_fetch_and_add(&st->bucket[b], 1);
     if (cls == 0 || stack == OFFCPU_STACK_NONE)
         return;
-    if (stack < 0) {
+    struct offcpu_site_key k = {.cls = cls, .stack = stack};
+    struct offcpu_site *site = 0;
+    if (stack >= 0) {
+        site = bpf_map_lookup_elem(&offcpu_sites, &k);
+        if (!site) {
+            struct offcpu_site zero = {};
+            bpf_map_update_elem(&offcpu_sites, &k, &zero, BPF_NOEXIST);
+            site = bpf_map_lookup_elem(&offcpu_sites, &k);
+        }
+    }
+    // A wait with no row is counted by its class alone, and ptop divides that
+    // count by the copies as it divides a row.
+    if (site) {
+        __sync_fetch_and_add(&site->count, 1);
+        __sync_fetch_and_add(&site->sum_ns, ns);
+    } else if (stack < 0) {
         __sync_fetch_and_add(&st->lost_count, 1);
         __sync_fetch_and_add(&st->lost_ns, ns);
-        return;
-    }
-    struct offcpu_site_key k = {.cls = cls, .stack = stack};
-    struct offcpu_site *site = bpf_map_lookup_elem(&offcpu_sites, &k);
-    if (!site) {
-        struct offcpu_site zero = {};
-        bpf_map_update_elem(&offcpu_sites, &k, &zero, BPF_NOEXIST);
-        site = bpf_map_lookup_elem(&offcpu_sites, &k);
-    }
-    if (!site) {
+    } else {
         __sync_fetch_and_add(&st->overflow_count, 1);
         __sync_fetch_and_add(&st->overflow_ns, ns);
-        return;
     }
-    __sync_fetch_and_add(&site->count, 1);
-    __sync_fetch_and_add(&site->sum_ns, ns);
     // After the row: a reader that reads the rows first then has the copies of
     // every wait in them.
     __u64 copy = s->off_copy;
