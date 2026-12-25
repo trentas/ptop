@@ -90,11 +90,17 @@ func TestDNSFailuresAreCountedForWhoeverAsked(t *testing.T) {
 	}
 	pod.lookup(19*time.Second, "gone.example.com", nxdomain)
 	pod.ask(18*time.Second, "slow.example.com")
-	pod.ask(2*time.Second, "waiting.example.com") // has 3 seconds yet
+	pod.ask(0, "waiting.example.com") // has 5 seconds yet
 	cache.lookup(20*time.Second, "db.example.com", servfail)
 
-	s := summarize(t, r, dnsWindow(r))
-	c := countOf(t, s.Workloads[0], kDNS)
+	// The name that did not exist is told within a second of when it can be.
+	var s *pb.SummarizeResponse
+	var c *pb.NodeKindCount
+	waitFor(t, func() bool {
+		s = summarize(t, r, dnsWindow(r))
+		c = countOf(t, s.Workloads[0], kDNS)
+		return !strings.HasPrefix(say(c), "UNDECIDED")
+	})
 	if got := say(c) + ": " + dnsRows(c); got != "5: 3 servfail A, 1 nxdomain A, 1 timeout A" {
 		t.Errorf("the pod's: %s", got)
 	}
@@ -253,5 +259,32 @@ func TestADNSFailureFiresOnceItIsTold(t *testing.T) {
 		if g := got(); g != "any 3, nxdomain 2" {
 			t.Fatalf("read again, they fired again: %s", g)
 		}
+	}
+}
+
+// Failures are told in another order than they happened in: a name that did not
+// exist is held for a while. Read together, each fires.
+func TestDNSFailuresToldOutOfOrderAllFire(t *testing.T) {
+	r, _ := podRecorder(t, Options{})
+	arm(t, r, podTrigger(pb.NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE, func(tr *pb.NodeTrigger) {
+		tr.DnsFailure, tr.MaxFires = pb.NodeDnsFailureKind_NODE_DNS_FAILURE_KIND_ANY, 100
+	}))
+	r.mu.Lock()
+	r.armed[0].at = r.armed[0].at.Add(-time.Minute)
+	r.mu.Unlock()
+	now := sinceBoot()
+	r.dns.mu.Lock()
+	for i, name := range []string{"first.example.com", "second.example.com", "third.example.com"} {
+		at := now - time.Duration(3-i)*time.Second
+		k := dnsRow{interval: at.Truncate(r.dns.every), cgroup: 9, NodeDNSCount: bpf.NodeDNSCount{Outcome: "servfail", Type: "A", Name: name}}
+		a := &bpf.NodeAggregate{Kind: bpf.NodeDNSFailure, Count: 1, CgroupID: 9, Interval: k.interval, First: at, Last: at, DNS: k.NodeDNSCount}
+		a.DNS.Decided = now - time.Duration(i) // the first to fail was told last
+		r.dns.rows[k] = a
+	}
+	r.dns.mu.Unlock()
+	_ = summarize(t, r, &pb.SummarizeRequest{})
+	_ = summarize(t, r, &pb.SummarizeRequest{})
+	if n := len(fires(r)); n != 3 {
+		t.Errorf("%d of 3 fired", n)
 	}
 }
