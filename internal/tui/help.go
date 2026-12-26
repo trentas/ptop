@@ -219,6 +219,22 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// on top of the mmap/mprotect tracepoints.
 		statusRowProbe("security", collector.SubsystemSecurity, m.securitySource,
 			"needs eBPF (PROT_EXEC mmap/mprotect, SELinux AVC)"),
+		// What held the target back (#329, #330), F1. A runtime's stops belong
+		// to one runtime: any other target's row says it is not one.
+		func() string {
+			if len(m.HostTrail.vals) == 0 {
+				return statusRowNA("host", "limits, pressure and pace are Linux-only")
+			}
+			row := statusRow("host", m.demo, sourceProcEquivalent)
+			if none := m.hostUnread(); none != "" {
+				row += sourceStyle.Render(" · not readable: " + none)
+			}
+			return row
+		}(),
+		statusRowProbe("gopause", collector.SubsystemGoPause, m.pauseSource(collector.SubsystemGoPause),
+			"needs eBPF + a Go target"),
+		statusRowProbe("jvmpause", collector.SubsystemJVMPause, m.pauseSource(collector.SubsystemJVMPause),
+			"needs eBPF + a JVM target"),
 		// The files mapped executable (#290): /proc, never simulated, no panel.
 		statusRowProbe("modules", collector.SubsystemModules, m.modulesSource,
 			"read from /proc/<pid>/maps, Linux only"),

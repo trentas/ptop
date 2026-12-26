@@ -16,7 +16,7 @@ func TestMemoryPanelNamesWhatItMeasures(t *testing.T) {
 		DataBytes: 6908 << 20, DataKnown: true, PageFaults: 1234, FaultsPerS: 56,
 		HeapBytes: 6908 << 20, AllocsPerS: 56,
 	}
-	out := ansiRe.ReplaceAllString(renderMemMini(s, collector.HeapStats{}, nil, true, 40, 4), "")
+	out := ansiRe.ReplaceAllString(renderMemMini(s, collector.HeapStats{}, nil, true, "", 40, 4), "")
 	for _, want := range []string{"RSS anon", "600 MB", "Faults/s", "56"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("panel lacks %q:\n%s", want, out)
@@ -30,7 +30,7 @@ func TestMemoryPanelNamesWhatItMeasures(t *testing.T) {
 
 	// macOS reads no anonymous memory: the row says so instead of 0 MB.
 	s.AnonBytes, s.AnonKnown = 0, false
-	out = ansiRe.ReplaceAllString(renderMemMini(s, collector.HeapStats{}, nil, true, 40, 4), "")
+	out = ansiRe.ReplaceAllString(renderMemMini(s, collector.HeapStats{}, nil, true, "", 40, 4), "")
 	for _, line := range strings.Split(out, "\n") {
 		if strings.Contains(line, "RSS anon") && !strings.Contains(line, "—") {
 			t.Errorf("an unread anon RSS renders as a value: %q", line)

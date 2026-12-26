@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -37,7 +38,7 @@ func cpuScale(history []float64, n int) float64 {
 // above one core. known is false when the cpu subsystem has no source and
 // the panel is kept only for its hot functions: the value then reads "—",
 // not a 0% nobody measured (#149).
-func renderCPU(history []float64, sites cpuSiteSummary, known bool, w, h int) string {
+func renderCPU(history []float64, held []heldLine, sites cpuSiteSummary, known bool, w, h int) string {
 	if w < 12 {
 		return MutedStyle.Render("…")
 	}
@@ -85,7 +86,12 @@ func renderCPU(history []float64, sites cpuSiteSummary, known bool, w, h int) st
 	// The sparkline block is two rows; whatever is left of the panel goes to
 	// the attribution list, and a panel with no room simply keeps the classic
 	// layout rather than truncating a ranking into meaninglessness.
-	body := renderCPUSites(sites, w, h-2)
+	//
+	// What held the target back comes first: it says how to read both halves.
+	for _, l := range held[:minInt(len(held), maxInt(h-2, 0))] {
+		top += "\n" + l.render(w)
+	}
+	body := renderCPUSites(sites, w, h-2-len(held))
 	if body == "" {
 		return top
 	}
@@ -660,7 +666,7 @@ func renderThreadTable(threads []collector.ThreadInfo, offKnown bool, w, h int) 
 // sparkline rescales every tick and gives an impression of instability.
 // known says which of io's fields hold anything (Model.ioKnown); the rest
 // show as unmeasured.
-func renderIOMini(io collector.IOStats, readH, writeH []float64, maxRead, maxWrite float64, known ioKnown, w int) string {
+func renderIOMini(io collector.IOStats, readH, writeH []float64, maxRead, maxWrite float64, known ioKnown, pressure string, w int) string {
 	if w < 24 {
 		return MutedStyle.Render("…")
 	}
@@ -704,6 +710,7 @@ func renderIOMini(io collector.IOStats, readH, writeH []float64, maxRead, maxWri
 		MutedStyle.Render("write ops ") + fmtIOValue(fmtCount(io.WriteOps), known.Syscalls, OrangeStyle),
 		MutedStyle.Render("fsyncs ") + fmtIOValue(fmt.Sprintf("%d", io.Fsyncs), known.Counters, colorByThreshold(io.Fsyncs, 20)),
 		MutedStyle.Render("io-wait ") + fmtIOValue(fmt.Sprintf("%.1f%%", io.IOWaitPct), known.IOWait, colorByPctThreshold(io.IOWaitPct, 15)),
+		pressure,
 	}
 	join := func() string {
 		kept := make([]string, 0, len(stats))
@@ -1031,16 +1038,20 @@ func kvLine(label, value string, color lipgloss.Color, w int) string {
 //
 // memKnown is false when the memory subsystem has no source and the panel is
 // kept only for the heap detail: its rows then read "—" (#149).
-func renderMemMini(s collector.MemStats, heap collector.HeapStats, liveHist []float64, memKnown bool, w, h int) string {
+func renderMemMini(s collector.MemStats, heap collector.HeapStats, liveHist []float64, memKnown bool, limit string, w, h int) string {
 	if len(heap.TopCallSites) == 0 {
-		return strings.Join([]string{
+		rows := []string{
 			memLine("RSS", fmt.Sprintf("%.0f MB", float64(s.RSSBytes)/(1<<20)), ColorCyan, memKnown, w),
 			anonLine(s, memKnown, w),
 			memLine("Page faults", fmt.Sprintf("%d", s.PageFaults), ColorAmber, memKnown, w),
 			memLine("Faults/s", fmt.Sprintf("%d", s.FaultsPerS), ColorGreen, memKnown, w),
-		}, "\n")
+		}
+		if limit != "" { // beside RSS, which it bounds: the last rows are cut first
+			rows = slices.Insert(rows, 1, limit)
+		}
+		return strings.Join(rows, "\n")
 	}
-	return renderMemHeap(s, heap, liveHist, memKnown, w, h)
+	return renderMemHeap(s, heap, liveHist, memKnown, limit, w, h)
 }
 
 // anonLine is the anonymous part of RSS, or "—" where nothing reads it.
@@ -1068,10 +1079,13 @@ func heapLiveShown(heap collector.HeapStats) bool {
 	return heap.Lane != collector.HeapLaneGo
 }
 
-func renderMemHeap(s collector.MemStats, heap collector.HeapStats, liveHist []float64, memKnown bool, w, h int) string {
+func renderMemHeap(s collector.MemStats, heap collector.HeapStats, liveHist []float64, memKnown bool, limit string, w, h int) string {
 	lines := []string{
 		memLine("RSS", fmt.Sprintf("%.0f MB", float64(s.RSSBytes)/(1<<20)), ColorCyan, memKnown, w),
 		anonLine(s, memKnown, w),
+	}
+	if limit != "" {
+		lines = append(lines, limit)
 	}
 
 	// The headline row is whichever quantity this lane actually measures: the

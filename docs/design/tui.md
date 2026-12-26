@@ -68,6 +68,10 @@ Every panel uses `internal/tui/panel.go` for its titled box. The root model
 distributes dimensions via `tea.WindowSizeMsg` — never query the terminal
 directly.
 
+A box is exactly as tall as asked. `MaxHeight(0)` in lipgloss is no maximum, and a
+title too wide wraps: both drew boxes taller than their share, and at 80×24 F1's
+Memory and Event Stream were off the screen. `growRow` gives each box a body row.
+
 ### What F2 and F3 say of failures and windows
 
 - **`SyscallRows` nil is "nobody counted", not "none failed".** The ERR column
@@ -116,6 +120,32 @@ over the last 10 readings.
   buckets, it hid the time no site holds.
 - **`collector.WaitCallSite` picks the frame shown**, by the rules that name lock
   and off-CPU sites, so F4 never names libc or the Go runtime.
+
+### What F1 says held the target back
+
+The CPU panel says how much CPU was used. `held.go` adds why it was not more:
+the cgroup's limit and throttling, the wait for a CPU, pressure, the host's steal
+and pace (#329), and the runtime's own stops (#330).
+
+- **A line is there only with something to say.** With no limit and nothing held,
+  the panel is the one it was. The thresholds (`showPressurePct` and the rest)
+  choose what is worth a row and judge nothing.
+- **Every total is the change over the last ten readings** (`trail`). A gap over
+  5s starts the window again, and so does another cgroup or another limit: the
+  old limit's throttling is not the new one's.
+- **Beside a limit, a throttling count that was not read is said not to be.**
+  Silence there reads as "never throttled". The `?` overlay names what else of
+  the host could not be read.
+- **"waited for a CPU" is summed over threads**, so it can pass the window. A
+  throttled thread waits there too: the two figures overlap.
+- **The pace is a ratio to the session's first reading**, from the median of the
+  last five: one reading is one instant of the CPU's clock. Below 1 is slower.
+- **The longest stop is a range**, the histogram's bucket. Nobody measured more.
+- **JVM safepoints and collections are two lines, never a sum**: a collection
+  lies inside a safepoint. A lane that did not attach is "not measured".
+- **A Go or JVM target whose probe failed says so.** Any other target has no
+  line, and the overlay says it is not one.
+- **A second with 5% or more of it stopped goes on the timeline.**
 
 ### Sparklines
 
