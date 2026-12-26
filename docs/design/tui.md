@@ -61,6 +61,22 @@ the fd collector and one from futex are the same message. A value it maps to
 nil (a per-allocation `HeapEvent`) is skipped inside the command, so the render
 loop never wakes for a payload no panel shows.
 
+### Text that is not ptop's
+
+The target chooses its files' and threads' names and its own, and a peer some of
+the rest. A file named with an escape sequence sent it to the terminal, which is
+often root's: `ESC ] 0 ;` set the title from the timeline.
+
+- **Text is made printable where it enters the Model** (`printableValue`, in
+  `busMsg` and `NewModel`), not in each view. A new collector type is covered
+  with no work of its own.
+- **What is not a character to show is drawn as its escape**, `\x1b` or `\n`, and
+  not dropped: a name that holds one is worth seeing. So are the runes that turn
+  the text's direction.
+- **The value is copied only when it changes**: the bus's other consumers get the
+  bytes as they were. An export from the TUI has the escaped form.
+- Walking 500 connections costs 0.5ms, twice a second.
+
 ### Layout
 
 Use `lipgloss.JoinHorizontal` / `lipgloss.JoinVertical` to compose panels.

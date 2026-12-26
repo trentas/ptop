@@ -339,11 +339,11 @@ type renderState struct {
 func NewModel(cfg Config) Model {
 	m := Model{
 		cfg:         cfg,
-		ProcessName: detectProcessName(cfg.PID),
+		ProcessName: printable(detectProcessName(cfg.PID)),
 		// Runtime is the inspected process's language/runtime badge, best-effort
 		// detected from the executable (Go build info / interpreter basename).
 		// Empty when unknown — the header omits the badge rather than guess.
-		Runtime:       detectRuntime(cfg.PID),
+		Runtime:       printable(detectRuntime(cfg.PID)), // the target's file says it
 		StartedAt:     time.Now(),
 		ActiveTab:     TabOverview,
 		FDFilter:      "all",
@@ -417,7 +417,7 @@ func NewModel(cfg Config) Model {
 	m.demo = len(m.collectors.Collectors()) == 0
 	m.probes = make(map[string]collector.ProbeStatus)
 	for _, st := range m.collectors.Probes() {
-		m.probes[st.Name] = st
+		m.probes[st.Name] = printableValue(st).(collector.ProbeStatus)
 	}
 	if m.demo {
 		m.seedMockData()
@@ -1603,8 +1603,9 @@ type busValueMsg struct{ inner tea.Msg }
 // own type says what it is, so it no longer matters which collector produced it
 // (a TimelineEvent from the fd collector and one from futex are the same event
 // to the timeline, and CpuSample means the same whether eBPF or /proc sent it).
+// Its text is made printable here, so no view has to.
 func busMsg(v interface{}) tea.Msg {
-	switch t := v.(type) {
+	switch t := printableValue(v).(type) {
 	case []collector.FDEntry:
 		return FDMsg(t)
 	case collector.FDLimit:
