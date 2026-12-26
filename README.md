@@ -19,7 +19,7 @@ in the target.
 | **F3 Network**  | TCP/UDP/UNIX connections with state, RTT, Tx/Rx | `sock:inet_sock_set_state` + `sock:sock_{send,recv}_length` (kprobes before 6.4) |
 | **F4 Threads**  | per-TID state; on-CPU, asleep and run-queue % of each window; lock graph (futex) | `sched:sched_switch` + futex tracepoints |
 | **F5 I/O**      | dual throughput, top files, latency histogram | VFS read/write/fsync syscall tracking |
-| **F6 FDs**      | live FD table by type, with bytes and active flag | `/proc/<pid>/fd` + open/close events |
+| **F6 FDs**      | live FD table by type, with bytes and active flag; loaded modules and mounted config files | `/proc/<pid>/fd` + open/close events, `/proc/<pid>/maps` |
 | **F7 Timeline** | unified event stream tagged by category | all of the above |
 | **F8 DNS/TLS** | queries by resolver and outcome, names that failed, search list cost, resolver calls; TLS versions, failed handshakes, certificate checks | `raw_syscalls` + uprobes on libc, libssl and Go |
 
@@ -401,7 +401,7 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 | `F1`–`F8` (or `1`–`8`, `Tab`/`Shift+Tab`) | switch tab |
 | `p`, `Space` | pause / resume |
 | `/` | filter (cycles types in F6) |
-| `c` | F3: connections or peers; F8: DNS or TLS |
+| `c` | F3: connections or peers; F6: fds or loaded files; F8: DNS or TLS |
 | `?` | help overlay (collector status with eBPF/proc/mock source) |
 | `s` | one-shot JSON snapshot |
 | `e` | toggle continuous JSONL export |

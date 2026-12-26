@@ -56,7 +56,7 @@ func renderFDView(m Model, w, h int) string {
 	sparkW := (leftW * 2) / 3
 	breakdownW := leftW - sparkW
 
-	sparkPanel := Panel("FD Count Over Time",
+	sparkPanel := Panel("FD Count Over Time · c files",
 		renderFDCountSparkline(m, sparkW-2),
 		sparkW, topH)
 
