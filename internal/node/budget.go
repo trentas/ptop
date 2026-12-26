@@ -145,6 +145,11 @@ type governor struct {
 	changed time.Time // when the level last changed
 	raised  time.Time // when a unit last came back
 
+	// settling is a reading that may hold the cost of what was recorded before
+	// the last shed, and of the shed itself (#339). It is owed like any other,
+	// and says nothing of what is still on.
+	settling bool
+
 	// spare, if set, gives up something else instead of a unit, once: it
 	// reports whether there was anything (#235: a trigger's capture).
 	spare func() bool
@@ -158,6 +163,10 @@ func newGovernor(b Budget, units, hard int, now time.Time) *governor {
 // the level that should hold after it.
 func (g *governor) observe(now time.Time, pct float64, dt time.Duration) (level int, reason pb.NodeShedReason) {
 	g.debt = max(0, g.debt+(pct-g.MaxCPUPct)*dt.Seconds())
+	if g.settling {
+		g.mark = g.debt
+		return g.level, pb.NodeShedReason_NODE_SHED_REASON_UNSPECIFIED
+	}
 	g.mark = min(g.mark, g.debt)
 	g.recent = append(g.recent, pct)
 	if len(g.recent) > burstReadings {

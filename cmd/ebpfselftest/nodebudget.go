@@ -254,29 +254,41 @@ func gradeNodeCost(g *grader, axis string) (total float64, ok bool) {
 	// The closest of three readings. The kernel times every run and ptop one in
 	// 64, so a few runs that a busy host held up for milliseconds are in the
 	// first and not in the second. An error of ptop's own is in all three.
-	var runs, ns, kruns, kns float64
+	//
+	// The kernel's count is read before and after each of ptop's, so ptop's runs
+	// are between two of the kernel's whatever held the reads up (#339). The
+	// narrowest of the readings says the most.
+	var runs, runsMin, runsMax, ns, kns float64
+	const narrow = 1.05 // the most the kernel's two may differ by
 	for try := range 3 {
+		before0, kerr0 := nodeProgramStats(since)
 		c0, err0 := tr.Cost()
-		k0, kerr0 := nodeProgramStats(since)
+		after0, kerr1 := nodeProgramStats(since)
 		time.Sleep(1500 * time.Millisecond)
+		before1, kerr2 := nodeProgramStats(since)
 		c1, err1 := tr.Cost()
-		k1, kerr1 := nodeProgramStats(since)
-		if err := errors.Join(err0, err1, kerr0, kerr1); err != nil {
+		after1, kerr3 := nodeProgramStats(since)
+		if err := errors.Join(err0, err1, kerr0, kerr1, kerr2, kerr3); err != nil {
 			tr.Close()
 			g.broken(axis, "the programs' cost", err)
 			return 0, false
 		}
-		n, krun, knsec := c1.Ns-c0.Ns, float64(k1.runs-k0.runs), float64(k1.ns-k0.ns)
-		if try == 0 || math.Abs(n/knsec-1) < math.Abs(ns/kns-1) {
-			runs, ns, kruns, kns = float64(c1.Runs-c0.Runs), n, krun, knsec
+		lo, hi := float64(before1.runs-after0.runs), float64(after1.runs-before0.runs)
+		if try == 0 || hi/lo < runsMax/runsMin {
+			runs, runsMin, runsMax = float64(c1.Runs-c0.Runs), lo, hi
 		}
-		if within(ns, kns, 0.35) {
+		n, knsec := c1.Ns-c0.Ns, float64(after1.ns-after0.ns)
+		if try == 0 || math.Abs(n/knsec-1) < math.Abs(ns/kns-1) {
+			ns, kns = n, knsec
+		}
+		if within(ns, kns, 0.35) && runsMax <= narrow*runsMin {
 			break
 		}
 	}
 	tr.Close()
-	g.check(axis, "the programs' runs, against the kernel's count", kruns > 1000 && within(runs, kruns, 0.02),
-		fmt.Sprintf("%.0f ± 2%%", kruns), fmt.Sprintf("%.0f", runs))
+	g.check(axis, "the programs' runs, against the kernel's count",
+		runsMin > 1000 && runsMax <= narrow*runsMin && runs >= 0.98*runsMin && runs <= 1.02*runsMax,
+		fmt.Sprintf("%.0f to %.0f ± 2%%, the two within 5%%", runsMin, runsMax), fmt.Sprintf("%.0f", runs))
 	g.check(axis, "the programs' time, against the kernel's", within(ns, kns, 0.35),
 		fmt.Sprintf("%.1f ms ± 35%%", kns/1e6), fmt.Sprintf("%.1f ms", ns/1e6))
 
