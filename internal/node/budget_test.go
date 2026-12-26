@@ -110,6 +110,24 @@ func TestAFloodShedsOneUnitAtOnce(t *testing.T) {
 	}
 }
 
+// A load that swings about the hard stop spends the burst first: one unit goes,
+// and the rest once it holds. CI's hosts did this to the selftest.
+func TestALoadAboutTheHardStopGoesOneThenTheRest(t *testing.T) {
+	moves, _ := drive(testGovernor(), 15, func(s, level int) float64 {
+		switch {
+		case level == 0 && s%2 == 0:
+			return 9.5
+		case level < 2:
+			return 12
+		}
+		return 1
+	})
+	want := []move{{9, 1, soft}, {12, 2, hard}}
+	if !slices.Equal(moves, want) {
+		t.Errorf("%v, want %v", moves, want)
+	}
+}
+
 // A load that never stops is met again each time a unit comes back. The
 // average still has to hold, and the units must not flap.
 func TestAHostileLoadStaysWithinTheBudgetAndDoesNotFlap(t *testing.T) {
