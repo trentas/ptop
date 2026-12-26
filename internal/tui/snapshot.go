@@ -73,6 +73,8 @@ type SnapshotData struct {
 	LifecycleLost  *collector.LifecycleLost       `json:"lifecycle_lost,omitempty"` // absent: nothing lost, or no reading
 	DNS            *collector.DNS                 `json:"dns,omitempty"`            // cumulative (#237); absent: no reading
 	Resolver       *collector.Resolver            `json:"resolver,omitempty"`       // cumulative (#217); absent: no reading
+	TLSHandshakes  *collector.TLSHandshakes       `json:"tls_handshakes,omitempty"` // cumulative (#215); absent: no reading
+	TLSVerify      *collector.TLSVerification     `json:"tls_verification,omitempty"`
 	NetConns       []collector.NetConn            `json:"network_connections"`
 	NetErrors      []collector.NetError           `json:"network_errors"`
 	MemStats       collector.MemStats             `json:"memory"`
@@ -140,6 +142,8 @@ func buildSnapshot(m Model) Snapshot {
 			Host:           lastOf(m.HostTrail),
 			DNS:            lastOf(m.DNSTrail),
 			Resolver:       m.Resolver,
+			TLSHandshakes:  lastOf(m.TLSTrail),
+			TLSVerify:      m.TLSVerify,
 			CaptureCost:    nonZero(m.Cost.last, m.Cost.last.Timestamp.IsZero()),
 			IOLost:         nonZero(m.IOLost, m.IOLost == collector.IORingLost{}),
 			LifecycleLost:  nonZero(m.LifecycleLost, m.LifecycleLost.RingLost+m.LifecycleLost.Untracked == 0),

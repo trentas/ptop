@@ -181,6 +181,23 @@ high and REQ/CONN at 1, beside a pool with NEW at 0.
 - On a short terminal the zones go first, then the lookups.
 - With eight tabs the short labels need a padding of 1 at 50 columns.
 
+### F8, how the target uses TLS (#332)
+
+`c` switches F8 between DNS and TLS. Side by side, neither fits its rows below 180
+columns.
+
+- **Failures first, then the lowest version.** A service that still takes TLS 1.0
+  has it on a few handshakes of many.
+- **A row is segments, not columns.** What a handshake did not say in the clear is
+  left out; an empty cell reads as "none". TLS 1.3 hides the certificate.
+- **The checks say what the library was told, and no verdict.** "own check alone"
+  can take more or less than the library would. A line over the rows says that the
+  name's comparison is not known, so that "checked" does not suggest it.
+- **What is not in the list is on the summary line**: connections older than the
+  capture, handshakes of a library that is not watched, and which of OpenSSL and
+  Go is not measured. Without them an empty list reads as "no TLS".
+- With ECH the name is marked: it can be a cover.
+
 ### What the capture costs and lost (#334)
 
 - **The status bar says the cost from 1% of the target's CPU**, or from half of

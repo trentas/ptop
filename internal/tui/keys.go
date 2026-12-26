@@ -86,8 +86,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		m.ActiveTab = (m.ActiveTab - 1 + TabCount) % TabCount
 
 	case "c", "C":
-		if m.ActiveTab == TabNetwork {
+		switch m.ActiveTab {
+		case TabNetwork:
 			m.showPeers = !m.showPeers
+		case TabDNS:
+			m.showTLS = !m.showTLS
 		}
 
 	case "?":

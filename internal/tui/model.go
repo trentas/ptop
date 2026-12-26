@@ -60,7 +60,7 @@ var tabNames = []string{
 	"F5 I/O",
 	"F6 FD",
 	"F7 Timeline",
-	"F8 DNS",
+	"F8 DNS/TLS",
 }
 
 // ─── Config ──────────────────────────────────────────────────────────────────
@@ -162,6 +162,11 @@ type LifecycleLostMsg collector.LifecycleLost
 type DNSMsg collector.DNS
 type ResolverMsg collector.Resolver
 
+// TLSHandshakesMsg is how the target negotiates TLS, TLSVerificationMsg whether
+// its clients verify the certificate (#215). Both cumulative.
+type TLSHandshakesMsg collector.TLSHandshakes
+type TLSVerificationMsg collector.TLSVerification
+
 // exportTickMsg fires periodically when continuous export is ON.
 type exportTickMsg time.Time
 
@@ -245,6 +250,11 @@ type Model struct {
 	// F8 (#331): view_dns.go.
 	DNSTrail trail[collector.DNS]
 	Resolver *collector.Resolver // nil: no reading yet
+
+	// F8's other half (#332): view_tls.go.
+	TLSTrail  trail[collector.TLSHandshakes]
+	TLSVerify *collector.TLSVerification // nil: no reading yet
+	showTLS   bool
 
 	// UI state
 	ActiveTab int
@@ -806,6 +816,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case DNSMsg:
 		return m.applyDNS(collector.DNS(v)), m.waitBus()
 
+	case TLSHandshakesMsg:
+		m.TLSTrail = m.TLSTrail.add(v.Timestamp, collector.TLSHandshakes(v))
+		return m, m.waitBus()
+
+	case TLSVerificationMsg:
+		t := collector.TLSVerification(v)
+		m.TLSVerify = &t
+		return m, m.waitBus()
+
 	case ResolverMsg:
 		r := collector.Resolver(v)
 		m.Resolver = &r
@@ -962,7 +981,11 @@ func (m Model) renderFrame() string {
 	case TabTimeline:
 		content = renderTimelineView(m, contentW, contentH)
 	case TabDNS:
-		content = renderDNSView(m, contentW, contentH)
+		if m.showTLS {
+			content = renderTLSView(m, contentW, contentH)
+		} else {
+			content = renderDNSView(m, contentW, contentH)
+		}
 	default:
 		content = renderOverviewView(m, contentW, contentH)
 	}
@@ -1139,6 +1162,7 @@ func (m *Model) simHost(at time.Time) {
 		Probes: []collector.ProbeCost{{Probe: collector.SubsystemHeap, EstimatePct: 0.2, TargetSharePct: 0.6, TargetShareKnown: true}}})
 	m.simPeers(at, up)
 	m.simDNS(at, up)
+	m.simTLS(at, up)
 	n := uint64(up * 2)
 	*m = m.applyGoPauses(collector.GoPauses{Timestamp: at, Count: n, SumNs: n * 90e3, Buckets: []uint64{0, 0, 0, 0, 0, 0, n, 0}})
 }
@@ -1776,6 +1800,10 @@ func busMsg(v interface{}) tea.Msg {
 		return DNSMsg(t)
 	case collector.Resolver:
 		return ResolverMsg(t)
+	case collector.TLSHandshakes:
+		return TLSHandshakesMsg(t)
+	case collector.TLSVerification:
+		return TLSVerificationMsg(t)
 	case collector.SignalEvent:
 		return SignalMsg(t)
 	case collector.TLSPayload:
@@ -1921,9 +1949,9 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 	case collector.SubsystemResolver:
 		m.resolverSource, m.Resolver = "", nil
 	case collector.SubsystemTLSMeta:
-		m.tlsMetaSource = ""
+		m.tlsMetaSource, m.TLSTrail = "", trail[collector.TLSHandshakes]{}
 	case collector.SubsystemTLSVerify:
-		m.tlsVerifySource = ""
+		m.tlsVerifySource, m.TLSVerify = "", nil
 	case collector.SubsystemWaits:
 		m.waitsSource, m.Waits = "", nil
 	case collector.SubsystemThreads:
