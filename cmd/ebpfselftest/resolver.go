@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/trentas/ptop/internal/bpf"
@@ -45,7 +47,9 @@ func resolverReply(name string, _ uint16, _ bool) dnsReply {
 	return dnsReply{rcode: 3}
 }
 
-// runDialer is the Go program: "dial <host:port>" connects and keeps it open.
+// runDialer is the Go program: "dial <host:port>" connects and keeps it open,
+// "many <n> <host:port>" dials n times while the collector stops the goroutine
+// again and again, and wants every one refused.
 func runDialer(spec string) {
 	if spec != "dialer" {
 		return
@@ -54,6 +58,14 @@ func runDialer(spec string) {
 	var kept []net.Conn
 	sc := bufio.NewScanner(os.Stdin)
 	for sc.Scan() {
+		if n, addr := 0, ""; strings.HasPrefix(sc.Text(), "many ") {
+			if _, err := fmt.Sscanf(sc.Text(), "many %d %s", &n, &addr); err != nil {
+				fmt.Println("err", err)
+				continue
+			}
+			fmt.Println(dialRefused(n, addr))
+			continue
+		}
 		c, err := net.Dial("tcp", strings.TrimPrefix(sc.Text(), "dial "))
 		if err != nil {
 			fmt.Println("err", err)
@@ -66,6 +78,31 @@ func runDialer(spec string) {
 		_ = c.Close()
 	}
 	os.Exit(0)
+}
+
+func dialRefused(n int, addr string) string {
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-quit:
+				return
+			default:
+				runtime.GC()
+			}
+		}
+	}()
+	defer func() { close(quit); <-done }()
+	for range n {
+		if c, err := net.Dial("tcp", addr); !errors.Is(err, syscall.ECONNREFUSED) {
+			if err == nil {
+				_ = c.Close()
+			}
+			return fmt.Sprintf("err dialled %s: %v, not refused", addr, err)
+		}
+	}
+	return "ok"
 }
 
 // resolverPlant is one program's round.
@@ -202,6 +239,7 @@ func checkResolver(g *grader, _ int) {
 	}
 	resolverRing(g, axis, glibc, port)
 	resolverMislaid(g, axis, goProgram, port)
+	resolverStopped(g, axis, goProgram)
 	resolverStatic(g, axis, dir)
 }
 
@@ -326,6 +364,24 @@ func resolverMislaid(g *grader, axis string, start func() (*dnsTarget, error), p
 	d := r.GetResolver().GetResolver().GetDials()
 	want, got := "127.0.0.81=unspecified, 0 dials, 1 unknown", fmt.Sprintf("%s, %d dials, %d unknown", showMap(resolverConns(r)), d.GetCount(), d.GetUnknown())
 	g.check(axis, claim, got == want, want, got)
+}
+
+// resolverStopped: the runtime stops a goroutine where a function checks its
+// stack, and then begins the function again. One dial is still one.
+func resolverStopped(g *grader, axis string, start func() (*dnsTarget, error)) {
+	const claim, planted = "Go, dials under a collector that never rests count once each", 5000
+	r, err := resolverWindow(start, 10*time.Second, func(t *dnsTarget) error {
+		return t.do(fmt.Sprintf("many %d filed.hosts.test:1", planted))
+	})
+	if err != nil {
+		g.broken(axis, claim, err)
+		return
+	}
+	res := r.GetResolver().GetResolver()
+	d := res.GetDials()
+	read, lost := d.GetCount(), res.GetRingLost()
+	g.check(axis, claim, read > 0 && read+lost == planted && d.GetUnknown() == 0, fmt.Sprintf("%d, read or lost, 0 unknown", planted),
+		fmt.Sprintf("%d read and %d lost, %d unknown", read, lost, d.GetUnknown()))
 }
 
 // resolverStatic: a program with no libc mapped has nothing to watch.

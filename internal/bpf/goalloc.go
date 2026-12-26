@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -252,8 +253,8 @@ func OpenGoAllocTracer(pid int, sampleBytes uint64) (*GoAllocTracer, error) {
 }
 
 // goMallocFileOffset locates runtime.mallocgc in the ELF image at path and
-// returns its offset within the file, which is the form a uprobe takes, along
-// with the parsed image (see GoAllocTracer.exe).
+// returns where in the file it is probed (goBodyAt), along with the parsed image
+// (see GoAllocTracer.exe).
 //
 // Returns ErrNotGo when the image has no Go line table.
 func goMallocFileOffset(path string) (uint64, *symbol.Module, error) {
@@ -277,9 +278,12 @@ func goMallocFileOffset(path string) (uint64, *symbol.Module, error) {
 		// rewritten that guessing would be worse than declining.
 		return 0, nil, fmt.Errorf("%s not found in %s (unsupported Go build)", goMallocSymbol, path)
 	}
-	off, ok := mod.FileOffset(vaddr)
-	if !ok {
-		return 0, nil, fmt.Errorf("%s at %#x is in no file-backed segment of %s", goMallocSymbol, vaddr, path)
+	off, once, err := goBodyAt(f, mod, goMallocSymbol, vaddr, runtime.GOARCH)
+	if err != nil {
+		return 0, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if !once {
+		fmt.Fprintf(os.Stderr, "[ptop] heap: how %s checks its stack is not recognised: an allocation can count more than once\n", goMallocSymbol)
 	}
 	return off, mod, nil
 }

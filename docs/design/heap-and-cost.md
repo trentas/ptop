@@ -62,8 +62,10 @@ the same one `bpf_get_stackid` per allocation, now skipped on an OOM, and the
 cost estimate stays unbiased because its timing samples are drawn from entries
 and returns alike.
 
-The Go lane keeps its stack at the entry of `runtime.mallocgc`, and must:
-there is no uretprobe on Go code. The frame it loses is the runtime's own
+The Go lane keeps its stack at the start of `runtime.mallocgc`, and must:
+there is no uretprobe on Go code. The probe is past the function's stack check,
+which can begin it again (`goBodyOffset`; `dns-and-names.md`), and before it
+pushes anything, so the stack is the entry's. The frame it loses is the runtime's own
 (`newobject`, `makeslice`), which the lane skips by name anyway.
 
 The selftest's `heap` case plants each site as its own function, called from a

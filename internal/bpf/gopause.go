@@ -105,7 +105,8 @@ func OpenGoPauseTracer(pid int) (*GoPauseTracer, error) {
 }
 
 // goPauseFileOffsets locates the two runtime functions through .gopclntab,
-// which survives -ldflags="-s -w", like goMallocFileOffset.
+// which survives -ldflags="-s -w", like goMallocFileOffset. Their entries, not
+// goBodyAt: they run on the system stack, which neither grows nor is preempted.
 func goPauseFileOffsets(path string) (stop, start uint64, err error) {
 	f, err := os.Open(path)
 	if err != nil {

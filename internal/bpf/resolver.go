@@ -61,7 +61,7 @@ func OpenResolverTracer(pid int) (*ResolverTracer, error) {
 	f.Close()
 	exe := fmt.Sprintf("/proc/%d/exe", pid)
 	libc, _, _, libcErr := resolveLibc(pid)
-	dialAt, networkAt, goErr := goDialSite(exe)
+	dialAt, networkAt, dialOnce, goErr := goDialSite(exe)
 	if libcErr != nil && errors.Is(goErr, errNoGoDialer) {
 		return nil, ErrNoResolver
 	}
@@ -129,7 +129,9 @@ func OpenResolverTracer(pid int) (*ResolverTracer, error) {
 	}
 	if goErr == nil {
 		goErr = attach(exe, uprobeSite{sym: goDialSymbol, off: dialAt, prog: "uprobe_go_dial_single"})
-		t.Go = goErr == nil
+		if t.Go = goErr == nil; t.Go && !dialOnce {
+			t.gaps = append(t.gaps, "a Go dial can count more than once: how "+goDialSymbol+" checks its stack is not recognised")
+		}
 	}
 	if goErr != nil && !errors.Is(goErr, errNoGoDialer) {
 		t.gaps = append(t.gaps, "no name a Go dialer was given: "+goErr.Error())
@@ -146,35 +148,35 @@ func OpenResolverTracer(pid int) (*ResolverTracer, error) {
 
 var errNoGoDialer = errors.New("not a Go program, or one with no net.Dialer")
 
-// goDialSite is the file offset of goDialSymbol in a Go program, and where its
-// dialer keeps the network. errNoGoDialer when it is not one, or never dials:
+// goDialSite is where in a Go program's file goDialSymbol is probed, whether one
+// dial is one hit there (goBodyAt), and where its dialer keeps the network. errNoGoDialer when it is not one, or never dials:
 // the linker leaves the function out of a program that does not reach it.
-func goDialSite(path string) (off, networkAt uint64, err error) {
+func goDialSite(path string) (off, networkAt uint64, once bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, 0, targetReadError("open the target's executable", err)
+		return 0, 0, false, targetReadError("open the target's executable", err)
 	}
 	defer f.Close()
 	mod, err := symbol.OpenModule(f, path)
 	if err != nil {
-		return 0, 0, fmt.Errorf("parse %s: %w", path, err)
+		return 0, 0, false, fmt.Errorf("parse %s: %w", path, err)
 	}
 	if !mod.IsGo() {
-		return 0, 0, errNoGoDialer
+		return 0, 0, false, errNoGoDialer
 	}
 	vaddr, _, ok := mod.FuncStart(goDialSymbol)
 	if !ok {
-		return 0, 0, errNoGoDialer
+		return 0, 0, false, errNoGoDialer
 	}
-	if off, ok = mod.FileOffset(vaddr); !ok {
-		return 0, 0, fmt.Errorf("%s at %#x is in no file-backed segment of %s", goDialSymbol, vaddr, path)
+	if off, once, err = goBodyAt(f, mod, goDialSymbol, vaddr, runtime.GOARCH); err != nil {
+		return 0, 0, false, fmt.Errorf("%s: %w", path, err)
 	}
 	version := ""
 	if bi, err := buildinfo.Read(f); err == nil {
 		version = bi.GoVersion
 	}
 	networkAt, err = goNetworkOffset(version, runtime.GOARCH)
-	return off, networkAt, err
+	return off, networkAt, once, err
 }
 
 // AttachMode is the path the uprobes took (#218).

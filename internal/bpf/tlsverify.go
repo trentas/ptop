@@ -167,7 +167,8 @@ func openSSLLayoutAt(path string) (opensslLayout, error) {
 
 var errNoGoTLSClient = errors.New("not a Go program, or one that is no TLS client")
 
-// goTLSClientSite is the file offset of goTLSClientSymbol, and where the Conn it
+// goTLSClientSite is where in the file goTLSClientSymbol is probed (goBodyAt; a
+// second hit for one handshake replaces its first), and where the Conn it
 // is called on keeps what is read. errNoGoTLSClient when the program is not a Go
 // one, or never calls it: the linker leaves it out then.
 func goTLSClientSite(path string) (off, configAt, quicAt uint64, err error) {
@@ -187,8 +188,8 @@ func goTLSClientSite(path string) (off, configAt, quicAt uint64, err error) {
 	if !ok {
 		return 0, 0, 0, errNoGoTLSClient
 	}
-	if off, ok = mod.FileOffset(vaddr); !ok {
-		return 0, 0, 0, fmt.Errorf("%s at %#x is in no file-backed segment of %s", goTLSClientSymbol, vaddr, path)
+	if off, _, err = goBodyAt(f, mod, goTLSClientSymbol, vaddr, runtime.GOARCH); err != nil {
+		return 0, 0, 0, fmt.Errorf("%s: %w", path, err)
 	}
 	version := ""
 	if bi, err := buildinfo.Read(f); err == nil {

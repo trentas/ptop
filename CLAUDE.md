@@ -130,7 +130,9 @@ go test -tags=ebpf ./...             needs `make gen`; compiles probes, loads no
 - A call the kernel re-runs after a signal is one call: `restart.bpf.h`.
 - Create a counter row at zero with `BPF_NOEXIST`, look it up again, then add
   atomically.
-- No uretprobe on Go code, ptop's included: it crashes the GC's stack walk.
+- No uretprobe on Go code, ptop's included: it crashes the GC's stack walk. A
+  uprobe that counts goes past the function's stack check (`goBodyAt`): the
+  runtime can begin a Go function twice in one call.
 - Prefer tracepoints and `tp_btf` to kprobes. Name context members only for
   what is read; use CO-RE where a layout moved.
 - A user-memory read must come after the filter on every path.
