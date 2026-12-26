@@ -55,5 +55,9 @@ a median of 8 moved by 10% from run to run on the guest. Its checks:
   host's. Two Azure runners had them. One read 3902 MHz at the minimum and 3544
   at the maximum, the other 800 and 2993, and the pace moved on neither. It
   SKIPs too when the observed ratio is 10% or less (`clockFollowed`): a governor
-  ignoring the limits. No host here has a cpufreq
-  that sets the clock: that part has never been graded (#277).
+  ignoring the limits.
+  - The limits go on every thread of the core. A core has one clock, and it runs
+    at the most any of its threads asks for. On an i7-11800H (bare metal, 7.3,
+    `intel_pstate`), CPU 15 limited alone said 800 MHz and the pace moved 1.05x.
+    With its sibling limited too it moved 5.62x, for 4600 / 800 MHz = 5.75
+    (#277).

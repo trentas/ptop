@@ -365,9 +365,11 @@ type runningPod struct {
 	out *bufio.Reader
 }
 
-// attrs births a process in the pod: its cgroup, and pid 1 of a namespace.
+// attrs births a process in the pod: its cgroup, and pid 1 of a namespace. In a
+// session of its own, as a runtime starts one: otherwise the pod has the
+// terminal the selftest was run from, and every exec in it reads tty.
 func (p nodePod) attrs(dir *os.File) *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(dir.Fd()), Cloneflags: syscall.CLONE_NEWPID}
+	return &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(dir.Fd()), Cloneflags: syscall.CLONE_NEWPID, Setsid: true}
 }
 
 func (p nodePod) start(dir, peer string) (*runningPod, error) {

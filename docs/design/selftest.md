@@ -43,6 +43,17 @@ because it raised the score without being right. So:
   forever. The full suite hung there with the hog the one thread running. The
   case now plants a `runtime.GC()` beside the hog.
 
+- **CI's host is one host.** The first full run on a workstation (bare metal, from
+  a terminal, under the BORE scheduler) failed four cases, none of them for the
+  probes:
+  - a pod planted by `node` had the terminal the selftest ran from, and every
+    exec read `tty`. It has a session of its own now;
+  - `hostpace` limited one thread of a core (`host.md`);
+  - `startup`'s SCHED_IDLE thread waited 15ms of the 60 it needed, in 200ms. It
+    naps until it has waited long enough now. Plant an amount, not a duration;
+  - Arch's `libjvm.so` has neither the symbols nor the USDT probes `jvmpause`
+    needs. Run that case with a Temurin JDK in `JAVA_HOME`, as CI does.
+
 - **A planted C allocation must be one the compiler cannot drop.** The libc
   lane's target is a C program (`testdata/libcheap.c`, compiled at run time:
   this binary is static Go and has no libc to probe). Its first run planted
