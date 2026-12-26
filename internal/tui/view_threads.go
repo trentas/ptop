@@ -99,6 +99,15 @@ func renderLockGraph(m Model, w, h int) string {
 		return say("○ no source — " + reason)
 	}
 	if len(m.LockGraph) == 0 {
+		// The probe counts the waits that begin while it watches. A thread
+		// stuck since before the attach began none.
+		if m.Waits != nil {
+			for _, b := range m.Waits.Blocked {
+				if b.Kind == collector.WaitKindLock || b.Kind == collector.WaitKindFutexUnclassified {
+					return say("(no new wait seen; threads already stuck: Blocked Now)")
+				}
+			}
+		}
 		return say("(no contention detected)")
 	}
 	if h < 2 {

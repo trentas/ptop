@@ -257,7 +257,11 @@ func buildBlocked(m Model, w int) blockedLines {
 		cell := func(text string, cw int, col lipgloss.Color, a lipgloss.Position) string {
 			return lipgloss.NewStyle().Foreground(col).Background(ColorPanel).Width(cw).Align(a).Render(truncate(text, cw))
 		}
-		parts := []string{cell(threadLabel(b.Name, b.TID), nameW, c, lipgloss.Left),
+		who := threadLabel(b.Name, b.TID)
+		if lipgloss.Width(who) > nameW && b.Name != "" {
+			who = b.Name // half a tid names nobody
+		}
+		parts := []string{cell(who, nameW, c, lipgloss.Left),
 			cell(waitKindText(b.Kind), kindW, kc, lipgloss.Left),
 			cell(fmtWaited(b.WaitedNs, b.SinceAttach), waitW, c, lipgloss.Right)}
 		if detailW > 0 {

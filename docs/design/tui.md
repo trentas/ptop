@@ -110,6 +110,10 @@ over the last 10 readings.
   the window starts again; shown, it would be a spike nobody measured.
 - **A site that enters a cut list has no known past.** Its first value is its
   baseline, and its time meanwhile is "in places not listed".
+- **A lock wait older than the attach is since-attach time only.** The lock
+  probe counts waits that begin while it watches, so the lock graph never saw
+  that one: neither panel sends the reader there for it. Counted in both
+  buckets, it hid the time no site holds.
 - **`collector.WaitCallSite` picks the frame shown**, by the rules that name lock
   and off-CPU sites, so F4 never names libc or the Go runtime.
 

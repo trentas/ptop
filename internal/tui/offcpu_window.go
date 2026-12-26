@@ -33,6 +33,7 @@ type offCPUStep struct {
 	reasons map[collector.OffCPUReason]offCPURow
 	sites   map[string]offCPURow
 	since   uint64 // asleep since before the attach: in reasons, with no count and no site
+	lock    uint64 // on a lock, since's part apart: the lock graph has those sites
 	noStack uint64 // the wait's stack was lost, or the site table was full
 }
 
@@ -88,12 +89,15 @@ func (w offCPUWindow) add(v collector.OffCPU) offCPUWindow {
 	}
 
 	st := offCPUStep{span: span, reasons: map[collector.OffCPUReason]offCPURow{}, sites: map[string]offCPURow{}}
-	var since uint64
+	var since, lock uint64
 	for _, r := range v.Reasons {
 		if d := see("reason "+r.Reason.String(), offCPURow{r.Count, r.SumNs}, false); d.Ns > 0 || d.Count > 0 {
 			st.reasons[r.Reason] = d
 		}
 		since += r.SinceAttachNs
+		if r.Reason == collector.OffCPULock && r.SumNs > r.SinceAttachNs {
+			lock = r.SumNs - r.SinceAttachNs
+		}
 	}
 	for _, s := range v.Sites {
 		k := offCPUSiteKey(s)
@@ -103,6 +107,7 @@ func (w offCPUWindow) add(v collector.OffCPU) offCPUWindow {
 		}
 	}
 	st.since = see("since", offCPURow{Ns: since}, false).Ns
+	st.lock = see("lock", offCPURow{Ns: lock}, false).Ns
 	st.noStack = see("no stack", offCPURow{Ns: v.StackLostNs + v.SiteOverflowNs}, false).Ns
 	if baseline {
 		return n
@@ -133,7 +138,7 @@ type offCPUSummary struct {
 	Sites   []offCPUSiteRow   // most time first
 	SinceNs uint64
 	NoStack uint64
-	LockNs  uint64
+	LockNs  uint64 // not in SinceNs
 	// Unlisted is time due a site that no listed one holds: the collector's
 	// own cut, or a wait whose stack was not taken.
 	Unlisted uint64
@@ -146,6 +151,7 @@ func (w offCPUWindow) fold() offCPUSummary {
 	for _, st := range w.steps {
 		s.Span += st.span
 		s.SinceNs += st.since
+		s.LockNs += st.lock
 		s.NoStack += st.noStack
 		for k, r := range st.reasons {
 			t := reasons[k]
@@ -162,7 +168,6 @@ func (w offCPUWindow) fold() offCPUSummary {
 		s.Total += r.Ns
 		s.Reasons = append(s.Reasons, offCPUReasonRow{k, r})
 	}
-	s.LockNs = reasons[collector.OffCPULock].Ns
 	named := s.SinceNs + s.NoStack + s.LockNs
 	for k, r := range sites {
 		named += r.Ns

@@ -291,6 +291,35 @@ func TestThreadsViewFits(t *testing.T) {
 	}
 }
 
+// The reading a live hang gave: lock waits all older than the attach. They are
+// in one bucket and not two, so the time no site holds is still said, and
+// nobody is sent to a lock graph that saw none of them.
+func TestOffCPUOldLockWaits(t *testing.T) {
+	end := offReading(1, 4e9, 0)
+	end.Sites = end.Sites[:1]
+	end.Sites[0].SumNs = 3e9
+	end.Reasons = append(end.Reasons, collector.OffCPUReasonStat{Reason: collector.OffCPULock, SumNs: 7e9, SinceAttachNs: 7e9})
+	s := withOffCPU(offReading(0, 0, 0), end).OffCPUWin.fold()
+	if s.Total != 11e9 || s.SinceNs != 7e9 || s.LockNs != 0 || s.Unlisted != 1e9 {
+		t.Errorf("total %d since %d lock %d unlisted %d, want 11e9 7e9 0 1e9", s.Total, s.SinceNs, s.LockNs, s.Unlisted)
+	}
+	if out := renderOffCPU(s, 60, 14); strings.Contains(out, "lock graph") {
+		t.Errorf("points to the lock graph:\n%s", out)
+	}
+
+	if locksUnavailable {
+		return
+	}
+	v := hungWaits()
+	m := Model{locksSource: "eBPF", Waits: &v}
+	if out := renderLockGraph(m, 80, 3); strings.Contains(out, "no contention") || !strings.Contains(out, "Blocked Now") {
+		t.Errorf("a deadlock beside:\n%s", out)
+	}
+	if m.Waits = nil; !strings.Contains(renderLockGraph(m, 80, 3), "no contention detected") {
+		t.Error("an empty lock graph no longer says so")
+	}
+}
+
 func TestBlockedAndOffCPULifecycle(t *testing.T) {
 	m := withOffCPU(offReading(0, 0, 0), offReading(1, 1e9, 0))
 	next, _ := m.Update(busMsg(hungWaits()))
