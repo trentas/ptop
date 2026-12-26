@@ -88,6 +88,31 @@ directly.
 - **Columns that do not fit go whole.** A row one column too wide wraps inside
   its panel and pushes the last rows out of it.
 
+### What F4 says of waits
+
+Two panels, two questions. **Blocked Now** (`Waits`, #244) is this instant: a
+hang never ends, so no total holds it. **Off-CPU** (`OffCPU`, #228) is a total
+over the last 10 readings.
+
+- **Idle-shaped waits go last, and muted**: a condition variable, a poll, a
+  sleep. A parked pool is always the longest wait there is, and longest first
+  alone put it above the hang. Within each group the longest is first.
+- **A deadlock is the one row no size drops.** The rest is cut from the bottom,
+  and the last row counts what is cut, the collector's own cut included.
+- **"≥" is a wait older than the attach**: the time since it, a lower bound.
+- **A missing owner says why, and an unreadable memory says that a deadlock
+  would not show.** Without that note, no cycle reads as no deadlock.
+- **A connection line says which side sent last.** A long poll looks the same as
+  a stuck request, so it is not colored as a fault.
+- **The off-CPU window is a sum of steps** between readings (`offCPUWindow`),
+  each against the highest total seen: a wait that ends during a reading is in
+  neither half, so a total can dip once. A step over 5s is a paused display, and
+  the window starts again; shown, it would be a spike nobody measured.
+- **A site that enters a cut list has no known past.** Its first value is its
+  baseline, and its time meanwhile is "in places not listed".
+- **`collector.WaitCallSite` picks the frame shown**, by the rules that name lock
+  and off-CPU sites, so F4 never names libc or the Go runtime.
+
 ### Sparklines
 
 Unicode braille, **two samples per cell** — each column filled from the bottom

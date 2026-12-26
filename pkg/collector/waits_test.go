@@ -370,3 +370,22 @@ func TestWaitsMuslOwner(t *testing.T) {
 		}
 	}
 }
+
+// The call site is past libc, a static binary's libc, the Go runtime and sync.
+func TestWaitCallSite(t *testing.T) {
+	for _, tc := range []struct {
+		stack []WaitFrame
+		want  string
+	}{
+		{[]WaitFrame{{Func: "__lll_lock_wait", Module: "/usr/lib/libc.so.6"}, {Func: "take", Module: "app"}, {Func: "main", Module: "app"}}, "take"},
+		{[]WaitFrame{{Func: "pthread_mutex_lock", Module: "app"}, {Func: "take", Module: "app"}}, "take"},
+		{[]WaitFrame{{Func: "runtime.futex"}, {Func: "sync.(*Mutex).Lock"}, {Func: "main.work"}}, "main.work"},
+		{[]WaitFrame{{Func: "runtime.futex"}, {Func: "runtime.mcall"}}, ""},
+		{nil, ""},
+	} {
+		got, ok := WaitCallSite(tc.stack)
+		if got.Func != tc.want || ok != (tc.want != "") {
+			t.Errorf("%v = %q %v, want %q", tc.stack, got.Func, ok, tc.want)
+		}
+	}
+}

@@ -651,3 +651,20 @@ func waitFDClassName(c uint32) string {
 	}
 	return bpf.FdClassName(c)
 }
+
+// WaitCallSite is the frame that says where a blocked thread waits: the first
+// from the leaf that is not the wait's machinery, by the rules that name a
+// contended lock and an off-CPU site. false when the stack holds nothing else:
+// a parked runtime thread, or a stack that was not read.
+func WaitCallSite(stack []WaitFrame) (WaitFrame, bool) {
+	for _, f := range stack {
+		if isLoaderModule(f.Module) || isLockInfraFunc(f.Func) || isOffCPUInfraFunc(f.Func) {
+			continue
+		}
+		if _, _, ok := libcPrimitive(f.Func); ok {
+			continue // a static binary's libc is in no module of its own
+		}
+		return f, true
+	}
+	return WaitFrame{}, false
+}

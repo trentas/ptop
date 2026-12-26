@@ -137,6 +137,11 @@ type ProcLifecycleMsg collector.ProcLifecycleEvent
 type SecurityMsg collector.SecurityEvent
 type LockGraphMsg []collector.LockEntry
 
+// WaitsMsg is the threads blocked right now (#244); OffCPUMsg the cumulative
+// totals of where asleep time went (#228).
+type WaitsMsg collector.Waits
+type OffCPUMsg collector.OffCPU
+
 // exportTickMsg fires periodically when continuous export is ON.
 type exportTickMsg time.Time
 
@@ -192,6 +197,9 @@ type Model struct {
 	ProcEvents     []collector.ProcLifecycleEvent // eBPF exec lineage (#60): fork/exec/exit, newest-first
 	SecurityEvents []collector.SecurityEvent      // eBPF security (#59): exec-maps + LSM denials, newest-first
 	LockGraph      []collector.LockEntry
+	Waits          *collector.Waits  // the last snapshot of blocked threads (#244); nil: none taken
+	OffCPU         *collector.OffCPU // the last cumulative reading (#228), for the export; nil: none taken
+	OffCPUWin      offCPUWindow      // its recent steps, for F4
 
 	// UI state
 	ActiveTab int
@@ -724,6 +732,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.LockGraph = []collector.LockEntry(v)
 		return m, m.waitBus()
 
+	case WaitsMsg:
+		w := collector.Waits(v)
+		m.Waits = &w
+		return m, m.waitBus()
+
+	case OffCPUMsg:
+		o := collector.OffCPU(v)
+		m.OffCPU = &o
+		m.OffCPUWin = m.OffCPUWin.add(o)
+		return m, m.waitBus()
+
 	case IOEBPFMsg:
 		s := collector.IOEBPFSnapshot(v)
 		m.IOStats.TopFiles = s.TopFiles
@@ -979,6 +998,55 @@ func simSyscallRows(now time.Time) []collector.SyscallEvent {
 	}
 }
 
+// simWaits is the demo's blocked threads: worker-1 behind the lock main holds,
+// a request with no reply, and two threads shaped like idle.
+func simWaits(now time.Time) *collector.Waits {
+	frame := func(fn, file string, line int) []collector.WaitFrame {
+		return []collector.WaitFrame{{Func: fn, File: file, Line: line, Module: "app"}}
+	}
+	peer := collector.WaitSocket{FD: 4, Remote: "10.0.1.5:5432", State: "ESTABLISHED", AgesKnown: true, UnsentBytes: 48 << 10}
+	return &collector.Waits{
+		Timestamp: now, ThresholdNs: 5e9, Threads: 5, BlockedTotal: 3,
+		Blocked: []collector.BlockedThread{
+			{TID: 5, Name: "http-pool", WaitedNs: 192e9, SinceAttach: true, Kind: collector.WaitKindPoll, Syscall: "epoll_wait"},
+			{TID: 4, Name: "gc", WaitedNs: 48e9, Kind: collector.WaitKindSleep, Syscall: "nanosleep"},
+			{TID: 2, Name: "worker-1", WaitedNs: 12.4e9, Kind: collector.WaitKindLock, Syscall: "futex", LockID: 1, Stack: frame("pool_acquire", "pool.c", 88)},
+		},
+		Locks: []collector.WaitLock{{ID: 1, Flavor: collector.LockFlavorMutex, OwnerTID: 1, Waiters: []int{2}}}, LocksTotal: 1,
+		Roots:   []collector.RootWait{{TID: 1, Name: "main", Running: true, Behind: 1}},
+		Pending: []collector.PendingConnection{{Kind: collector.PendingSentWithoutReply, WaitedNs: 7.1e9, Socket: peer}}, PendingTotal: 1,
+		Coverage: collector.WaitsCoverage{MemoryReadable: true, SocketsRead: true},
+	}
+}
+
+// simOffCPU adds the demo's off-CPU reading for at: totals that grow with time.
+func (m *Model) simOffCPU(at time.Time) {
+	up := at.Sub(m.StartedAt).Seconds() + 60
+	o := collector.OffCPU{Timestamp: at, Threads: 5}
+	for _, s := range []struct {
+		reason    collector.OffCPUReason
+		call, fd  string
+		fn, file  string
+		line      int
+		perS, len float64 // asleep per second of wall time, and one wait's length
+	}{
+		{collector.OffCPUPoll, "epoll_wait", "", "", "", 0, 1.0, 0.2},
+		{collector.OffCPULock, "futex", "", "", "", 0, 0.9, 0.01},
+		{collector.OffCPUSleep, "nanosleep", "", "gc_run", "gc.c", 41, 0.8, 0.1},
+		{collector.OffCPUNet, "read", "socket", "db_query", "db.c", 212, 0.5, 0.042},
+		{collector.OffCPUDisk, "fsync", "", "wal_sync", "wal.c", 97, 0.1, 0.018},
+	} {
+		n, ns := uint64(up*s.perS/s.len), uint64(up*s.perS*1e9)
+		o.Reasons = append(o.Reasons, collector.OffCPUReasonStat{Reason: s.reason, Count: n, SumNs: ns})
+		if s.reason != collector.OffCPULock {
+			o.Sites = append(o.Sites, collector.OffCPUSite{Reason: s.reason, Syscall: s.call, FDClass: s.fd,
+				Func: s.fn, File: s.file, Line: s.line, Count: n, SumNs: ns})
+		}
+	}
+	o.TotalSites = len(o.Sites)
+	m.OffCPU, m.OffCPUWin = &o, m.OffCPUWin.add(o)
+}
+
 // seedMockData fills every panel for the demo, so it does not start empty. It
 // runs only when nothing real is attached (Model.demo): with a real target a
 // subsystem that has no source shows why instead of invented data (#149).
@@ -1025,6 +1093,11 @@ func (m *Model) seedMockData() {
 		{TID: 3, Name: "worker-2", State: "running", CPUPct: 18},
 		{TID: 4, Name: "gc", State: "sleeping", Waiting: "nanosleep"},
 		{TID: 5, Name: "http-pool", State: "blocked", Waiting: "epoll_wait"},
+	}
+
+	m.Waits = simWaits(time.Now())
+	for i := offCPUWindowSteps; i >= 0; i-- {
+		m.simOffCPU(time.Now().Add(-time.Duration(i) * time.Second))
 	}
 
 	// I/O history
@@ -1189,6 +1262,8 @@ func (m *Model) tick() {
 // simulate advances the demo by one step.
 func (m *Model) simulate() {
 	r := m.rng
+	m.Waits = simWaits(time.Now())
+	m.simOffCPU(time.Now())
 
 	// CPU — only simulates if the real collector isn't running.
 	// When real, the field is fed via CpuMsg.
@@ -1568,6 +1643,10 @@ func busMsg(v interface{}) tea.Msg {
 		return NetErrorMsg(t)
 	case []collector.LockEntry:
 		return LockGraphMsg(t)
+	case collector.Waits:
+		return WaitsMsg(t)
+	case collector.OffCPU:
+		return OffCPUMsg(t)
 	case collector.SignalEvent:
 		return SignalMsg(t)
 	case collector.TLSPayload:
@@ -1707,7 +1786,7 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 	case collector.SubsystemCPUProf:
 		m.cpuProfSource, m.CPUSites = "", cpuSiteWindow{}
 	case collector.SubsystemOffCPU:
-		m.offCPUSource = ""
+		m.offCPUSource, m.OffCPU, m.OffCPUWin = "", nil, offCPUWindow{}
 	case collector.SubsystemDNS:
 		m.dnsSource = ""
 	case collector.SubsystemResolver:
@@ -1717,7 +1796,7 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 	case collector.SubsystemTLSVerify:
 		m.tlsVerifySource = ""
 	case collector.SubsystemWaits:
-		m.waitsSource = ""
+		m.waitsSource, m.Waits = "", nil
 	case collector.SubsystemThreads:
 		m.usingMockThreads, m.threadsSource, m.Threads = true, "", nil
 	case collector.SubsystemMemory:

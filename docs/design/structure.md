@@ -191,6 +191,8 @@ ptop/
 │       ├── syscall_failures.go    F2's failed calls: order by verdict, what is not counted or not shown (#326)
 │       ├── view_network.go        F3
 │       ├── view_threads.go        F4
+│       ├── blocked.go             F4's threads blocked right now: deadlocks, queues, owners, connections (#324)
+│       ├── offcpu_window.go       F4's asleep time over the last readings, by reason and site (#325)
 │       ├── view_io.go             F5
 │       ├── view_fd.go             F6
 │       ├── view_timeline.go       F7
