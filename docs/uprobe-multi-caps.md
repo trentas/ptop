@@ -155,7 +155,7 @@ environment does.
   `linux-6.6.y` and `linux-6.12.y`, and finds no `capable()` call of its own.
   A deployment must not assume either way: see below.
 - **The JVM itself.** The USDT case above is the shape of a HotSpot site,
-  with a semaphore. Temurin's sites have no semaphore (CLAUDE.md, #189), so it
+  with a semaphore. Temurin's sites have no semaphore (design/runtime-pauses.md, #189), so it
   would not exercise `ref_ctr_offsets` at all.
 - **A container with a default seccomp profile.** The privileged container
   and the runner VM have none. A runtime's profile is a gate of its own, above

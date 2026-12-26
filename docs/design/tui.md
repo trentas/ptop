@@ -1,0 +1,92 @@
+# TUI and visual reference
+
+## Visual reference
+
+`assets/mockup.jsx` contains the React prototype with all tabs implemented and
+simulated data. **Each Go view must faithfully reproduce the layout of the
+corresponding mockup.** Use it as the authoritative visual spec — if there's
+any doubt about layout, the mockup wins.
+
+`assets/screenshot-overview.txt` is a captured F1 dump, kept as a reference for
+what the view looks like. Two things about it that have caught people:
+
+- **Nothing compares against it.** `TestDumpFrames` in `internal/tui/dump_test.go`
+  only WRITES dumps, and only when `TUI_DUMP=1`; it is a generator, not an
+  assertion. Regenerate with
+  `TUI_DUMP=1 TUI_W=140 TUI_H=39 go test ./internal/tui -run TestDumpFrames`,
+  on Linux — a capture taken on the macOS port carries the libproc footer and a
+  `(?)` process name.
+- **It is a `--no-ebpf` capture**, so the panels that exist only with eBPF are
+  absent from it by construction: the Memory panel's heap detail (#53) and the
+  CPU panel's hot-function list (#125). `assets/mockup.jsx` is where those are
+  specified.
+
+Color palette (defined in `internal/tui/styles.go`):
+
+```
+bg:      #0e1014    bgPanel: #13161c    border:  #2a2d35
+dim:     #3a3d45    muted:   #5a5f72    text:    #c8ccd8
+bright:  #e8ecf5    green:   #4ade80    cyan:    #22d3ee
+amber:   #fbbf24    red:     #f87171    blue:    #60a5fa
+purple:  #a78bfa    pink:    #f472b6    orange:  #fb923c
+teal:    #2dd4bf
+```
+
+---
+
+
+## TUI conventions
+
+### Model
+
+The root `Model` is the single source of state. View functions are pure: they
+take `m Model, width, height int` and return `string`. No mutation, no
+internal state.
+
+Messages flow through `Update(msg tea.Msg)`:
+- `TickMsg`: render tick (FPS-bounded)
+- `CpuMsg`, `SyscallMsg`, `NetMsg`, `IOMsg`, `FDMsg`, `ThreadMsg`,
+  `TimelineMsg`: collector publish
+- `tea.WindowSizeMsg`: layout reflow
+- `tea.KeyMsg`: tab switch / pause / filter / snapshot / quit
+
+Collector values reach the model through **one** consumer, `waitBus` (#71),
+which reads the model's `collector.Bus` subscription and maps the value to a
+message with `busMsg`. Every collector case in `Update` re-arms that same
+command — there is no waiter per collector any more, and no case may read a
+collector channel directly: a collector hands out one shared channel, so a
+direct read would steal events from the gRPC stream and the JSONL export.
+`busMsg` demuxes on the value's own type, which is why a `TimelineEvent` from
+the fd collector and one from futex are the same message. A value it maps to
+nil (a per-allocation `HeapEvent`) is skipped inside the command, so the render
+loop never wakes for a payload no panel shows.
+
+### Layout
+
+Use `lipgloss.JoinHorizontal` / `lipgloss.JoinVertical` to compose panels.
+Every panel uses `internal/tui/panel.go` for its titled box. The root model
+distributes dimensions via `tea.WindowSizeMsg` — never query the terminal
+directly.
+
+### Sparklines
+
+Unicode braille, **two samples per cell** — each column filled from the bottom
+up, four levels (`⣀⣤⣶⣿` at equal heights).
+
+It used to claim eight levels per column, which braille cannot do: a cell is
+four rows tall. That ramp faked the extra four by spilling into the second
+column — a horizontal axis — so the height saturated at 57% of the scale, the
+top half of the scale filled *downwards* from the top, and the bottom-right dot
+was never lit at any level. Using the second column as the next SAMPLE instead
+gives four honest levels and twice the time resolution in the same width.
+`sparkline_test.go` pins all three defects. If vertical resolution ever matters
+more than time, the half-block ramp `▁▂▃▄▅▆▇█` is eight real levels at one
+sample per cell.
+`Sparkline(data []float64, width int, color lipgloss.Color) string` is pure
+and reused across views.
+
+### Width discipline
+
+The header and status bar must **never overflow the terminal width** — the
+line wraps and the rest of the TUI flips upside down. `header.go` shows the
+priority-based segment dropping pattern: copy it for any new dynamic strip.

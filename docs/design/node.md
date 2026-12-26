@@ -1,0 +1,394 @@
+# Node mode
+
+### Node mode: a recorder with no target (#214)
+
+`ptop --node --serve <addr>` records what every process on the machine does in
+a ring in memory, and sends a window of it when a client asks. Nothing else
+leaves ptop. It is not a collector: it has no pid, no `Set`, no bus, and a
+gRPC service of its own (`NodeRecorderService`). A client that expects
+`EventStream` gets Unimplemented, not an empty stream.
+
+- **Four hooks that fire rarely** (`node.bpf.c`): `sched_process_exec`,
+  `inet_sock_set_state`, a kprobe on `commit_creds` and `cgroup_mkdir`. None is
+  on the path of a syscall, a packet or a context switch. There is no target
+  filter to lean on, so a hook that runs often has no place here.
+- **Facts, not verdicts.** An interactive shell in a container is an exec with
+  a `tty` and a `pid_in_namespace` other than 1. A dropped binary is
+  `file_changed_after_start`: its file's ctime against the start of its pid
+  namespace's init. ptop says neither "shell" nor "malware".
+  - Since 6.13 the ctime's nanoseconds carry a flag of the kernel's in bit 31.
+    Left in, it moved an image's own program 2.1s on, past the start of a young
+    container: 3 runs of 3 read it as dropped.
+  - The arguments are never read. They hold passwords.
+- **Whose it is comes from the cgroup** (`owners`), as an id in the kernel and
+  a path in ptop.
+  - A cgroup made after the attach is learned from its `cgroup_mkdir` record,
+    which the ring delivers before anything that ran in it. That is what names
+    a container that is gone before anybody looks.
+  - One older than the recorder is found by a walk, through `/proc/1/root`: in
+    a container with the host's pid namespace, ptop's own mounts are the
+    container's. A hierarchy whose root is not inode 1 is a cgroup namespace's,
+    whose paths name other cgroups, and is refused.
+  - A pod's name is the kubelet's log directory's, `<namespace>_<name>_<uid>`.
+    No API server and no CRI socket.
+  - **An id with no path is `UNRESOLVED`, never the host's.** On a cgroup v1
+    host the unified id says nothing of the container, so a path that names no
+    container is unresolved there too.
+- **An accept has no process.** The handshake completes in softirq, where
+  current is anybody (#135). The socket's cgroup, inherited from the listener,
+  is what is known, and it is all the event says.
+- **A dump says what it covers** (`DumpHeader`). An absence is only readable
+  beside:
+  - `covered_from`: everything recorded since is held;
+  - `complete`: no part of the window is outside that, or lost;
+  - `losses`: what the kernel's ring had no room for, by kind, placed between
+    two readings of the counters a second apart;
+  - `unresolved`: events of the window that may be the pod's asked for.
+
+  A cgroup's creation lost leaves its events there and unresolved, so it does
+  not make a window incomplete.
+- **A dump reads the kernel's ring to its end first** (`Flush`). A client asks
+  because of what has just happened.
+- **No wakeup per record.** The reader polls every 100ms, and a record wakes it
+  only past a quarter of the 4 MiB ring, once a millisecond at most (#216's
+  rule). Woken per record, it cost the caller +10µs an exec and +12µs a
+  connection, against under 3 and ~0.6.
+- **The ring is packed bytes**, in segments with no pointers in them. An
+  allocation per event, and the GC's headroom over it, made 64 MiB of events
+  200 MiB of memory. With segments and GOGC at 20 it is 110.
+- **A hook that does not attach is a gap**, and the probe `partial`. Every
+  kprobe is one (#210), so node mode is always `partial` for `commit_creds`.
+- **The cost:** `bench/nodeload/run.sh`,
+  `bench/results/2026-12-24-aarch64-node-mode-cost.txt`.
+- **What it cannot say:**
+  - whether a connect was answered, and its local port, which the kernel picks
+    after the event;
+  - a capability exercised rather than gained, and an executable mapping: both
+    hook a path that runs often;
+  - the names behind connections (#217) and credential files read (#225).
+
+The selftest's `node` case makes two pods out of cgroups named as the kubelet
+names them. One is older than the recorder. The other is made after it and is
+gone before the dump, with its cgroup. It plants execs (an old program, one
+written after the pod began, with a terminal, as nobody), a setuid, connects
+and accepts, and runs the same program outside. It grades the pod's window
+exactly, kind by kind. A tracer on a one-page ring then grades the losses:
+connects read plus connects lost cover the 300 planted.
+
+On the arm64 dev host (7.3), 17 of 17. Each rule undone fails its own check:
+- no `cgroup_mkdir`: the pod that is gone has no name;
+- no walk: every event of the older pod is unresolved (10 checks);
+- the ctime flag left in: the image's programs read as dropped (4);
+- an accept given to the current task: a client on the host is the pod's (3);
+- losses not counted: 25 read and 0 lost, of 300;
+- every `commit_creds` recorded: 12 changes that changed nothing.
+
+No flush passes there by luck, and fails `internal/node`'s tests every run.
+
+### Node mode stays within a budget, and says what that cost (#220)
+
+An always-on recorder has two ways to fail: it takes the CPU of a node that is
+already short of it, or it protects itself by dropping, and the gap is later
+read as "nothing happened". So node mode has a budget (`--node-max-cpu`, 5% of
+one core; `--node-max-memory`, 160 MiB), and what it does to stay within it is
+an interval on the wire (`NodeShed`).
+
+- **What it costs is measured every second** (`govern`).
+  - The programs: each counts its runs and times one in 64, the gap drawn at
+    random (`node_cost`). Their cost is the runs at the mean of the timed ones,
+    per program, never pooled: an exec costs ten times a TCP transition. It
+    reads about a fifth under the kernel's own statistics, which also time the
+    accounting. `BPF_ENABLE_STATS` is not used: it slows every program on the
+    host.
+  - ptop: `getrusage`, and resident memory with the maps' memlock figure.
+- **One account decides** (`governor`): the debt is what was spent past the
+  budget and not yet earned back.
+  - Ten seconds' worth of the budget is let through as a burst. Past it, one
+    unit is shed, and the next only after as much again.
+  - A unit comes back once the debt is paid, the cooldown (30s) is over and
+    what is left on takes under half the budget. Paying first is what holds the
+    average since the start to the budget, whatever the load does. A moving
+    average did not: a two-second burst a minute, half the budget on average,
+    had the connections off half the time.
+  - Shed again soon after, the cooldown doubles, up to 16 minutes.
+- **The order** (`shedOrder`): DNS (#237), the rest of the failure class
+  (#234), connections, credential changes, execs. A cgroup's creation is never shed: it fires once a
+  container and names the rest.
+- **The hard stop:** three readings in a row over twice the budget take
+  everything but the execs at once. If the execs are the cost, three more take
+  them too.
+- **A shed is a detach,** so what is off costs the machine nothing. Its interval
+  opens before the detach and closes after the attach.
+- **A dump whose window overlaps one** lists it with its reason and is
+  `partial`. It is incomplete only for the kinds shed: the execs asked for
+  alone are still a whole window.
+- **A dump's own CPU is the client's.** ptop cannot tell it from the
+  recording's, and a client that asks without a pause costs it a whole core.
+  So while dumps run, ptop's cost is the records it read at the price a
+  reading with no dump in it gave (`price`). Counted as ptop's, the dumps kept
+  the connections off for ever. Not counted at all, they would have hidden a
+  flood.
+- **Memory over the budget shrinks the ring,** by a quarter at most a second.
+  The ring then covers less time, and `covered_from` says so. A ring that could
+  not fit its budget once full is refused at startup (`CheckMemory`).
+- **`--node --dry-run` prints** the budget, the method and the order. Every
+  dump carries them too (`NodeBudget`), with the last reading.
+
+The selftest's `nodebudget` case floods the host with connections from another
+process. It first reads what that costs with no limit, and grades the programs'
+runs (±2%) and time (±35%) against the kernel's statistics. The budget is then
+that cost over 2.6, so the flood is past the hard stop on any host. All along a
+client asks for dumps without a pause. It grades what is off and why, what the
+overlapping dump says, 20 execs planted meanwhile (all there), both hooks back
+after the flood, and 50 connects read whole after that. Each rule undone fails
+its own check:
+- dumps counted as ptop's cost: nothing comes back in 30s;
+- dumps hiding a flood: nothing is shed;
+- no hard stop: the credential changes stay on;
+- the sheds not put on the header: the overlap says nothing;
+- half the runs counted, or their time doubled: the kernel's statistics;
+- the execs first: 0 of the 20.
+
+`budget_test.go` drives the governor through an hour of each hostile load (a
+flood that never ends, one that swings about the limit, one that comes back as
+soon as it is watched for): the average stays under the budget, and it moves at
+most 40 times. `bench/nodeload/budget.sh` measures it from outside
+(`bench/results/2026-12-24-aarch64-node-budget.txt`).
+
+### What failed on a node, and counts that can be believed (#234)
+
+By the time somebody looks, the process has restarted and the connection is
+closed. `--events security-core,failure` (the default) also records what
+failed, in a ring of its own (16 MiB, `--node-failure-ring-bytes`), and
+`Summarize` answers "what failed in this pod between these two times" with
+counts.
+
+- **A record each, or a count.**
+  - A record: an exit with a code other than 0 or by a signal, the end of a
+    container's first process whatever its code, a signal, an OOM kill.
+  - What can repeat fast is counted in the kernel, by 10s interval
+    (`node_agg`): the exits with code 0, the signals a process raises on
+    itself, and the connections that failed. A crash loop's faults or a client
+    retrying a dead peer cannot fill the ring.
+  - An interval's rows are read once it is over, and filed in the ring by their
+    last failure. A window that reaches into the open one reads it as it is.
+- **The signals are a closed set:** the ones that end, stop or fault a process.
+  SIGURG, SIGPROF and SIGCHLD come by the thousand and are no failure.
+  - A SIGKILL the kernel sends to a process that is ending already is left out.
+    The end of a pid namespace's init sends one to each of its own threads.
+- **A connection's failure is `sk_err` at its CLOSE** (#236), in the hook node
+  mode has on `inet_sock_set_state`. A socket whose owner has closed it is left
+  out: nobody was left to see that error.
+- **An OOM victim's cgroup is read at its SIGKILL,** in the kernel. The mark
+  comes after, by a pid that may be gone when ptop looks. `internal/oom` judges
+  whose limit it was, with a baseline of every cgroup from the start, and a
+  cgroup made since at 0.
+- **A count is a number only when the whole window of its kind was recorded**
+  (`window.status`). So a 0 is a measurement. Otherwise there is no number, and
+  one reason:
+  - `NOT_COVERED`: the ring is younger than the window;
+  - `SHED`, `DISABLED`, `UNSUPPORTED_KERNEL`, `NOT_IMPLEMENTED`: not watched;
+  - `LOST`: records had no room, or the kernel skipped a program's run (#236),
+    which node mode's losses did not count before;
+  - `INTERVAL_CUT`: failures counted together lie across an edge of the window.
+    Only the first and the last have a time, so the count is between `at_least`
+    and `at_most`;
+  - `UNRESOLVED`: an event of the kind has no owner, and may be this one's;
+  - `UNKNOWN_WORKLOAD`: no such pod or cgroup was ever seen.
+
+  `at_least` is what was recorded.
+- **A workload that is named is in the answer** with or without events. A pod
+  counts all its containers, and a cgroup id all the cgroups below it. With none
+  named, every workload with an event is, up to 1,000.
+- **The summary holds no path, argument or address,** so it is what a consumer
+  can send off the machine. A failure's rows are closed fields and the
+  container's id. `Dump` has the rest, and sends the failure kinds only when
+  they are named: a client written before them reads the same dump.
+- **Kinds nobody records yet are listed** (failed syscalls, accept overflows,
+  node events, config swaps), so their absence is not read as nothing.
+- **It goes first** when the budget is spent (DNS, then the rest of it), before
+  the security core. Each unit
+  shed has let a burst through, so a flood's first minute can read a point or two
+  over the budget: 6.8% in 60s and 4.4% in 200s
+  (`bench/results/2026-12-24-aarch64-node-failures.txt`).
+- **What it cannot say:**
+  - An exit of 0 is counted, not named, unless it ended a container.
+  - A process killed before its cgroup's creation was read, on a machine that
+    lost that record, is unresolved.
+  - Two intervals are not told apart inside: 50 refused connects in one second
+    of ten read as 50 between a first and a last.
+
+The selftest's `nodefail` case has a pod plant each failure a distinct number
+of times: exits of code 7, by SIGTERM and of code 0, connects refused, given
+up and reset, resets of connections it had closed already, a second container
+OOM-killed at its own limit, and at last a SIGKILL of its entrypoint. The
+summary must give those numbers, by fields, and 0 for a pod that did nothing.
+Then a window older than the ring, one that begins between the refused connects,
+the class off, and how a process's end is told before 6.16.
+
+On the arm64 dev host (7.3), 24 of 24. Each rule undone fails its own check:
+- the kernel's SIGKILL to a process already ending, kept: 5 signals for 4, and
+  the entrypoint's SIGKILL reads as the kernel's;
+- a socket its owner had closed, counted: 14 resets for 5;
+- the errno ignored: the refused connects read as resets;
+- the counts of a window older than the ring, or of the class off: a number
+  where there is none;
+- an interval cut by the window's edge not bounded: 56 for "around 31";
+- no baseline of `memory.events.local`: the OOM kill's scope is unspecified;
+- every workload answered, asked for or not: one too many;
+- before 6.16, two last threads not told apart: 313 to 315 exits for 312, in 3
+  runs of 4. It is a race, so the case has 312 processes of 64 threads exit.
+
+### A trigger keeps the evidence of what comes and goes (#235)
+
+A client arms a condition on one pod or cgroup (`Arm`), and when it happens
+ptop keeps the window around it and may capture the process. It adds no hook:
+conditions are evaluated on the events node mode reads anyway.
+
+- **A closed set, and a refusal has a name.** Six kinds are evaluated: `exit`,
+  `signal_received`, `oom_kill`, `connect_failure`, `reset_received`,
+  `dns_failure`. The rest
+  of the issue's table is in the enum and refused, `UNSUPPORTED`; `ListTriggers`
+  lists both.
+  - A refusal is a gRPC status with an `ErrorInfo` whose reason is one of
+    `ArmResponse`'s.
+  - A field this ptop does not know is refused (`UNKNOWN_FIELD`), read from the
+    message's unknown fields: a newer client's parameter would otherwise be
+    dropped in silence.
+  - So is a pod or a cgroup that is not on the node: a mistyped one would wait
+    for ever.
+- **A failure counted in the kernel fires on its open interval.** Refused
+  connects are counted for 10s (#234), so the reading made every second looks
+  at the counts that have not ended.
+  - The same row is read again and again. What has fired already is told by its
+    last occurrence on the kernel's clock. On the wall clock it moved by
+    microseconds a reading, and one failure fired twice.
+- **The window is kept by copying, not by pinning.** At the fire, the ring's
+  events of the window are taken. From then to its end each event that is filed
+  goes to the open windows too, and what is still being counted is read as it
+  closes. So nothing is in it twice, whatever the ring evicts meanwhile.
+  - Its events are the trigger's workload's, and the unresolved ones.
+  - 2 MiB a window and 8 MiB in all, reports included. What had no room is
+    counted, and a window dropped for newer ones says so.
+  - `covered_from` is the ring's at the fire. A window that begins before it is
+    incomplete.
+- **A capture is `ptop --for` in a process of its own** (`capture.go`). Inside
+  the recorder its symbol tables would have stayed in the heap, over the memory
+  budget, and its CPU could not be told from the recorder's.
+  - The default probes run on no syscall, allocation or packet: 0.83s of CPU
+    and 75 MiB over 30s.
+  - Its programs' run time is the kernel's own (`BPF_ENABLE_STATS`), on only
+    while a capture runs, and read from the child's fdinfo.
+  - Its memory is read from its `/proc` while it runs. `rusage`'s peak starts at
+    the parent's: a `/bin/true` started by a 200 MiB process reads 202 MiB.
+  - It is of the event's process, checked against its start time, in the host's
+    pid namespace. A counted failure names none, and the capture is of its
+    cgroup. After an exit or an OOM kill it is skipped.
+- **The capture pays before the recording does.** It is admitted only if what
+  the last one took fits in what the governor has left, and the memory in what
+  is not used. With the rings full it does not fit the default budget. Where the
+  budget would shed a kind of event, a running capture is ended first
+  (`governor.spare`), and its report covers what it saw.
+- **A class that is off is lent.** With `enable_collectors` the failure class is
+  turned on for the trigger and off again once no trigger is left. Without it
+  the trigger is refused, `COLLECTOR_OFF`.
+- **What it cannot say:**
+  - An event whose cgroup is unresolved fires nothing.
+  - What a capture's programs cost in its last second is not counted.
+
+The selftest's `nodetrigger` case arms nine triggers and has a pod plant each
+condition. Each plant must fire what waits for it and no other. A flood then
+turns the ring over, and the window must still hold what came before and after.
+The pods' uids are the run's own: two runs at once read each other's events
+otherwise.
+
+On the arm64 dev host (7.3), 22 of 22. Each rule undone fails its own check:
+- the workload ignored: the other pod's trigger fires on this one's exits;
+- the signal ignored: a death by SIGUSR1 fires the SIGTERM's;
+- no maximum: a third fire of a trigger that has two;
+- the open interval not read: the refused connects fire nothing in 4s;
+- the ring's events not taken, or those after the fire: 0 or 1 of 3 exits;
+- the coverage read at the window's end: it begins after the fire;
+- the other workloads' events kept: 5 in the window;
+- no memory check: the capture is run where it does not fit;
+- the class not given back, or no TTL: still on past the TTL.
+
+Sixteen armed triggers cost ptop 0.6µs a failed exit and 0.14µs a refused
+connect, and the target nothing
+(`bench/results/2026-12-24-aarch64-node-triggers-cost.txt`).
+
+### DNS on a node (#237)
+
+Node mode records the DNS queries that failed (`dns_failure`), of every process,
+in the failure class. The rules that say what became of a query are target
+mode's (`dnsAgg`), over other hooks.
+
+- **`fentry`/`fexit` on the four UDP functions** (`nodedns.bpf.c`), measured
+  against the rest (`bench/dnshook`, on the thread that makes the call):
+
+  | hook | another UDP datagram | TCP | any other syscall |
+  |---|---|---|---|
+  | cgroup_skb | +45ns | +60ns, ~1.5% of bulk | 0 |
+  | raw_syscalls | +105ns | +95ns | +75ns |
+  | kprobe, kretprobe | +395ns | 0 | 0 |
+  | fentry, fexit | +100ns | 0 | 0 |
+
+  A cgroup program is the cheapest for UDP. It runs for every packet, needs
+  `CAP_NET_ADMIN`, could drop one, and has no process on receive. Here current is
+  who asked, so a node-local cache's leg to its upstream is its own cgroup's.
+- **The port is the filter.** There is no target. A datagram whose port is not 53
+  is let go before anything of the process's is read, and the helper guard holds
+  every read of user memory to a hit in `node_dns_ports`.
+- **It is a lane of its own** (`nodeDNS`): a collection, a ring and a reader. A
+  kernel that refuses it loses DNS alone. arm64 has no BPF trampolines before 6.4,
+  so there the probe says `DNS not attached`, and the kind is
+  `UNSUPPORTED_KERNEL`.
+- **A name that did not exist is a failure once it is told from a step of a
+  walk:** 2s after its answer, 10s at most (`DNSHeldMost`). A count with one of
+  those in its window has no number (`UNDECIDED`, `at_most`), and a dump is
+  incomplete (`DumpHeader.undecided`).
+- **Past 1,000 queries a second** (`NodeDNSLimit`) a part is followed. It is
+  drawn by the cgroup, the name's first label and the second, so a walk is
+  followed whole or not at all. Each carries how many it stands for. The count is
+  then absent (`SAMPLED`), beside `at_least` and `estimated`.
+- **A message lost makes the queries under way unknown.** An answer that was not
+  seen would read as a timeout. So a loss lets go of all of them
+  (`dnsLane.forget`), and spoils the counts from 10s before it to 5s after. A
+  run the kernel skipped is such a loss (#236). On a preemptible kernel, a machine
+  with much UDP can have one often.
+- **Its shed goes last.** A trampoline takes ~0.1s to come off, and there are
+  four. The sheds of one reading open at one instant, and DNS is detached after
+  the rest.
+- **An argument is read at a fixed offset** (`arg`). clang loaded two of them
+  through one moved pointer, and the verifier refused that up to 6.6. The kernel
+  matrix found it: 7.3 loads either.
+- **What it cannot say:**
+  - DNS over TCP, TLS or HTTPS is not read. A truncated answer ends its query.
+  - A send that fails reads as a timeout.
+  - A walk that crosses a second's edge while sampled can read as a failure. So
+    can a cache's own walk whose last step it had in its cache.
+  - A query sent before the attach is not known.
+- **The cost** (`bench/results/2026-12-24-aarch64-node-dns-cost.txt`): ~3.8µs a
+  query and its answer at 500 a second, ~125ns another datagram, nothing on
+  TCP. ptop: 1.1 to 1.6% of a core at 500 queries a second.
+
+The selftest's `nodedns` case has a pod ask planted resolvers by each shape of
+call (connected and not, IPv4, IPv6 and mapped, `readv`), a cache in a pod of its
+own, and a pod whose names all exist. It grades every failure by outcome and type
+in a summary, each leg to its own pod, zeros, no name in the summary and no
+answered address anywhere, the count before it is decided, the trigger, a ring of
+one page with its reader held, and 3,000 failures past a limit of 200 a second.
+The recorder sees the whole machine, so a round in which the kernel skipped a run
+is taken again (`grader.again`), three times at most.
+
+On the arm64 dev host (7.3), 12 of 12. Each rule undone fails its own check:
+- a mapped address counted at both functions: 38 failures for 33;
+- a buffer the iterator has left behind, or a socket's resolver not kept: the
+  pod's outcomes;
+- an unreadable answer, or a failed read, not said: timeouts;
+- a walk's steps taken as failures: 59 for 33;
+- the draw by more than the first label: 74 steps read as failures;
+- the factor, or what was left out, not said: 546 or 540 for 3,000;
+- a loss not counted: a count where there is none; not forgotten: 10 timeouts;
+- a sample taken for a loss: none of the names that did not exist;
+- undecided not said: 26 for 31.
