@@ -180,8 +180,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 				sourceStyle.Render(" — enable with --tls or --tls-classify")
 		}(),
 		statusRowSrc("threads", srcThreads, m.threadsSource),
-		// Where the asleep time went (#228) is eBPF-only, never simulated,
-		// and has no panel yet: it rides the stream, the export and --for.
+		// Where the asleep time went (#228), F4: eBPF-only.
 		statusRowProbe("offcpu", collector.SubsystemOffCPU, m.offCPUSource,
 			"needs eBPF (sched_switch classifier, BTF)"),
 		// The DNS queries and what became of each (#237): eBPF-only, no panel
@@ -198,7 +197,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 			"needs eBPF (raw_syscalls, BTF)"),
 		statusRowProbe("tlsverify", collector.SubsystemTLSVerify, m.tlsVerifySource,
 			"needs eBPF (uprobes on libssl or crypto/tls)"),
-		// The threads blocked right now (#244): eBPF-only, no panel yet.
+		// The threads blocked right now (#244), F4: eBPF-only.
 		statusRowProbe("waits", collector.SubsystemWaits, m.waitsSource,
 			"needs eBPF (task iterator, BTF)"),
 		statusRowSrc("io-wait", srcIOWait, sourceProcOrEmpty(!m.usingMockIOWait)),

@@ -62,7 +62,7 @@ func TestRenderLockGraphShowsCallSite(t *testing.T) {
 		Func: "acquireSlot", File: "/build/pool.go", Line: 42, Module: "app", StackID: 7,
 	}}
 
-	out := renderLockGraph(m, 60)
+	out := renderLockGraph(m, 60, 5)
 	for _, want := range []string{"acquireSlot", "↑42", "3.2ms", "tid=1247"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lock graph missing %q:\n%s", want, out)

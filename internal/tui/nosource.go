@@ -34,6 +34,8 @@ const (
 	srcIOWait
 	srcIOFiles
 	srcLocks
+	srcWaits
+	srcOffCPU
 )
 
 // noSource reports whether ps has no source to show, and why. A subsystem the
@@ -65,6 +67,10 @@ func (m Model) noSource(ps panelSource) (string, bool) {
 		// A lock graph in the model came from the futex probe, so it proves a
 		// source the static label may not know about.
 		mock, probe, platformGone = m.locksSource == "" && len(m.LockGraph) == 0, collector.SubsystemFutex, locksUnavailable
+	case srcWaits:
+		mock, probe = m.waitsSource == "" && m.Waits == nil, collector.SubsystemWaits
+	case srcOffCPU:
+		mock, probe = m.offCPUSource == "" && m.OffCPU == nil, collector.SubsystemOffCPU
 	}
 	if platformGone {
 		return "not available on macOS (see #22)", true

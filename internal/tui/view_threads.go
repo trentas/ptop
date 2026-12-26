@@ -18,48 +18,109 @@ func renderThreadsView(m Model, w, h int) string {
 	leftW := w * 2 / 3
 	rightW := w - leftW
 
-	// Reserve ~5 lines for the lock graph (title + 3-4 lines)
-	lockH := 5
-	if len(m.LockGraph) > 4 {
-		lockH = 6
+	// Left: every thread over the ones blocked right now. Right: where the
+	// asleep time went over the lock stream.
+	blockedH, blocked := blockedPanel(m, leftW, h)
+	threadsH := h - blockedH
+
+	// The lock graph takes a third of what is left, and one row at the least.
+	inner := threadsH - 3
+	lockH := clampInt(inner/3, 1, 5)
+	gap := "\n"
+	tableH := inner - lockH
+	if inner >= 9 {
+		gap, tableH = "\n\n", tableH-1
 	}
-	body := m.orNoSource(srcThreads, leftW-2, h-3-lockH, func() string {
-		return renderThreadTable(m.Threads, m.threadsSource == "eBPF", leftW-2, h-3-lockH)
-	}) +
-		"\n\n" +
-		renderLockGraph(m, leftW-2)
+	body := m.orNoSource(srcThreads, leftW-2, tableH, func() string {
+		return renderThreadTable(m.Threads, m.threadsSource == "eBPF", leftW-2, tableH)
+	}) + gap + renderLockGraph(m, leftW-2, lockH)
 
-	threads := Panel("Thread State", body, leftW, h)
+	left := lipgloss.JoinVertical(lipgloss.Left, Panel("Thread State", body, leftW, threadsH), blocked)
 
+	offH, off := offCPUPanel(m, rightW, h)
 	stream := Panel("Lock Events",
-		renderTimelineCompact(filterTimelineByCategory(m.Timeline, "lock"), rightW-2, h-3),
-		rightW, h)
+		renderTimelineCompact(filterTimelineByCategory(m.Timeline, "lock"), rightW-2, h-offH-3),
+		rightW, h-offH)
 
-	return lipgloss.JoinHorizontal(lipgloss.Top, threads, stream)
+	return lipgloss.JoinHorizontal(lipgloss.Top, left, lipgloss.JoinVertical(lipgloss.Left, off, stream))
+}
+
+func clampInt(v, lo, hi int) int { return maxInt(lo, minInt(v, hi)) }
+
+// blockedPanel is the Blocked Now panel in a column w by h and its height: what
+// it needs, at most two fifths, and half when a thread holds others back.
+func blockedPanel(m Model, w, h int) (int, string) {
+	const title = "Blocked Now"
+	if reason, none := m.noSource(srcWaits); none {
+		ph := minInt(6, h*2/5+1)
+		return ph, Panel(title, renderNoSource(reason, w-2, ph-3), w, ph)
+	}
+	if m.Waits == nil {
+		return 4, Panel(title, MutedStyle.Render("(waiting for a reading)"), w, 4)
+	}
+	b := buildBlocked(m, w-2)
+	most := h * 2 / 5
+	if len(b.cycles)+len(b.roots) > 0 {
+		most = h / 2
+	}
+	ph := minInt(3+b.height(), maxInt(most, 5))
+	return ph, Panel(title, renderBlocked(b, w-2, ph-3), w, ph)
+}
+
+// offCPUPanel is the Off-CPU panel in a column w by h, and its height.
+func offCPUPanel(m Model, w, h int) (int, string) {
+	const title = "Off-CPU"
+	if reason, none := m.noSource(srcOffCPU); none {
+		ph := maxInt(h*2/5, 6)
+		return ph, Panel(title, renderNoSource(reason, w-2, ph-3), w, ph)
+	}
+	s := m.OffCPUWin.fold()
+	ph := offCPUHeight(s, h)
+	return ph, Panel(title, renderOffCPU(s, w-2, ph-3), w, ph)
 }
 
 // renderLockGraph: compact list of the most contended futexes in the current
 // window. On macOS the lock graph has no Tier 1 source at all (no public
 // __ulock_wait hook); on Linux the futex probe can be off or fail to attach.
 // Either way it says so: "no contention detected" is a reading only the probe
-// can take (#149).
-func renderLockGraph(m Model, w int) string {
-	title := MutedStyle.Render("lock graph (futex)")
+// can take (#149). It fits in h rows: with one, that is the most contended lock.
+func renderLockGraph(m Model, w, h int) string {
+	const title = "lock graph (futex)"
+	say := func(what string) string {
+		if h < 2 {
+			return MutedStyle.Render(truncate(title+": "+what, w))
+		}
+		return MutedStyle.Render(truncate(title, w)) + "\n" + MutedStyle.Render(truncate(what, w))
+	}
 	if locksUnavailable {
-		return title + "\n" + renderUnavailableInline("not available on macOS — see ?")
+		return say("not available on macOS — see ?")
 	}
 	if reason, none := m.noSource(srcLocks); none {
-		return title + "\n" + MutedStyle.Render(truncate("○ no source — "+reason, w))
+		return say("○ no source — " + reason)
 	}
 	if len(m.LockGraph) == 0 {
-		return title + "\n" + MutedStyle.Render("(no contention detected)")
+		// The probe counts the waits that begin while it watches. A thread
+		// stuck since before the attach began none.
+		if m.Waits != nil {
+			for _, b := range m.Waits.Blocked {
+				if b.Kind == collector.WaitKindLock || b.Kind == collector.WaitKindFutexUnclassified {
+					return say("(no new wait seen; threads already stuck: Blocked Now)")
+				}
+			}
+		}
+		return say("(no contention detected)")
+	}
+	if h < 2 {
+		return renderLockLine(m.LockGraph[0], w)
 	}
 
-	lines := []string{title}
-	for i, e := range m.LockGraph {
-		if i >= 4 { // 4 entries fit comfortably
-			break
-		}
+	n := minInt(len(m.LockGraph), h-1)
+	head := title
+	if n < len(m.LockGraph) {
+		head += fmt.Sprintf(" · %d of %d", n, len(m.LockGraph))
+	}
+	lines := []string{MutedStyle.Render(truncate(head, w))}
+	for _, e := range m.LockGraph[:n] {
 		lines = append(lines, renderLockLine(e, w))
 	}
 	return strings.Join(lines, "\n")

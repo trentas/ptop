@@ -555,28 +555,54 @@ func renderThreadTable(threads []collector.ThreadInfo, offKnown bool, w, h int) 
 	const cpuW = 5
 	const offW = 5
 	const runqW = 5
-	const waitW = 18
-	barW := w - 2 - nameW - stateW - cpuW - offW - runqW - waitW - 7
+	// Columns that do not fit go whole, the least telling first: the bar repeats
+	// ON%, and the glyph the state. WAITING ON takes what is left.
+	waitW := 18
+	showState, showRunq, showOff := true, true, true
+	barW := w - 2 - nameW - stateW - cpuW - offW - runqW - waitW - 6
 	if barW < 5 {
-		barW = 5
+		barW = 0
+		waitW = w - 2 - nameW - stateW - cpuW - offW - runqW - 5
+		for _, c := range []struct {
+			show *bool
+			w    int
+		}{{&showState, stateW}, {&showRunq, runqW}, {&showOff, offW}} {
+			if waitW < 8 {
+				*c.show = false
+				waitW += c.w + 1
+			}
+		}
+	}
+	row := func(name, state, bar, on, off, runq, wait string) string {
+		parts := []string{name}
+		for _, c := range []struct {
+			show bool
+			text string
+		}{{showState, state}, {barW > 0, bar}, {true, on}, {showOff, off}, {showRunq, runq}, {waitW > 0, wait}} {
+			if c.show {
+				parts = append(parts, c.text)
+			}
+		}
+		return panelRow(parts...)
+	}
+	// The last row counts the threads that do not fit, when there is room to.
+	room := len(threads)
+	if h > 0 {
+		room = h - 1
+		if room < len(threads) && h >= 4 {
+			room--
+		}
 	}
 
 	rightCol := func(s string) string {
 		return lipgloss.NewStyle().Width(cpuW).Background(ColorPanel).Align(lipgloss.Right).Render(s)
 	}
-	header := MutedStyle.Render(
-		padRight("  NAME", 2+nameW) + " " +
-			padRight("STATE", stateW) + " " +
-			padRight("CPU", barW) + " " +
-			rightCol("ON%") + " " +
-			rightCol("OFF%") + " " +
-			rightCol("RUNQ%") + " " +
-			padRight("WAITING ON", waitW),
-	)
+	header := MutedStyle.Render(row(padRight("  NAME", 2+nameW), padRight("STATE", stateW), padRight("CPU", barW),
+		rightCol("ON%"), rightCol("OFF%"), rightCol("RUNQ%"), padRight(truncate("WAITING ON", waitW), waitW)))
 
 	lines := []string{header}
 	for _, t := range threads {
-		if h > 0 && len(lines) >= h-1 {
+		if len(lines) > room {
 			break
 		}
 		glyph, color := threadStateGlyph(t.State)
@@ -619,8 +645,10 @@ func renderThreadTable(threads []collector.ThreadInfo, offKnown bool, w, h int) 
 		}
 		waitStr := lipgloss.NewStyle().Foreground(waitColor).Background(ColorPanel).Width(waitW).Render(truncate(wait, waitW))
 
-		lines = append(lines, panelRow(gly+name, state, bar, cpuStr, offStr, runqStr, waitStr))
-
+		lines = append(lines, row(gly+name, state, bar, cpuStr, offStr, runqStr, waitStr))
+	}
+	if n := len(threads) - (len(lines) - 1); n > 0 && len(lines) < h {
+		lines = append(lines, MutedStyle.Render(fmt.Sprintf("+ %d more thread%s", n, plural(n))))
 	}
 	return strings.Join(lines, "\n")
 }

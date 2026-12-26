@@ -55,6 +55,26 @@ function useSimulatedData() {
     { syscall:"openat",  errno:"ENOENT",     on:"unclassified",    count:6,  last:"08:35:54", verdict:"undetermined" },
     { syscall:"read",    errno:"EAGAIN",     on:"socket nonblock", count:41, last:"08:35:57", verdict:"expected"     },
   ];
+  // The last snapshot of blocked threads (#244). "≥": asleep since before the attach.
+  const blocked = {
+    deadlocks:[], status:"3 of 5 threads asleep for 5s or more · 08:35:59", queues:["1 thread behind main(1): running"],
+    threads:[
+      { name:"worker-1(2)",  kind:"lock",  waited:"12.4s",  on:"held by main(1) · pool_acquire (pool.c:88)" },
+      { name:"http-pool(5)", kind:"poll",  waited:"≥3m12s", on:"epoll_wait", idle:true },
+      { name:"gc(4)",        kind:"sleep", waited:"48.0s",  on:"nanosleep",  idle:true },
+    ],
+    pending:["conn 10.0.1.5:5432: sent, not acknowledged for 7.1s"],
+  };
+  // Asleep time over the last 10s (#228): seconds and waits that ended.
+  const offCpu = {
+    reasons:[ { reason:"poll", s:10, n:50 }, { reason:"lock", s:9, n:900 }, { reason:"sleep", s:8, n:80 }, { reason:"net", s:5, n:119 }, { reason:"disk", s:1, n:56 } ],
+    sites:[
+      { reason:"poll",  site:"(no call site)",      call:"epoll_wait",  s:10 },
+      { reason:"sleep", site:"gc_run (gc.c:41)",    call:"nanosleep",   s:8  },
+      { reason:"net",   site:"db_query (db.c:212)", call:"read socket", s:5  },
+      { reason:"disk",  site:"wal_sync (wal.c:97)", call:"fsync",       s:1  },
+    ],
+  };
   // Network throughput trend. Derived from the cumulative per-connection
   // counters the table below shows — a total cannot show a transfer starting
   // or stopping, which is what this row is for.
@@ -173,7 +193,7 @@ function useSimulatedData() {
     return ()=>clearInterval(iv);
   },[]);
 
-  return { tick, cpuHistory, cpuSites, syscallCounts, syscallAvgNs, syscallFailures, netEvents, netTxHistory, netRxHistory, memStats, threads, ioReadHistory, ioWriteHistory, ioFiles, ioTotals, ioLatencyBuckets, fds, fdCountHistory, fdEvents, timeline, activeTab, setActiveTab };
+  return { tick, cpuHistory, cpuSites, syscallCounts, syscallAvgNs, syscallFailures, blocked, offCpu, netEvents, netTxHistory, netRxHistory, memStats, threads, ioReadHistory, ioWriteHistory, ioFiles, ioTotals, ioLatencyBuckets, fds, fdCountHistory, fdEvents, timeline, activeTab, setActiveTab };
 }
 
 // ─── Shared primitives ────────────────────────────────────────────────────────
@@ -567,9 +587,14 @@ function NetworkView({ data }) {
 
 function ThreadView({ data }) {
   const sc=s=>s==="running"?COLORS.green:s==="blocked"?COLORS.red:COLORS.muted;
+  const { blocked, offCpu }=data;
+  // Polls, timers and condition variables are shaped like idle: muted, never an alarm.
+  const oc={ lock:COLORS.amber, disk:COLORS.orange, net:COLORS.cyan, fault:COLORS.pink, poll:COLORS.muted, sleep:COLORS.muted };
+  const total=offCpu.reasons.reduce((s,x)=>s+x.s,0);
   return (
     <div style={{ display:"flex", flex:1, gap:1, overflow:"hidden", padding:1 }}>
-      <Box title="▸ Thread State" flex={2}>
+      <div style={{ display:"flex", flexDirection:"column", flex:2, gap:1 }}>
+      <Box title="▸ Thread State" flex={3}>
         <div style={{ padding:"8px 12px", display:"flex", flexDirection:"column", gap:8 }}>
           <div style={{ display:"flex", fontSize:9, color:COLORS.muted, gap:8 }}><span style={{ width:14 }}> </span><span style={{ width:80 }}>NAME</span><span style={{ width:70 }}>STATE</span><span style={{ flex:1 }}>CPU</span><span style={{ width:100 }}>WAITING ON</span></div>
           {data.threads.map(t=>(
@@ -592,7 +617,36 @@ function ThreadView({ data }) {
           </div>
         </div>
       </Box>
-      <Box title="▸ Lock Events" flex={1}><Timeline events={data.timeline.filter(e=>e.cat==="lock")}/></Box>
+      {/* The threads asleep at this instant (#244): deadlocks in red, then queues, then threads, then connections with no reply. */}
+      <Box title="▸ Blocked Now" flex={2}>
+        <div style={{ padding:"6px 12px", fontSize:10, lineHeight:1.7, color:COLORS.text }}>
+          {blocked.deadlocks.map(d=><div key={d} style={{ color:COLORS.red }}>deadlock: {d}</div>)}
+          <div style={{ color:COLORS.muted }}>{blocked.status}</div>
+          {blocked.queues.map(q=><div key={q} style={{ color:COLORS.amber }}>{q}</div>)}
+          {blocked.threads.map(t=>(
+            <div key={t.name} style={{ display:"flex", gap:8, color:t.idle?COLORS.muted:COLORS.text }}><span style={{ width:110 }}>{t.name}</span><span style={{ width:60, color:t.idle?COLORS.muted:oc[t.kind]||COLORS.text }}>{t.kind}</span><span style={{ width:56, textAlign:"right" }}>{t.waited}</span><span style={{ flex:1 }}>{t.on}</span></div>
+          ))}
+          {blocked.pending.map(p=><div key={p}>{p}</div>)}
+        </div>
+      </Box>
+      </div>
+      <div style={{ display:"flex", flexDirection:"column", flex:1, gap:1 }}>
+      {/* Where the asleep time of the last 10s went (#228), by reason and by call site. */}
+      <Box title="▸ Off-CPU" flex={3}>
+        <div style={{ padding:"6px 12px", fontSize:10, lineHeight:1.7 }}>
+          <div style={{ color:COLORS.muted }}>{total.toFixed(2)}s asleep in 10s · {data.threads.length} threads</div>
+          {offCpu.reasons.map(x=>(
+            <div key={x.reason} style={{ display:"flex", alignItems:"center", gap:6 }}><span style={{ width:40, color:oc[x.reason] }}>{x.reason}</span><div style={{ flex:1, height:8, backgroundColor:COLORS.bg }}><div style={{ width:`${x.s/total*100}%`, height:"100%", backgroundColor:oc[x.reason] }}/></div><span style={{ width:44, textAlign:"right", color:COLORS.text }}>{x.s.toFixed(2)}s</span><span style={{ width:28, textAlign:"right", color:COLORS.muted }}>{(x.s/total*100).toFixed(0)}%</span><span style={{ width:36, textAlign:"right", color:COLORS.muted }}>×{x.n}</span></div>
+          ))}
+          <div style={{ color:COLORS.muted }}>where</div>
+          {offCpu.sites.map(x=>(
+            <div key={x.site} style={{ display:"flex", gap:6 }}><span style={{ flex:1, color:oc[x.reason] }}>{x.site}</span><span style={{ width:80, color:COLORS.muted }}>{x.call}</span><span style={{ width:44, textAlign:"right", color:COLORS.text }}>{x.s.toFixed(2)}s</span></div>
+          ))}
+          <div style={{ color:COLORS.muted }}>· lock sites: see the lock graph</div>
+        </div>
+      </Box>
+      <Box title="▸ Lock Events" flex={2}><Timeline events={data.timeline.filter(e=>e.cat==="lock")}/></Box>
+      </div>
     </div>
   );
 }
