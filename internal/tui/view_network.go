@@ -59,10 +59,12 @@ func renderNetworkView(m Model, w, h int) string {
 	// connections there are. The summary line can, and it is the only place
 	// the states are counted. It costs the table a row, so it is dropped when
 	// that would leave the header with nothing under it.
-	connBody := renderNetMini(m.NetConns, leftW-2, leftHs[1]-3, true)
-	if summary := renderNetConnSummary(m.NetConns, leftW-2); summary != "" && leftHs[1]-3 >= 3 {
-		connBody = summary + "\n" + renderNetMini(m.NetConns, leftW-2, leftHs[1]-4, true)
-	}
+	connBody := withNote(m.connsLostNote(), leftW-2, leftHs[1]-3, func(h int) string {
+		if summary := renderNetConnSummary(m.NetConns, leftW-2); summary != "" && h >= 3 {
+			return summary + "\n" + renderNetMini(m.NetConns, leftW-2, h-1, true)
+		}
+		return renderNetMini(m.NetConns, leftW-2, h, true)
+	})
 	conns := Panel("Active Connections", connBody, leftW, leftHs[1])
 
 	anomalies := Panel("Anomalies",

@@ -932,7 +932,9 @@ export default function App() {
         <span><span style={{ color:COLORS.cyan }}>s</span> snapshot</span>
         <span><span style={{ color:COLORS.cyan }}>e</span> export</span>
         <div style={{ flex:1 }}/>
-        <span style={{ color:COLORS.dim }}>eBPF kernel 6.8 · sampling 100Hz · overhead &lt;0.5%</span>
+        {/* From 1% of the target's CPU, or half of --overhead-budget (#334). It outlives the source label on a narrow bar. */}
+        <span style={{ color:COLORS.amber }}>heap probe ~4.2% of target CPU (budget 5%)</span>
+        <span style={{ color:COLORS.dim }}>eBPF · kernel 6.8</span>
       </div>
     </div>
   );

@@ -68,6 +68,9 @@ type SnapshotData struct {
 	GoPauses       *collector.PauseHistogram      `json:"go_pauses,omitempty"`
 	JVMSafepoints  *collector.PauseHistogram      `json:"jvm_safepoints,omitempty"`
 	JVMCollections *collector.PauseHistogram      `json:"jvm_collections,omitempty"`
+	CaptureCost    *collector.CaptureCost         `json:"capture_cost,omitempty"`   // estimates (#154)
+	IOLost         *collector.IORingLost          `json:"io_lost,omitempty"`        // absent: nothing lost
+	LifecycleLost  *collector.LifecycleLost       `json:"lifecycle_lost,omitempty"` // absent: nothing lost, or no reading
 	NetConns       []collector.NetConn            `json:"network_connections"`
 	NetErrors      []collector.NetError           `json:"network_errors"`
 	MemStats       collector.MemStats             `json:"memory"`
@@ -133,6 +136,9 @@ func buildSnapshot(m Model) Snapshot {
 			OffCPU:         m.OffCPU,
 			Waits:          m.Waits,
 			Host:           lastOf(m.HostTrail),
+			CaptureCost:    nonZero(m.Cost.last, m.Cost.last.Timestamp.IsZero()),
+			IOLost:         nonZero(m.IOLost, m.IOLost == collector.IORingLost{}),
+			LifecycleLost:  nonZero(m.LifecycleLost, m.LifecycleLost.RingLost+m.LifecycleLost.Untracked == 0),
 			RunqLatency:    lastOf(m.RunqTrail),
 			GoPauses:       lastOf(m.GoTrail),
 			JVMSafepoints:  lastOf(m.JVMSafeTrail),

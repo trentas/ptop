@@ -147,6 +147,21 @@ and pace (#329), and the runtime's own stops (#330).
   line, and the overlay says it is not one.
 - **A second with 5% or more of it stopped goes on the timeline.**
 
+### What the capture costs and lost (#334)
+
+- **The status bar says the cost from 1% of the target's CPU**, or from half of
+  `--overhead-budget` when that is less: the budget acts after three windows, and
+  the user should see it coming. A budget is per probe, so the segment names the
+  probe nearest to it. On a narrow bar it outlives the source label.
+- **The overlay has the estimate on its probe's row**, ptop's own CPU, and one row
+  that says the other probes are not estimated. Repeated on twenty rows it would
+  hide the one figure there is. A share that was not weighed shows the share of a
+  core, and never 0%.
+- **A loss is said on the panel it makes short**, with what is missing. F1's
+  panels have no row to spare: their title says `incomplete`.
+- **A lost close is not said** (`IORingLost.Closes`): the file's final counts are
+  read from the kernel's map, so nothing on the panel is short.
+
 ### Sparklines
 
 Unicode braille, **two samples per cell** — each column filled from the bottom

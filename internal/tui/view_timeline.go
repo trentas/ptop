@@ -157,7 +157,7 @@ func renderTimelineView(m Model, w, h int) string {
 	if w < minTerminalWidth || h < minContentHeight {
 		return MutedStyle.Render("(terminal too small)")
 	}
-	body := renderTimelineFull(m.Timeline, w-2, h-3)
+	body := withNote(m.procsLostNote(), w-2, h-3, func(h int) string { return renderTimelineFull(m.Timeline, w-2, h) })
 	return Panel("Full Event Stream", body, w, h)
 }
 
