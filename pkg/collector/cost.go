@@ -234,13 +234,25 @@ func (c *CostCollector) emit(cc CaptureCost, changes []ProbeChange) {
 }
 
 func (c *CostCollector) calibrate() {
-	trap, err := bpf.CalibrateUprobeTraps()
+	goBody := false
+	c.srcMu.Lock()
+	for _, s := range c.sources {
+		if p, ok := s.(interface{ goBodyProbe() bool }); ok && p.goBodyProbe() {
+			goBody = true
+		}
+	}
+	c.srcMu.Unlock()
+	trap, err := bpf.CalibrateUprobeTraps(goBody)
 	if err != nil {
 		c.calibration = fmt.Sprintf("trap cost not calibrated (%v): the estimate is the program time alone, a floor", err)
 		return
 	}
 	c.trap = trap
-	c.calibration = fmt.Sprintf("entry trap: an empty uprobe on a ptop function, %d calls, fastest of 5 rounds. "+
+	where := "on a ptop function"
+	if goBody {
+		where = "past the stack check of a ptop function, as the probe is"
+	}
+	c.calibration = fmt.Sprintf("entry trap: an empty uprobe "+where+", %d calls, fastest of 5 rounds. "+
 		"The return trap of a uretprobe is not calibrated (a uretprobe on Go code breaks its stack walks), "+
 		"so on the libc lane the estimate leaves it out: a floor", trap.Calls)
 }

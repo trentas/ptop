@@ -3,7 +3,6 @@
 package bpf
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -39,15 +38,24 @@ type UprobeTrapCost struct {
 //go:noinline
 func calibrationTarget(x uint64) uint64 { return x + 1 }
 
+// calibrationBody is one that checks its stack, as mallocgc does, for a probe
+// past the check (goBodyAt). The kernel runs what is there on amd64, a push,
+// itself; the first instruction of calibrationTarget, like most, it has the CPU
+// step over, which is a second trap.
+//
+//go:noinline
+func calibrationBody(x uint64) uint64 { return calibrationTarget(x) }
+
 var calibrationSink uint64
 
 const calibrationCalls = 20_000
 
 // CalibrateUprobeTraps attaches an empty uprobe to a function in this process
-// and times calls to it against calls with nothing attached. Each figure is the
-// smallest of a few rounds: noise only ever adds time. Never a uretprobe: see
-// UprobeTrapCost.
-func CalibrateUprobeTraps() (UprobeTrapCost, error) {
+// and times calls to it against calls with nothing attached. goBody is a probe
+// past a Go function's stack check, whose trap can cost a third. Each figure is
+// the smallest of a few rounds: noise only ever adds time. Never a uretprobe:
+// see UprobeTrapCost.
+func CalibrateUprobeTraps(goBody bool) (UprobeTrapCost, error) {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return UprobeTrapCost{}, fmt.Errorf("rlimit: %w", err)
 	}
@@ -61,9 +69,16 @@ func CalibrateUprobeTraps() (UprobeTrapCost, error) {
 	}
 	defer coll.Close()
 
-	off, err := selfFuncOffset(calibrationTarget)
+	target, name := calibrationTarget, "calibrationTarget"
+	if goBody {
+		target, name = calibrationBody, "calibrationBody"
+	}
+	off, once, err := selfFuncOffset(target)
 	if err != nil {
 		return UprobeTrapCost{}, err
+	}
+	if goBody && !once {
+		return UprobeTrapCost{}, fmt.Errorf("how %s checks its stack is not recognised", name)
 	}
 	ex, err := link.OpenExecutable("/proc/self/exe")
 	if err != nil {
@@ -77,12 +92,12 @@ func CalibrateUprobeTraps() (UprobeTrapCost, error) {
 	// host without CAP_SYS_ADMIN the multi link is the only one there is.
 	up := newUprobeLinker(spec, coll, ex, os.Getpid(), "calib_entry")
 	defer up.close()
-	bare := timeCalls()
-	l, err := up.attach(uprobeSite{prog: "calib_entry", sym: "calibrationTarget", off: off})
+	bare := timeCalls(target)
+	l, err := up.attach(uprobeSite{prog: "calib_entry", sym: name, off: off})
 	if err != nil {
 		return UprobeTrapCost{}, uprobeAttachError("attach calibration probe", err)
 	}
-	entry := timeCalls() - bare
+	entry := timeCalls(target) - bare
 	_ = l.Close()
 	return UprobeTrapCost{EntryNs: max(entry, 0), Calls: calibrationCalls}, nil
 }
@@ -92,12 +107,12 @@ func CalibrateUprobeTraps() (UprobeTrapCost, error) {
 // and the clock does not count time the thread waited for a CPU. Wall time
 // did, and on a busy host it read the trap a quarter too long — enough to put
 // an estimate above everything the target used (#154).
-func timeCalls() float64 {
+func timeCalls(target func(uint64) uint64) float64 {
 	var rounds []float64
 	for r := 0; r < 5; r++ {
 		start := threadCPU()
 		for i := uint64(0); i < calibrationCalls; i++ {
-			calibrationSink += calibrationTarget(i)
+			calibrationSink += target(i)
 		}
 		rounds = append(rounds, float64(threadCPU()-start)/calibrationCalls)
 	}
@@ -112,27 +127,24 @@ func threadCPU() int64 {
 	return ts.Nano()
 }
 
-// selfFuncOffset is the file offset of a function of this binary, the form a
-// uprobe takes. It reads .gopclntab, which survives `-s -w`.
-func selfFuncOffset(fn any) (uint64, error) {
+// selfFuncOffset is where in the file a function of this binary is probed, and
+// whether that is past its stack check (goBodyAt). It reads .gopclntab, which
+// survives `-s -w`.
+func selfFuncOffset(fn any) (off uint64, once bool, err error) {
 	pc := reflect.ValueOf(fn).Pointer()
 	name := runtime.FuncForPC(pc).Name()
 	f, err := os.Open("/proc/self/exe")
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer f.Close()
 	mod, err := symbol.OpenModule(f, "/proc/self/exe")
 	if err != nil {
-		return 0, fmt.Errorf("parse own executable: %w", err)
+		return 0, false, fmt.Errorf("parse own executable: %w", err)
 	}
 	vaddr, _, ok := mod.FuncStart(name)
 	if !ok {
-		return 0, fmt.Errorf("%s not in own line table", name)
+		return 0, false, fmt.Errorf("%s not in own line table", name)
 	}
-	off, ok := mod.FileOffset(vaddr)
-	if !ok {
-		return 0, errors.New("calibration target is in no file-backed segment")
-	}
-	return off, nil
+	return goBodyAt(f, mod, name, vaddr, runtime.GOARCH)
 }

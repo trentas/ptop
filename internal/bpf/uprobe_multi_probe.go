@@ -60,7 +60,7 @@ func attachUprobeMultiToSelf() error {
 		return fmt.Errorf("load a program for the link: %w", err)
 	}
 	defer coll.Close()
-	off, err := selfFuncOffset(calibrationTarget)
+	off, _, err := selfFuncOffset(calibrationTarget)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,6 @@ type UprobeTrapCost struct {
 	Calls    int
 }
 
-func CalibrateUprobeTraps() (UprobeTrapCost, error) {
+func CalibrateUprobeTraps(bool) (UprobeTrapCost, error) {
 	return UprobeTrapCost{}, errors.New("uprobe calibration needs the eBPF build")
 }

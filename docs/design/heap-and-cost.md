@@ -91,6 +91,13 @@ second:
   and calls are timed against bare calls, fastest of five rounds. The trap is
   most of a hit: ~485ns of ~530ns on the reference arm64 VM, ~2µs on CI amd64.
   Leaving it out reads 0.07× of the real cost.
+- **The trap depends on the instruction probed**, so it is calibrated where the
+  probe is. x86 kernels run a push themselves and have the CPU step over most
+  others, which is a second trap. Moving the Go lane past `mallocgc`'s stack
+  check, onto its `push %rbp`, took a hit on CI's amd64 from about 2.2µs to
+  0.6µs. The calibration, still on an `inc`, then read 3.6 times the real cost.
+  A probe past the check is calibrated on a ptop function's push
+  (`calibrationBody`), any other as before. On arm64 both are stepped.
 - **Never a uretprobe on Go code, ptop's included.** A uretprobe rewrites the
   return address on the goroutine's stack. A GC that scans the stack meanwhile
   meets a PC in no Go function and dies (SIGSEGV in
