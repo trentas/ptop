@@ -11,7 +11,7 @@
 # capabilities, and `timeout` is a plain binary between it and the measuring
 # one: exec'd straight from a parent that already holds the capabilities, the
 # binary gains none, stays dumpable, and does not meet the reads a real
-# deployment meets (CLAUDE.md, "Five capabilities, not two").
+# deployment meets (docs/design/security.md, "Five capabilities, not two").
 set -eu
 D=$(realpath "$1")
 N=${2:-100000}

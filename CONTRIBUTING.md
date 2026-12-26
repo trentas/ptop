@@ -1,7 +1,8 @@
 # Contributing to ptop
 
 Thanks for taking the time to contribute. This guide covers the basics —
-the design rationale lives in [`CLAUDE.md`](CLAUDE.md).
+the rules live in [`CLAUDE.md`](CLAUDE.md), and the design rationale in
+[`docs/design/`](docs/design).
 
 ## Development setup
 
@@ -44,7 +45,7 @@ make vet          # go vet ./... in both lanes
 ```
 
 Neither lane loads a probe. The planted-behaviour suite does, so it needs
-root (see "The selftest grades, and CI runs it" in `CLAUDE.md`):
+root (see [`docs/design/selftest.md`](docs/design/selftest.md)):
 
 ```bash
 make ebpf-selftest && sudo ./bin/ebpf-selftest   # every case

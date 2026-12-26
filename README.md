@@ -1371,7 +1371,8 @@ ptop/
 └── assets/                   visual references + vhs script
 ```
 
-See [`CLAUDE.md`](CLAUDE.md) for the full implementation guide, type
+See [`CLAUDE.md`](CLAUDE.md) for the rules and
+[`docs/design/`](docs/design) for the full implementation guide, type
 contracts, and conventions.
 
 ## Development
