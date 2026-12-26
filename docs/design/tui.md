@@ -147,6 +147,24 @@ and pace (#329), and the runtime's own stops (#330).
   line, and the overlay says it is not one.
 - **A second with 5% or more of it stopped goes on the timeline.**
 
+### F3 by peer (#328)
+
+`c` switches F3's table between connections and peers. A target that opens a
+connection per request has rows that come and go; by peer it is one row, with NEW
+high and REQ/CONN at 1, beside a pool with NEW at 0.
+
+- **Every figure is the change over the last ten readings.** The order is by the
+  totals since the attach: a window's would shuffle the rows every second.
+- **A median is written as its bucket**, a range.
+- **A connection from before the capture is a row of its own**, with round trips
+  alone. Its other columns are blank, not 0.
+- **OPEN counts the connection list by origin**: a caller at the same address is
+  not the peer's.
+- **With several names, none stands alone** ("a or 5 more"): which one a
+  connection was for is not known.
+- Columns go by `drop` on a narrow panel. NEW and REQ/CONN go last, since they are
+  what tells the two kinds of client apart.
+
 ### What the capture costs and lost (#334)
 
 - **The status bar says the cost from 1% of the target's CPU**, or from half of

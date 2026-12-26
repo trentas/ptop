@@ -566,12 +566,34 @@ function SyscallView({ data }) {
   );
 }
 
+// F3's other table (#328), on the key c: one row per remote address, over the
+// window. A median is the range its histogram bucket gives; a connection from
+// before the capture has round trips alone.
+function PeersPanel({ peers }) {
+  const cols=[["OPEN","open",40],["NEW","opened",40],["CLOSED","closed",48],["REQ/CONN","req",60],["LIFETIME","life",70],["CONNECT","connect",70],["RTT","rtt",70],["WAITED","waited",60]];
+  return (
+    <div style={{ padding:"4px 12px", fontSize:9 }}>
+      <div style={{ color:COLORS.muted }}>accepted by port  :443 30</div>
+      <div style={{ display:"flex", color:COLORS.muted }}><span style={{ flex:1 }}>PEER</span>{cols.map(([h,,w])=><span key={h} style={{ width:w, textAlign:"right" }}>{h}</span>)}</div>
+      {peers.map(p=><div key={p.peer} style={{ display:"flex" }}><span style={{ flex:1 }}>{p.peer}</span>{cols.map(([h,k,w])=><span key={h} style={{ width:w, textAlign:"right", color:p[k]===0?COLORS.dim:COLORS.text }}>{p[k]}</span>)}</div>)}
+    </div>
+  );
+}
+
 function NetworkView({ data }) {
+  const [byPeer,setByPeer]=useState(false);
+  useEffect(()=>{ const f=e=>{ if(e.key==="c") setByPeer(v=>!v); }; window.addEventListener("keydown",f); return ()=>window.removeEventListener("keydown",f); },[]);
+  const peers=[
+    { peer:"10.0.1.5 db.internal", open:1, opened:0, closed:0, rtt:"512µs–1ms", waited:"360ms" },
+    { peer:"203.0.113.7 api.example.com or 1 more", open:0, opened:60, closed:60, req:"1", life:"33–66ms", connect:"8.2–16ms", rtt:"8.2–16ms", waited:0 },
+  ];
   return (
     <div style={{ display:"flex", flex:1, gap:1, overflow:"hidden", padding:1 }}>
       <div style={{ display:"flex", flexDirection:"column", flex:2, gap:1 }}>
         <Box title="▸ Throughput" flex={0.45}><NetThroughput tx={data.netTxHistory} rx={data.netRxHistory}/></Box>
-        <Box title="▸ Active Connections" flex={1}><NetPanel events={data.netEvents} showTraffic/></Box>
+        {byPeer
+          ? <Box title="▸ Peers in 10s, medians · c connections" flex={1.9}><PeersPanel peers={peers}/></Box>
+          : <Box title="▸ Active Connections · c peers" flex={1}><NetPanel events={data.netEvents} showTraffic/></Box>}
         {/* The sides that stopped reading hold now and come first; recent errors follow. */}
         <Box title="▸ Anomalies" flex={0.7}>
           <div style={{ padding:"6px 12px", fontSize:10, color:COLORS.amber }}>

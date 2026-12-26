@@ -231,6 +231,10 @@ type Model struct {
 	IOLost        collector.IORingLost
 	LifecycleLost collector.LifecycleLost
 
+	// F3's table by peer (#328), and whether it is the one shown.
+	PeerTrail trail[peerReading]
+	showPeers bool
+
 	// UI state
 	ActiveTab int
 	FDFilter  string
@@ -645,6 +649,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case NetThroughputMsg:
 		m.NetThroughput = collector.NetThroughputSample(v)
+		m = m.applyPeers(m.NetThroughput)
 		// Published, not derived (#128). The trend cannot be recovered from
 		// NetConns: a connection leaves that list the moment it closes and its
 		// bytes leave with it, so a total summed here sawtoothed back to zero
@@ -1111,8 +1116,24 @@ func (m *Model) simHost(at time.Time) {
 	})
 	m.Cost = m.Cost.add(collector.CaptureCost{Timestamp: at, PtopKnown: true, PtopCPUPct: 2.1,
 		Probes: []collector.ProbeCost{{Probe: collector.SubsystemHeap, EstimatePct: 0.2, TargetSharePct: 0.6, TargetShareKnown: true}}})
+	m.simPeers(at, up)
 	n := uint64(up * 2)
 	*m = m.applyGoPauses(collector.GoPauses{Timestamp: at, Count: n, SumNs: n * 90e3, Buckets: []uint64{0, 0, 0, 0, 0, 0, n, 0}})
+}
+
+// simPeers adds the demo's two peers: a database whose connections are kept and
+// whose window shuts, and an API the target opens a connection per request to.
+func (m *Model) simPeers(at time.Time, up float64) {
+	n, calls := uint64(up*40), uint64(up*6)
+	db := collector.PeerHealth{Peer: "10.0.1.5", Origin: collector.ConnOriginConnected, Opened: 1, RTTSamples: n, RwndTicks: uint64(up * 9),
+		Names: []string{"db.internal"}, TotalNames: 1}
+	db.RTT[9] = n
+	api := collector.PeerHealth{Peer: "203.0.113.7", Origin: collector.ConnOriginConnected, Opened: calls, Closed: calls, RTTSamples: calls,
+		Names: []string{"api.example.com", "cdn.example.com"}, TotalNames: 2}
+	api.RTT[13], api.Connect[13], api.Lifetime[15], api.Requests[1] = calls, calls, calls, calls
+	m.NetThroughput = collector.NetThroughputSample{Timestamp: at, TickNs: 4e6, PeerHealth: []collector.PeerHealth{db, api},
+		AcceptPorts: []collector.AcceptPort{{Port: 443, Accepted: uint64(up * 3)}}}
+	*m = m.applyPeers(m.NetThroughput)
 }
 
 // seedMockData fills every panel for the demo, so it does not start empty. It
@@ -1901,6 +1922,7 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.IOStats.TopFiles, m.IOStats.LatencyBuckets, m.IOLost = nil, nil, collector.IORingLost{}
 	case collector.SubsystemNetwork:
 		m.usingMockNet, m.netSource, m.NetConns, m.NetThroughput = true, "", nil, collector.NetThroughputSample{}
+		m.PeerTrail = trail[peerReading]{}
 	case collector.SubsystemFutex:
 		m.locksSource, m.LockGraph = "", nil
 	case collector.SubsystemSecurity:

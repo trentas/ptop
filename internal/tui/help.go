@@ -129,6 +129,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		row("Ctrl+U", "Clear what's being typed"),
 		"",
 		sectionTitle.Render("State"),
+		row("c", "F3: the connections, or how each peer is doing"),
 		row("p, Space", "Pause / resume the display"),
 		row("?", "Open / close this screen"),
 		row("q, Ctrl+C", "Quit"),
