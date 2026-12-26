@@ -24,7 +24,7 @@ func TestSyscallsMsgCarriesLatencyToF2(t *testing.T) {
 		t.Fatalf("snapshot not recorded: counts=%v lat=%v", mm.SyscallCounts, mm.SyscallLatNs)
 	}
 
-	out := renderSyscallTable(mm.SyscallCounts, mm.SyscallLatNs, 100, 20)
+	out := renderSyscallTable(mm.SyscallCounts, mm.SyscallLatNs, mm.SyscallRows, 100, 20)
 	for _, want := range []string{"AVG", "epoll_pwait", "50.0ms", "getpid", "850ns"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("F2 table missing %q:\n%s", want, out)
@@ -32,7 +32,7 @@ func TestSyscallsMsgCarriesLatencyToF2(t *testing.T) {
 	}
 
 	// Counts with no latency — the simulated feed — must not read as 0ns.
-	untimed := renderSyscallTable(map[string]uint64{"read": 3}, map[string]uint64{}, 100, 20)
+	untimed := renderSyscallTable(map[string]uint64{"read": 3}, map[string]uint64{}, nil, 100, 20)
 	if strings.Contains(untimed, "0ns") || !strings.Contains(untimed, "—") {
 		t.Errorf("an untimed syscall should show —, not a zero latency:\n%s", untimed)
 	}

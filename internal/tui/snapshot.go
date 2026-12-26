@@ -59,6 +59,7 @@ type SnapshotData struct {
 	CPUHistory     []float64                      `json:"cpu_history"`
 	SyscallCounts  map[string]uint64              `json:"syscall_counts"`
 	SyscallLatNs   map[string]uint64              `json:"syscall_latency_ns"` // summed over the same calls (#139); a missing name was not timed
+	Syscalls       []collector.SyscallEvent       `json:"syscalls"`           // the same rows as published: failures (#242) and fd classes (#176); null: nothing counted them
 	NetConns       []collector.NetConn            `json:"network_connections"`
 	NetErrors      []collector.NetError           `json:"network_errors"`
 	MemStats       collector.MemStats             `json:"memory"`
@@ -120,6 +121,7 @@ func buildSnapshot(m Model) Snapshot {
 			CPUHistory:     append([]float64(nil), m.CPUHistory...),
 			SyscallCounts:  copyUintMap(m.SyscallCounts),
 			SyscallLatNs:   copyUintMap(m.SyscallLatNs),
+			Syscalls:       m.SyscallRows,
 			NetConns:       append([]collector.NetConn(nil), m.NetConns...),
 			NetErrors:      append([]collector.NetError(nil), m.NetErrors...),
 			MemStats:       m.MemStats,

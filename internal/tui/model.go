@@ -162,9 +162,13 @@ type Model struct {
 	// NetThroughput is the last published sample: monotonic byte totals plus
 	// the current rate (#128). Kept because the TOTALS are the diffable part
 	// and cannot be recovered from the rate histories the panel draws.
-	NetThroughput  collector.NetThroughputSample
-	SyscallCounts  map[string]uint64
-	SyscallLatNs   map[string]uint64 // latency summed over the same calls (#139); a missing name was not timed, which is not fast
+	NetThroughput collector.NetThroughputSample
+	SyscallCounts map[string]uint64
+	SyscallLatNs  map[string]uint64 // latency summed over the same calls (#139); a missing name was not timed, which is not fast
+	// SyscallRows is the last reading as published, for what the two maps do
+	// not carry: the calls that failed (#242) and the split by class of fd
+	// (#176). nil: no source counted failures, which is not "none failed".
+	SyscallRows    []collector.SyscallEvent
 	NetConns       []collector.NetConn
 	NetErrors      []collector.NetError // eBPF RST/retransmit anomalies (#56), newest-first
 	MemStats       collector.MemStats
@@ -592,6 +596,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			lat[s.Name] += s.LatencyNs
 		}
 		m.SyscallCounts, m.SyscallLatNs = counts, lat
+		m.SyscallRows = append([]collector.SyscallEvent{}, v...)
 		m.usingMockSyscalls = false
 		return m, m.waitBus()
 
@@ -953,6 +958,27 @@ var simTimelineMessages = map[string][]string{
 
 var simCategories = []string{"syscall", "net", "mem", "cpu", "lock", "io", "fd"}
 
+// simSyscallRows is the demo's failed calls.
+func simSyscallRows(now time.Time) []collector.SyscallEvent {
+	fail := func(errno, class string, nonblock bool, v collector.ErrorExpectation, n uint64, ago time.Duration, net string) collector.SyscallFailure {
+		return collector.SyscallFailure{ErrnoName: errno, Class: class, Nonblock: nonblock, Verdict: v,
+			Count: n, Last: now.Add(-ago), NetworkKind: net}
+	}
+	row := func(name string, fails ...collector.SyscallFailure) collector.SyscallEvent {
+		e := collector.SyscallEvent{Name: name, Failures: fails}
+		for _, f := range fails {
+			e.Errors += f.Count
+		}
+		e.Count = e.Errors
+		return e
+	}
+	return []collector.SyscallEvent{
+		row("read", fail("EAGAIN", "socket", true, collector.ErrorExpected, 41, time.Second, "")),
+		row("openat", fail("ENOENT", "unclassified", false, collector.ErrorUndetermined, 6, 4*time.Second, "")),
+		row("sendmsg", fail("ECONNRESET", "socket", false, collector.ErrorUnexpected, 3, 9*time.Second, "reset")),
+	}
+}
+
 // seedMockData fills every panel for the demo, so it does not start empty. It
 // runs only when nothing real is attached (Model.demo): with a real target a
 // subsystem that has no source shows why instead of invented data (#149).
@@ -969,11 +995,17 @@ func (m *Model) seedMockData() {
 	for _, name := range simSyscalls {
 		m.SyscallCounts[name] = uint64(r.Intn(200))
 	}
+	m.SyscallRows = simSyscallRows(time.Now())
+	for _, row := range m.SyscallRows {
+		m.SyscallCounts[row.Name] += row.Count
+	}
 
 	// Net
 	m.NetConns = []collector.NetConn{
-		{FD: 4, Type: "TCP", Remote: "10.0.1.5:5432", State: "WAIT", Dir: "→", LatencyMs: 42, RTTMeasured: true, TxBytes: 12000, RxBytes: 88000},
-		{FD: 3, Type: "TCP", Remote: "10.0.0.1:443", State: "ESTABLISHED", Dir: "↔", LatencyMs: 8, RTTMeasured: true, TxBytes: 480000, RxBytes: 500000},
+		{FD: 4, Type: "TCP", Remote: "10.0.1.5:5432", State: "WAIT", Dir: "→", Origin: collector.ConnOriginConnected, LatencyMs: 42, RTTMeasured: true, TxBytes: 12000, RxBytes: 88000,
+			NetWindows: collector.NetWindows{WindowsRead: true, RecvWindow: 65536, UnsentBytes: 48 << 10, SendWaitMs: 2300, SendWaiting: true}},
+		{FD: 3, Type: "TCP", Remote: "10.0.0.1:443", State: "ESTABLISHED", Dir: "↔", Origin: collector.ConnOriginAccepted, LatencyMs: 8, RTTMeasured: true, TxBytes: 480000, RxBytes: 500000,
+			NetWindows: collector.NetWindows{WindowsRead: true, RecvWindow: 65536, SendWindow: 65536}},
 		{FD: 5, Type: "UNIX", Remote: "/var/run/docker.sock", State: "ESTABLISHED", Dir: "→", LatencyMs: 1, RTTMeasured: true, TxBytes: 22000, RxBytes: 22000},
 	}
 
@@ -1697,7 +1729,7 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 			m.heapSource, m.HeapStats, m.HeapLiveHist = "", collector.HeapStats{}, nil
 		}
 	case collector.SubsystemSyscalls:
-		m.usingMockSyscalls, m.syscallsSource, m.SyscallCounts = true, "", nil
+		m.usingMockSyscalls, m.syscallsSource, m.SyscallCounts, m.SyscallRows = true, "", nil, nil
 	case collector.SubsystemIO:
 		m.usingMockIOFiles, m.ioFilesSource = true, ""
 		m.IOStats.TopFiles, m.IOStats.LatencyBuckets = nil, nil

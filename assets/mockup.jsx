@@ -47,14 +47,24 @@ function useSimulatedData() {
   const [syscallCounts,    setSyscallCounts]    = useState(()=>Object.fromEntries(SYSCALLS.map(s=>[s,Math.floor(Math.random()*200)])));
   // Mean wall-clock ns per call (#139). Wait syscalls park for milliseconds; the rest return in microseconds.
   const [syscallAvgNs]                          = useState(()=>Object.fromEntries(SYSCALLS.map(s=>[s,/wait|poll|select|futex|sleep/.test(s)?2e6+Math.random()*80e6:300+Math.random()*20e3])));
+  // Calls that failed (#242), since attach as the counts. Unexpected first, then
+  // undetermined, then expected: a busy loop's EAGAIN is the most and the least news.
+  // f3: the same failure is counted on F3 too, from its connection.
+  const syscallFailures = [
+    { syscall:"sendmsg", errno:"ECONNRESET", on:"socket",          count:3,  last:"08:35:49", verdict:"unexpected",   f3:true },
+    { syscall:"openat",  errno:"ENOENT",     on:"unclassified",    count:6,  last:"08:35:54", verdict:"undetermined" },
+    { syscall:"read",    errno:"EAGAIN",     on:"socket nonblock", count:41, last:"08:35:57", verdict:"expected"     },
+  ];
   // Network throughput trend. Derived from the cumulative per-connection
   // counters the table below shows — a total cannot show a transfer starting
   // or stopping, which is what this row is for.
   const netTxHistory = Array(60).fill(0).map((_,i)=>40000+35000*Math.sin(i/11));
   const netRxHistory = Array(60).fill(0).map((_,i)=>300000+250000*Math.sin(i/7+1));
   const [netEvents,        setNetEvents]        = useState([
-    { id:1, type:"TCP",  remote:"10.0.1.5:5432",         state:"WAIT",        latency:42, dir:"→", tx:12000,  rx:88000  },
-    { id:2, type:"TCP",  remote:"10.0.0.1:443",          state:"ESTABLISHED", latency:8,  dir:"↔", tx:480000, rx:500000 },
+    // origin: who opened it (#195), not which way the bytes went (dir). null is unknown.
+    // stall: the side whose window is 0 (#229), how long, and the bytes held.
+    { id:1, type:"TCP",  remote:"10.0.1.5:5432",         state:"WAIT",        latency:42, dir:"→", tx:12000,  rx:88000,  origin:"opened", stall:{ side:"peer", ms:2300, bytes:49152 } },
+    { id:2, type:"TCP",  remote:"10.0.0.1:443",          state:"ESTABLISHED", latency:8,  dir:"↔", tx:480000, rx:500000, origin:"accepted" },
     { id:3, type:"UNIX", remote:"/var/run/docker.sock",  state:"ESTABLISHED", latency:1,  dir:"→", tx:22000,  rx:22000  },
   ]);
   const [memStats,         setMemStats]         = useState({ rss:148, heap:92, pageFaults:14, allocs:320 });
@@ -163,7 +173,7 @@ function useSimulatedData() {
     return ()=>clearInterval(iv);
   },[]);
 
-  return { tick, cpuHistory, cpuSites, syscallCounts, syscallAvgNs, netEvents, netTxHistory, netRxHistory, memStats, threads, ioReadHistory, ioWriteHistory, ioFiles, ioTotals, ioLatencyBuckets, fds, fdCountHistory, fdEvents, timeline, activeTab, setActiveTab };
+  return { tick, cpuHistory, cpuSites, syscallCounts, syscallAvgNs, syscallFailures, netEvents, netTxHistory, netRxHistory, memStats, threads, ioReadHistory, ioWriteHistory, ioFiles, ioTotals, ioLatencyBuckets, fds, fdCountHistory, fdEvents, timeline, activeTab, setActiveTab };
 }
 
 // ─── Shared primitives ────────────────────────────────────────────────────────
@@ -328,12 +338,13 @@ function NetPanel({ events, showTraffic }) {
   const sc=s=>s==="WAIT"?COLORS.amber:s==="RECV"?COLORS.cyan:s==="ESTABLISHED"?COLORS.green:COLORS.muted;
   return (
     <div style={{ padding:"4px 10px", display:"flex", flexDirection:"column", gap:4 }}>
-      <div style={{ display:"flex", fontSize:9, color:COLORS.muted, marginBottom:2 }}><span style={{ width:36 }}>TYPE</span><span style={{ flex:1 }}>REMOTE</span><span style={{ width:60 }}>STATE</span><span style={{ width:52, textAlign:"right" }}>LAT</span>{showTraffic&&<span style={{ width:120, textAlign:"right" }}>TX/RX</span>}</div>
+      <div style={{ display:"flex", fontSize:9, color:COLORS.muted, marginBottom:2 }}><span style={{ width:36 }}>TYPE</span><span style={{ flex:1 }}>REMOTE</span>{showTraffic&&<span style={{ width:56 }}>ORIGIN</span>}<span style={{ width:80 }}>STATE</span><span style={{ width:52, textAlign:"right" }}>LAT</span>{showTraffic&&<span style={{ width:120, textAlign:"right" }}>TX/RX</span>}</div>
       {events.map(e=>(
         <div key={e.id} style={{ display:"flex", fontSize:10, color:COLORS.text, alignItems:"center" }}>
           <span style={{ width:36, color:COLORS.blue }}>{e.type}</span>
           <span style={{ flex:1, color:COLORS.bright }}>{e.dir} {e.remote}</span>
-          <span style={{ width:60, color:sc(e.state) }}>{e.state}</span>
+          {showTraffic&&<span style={{ width:56, color:e.origin==="accepted"?COLORS.teal:e.origin?COLORS.text:COLORS.dim }}>{e.origin||"—"}</span>}
+          <span style={{ width:80, color:sc(e.state) }}>{e.state}{e.stall&&<span style={{ color:COLORS.amber }}>⚠</span>}</span>
           <span style={{ width:52, textAlign:"right", color:e.latency>30?COLORS.amber:COLORS.green }}>{e.latency.toFixed(0)}ms</span>
           {showTraffic&&<span style={{ width:120, textAlign:"right", color:COLORS.muted }}>↑{fmt(e.tx||0)} ↓{fmt(e.rx||0)}</span>}
         </div>
@@ -491,16 +502,21 @@ function SyscallView({ data }) {
   const total=sorted.reduce((s,[,v])=>s+v,0);
   const max=sorted[0]?.[1]||1;
   const pal=[COLORS.cyan,COLORS.blue,COLORS.purple,COLORS.pink,COLORS.amber,COLORS.green,COLORS.red,COLORS.muted];
+  const look={ unexpected:["!",COLORS.red], undetermined:["?",COLORS.text], expected:["",COLORS.muted] };
+  // ERR: how many of COUNT failed, in the color of the worst verdict; blank when none did.
+  const errs=name=>{ const f=data.syscallFailures.filter(x=>x.syscall===name); return f.length?[f.reduce((s,x)=>s+x.count,0),look[f[0].verdict][1]]:["",COLORS.dim]; };
   return (
     <div style={{ display:"flex", flex:1, gap:1, overflow:"hidden", padding:1 }}>
-      <Box title="▸ Syscall Frequency" flex={2} style={{ overflow:"auto" }}>
+      <div style={{ display:"flex", flexDirection:"column", flex:2, gap:1 }}>
+      <Box title="▸ Syscall Frequency" flex={3} style={{ overflow:"auto" }}>
         <div style={{ padding:"6px 12px" }}>
-          <div style={{ display:"flex", fontSize:9, color:COLORS.muted, marginBottom:4 }}><span style={{ width:100 }}>SYSCALL</span><span style={{ flex:1 }}>FREQUENCY</span><span style={{ width:60, textAlign:"right" }}>COUNT</span><span style={{ width:64, textAlign:"right" }}>AVG</span><span style={{ width:50, textAlign:"right" }}>%</span></div>
+          <div style={{ display:"flex", fontSize:9, color:COLORS.muted, marginBottom:4 }}><span style={{ width:100 }}>SYSCALL</span><span style={{ flex:1 }}>FREQUENCY</span><span style={{ width:60, textAlign:"right" }}>COUNT</span><span style={{ width:44, textAlign:"right" }}>ERR</span><span style={{ width:64, textAlign:"right" }}>AVG</span><span style={{ width:50, textAlign:"right" }}>%</span></div>
           {sorted.map(([name,count],i)=>(
             <div key={name} style={{ display:"flex", alignItems:"center", gap:8, marginBottom:5, fontSize:10 }}>
               <span style={{ width:100, color:pal[i%pal.length] }}>{name}</span>
               <div style={{ flex:1, height:10, backgroundColor:COLORS.bg, borderRadius:1, overflow:"hidden" }}><div style={{ width:`${(count/max)*100}%`, height:"100%", backgroundColor:pal[i%pal.length], opacity:0.8, transition:"width 0.4s" }}/></div>
               <span style={{ width:60, textAlign:"right", color:COLORS.text }}>{count}</span>
+              <span style={{ width:44, textAlign:"right", color:errs(name)[1] }}>{errs(name)[0]}</span>
               <span style={{ width:64, textAlign:"right", color:data.syscallAvgNs[name]!=null?COLORS.text:COLORS.dim }}>{data.syscallAvgNs[name]!=null?fmtNs(data.syscallAvgNs[name]):"—"}</span>
               <span style={{ width:50, textAlign:"right", color:COLORS.muted }}>{((count/total)*100).toFixed(1)}%</span>
             </div>
@@ -508,6 +524,15 @@ function SyscallView({ data }) {
           <div style={{ marginTop:10, paddingTop:8, borderTop:`1px solid ${COLORS.border}`, display:"flex", justifyContent:"space-between", fontSize:9 }}><span style={{ color:COLORS.muted }}>total events</span><span style={{ color:COLORS.bright }}>{total}</span></div>
         </div>
       </Box>
+      <Box title="▸ Failed Calls" flex={1}>
+        <div style={{ padding:"6px 12px", fontSize:10 }}>
+          <div style={{ display:"flex", gap:8, fontSize:9, color:COLORS.muted, marginBottom:4 }}><span style={{ width:8 }}/><span style={{ width:100 }}>SYSCALL</span><span style={{ width:90 }}>ERRNO</span><span style={{ flex:1 }}>ON</span><span style={{ width:44, textAlign:"right" }}>COUNT</span><span style={{ width:56, textAlign:"right" }}>LAST</span></div>
+          {data.syscallFailures.map(f=>(
+            <div key={f.syscall+f.errno+f.on} style={{ display:"flex", gap:8, marginBottom:4, color:look[f.verdict][1] }}><span style={{ width:8 }}>{look[f.verdict][0]}</span><span style={{ width:100 }}>{f.syscall}</span><span style={{ width:90 }}>{f.errno}</span><span style={{ flex:1 }}>{f.on}{f.f3&&" (F3)"}</span><span style={{ width:44, textAlign:"right" }}>{f.count}</span><span style={{ width:56, textAlign:"right" }}>{f.last}</span></div>
+          ))}
+        </div>
+      </Box>
+      </div>
       <Box title="▸ Event Stream" flex={1}><Timeline events={data.timeline.filter(e=>e.cat==="syscall")}/></Box>
     </div>
   );
@@ -519,6 +544,14 @@ function NetworkView({ data }) {
       <div style={{ display:"flex", flexDirection:"column", flex:2, gap:1 }}>
         <Box title="▸ Throughput" flex={0.45}><NetThroughput tx={data.netTxHistory} rx={data.netRxHistory}/></Box>
         <Box title="▸ Active Connections" flex={1}><NetPanel events={data.netEvents} showTraffic/></Box>
+        {/* The sides that stopped reading hold now and come first; recent errors follow. */}
+        <Box title="▸ Anomalies" flex={0.7}>
+          <div style={{ padding:"6px 12px", fontSize:10, color:COLORS.amber }}>
+            {data.netEvents.filter(e=>e.stall).map(e=>(
+              <div key={e.id}>⚠ {e.stall.side==="peer"?`peer not reading → ${e.remote}`:`target not reading ← ${e.remote}`} for {(e.stall.ms/1000).toFixed(1)}s, {fmt(e.stall.bytes)} {e.stall.side==="peer"?"unsent":"unread"}</div>
+            ))}
+          </div>
+        </Box>
         <Box title="▸ Latency Trend" flex={1.5}>
           <div style={{ padding:"8px 12px", display:"flex", flexDirection:"column", gap:10 }}>
             {data.netEvents.map(e=>{ const pct=Math.min(100,(e.latency/100)*100); const color=e.latency>30?COLORS.amber:COLORS.green; return (
