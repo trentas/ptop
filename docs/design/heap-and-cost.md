@@ -102,6 +102,9 @@ second:
   time per allocation is measured with the probe detached and attached, and the
   estimate lands at 0.87–0.89× of the difference.
 
+`CaptureCost` also carries the syscalls the target made only because a probe is
+on it (`trampoline_syscalls`, #336: `syscalls.md`).
+
 `CostCollector` is context: it has no `--disable` name, and `blind` lets it
 through.
 

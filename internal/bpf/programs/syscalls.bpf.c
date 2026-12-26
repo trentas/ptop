@@ -614,6 +614,20 @@ static __always_inline void account_error(__u32 sc_id, long ret, __u32 cls, __u6
     st->last_ns = now;
 }
 
+// is_trampoline says whether a call is uretprobe(2) or uprobe(2), which the
+// kernel makes the target enter for a probe on it (#336). They return the
+// register the probed function left, not a result of their own: -512 there is no
+// restart, and -2 no ENOENT. By number, since the build host's headers may
+// predate them.
+static __always_inline int is_trampoline(__u32 id)
+{
+#ifdef __TARGET_ARCH_x86
+    return id == 335 || id == 336;
+#else
+    return 0;
+#endif
+}
+
 SEC("tracepoint/raw_syscalls/sys_enter")
 int handle_sys_enter(struct sys_enter_args *ctx)
 {
@@ -657,7 +671,8 @@ int handle_sys_exit(struct sys_exit_args *ctx)
     __u64 start = enter->ts_ns;
     __u64 arg0 = enter->arg0;
     __u64 path = enter->path;
-    if (ret_restarts(ctx->ret)) {
+    long ret = is_trampoline(sc_id) ? 0 : ctx->ret;
+    if (ret_restarts(ret)) {
         // Not over yet, or over with EINTR: restart.bpf.h.
         struct restart_data r = {
             .ts_ns      = start,
@@ -675,7 +690,7 @@ int handle_sys_exit(struct sys_exit_args *ctx)
 
     // The id comes from the entry: rt_sigreturn exits with the id the frame
     // restored, -1 on x86 and arm64.
-    if (sc_id == __NR_rt_sigreturn && ctx->ret == -PTOP_EINTR) {
+    if (sc_id == __NR_rt_sigreturn && ret == -PTOP_EINTR) {
         struct restart_data *r = bpf_map_lookup_elem(&restarting, &pid_tgid);
         if (r) {
             account(r->syscall_id, r->end_ns - r->ts_ns, 1);
@@ -685,10 +700,10 @@ int handle_sys_exit(struct sys_exit_args *ctx)
         }
     }
     // rt_sigreturn returns the register it restored, not a result of its own.
-    int err = sc_id != __NR_rt_sigreturn && failed(ctx->ret);
+    int err = sc_id != __NR_rt_sigreturn && failed(ret);
     account(sc_id, now - start, err);
     account_class(sc_id, cls, now - start, err);
     if (err)
-        account_error(sc_id, ctx->ret, cls, arg0, path, now);
+        account_error(sc_id, ret, cls, arg0, path, now);
     return 0;
 }

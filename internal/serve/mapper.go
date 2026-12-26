@@ -379,6 +379,9 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		if x.PtopKnown {
 			cc.PtopCpuPct = &x.PtopCPUPct
 		}
+		if t := x.Trampolines; t != nil {
+			cc.TrampolineSyscalls = &pb.TrampolineSyscalls{Count: t.Count, LatencyNs: t.LatencyNs}
+		}
 		for _, p := range x.Probes {
 			pc := &pb.ProbeCost{
 				Probe: p.Probe, EstimatePct: p.EstimatePct, Entries: p.Entries, Returns: p.Returns,

@@ -666,6 +666,14 @@ func (s *Set) startCost(cfg SetConfig) {
 		sources[SubsystemHeap] = s.HeapEBPF
 	}
 	c := NewCostCollector(sources).WithBudget(cfg.OverheadBudgetPct, s.detach)
+	if sys := s.SyscallsEBPF; sys != nil {
+		c.WithTrampolines(func() (TrampolineSyscalls, bool) {
+			if s.filterBlind.Load() {
+				return TrampolineSyscalls{}, false // a filter that matches nothing counts nothing (#199)
+			}
+			return sys.Trampolines()
+		})
+	}
 	pid := cfg.PID
 	if cfg.Cgroup != "" || cfg.TreeMembers != nil {
 		pid = 0

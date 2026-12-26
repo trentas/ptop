@@ -84,6 +84,8 @@ func (c *SyscallsEBPFCollector) writePathClasses(now time.Time) {
 
 func (c *SyscallsEBPFCollector) Stop() {
 	close(c.stop)
+	c.mu.Lock() // snapshot and Trampolines read the tracer from other goroutines
+	defer c.mu.Unlock()
 	if c.tracer != nil {
 		_ = c.tracer.Close()
 		c.tracer = nil
@@ -148,8 +150,29 @@ func (c *SyscallsEBPFCollector) snapshot() ([]SyscallEvent, error) {
 		sort.Slice(ev.FdClasses, func(i, j int) bool { return ev.FdClasses[i].Class < ev.FdClasses[j].Class })
 		out = append(out, ev)
 	}
+	out, _ = splitTrampolines(out)
 	sortSyscallRows(out)
 	return out, nil
+}
+
+// Trampolines is the target's syscalls that are a probe's (#336), which the
+// published rows leave out. false once the collector stopped.
+func (c *SyscallsEBPFCollector) Trampolines() (TrampolineSyscalls, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tracer == nil {
+		return TrampolineSyscalls{}, false
+	}
+	stats, err := c.tracer.Stats()
+	if err != nil {
+		return TrampolineSyscalls{}, false
+	}
+	rows := make([]SyscallEvent, 0, len(stats))
+	for id, st := range stats {
+		rows = append(rows, SyscallEvent{Name: syscallName(id, c.names), Count: st.Count, LatencyNs: st.TotalLatNs})
+	}
+	_, t := splitTrampolines(rows)
+	return t, true
 }
 
 // failures reads the failure keys, by syscall id. The kernel stamps a key

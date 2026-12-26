@@ -218,6 +218,9 @@ message CostReport {
   Distribution ptop_cpu_pct = 1;
   // The probes whose cost lands on the target's own threads.
   repeated ProbeCostReport probes = 2;
+  // The syscalls the target made for a probe on it, over the span (#336). They
+  // are not in the syscalls section. Absent when the syscalls probe did not run.
+  TrampolineSyscalls trampoline_syscalls = 3;
 }
 
 // ProbeCostReport is one uprobe's estimated cost over the window.

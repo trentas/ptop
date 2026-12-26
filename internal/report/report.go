@@ -689,7 +689,10 @@ type costAgg struct {
 	ptop   series
 	probes map[string]*probeCostAgg
 	order  []string
+	tramp  *trampAgg // nil until a reading carries them
 }
+
+type trampAgg struct{ count, lat mono }
 
 type probeCostAgg struct {
 	est, share       series
@@ -701,6 +704,14 @@ func (c *costAgg) add(cc *pb.CaptureCost) {
 	c.n++
 	if cc.PtopCpuPct != nil {
 		c.ptop.add(cc.GetPtopCpuPct())
+	}
+	if t := cc.GetTrampolineSyscalls(); t != nil {
+		base := c.tramp == nil
+		if base {
+			c.tramp = &trampAgg{}
+		}
+		c.tramp.count.see(t.GetCount(), base)
+		c.tramp.lat.see(t.GetLatencyNs(), base)
 	}
 	for _, p := range cc.GetProbes() {
 		if c.probes == nil {
@@ -731,6 +742,9 @@ func (c *costAgg) report() *pb.CostReport {
 		return nil
 	}
 	r := &pb.CostReport{PtopCpuPct: c.ptop.dist()}
+	if c.tramp != nil {
+		r.TrampolineSyscalls = &pb.TrampolineSyscalls{Count: c.tramp.count.delta(), LatencyNs: c.tramp.lat.delta()}
+	}
 	for _, name := range c.order {
 		a := c.probes[name]
 		r.Probes = append(r.Probes, &pb.ProbeCostReport{

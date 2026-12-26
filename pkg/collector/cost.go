@@ -29,6 +29,45 @@ type CaptureCost struct {
 	PtopCPUPct float64
 	PtopKnown  bool
 	Probes     []ProbeCost
+	// Trampolines is the syscalls the target made only because something has a
+	// uprobe or uretprobe on it, cumulative since the syscalls probe attached.
+	// nil when that probe does not run: not measured.
+	Trampolines *TrampolineSyscalls
+}
+
+// TrampolineSyscalls counts uretprobe(2) and uprobe(2) (#336). On x86-64 the
+// kernel enters itself through them where a probe used to trap, uretprobe since
+// 6.11: the target's code never makes them, so they are in no SyscallEvent. 0 is
+// a kernel or architecture that traps instead, as much as a target with no such
+// probe.
+//
+// The syscall does not say whose probe it is. ptop's return probes are the heap,
+// resolver and TLS ones, and another tracer's on the same target count here too.
+//
+// LatencyNs is from the entry to the return, the probe's program included. It
+// overlaps ProbeCost.EstimatePct, and the two are not to be added.
+type TrampolineSyscalls struct {
+	Count     uint64
+	LatencyNs uint64
+}
+
+// isTrampolineSyscall says whether a syscall, by the kernel's name, is a
+// probe's and not the program's.
+func isTrampolineSyscall(name string) bool { return name == "uretprobe" || name == "uprobe" }
+
+// splitTrampolines takes the probes' own calls out of the target's rows.
+func splitTrampolines(rows []SyscallEvent) ([]SyscallEvent, TrampolineSyscalls) {
+	var t TrampolineSyscalls
+	kept := rows[:0]
+	for _, r := range rows {
+		if isTrampolineSyscall(r.Name) {
+			t.Count += r.Count
+			t.LatencyNs += r.LatencyNs
+			continue
+		}
+		kept = append(kept, r)
+	}
+	return kept, t
 }
 
 // ProbeCost is one uprobe's estimated cost to the target's threads over the
@@ -109,6 +148,8 @@ type CostCollector struct {
 
 	// --overhead-budget (#154): 0 is off. detach stops a probe and records
 	// why; over counts each probe's windows above budget in a row.
+	trampolines func() (TrampolineSyscalls, bool) // nil without a syscalls probe
+
 	budgetPct  float64
 	detach     func(name, reason string) error
 	over       map[string]int
@@ -134,6 +175,13 @@ func NewCostCollector(sources map[string]CostSource) *CostCollector {
 // it and publishes a ProbeChange.
 func (c *CostCollector) WithBudget(pct float64, detach func(name, reason string) error) *CostCollector {
 	c.budgetPct, c.detach = pct, detach
+	return c
+}
+
+// WithTrampolines makes each CaptureCost carry what read returns, unless it
+// returns false.
+func (c *CostCollector) WithTrampolines(read func() (TrampolineSyscalls, bool)) *CostCollector {
+	c.trampolines = read
 	return c
 }
 
@@ -209,6 +257,11 @@ func (c *CostCollector) sample(now time.Time) (CaptureCost, []ProbeChange) {
 			out.PtopCPUPct, out.PtopKnown = float64(cpu-c.prevCPU)/float64(window)*100, true
 		}
 		c.prevCPU = cpu
+	}
+	if c.trampolines != nil {
+		if t, ok := c.trampolines(); ok {
+			out.Trampolines = &t
+		}
 	}
 	var targetNs float64
 	targetKnown := false
