@@ -152,3 +152,39 @@ func TestTargetShareCapsAtTheTop(t *testing.T) {
 		t.Errorf("detached %d times, want once", detached)
 	}
 }
+
+// The syscalls a probe makes the target enter are no row of the target's, and
+// are not dropped either (#336).
+func TestSplitTrampolines(t *testing.T) {
+	rows, tr := splitTrampolines([]SyscallEvent{
+		{Name: "read", Count: 3, LatencyNs: 30}, {Name: "uretprobe", Count: 2400, LatencyNs: 12_000},
+		{Name: "uprobe", Count: 5, LatencyNs: 50}, {Name: "close", Count: 1},
+	})
+	if len(rows) != 2 || rows[0].Name != "read" || rows[1].Name != "close" {
+		t.Errorf("rows = %+v, want read and close", rows)
+	}
+	if tr != (TrampolineSyscalls{Count: 2405, LatencyNs: 12_050}) {
+		t.Errorf("trampolines = %+v", tr)
+	}
+	// The names are the kernel's own: a table that renamed one would put it
+	// back among the target's.
+	for nr, name := range map[uint32]string{335: "uretprobe", 336: "uprobe"} {
+		if got := syscallName(nr, syscallTable("amd64")); got != name || !isTrampolineSyscall(got) {
+			t.Errorf("amd64 syscall %d = %q, want %q", nr, got, name)
+		}
+	}
+}
+
+func TestCostCarriesTrampolines(t *testing.T) {
+	known := false
+	c := NewCostCollector(nil).WithTrampolines(func() (TrampolineSyscalls, bool) {
+		return TrampolineSyscalls{Count: 9}, known
+	})
+	if got, _ := c.sample(time.Unix(100, 0)); got.Trampolines != nil {
+		t.Errorf("not measured reads %+v", got.Trampolines)
+	}
+	known = true
+	if got, _ := c.sample(time.Unix(101, 0)); got.Trampolines == nil || got.Trampolines.Count != 9 {
+		t.Errorf("trampolines = %+v, want 9", got.Trampolines)
+	}
+}

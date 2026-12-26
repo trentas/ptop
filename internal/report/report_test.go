@@ -1407,3 +1407,19 @@ func TestStartupSection(t *testing.T) {
 		t.Errorf("its probe failed: %v", got)
 	}
 }
+
+// The probes' own syscalls are the span's, like every other total, and absent
+// when no reading measured them (#336).
+func TestCostTrampolines(t *testing.T) {
+	var c costAgg
+	c.add(&pb.CaptureCost{})
+	if c.report().TrampolineSyscalls != nil {
+		t.Error("not measured reads as a count")
+	}
+	for _, n := range []uint64{1000, 1400, 2500} {
+		c.add(&pb.CaptureCost{TrampolineSyscalls: &pb.TrampolineSyscalls{Count: n, LatencyNs: n * 10}})
+	}
+	if got := c.report().GetTrampolineSyscalls(); got.GetCount() != 1500 || got.GetLatencyNs() != 15_000 {
+		t.Errorf("trampolines = %v, want 1500 calls and 15000ns", got)
+	}
+}

@@ -20,6 +20,39 @@ be read as zero. That is the general fix whenever a field might not be measured.
 It is a sum over threads too, so it can exceed the capture's wall time.
 
 
+### A return probe's syscall is not the target's (#336)
+
+On x86-64 the kernel enters itself through `uretprobe(2)` (335, since 6.11) at
+the return of a function with a uretprobe, and through `uprobe(2)` (336) at an
+entry it could rewrite. The target's thread makes the call, `raw_syscalls` sees
+it, and the target's code never asked for it. With the default probes on a small
+Python program, the heap probe's returns from `malloc` were 2,400 of 3,294
+syscalls: the busiest syscall of the target was ptop.
+
+- **They leave the rows and go to `CaptureCost.trampoline_syscalls`**, a count
+  and a time, cumulative. Not dropped: it is what the probes cost the target.
+- **Split in Go, by the kernel's name for the number.** The kernel program
+  counts them in the same map as any other call.
+- **Their return value is not theirs.** They return the register the probed
+  function left. A function that returns -512 would read as a call the kernel
+  is about to re-run, and never be counted; one that returns -2, as a failure
+  that takes room in the key table. The exit handler reads their result as 0.
+- **Whose probe it is, the syscall does not say.** Another tracer's return probe
+  on the same target counts there too.
+- **`offcpu` and `waits` are as they were.** What they read for a thread that
+  sleeps inside the call has not been measured.
+- **0 is also a kernel that traps**: arm64, and x86-64 before 6.11.
+- **Absent without the syscalls probe**, or once the filter check failed it.
+- **Its time overlaps `ProbeCost.estimate_pct`**, which already holds the probe's
+  program time. The two are never added.
+
+The selftest's `retprobe` case runs a C program with 3,000 `malloc`s and 700
+`getppid`s under the syscalls, heap and cost collectors, with a return probe of
+the case's own, as another tracer's, on a function that returns -2 30 times and
+-512 20 times. The heap probe must count 3,000 returns, the rows must hold the
+program's 701 calls and nothing else, and the separate count must be 3,050 where
+the kernel uses the syscall and 0 where it does not.
+
 ### read and write are split by the class of fd they hit (#176)
 
 `read` and `write` by name mixed two things a consumer must tell apart: the

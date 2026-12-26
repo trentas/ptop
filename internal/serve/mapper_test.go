@@ -161,9 +161,16 @@ func TestToEventCategoriesAndPayloads(t *testing.T) {
 			pb.Category_CATEGORY_CPU, func(e *pb.Event) bool {
 				return e.GetCpuProfile().GetStackScope() == pb.StackScope_STACK_SCOPE_UNSPECIFIED
 			}},
+		{"capture_cost with the probes' own syscalls (#336)", collector.CaptureCost{Timestamp: time.Unix(6, 0),
+			Trampolines: &collector.TrampolineSyscalls{Count: 7, LatencyNs: 70}},
+			pb.Category_CATEGORY_PROCESS, func(e *pb.Event) bool {
+				t := e.GetCaptureCost().GetTrampolineSyscalls()
+				return t.GetCount() == 7 && t.GetLatencyNs() == 70
+			}},
 		{"capture_cost, first sample", collector.CaptureCost{Timestamp: time.Unix(6, 0)},
 			pb.Category_CATEGORY_PROCESS, func(e *pb.Event) bool {
-				return e.GetCaptureCost() != nil && e.GetCaptureCost().PtopCpuPct == nil
+				return e.GetCaptureCost() != nil && e.GetCaptureCost().PtopCpuPct == nil &&
+					e.GetCaptureCost().TrampolineSyscalls == nil
 			}},
 		{"runq_latency", collector.RunqLatency{Timestamp: time.Unix(5, 0), Buckets: []uint64{0, 3, 1}, Count: 4, SumNs: 9000},
 			pb.Category_CATEGORY_THREAD, func(e *pb.Event) bool {

@@ -90,6 +90,7 @@ func suite() []selfCase {
 		{"futex", "waits on a known word: counted, timed, named by the waiter (#89)", checkFutex},
 		{"futexrace", "a lock's row created by waits ending on several CPUs at once counts every one (#251)", checkFutexRace},
 		{"mapcalls", "mmap, mprotect, munmap and brk from threads released together: every call counted by memory, every exec mapping by security, no run skipped (#264)", checkMapCalls},
+		{"retprobe", "ptop's own return probes on a C program's malloc, and another tracer's on a function that returns -2 and -512: the syscalls the kernel makes the program enter for them are none of its rows, and are counted apart, one a return (#336)", checkRetProbe},
 		{"syscallrace", "a syscall's row created by calls ending on several CPUs at once counts every one (#251)", checkSyscallRace},
 		{"goalloc", "two call sites at a known rate and ratio, and the census adds up (#108, #109)", checkGoAlloc},
 		{"heap", "a C program's malloc, calloc and realloc sites: named, live bytes to the byte, the census adds up (#53, #109)", checkLibcHeap},

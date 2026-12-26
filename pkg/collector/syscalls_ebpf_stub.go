@@ -28,3 +28,8 @@ func (*SyscallsEBPFCollector) Stop() {}
 func (*SyscallsEBPFCollector) Subscribe() <-chan interface{} {
 	return nil
 }
+
+// Trampolines has nothing to count without the probe.
+func (*SyscallsEBPFCollector) Trampolines() (TrampolineSyscalls, bool) {
+	return TrampolineSyscalls{}, false
+}

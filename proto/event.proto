@@ -387,6 +387,8 @@ message FdClassStat {
   uint64 latency_ns = 3;
 }
 message SyscallSnapshot {
+  // The target's own syscalls. The ones a probe on the target makes it enter
+  // the kernel by are in CaptureCost.trampoline_syscalls (#336).
   repeated SyscallStat stats = 1;
   // The failed calls (#242) ride each SyscallStat. An application can swallow
   // an error and log nothing; the kernel still returned it.
@@ -1862,6 +1864,24 @@ message CaptureCost {
   // other probe fires on kernel events and is within the noise floor (README,
   // "What it costs the process it watches").
   repeated ProbeCost probes = 2;
+  // The syscalls the target made only because something has a uprobe or a
+  // uretprobe on it (#336). Absent when the syscalls probe does not run.
+  TrampolineSyscalls trampoline_syscalls = 3;
+}
+
+// TrampolineSyscalls counts uretprobe(2) and uprobe(2), which the target's own
+// code never makes: on x86-64 the kernel enters itself through them where a
+// probe used to trap, uretprobe since 6.11. SyscallSnapshot leaves them out. 0
+// is a kernel or architecture that traps instead, as much as a target with no
+// such probe. The syscall does not say whose probe it is: another tracer's
+// count here with ptop's.
+message TrampolineSyscalls {
+  // Since the syscalls probe attached; difference two for an interval. In a
+  // CaptureReport, over the span.
+  uint64 count = 1;
+  // Entry to return, the probe's program included. It overlaps
+  // ProbeCost.estimate_pct: never add the two.
+  uint64 latency_ns = 2;
 }
 
 // ProbeCost is one uprobe's ESTIMATED cost to the target's threads over the
