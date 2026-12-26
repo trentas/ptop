@@ -33,12 +33,21 @@ starts a slice's clock before the switch, the axis at it: 14µs before when the
 thread woke an idle CPU, 2µs otherwise (arm64 VM, 7.3, `ktime - se.exec_start`
 at both ends of a slice). At 100 wakeups a second that is 0.14% of a core.
 
+It reads a little over `/proc` where the kernel has
+`CONFIG_IRQ_TIME_ACCOUNTING`. That kernel charges a task for no interrupt that
+lands on it, and the axis, from switch to switch, counts them. On an i7-11800H
+(bare metal, 7.3), 300 bursts of 2.5ms read 7.1 to 8.9ms over schedstat's 749:
+6.6 to 8.0 of it interrupts, 0.6 to 0.9 the pick of the next task, which comes
+after the kernel closed the slice. At 250µs it was 1.6 to 2.0ms over 82.5.
+
 `cmd/ebpfselftest` is the gate: it runs the same pair the report was about —
 one workload at a few percent of a core, one at ten times that. The target is a
 C program of one thread, and the axis must read between what its bursts took by
 its own clock and what `/proc` says, ±1%: 83.5ms between 76.7 and 89.3 at the
-quiet point, 758.5 between 751.7 and 763 at the other. The quiet point is the
-one that matters, because a full CPU burn is the single case the old sampler
+quiet point, 758.5 between 751.7 and 763 at the other. The interrupts in its
+bursts, which the target measures (wall time, less its CPU clock, less its waits
+for a CPU), and 2µs a slice for the pick go on top of `/proc`'s. The quiet point
+is the one that matters, because a full CPU burn is the single case the old sampler
 got right. It used to be graded against `/proc` alone, ±15%, on the selftest
 itself. Most of that process's slices are the Go runtime's, and the wakeups put
 a right axis 16% off.
