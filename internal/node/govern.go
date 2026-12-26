@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"runtime/debug"
@@ -31,11 +32,20 @@ func (r *Recorder) govern() {
 	maps := r.src.MapBytes() // allocated whole at the load
 	price := float64(recordPrice)
 	prev := r.spent()
+	var drained <-chan struct{} // since the last shed; nil once a whole reading is past it
 	for {
 		select {
 		case <-r.stop:
 			return
 		case <-t.C:
+		}
+		// Asked before the reading: the one that holds the end of it is the
+		// last that settles.
+		g.settling = drained != nil
+		select {
+		case <-drained:
+			drained = nil
+		default:
 		}
 		now := r.spent()
 		dt := now.at.Sub(prev.at)
@@ -82,6 +92,7 @@ func (r *Recorder) govern() {
 		switch {
 		case level > was:
 			r.shed(units[was:level], why, u)
+			drained = r.drained(burstReadings * b.Every)
 		case level < was:
 			if err := r.restore(units[level]); err != nil {
 				fmt.Fprintf(os.Stderr, "[ptop] node: %s could not be watched again, and stay off: %v\n", units[level].name, err)
@@ -107,6 +118,17 @@ func (r *Recorder) shedUnits() (units []shedUnit, hard int) {
 		}
 	}
 	return units, hard
+}
+
+// drained is closed once ptop has read all that the kernel holds now, or after
+// limit: a reader that never gets to the end has a load that is still on.
+func (r *Recorder) drained(limit time.Duration) <-chan struct{} {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	go func() {
+		defer cancel()
+		_ = r.sync(ctx) // an error is no more to wait for
+	}()
+	return ctx.Done()
 }
 
 type spent struct {

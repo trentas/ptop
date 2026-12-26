@@ -3,6 +3,8 @@ package node
 import (
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -138,6 +140,80 @@ func TestAHostileLoadStaysWithinTheBudgetAndDoesNotFlap(t *testing.T) {
 		if len(moves) == 0 || len(moves) > 40 {
 			t.Errorf("%s: %d moves in an hour", name, len(moves))
 		}
+	}
+}
+
+// What was recorded before a shed is owed, and sheds nothing (#339); once it is
+// read, what is still on is judged as before.
+func TestAReadingThatSettlesIsOwedAndMovesNothing(t *testing.T) {
+	g := testGovernor()
+	drive(g, 3, func(int, int) float64 { return 12 })
+	if g.level != 2 {
+		t.Fatalf("level %d after the hard stop", g.level)
+	}
+	owed := g.debt
+	g.settling = true
+	if moves, _ := drive(g, 9, func(int, int) float64 { return 300 }); len(moves) != 0 {
+		t.Errorf("settling: %v", moves)
+	}
+	if want := owed + 9*295; g.debt != want {
+		t.Errorf("debt %v, want %v", g.debt, want)
+	}
+	g.settling = false
+	if moves, _ := drive(g, 10, func(int, int) float64 { return 12 }); len(moves) != 1 || moves[0] != (move{3, 3, hard}) {
+		t.Errorf("the execs are the cost: %v", moves)
+	}
+}
+
+// backlog is a kernel whose ring fills while the hooks are on, and is read, at
+// three seconds of CPU a second, only once the connections are off.
+type backlog struct {
+	*fake
+	gate  chan struct{}
+	open  sync.Once
+	spent atomic.Int64
+}
+
+func (b *backlog) release() { b.open.Do(func() { close(b.gate) }) }
+
+func (b *backlog) Detach(h bpf.NodeHook) {
+	b.fake.Detach(h)
+	if h == bpf.NodeHookTCP {
+		b.release()
+	}
+}
+
+func (b *backlog) Next() (bpf.NodeRecord, error) {
+	<-b.gate
+	rec, err := b.fake.Next()
+	if err == nil {
+		at := time.Now()
+		time.Sleep(time.Millisecond)
+		b.spent.Add(3 * int64(time.Since(at)))
+	}
+	return rec, err
+}
+
+func TestTheRingLeftByAFloodDoesNotShedTheExecs(t *testing.T) {
+	const every = 20 * time.Millisecond
+	b := &backlog{fake: newFake(), gate: make(chan struct{})}
+	for range 100 { // 0.1s of reading, 5 readings of the budget
+		b.recs <- record(bpf.NodeConnect, 9)
+	}
+	own, _ := testOwners(t)
+	own.now = time.Now
+	own.walk()
+	r := start(b, own, nil, nil, Options{
+		Budget: Budget{MaxCPUPct: 50, Every: every, Cooldown: time.Minute},
+		self:   func() (time.Duration, uint64, bool) { return time.Duration(b.spent.Load()), 0, true },
+	})
+	t.Cleanup(func() { b.release(); _ = r.Close() })
+	b.load(130)
+	waitFor(t, func() bool { return !b.Attached(bpf.NodeHookTCP) })
+	waitFor(t, func() bool { return len(b.recs) == 0 })
+	time.Sleep(5 * every)
+	if !b.Attached(bpf.NodeHookExec) {
+		t.Error("the execs went for what the connections left in the ring")
 	}
 }
 

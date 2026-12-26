@@ -117,6 +117,13 @@ an interval on the wire (`NodeShed`).
 - **The hard stop:** three readings in a row over twice the budget take
   everything but the execs at once. If the execs are the cost, three more take
   them too.
+- **What was recorded before a shed sheds nothing more (#339).** The hooks are
+  off, but the ring still holds up to 4 MiB of the flood, and the reading after
+  a shed spans the detach (~0.4s for the DNS lane). Charged to what was left on,
+  it took the execs on a slow CI host, with the programs at 0.0% of a core. So
+  until ptop has read what the kernel held at the detach, a reading adds to the
+  debt and moves nothing. Ten readings or 5s at most: a reader still behind
+  then has a load that is still on.
 - **A shed is a detach,** so what is off costs the machine nothing. Its interval
   opens before the detach and closes after the attach.
 - **A dump whose window overlaps one** lists it with its reason and is
@@ -136,7 +143,10 @@ an interval on the wire (`NodeShed`).
 
 The selftest's `nodebudget` case floods the host with connections from another
 process. It first reads what that costs with no limit, and grades the programs'
-runs (±2%) and time (±35%) against the kernel's statistics. The budget is then
+runs (±2%) and time (±35%) against the kernel's statistics. The kernel's runs
+are read before and after each of ptop's counts, and ptop's must fall between:
+read once, a delay between the two reads made one interval 5% longer than the
+other (#339). The budget is then
 that cost over 2.6, so the flood is past the hard stop on any host. All along a
 client asks for dumps without a pause. It grades what is off and why, what the
 overlapping dump says, 20 execs planted meanwhile (all there), both hooks back
