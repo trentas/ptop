@@ -130,6 +130,7 @@ func TestFileNamesRelativeOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cwd = canonical(t, cwd) // Getwd answers $PWD, which may go through a symlink
 	n.opened(90, 1001, atFDCWD, "logs/x.log", now)
 	if got, want := n.name(90, 1001, now), filepath.Join(cwd, "logs/x.log"); got != want {
 		t.Errorf("relative to the cwd: %q, want %q", got, want)
