@@ -36,8 +36,9 @@ import (
 //     would read up to twice it. A 20ms run of the work beside the hog must take 1.5x its
 //     CPU time in wall time, which shows the hog shared the CPU, and what a
 //     reading over a long span would have called it.
-//   - where the CPU has cpufreq, its minimum and then its maximum frequency:
-//     the pace must move by the frequency ratio, within 10%.
+//   - where the CPU has cpufreq, its minimum and then its base frequency (its
+//     maximum where the kernel names no base): the pace must move by the
+//     frequency ratio, within 10%.
 //
 // The issue asked for the pace beside a hog within 10% of the idle pace. That
 // holds only where a CPU's speed does not follow its load. On the arm64
@@ -187,7 +188,7 @@ func checkHostPace(g *grader, _ int) {
 }
 
 // paceFrequency forces the core of the target's CPU to its lowest frequency and
-// then its highest, and grades the pace against the ratio. It restores each
+// then its highest without turbo, where the kernel names it, and grades the pace against the ratio. It restores each
 // thread's limits on the way out. A CPU without cpufreq (most VMs) is a condition of
 // the host.
 func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error), drain func()) {
@@ -207,6 +208,12 @@ func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error),
 	if err := errors.Join(errLo, errHi); err != nil {
 		g.skip("hostpace", claim, fmt.Sprintf("no cpufreq on CPU %d (%v)", cpu, err))
 		return
+	}
+	// Past the base frequency the clock is what the other cores leave of the
+	// turbo: an i7-11800H held at 4.6 GHz ran at 4.48 alone and at 4.18 beside
+	// seven busy cores, and the pacer and the counter do not run at one time.
+	if base, err := read(cpu, "base_frequency"); err == nil && base > lo && base < hi {
+		hi = base
 	}
 	if lo >= hi {
 		g.skip("hostpace", claim, fmt.Sprintf("CPU %d runs at one frequency, %d kHz", cpu, lo))
@@ -295,8 +302,10 @@ func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error),
 	g.broken("hostpace", claim, err)
 }
 
-// coreClockKHz is the clock cpu ran at, from the cycles it took over a few
-// milliseconds of work. scaling_cur_freq is no reading of it on a CPU that is
+// coreClockKHz is the clock cpu ran at, from the cycles it took: the median of
+// 64 rounds of the collector's length. A CPU just moved to is still raising its
+// clock: an i7-11800H's first round ran at 1.1 to 1.6 GHz and the rest at 4.53
+// (#277). scaling_cur_freq is no reading of it on a CPU that is
 // mostly idle: held at 4.6 GHz, with one pace throughout, an i7-11800H's read
 // 4600, 2954 and 3301 MHz in three runs (#277).
 func coreClockKHz(cpu int) (float64, error) {
@@ -318,15 +327,21 @@ func coreClockKHz(cpu int) (float64, error) {
 			}
 			return binary.NativeEndian.Uint64(b[:]), binary.NativeEndian.Uint64(b[16:])
 		}
+		var rounds []float64
 		c0, t0 := read()
-		paceCaseSink ^= paceChain(c0|1, paceRefSteps)
-		c1, t1 := read()
-		if err == nil && (t1 <= t0 || c1 <= c0) {
-			err = errors.New("the cycle counter did not count")
+		for range paceRefSteps / 8192 {
+			paceCaseSink ^= paceChain(c0|1, 8192)
+			c1, t1 := read()
+			if err == nil && (t1 <= t0 || c1 <= c0) {
+				err = errors.New("the cycle counter did not count")
+			}
+			if err != nil {
+				return
+			}
+			rounds = append(rounds, float64(c1-c0)/float64(t1-t0)*1e6)
+			c0, t0 = c1, t1
 		}
-		if err == nil {
-			khz = float64(c1-c0) / float64(t1-t0) * 1e6
-		}
+		khz = medianOf(rounds)
 	}); e != nil {
 		return 0, e
 	}
