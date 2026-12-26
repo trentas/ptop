@@ -150,9 +150,11 @@ other (#339). The budget is then
 that cost over 3.5, which is past the hard stop (2) and short of what spends the
 burst before its third reading (6). CI's hosts did not always hold it there: in
 three of 48 jobs the load fell to about twice the budget, DNS went alone and
-the rest later, which is the rule. So the case reads the load up to the first shed,
-and when its last three readings were not all past the hard stop it is taken
-again, three times at most, each with a new cost. All along a
+the rest later, which is the rule. So the case is told each reading the governor took
+(`Budget.Reading`), and when the last three up to the first shed were not all
+past the hard stop it is taken again, three times at most, each with a new cost.
+It asked for the readings from outside before, which on a busy host can miss one
+or get one of after the shed: arm64 failed with the load at 3.5 times. All along a
 client asks for dumps without a pause. It grades what is off and why, what the
 overlapping dump says, 20 execs planted meanwhile (all there), both hooks back
 after the flood, and 50 connects read whole after that. Each rule undone fails

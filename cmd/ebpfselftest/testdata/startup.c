@@ -164,7 +164,6 @@ static void serve(int dep, int port)
     step("answer", s);
 
     fflush(stdout); // or the child prints it again
-    s = now();
     pid_t child = fork();
     if (child == 0) {
         long c = now();
@@ -173,6 +172,7 @@ static void serve(int dep, int port)
         fflush(stdout);
         _exit(0);
     }
+    s = now(); // the child may have been napping for a while
     if (waitpid(child, 0, 0) != child)
         die("wait");
     step("child", s);

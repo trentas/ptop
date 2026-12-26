@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -33,8 +34,10 @@ import (
 //
 // A host that slows down in between does not hold the flood there: CI's fell to
 // twice the budget, the burst ran out first and DNS went alone, as it should.
-// So the case reads the load as well, and when no hard stop was due it is taken
-// again. One that was due and did not come is a failure.
+// So the case is told each reading the budget was held to, and when no hard stop
+// was due it is taken again. One that was due and did not come is a failure.
+// Asking for the readings from outside missed some on a busy host, or got one of
+// after the shed, and called a stop due that was not.
 //
 // All along a client asks for dumps without a pause. What that costs ptop is
 // far past the budget, and must neither shed nor keep anything off.
@@ -136,8 +139,20 @@ func nodeBudgetRound(g *grader) (inTheWay string) {
 	}
 
 	budget := cost / nodeFloodOver
+	var (
+		mu   sync.Mutex
+		read []float64 // up to the first shed, and the one that shed
+		shed bool
+	)
 	rec, err := node.Start(node.Options{Budget: node.Budget{
 		MaxCPUPct: budget, MaxMemoryBytes: 4 << 30, Every: nodeBudgetEvery, Cooldown: nodeBudgetOff,
+		Reading: func(pct float64, off int) {
+			mu.Lock()
+			defer mu.Unlock()
+			if !shed {
+				read, shed = append(read, pct), off > 0
+			}
+		},
 	}})
 	if err != nil {
 		g.broken(axis, "start the recorder", err)
@@ -152,24 +167,7 @@ func nodeBudgetRound(g *grader) (inTheWay string) {
 		}
 		return h.Sheds
 	}
-	// What the recorder read up to its first shed. Nothing is read for the 0.4s
-	// that letting DNS go takes, so the last one here is the one that shed. To
-	// ask for the sheds is a dump, so not before the others.
-	const alone = 3 * nodeBudgetEvery // ptop's own cost, before anybody asks
-	loads := make(chan []float64, 1)
-	go func() {
-		var read []float64
-		for shed := false; !shed && time.Since(started) < 12*time.Second; {
-			shed = time.Since(started) >= alone && len(sheds(time.Now())) > 0
-			b := rec.Budget() // after the sheds, or the reading that shed is missed
-			if l := b.GetProgramsCpuPct() + b.GetPtopCpuPct(); l > 0 && (len(read) == 0 || l != read[len(read)-1]) {
-				read = append(read, l)
-			}
-			time.Sleep(nodeBudgetEvery / 10)
-		}
-		loads <- read
-	}()
-	time.Sleep(alone)
+	time.Sleep(3 * nodeBudgetEvery) // ptop's own cost, before anybody asks
 	// A client that never stops asking, to the end.
 	asking := make(chan struct{})
 	done := make(chan struct{})
@@ -187,10 +185,12 @@ func nodeBudgetRound(g *grader) (inTheWay string) {
 	defer func() { close(asking); <-done }()
 	off := func() bool { return len(sheds(time.Now())) >= 4 }
 	allOff := waitUntil(10*time.Second, off)
-	read := <-loads
+	mu.Lock()
 	if !hardStopDue(read, budget) {
-		inTheWay = fmt.Sprintf("the flood did not hold over %d times the budget of %.1f%%: it read %.1f", nodeHardTimes, budget, read)
+		inTheWay = fmt.Sprintf("%d readings in a row over %d times the budget of %.1f%% did not come before the first shed: it read %.1f",
+			nodeHardReadings, nodeHardTimes, budget, read)
 	}
+	mu.Unlock()
 	if !allOff {
 		g.check(axis, "a flood over twice the budget sheds", false, "all but the execs off", fmt.Sprintf("%v after 10s", sheds(started)))
 		return
