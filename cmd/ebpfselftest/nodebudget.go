@@ -28,7 +28,13 @@ import (
 // budget nothing reaches, the case reads what recording that costs, and checks
 // the programs' part of it against the kernel's own account of their run time.
 // Then the budget is a fraction of that cost, so the flood is a fixed number
-// of times over it on any host: over twice, which is the hard stop.
+// of times over it on any host: over twice, which is the hard stop, and under
+// the six times that spend the burst before the hard stop's third reading.
+//
+// A host that slows down in between does not hold the flood there: CI's fell to
+// twice the budget, the burst ran out first and DNS went alone, as it should.
+// So the case reads the load as well, and when no hard stop was due it is taken
+// again. One that was due and did not come is a failure.
 //
 // All along a client asks for dumps without a pause. What that costs ptop is
 // far past the budget, and must neither shed nor keep anything off.
@@ -44,7 +50,19 @@ const (
 	nodeBudgetEvery = 200 * time.Millisecond
 	nodeBudgetOff   = 2 * time.Second
 	nodeFloodOver   = 3.5 // times the budget
+
+	nodeHardTimes    = 2 // times the budget, for so many readings in a row
+	nodeHardReadings = 3
 )
+
+// hardStopDue says the last readings before a shed, in % of a core, were all
+// past the hard stop.
+func hardStopDue(readings []float64, budget float64) bool {
+	if len(readings) < nodeHardReadings {
+		return false
+	}
+	return slices.Min(readings[len(readings)-nodeHardReadings:]) > nodeHardTimes*budget
+}
 
 // runNodeFlood opens connections to a listener of its own until its stdin
 // closes.
@@ -102,7 +120,9 @@ func startNodeFlood() (stop func(), err error) {
 	return stop, nil
 }
 
-func checkNodeBudget(g *grader, _ int) {
+func checkNodeBudget(g *grader, _ int) { g.again("nodebudget", nodeBudgetRound) }
+
+func nodeBudgetRound(g *grader) (inTheWay string) {
 	const axis = "nodebudget"
 	stop, err := startNodeFlood()
 	if err != nil {
@@ -115,8 +135,9 @@ func checkNodeBudget(g *grader, _ int) {
 		return
 	}
 
+	budget := cost / nodeFloodOver
 	rec, err := node.Start(node.Options{Budget: node.Budget{
-		MaxCPUPct: cost / nodeFloodOver, MaxMemoryBytes: 4 << 30, Every: nodeBudgetEvery, Cooldown: nodeBudgetOff,
+		MaxCPUPct: budget, MaxMemoryBytes: 4 << 30, Every: nodeBudgetEvery, Cooldown: nodeBudgetOff,
 	}})
 	if err != nil {
 		g.broken(axis, "start the recorder", err)
@@ -131,7 +152,24 @@ func checkNodeBudget(g *grader, _ int) {
 		}
 		return h.Sheds
 	}
-	time.Sleep(3 * nodeBudgetEvery) // ptop's own cost, before anybody asks
+	// What the recorder read up to its first shed. Nothing is read for the 0.4s
+	// that letting DNS go takes, so the last one here is the one that shed. To
+	// ask for the sheds is a dump, so not before the others.
+	const alone = 3 * nodeBudgetEvery // ptop's own cost, before anybody asks
+	loads := make(chan []float64, 1)
+	go func() {
+		var read []float64
+		for shed := false; !shed && time.Since(started) < 12*time.Second; {
+			shed = time.Since(started) >= alone && len(sheds(time.Now())) > 0
+			b := rec.Budget() // after the sheds, or the reading that shed is missed
+			if l := b.GetProgramsCpuPct() + b.GetPtopCpuPct(); l > 0 && (len(read) == 0 || l != read[len(read)-1]) {
+				read = append(read, l)
+			}
+			time.Sleep(nodeBudgetEvery / 10)
+		}
+		loads <- read
+	}()
+	time.Sleep(alone)
 	// A client that never stops asking, to the end.
 	asking := make(chan struct{})
 	done := make(chan struct{})
@@ -148,7 +186,12 @@ func checkNodeBudget(g *grader, _ int) {
 	}()
 	defer func() { close(asking); <-done }()
 	off := func() bool { return len(sheds(time.Now())) >= 4 }
-	if !waitUntil(10*time.Second, off) {
+	allOff := waitUntil(10*time.Second, off)
+	read := <-loads
+	if !hardStopDue(read, budget) {
+		inTheWay = fmt.Sprintf("the flood did not hold over %d times the budget of %.1f%%: it read %.1f", nodeHardTimes, budget, read)
+	}
+	if !allOff {
 		g.check(axis, "a flood over twice the budget sheds", false, "all but the execs off", fmt.Sprintf("%v after 10s", sheds(started)))
 		return
 	}
@@ -233,6 +276,7 @@ func checkNodeBudget(g *grader, _ int) {
 	}
 	g.check(axis, "connects after that are read, in a whole window", n == connects && h.Complete && len(h.Sheds) == 0,
 		fmt.Sprintf("%d, complete, no sheds", connects), fmt.Sprintf("%d, complete %v, %d sheds", n, h.Complete, len(h.Sheds)))
+	return
 }
 
 // gradeNodeCost reads what the flood costs under a budget it cannot reach, and
