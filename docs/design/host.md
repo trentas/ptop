@@ -49,11 +49,25 @@ a median of 8 moved by 10% from run to run on the guest. Its checks:
   wall time, which shows the hog shared the CPU. A pace timed over one 6ms
   wall-clock round reads 0.65 and fails;
 - where the CPU has cpufreq, the pace must move by the ratio of its minimum
-  and maximum frequency, within 10%. The ratio is the one observed in
-  `scaling_cur_freq`. The check SKIPs in a guest (`underHypervisor`, x86's CPU
+  and base frequency, within 10%. The ratio is the clock's own, from the
+  cycle counter, the median of 64 rounds of work (`coreClockKHz`), or `scaling_cur_freq`
+  where there is no counter. The check SKIPs in a guest (`underHypervisor`, x86's CPU
   flag), whatever its files say: they are the hypervisor's, and the clock is the
   host's. Two Azure runners had them. One read 3902 MHz at the minimum and 3544
   at the maximum, the other 800 and 2993, and the pace moved on neither. It
   SKIPs too when the observed ratio is 10% or less (`clockFollowed`): a governor
-  ignoring the limits. No host here has a cpufreq
-  that sets the clock: that part has never been graded (#277).
+  ignoring the limits.
+  - The limits go on every thread of the core. A core has one clock, and it runs
+    at the most any of its threads asks for. On an i7-11800H (bare metal, 7.3,
+    `intel_pstate`), CPU 15 limited alone said 800 MHz and the pace moved 1.05x.
+    With its sibling limited too it moved 5.6x (#277).
+  - `scaling_cur_freq` is no reading of a mostly idle CPU's clock. Held at 4600
+    MHz, that CPU's file read 4600, 2954 and 3301 in three runs, while the pace
+    moved 5.63x, 5.63x and 5.51x.
+  - The upper limit is `base_frequency` where the kernel names one. Past it the
+    clock is what the other cores leave of the turbo. Held at 4600 MHz, that CPU
+    ran at 4480 alone and at 4180 beside seven busy cores. The pacer and the
+    counter do not run at one time, and at that limit the pace moved 5.63x where
+    the counter said 5.25x, run after run.
+  - The clock is a median of rounds: a CPU just moved to is still raising it.
+    The first round ran at 1.1 to 1.6 GHz and the rest at 4.53.

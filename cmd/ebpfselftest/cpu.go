@@ -17,6 +17,13 @@ import (
 //go:embed testdata/cpuburn.c
 var cpuBurnSource []byte
 
+const (
+	cpuRounds = 300
+	// The pick after a slice took 1.3 to 1.6µs a slice at the quiet point, by
+	// fentry and fexit on pick_next_task (i7-11800H, 7.3).
+	cpuPick = 2 * time.Microsecond
+)
+
 // checkCPUAccuracy is the regression test for #108: the axis has to report
 // what the target actually used, not merely something greater than zero.
 //
@@ -36,6 +43,13 @@ var cpuBurnSource []byte
 //     before the switch: by 14µs when the thread woke an idle CPU and 2µs
 //     otherwise (arm64 VM, 7.3, ktime less se.exec_start at both ends of a
 //     slice). The axis starts at the switch.
+//
+// A kernel with CONFIG_IRQ_TIME_ACCOUNTING charges a task for no interrupt that
+// lands on it, and both readings leave that time out. The axis, from switch to
+// switch, has it: 6.6 to 8ms of 750 on an i7-11800H, 1.0 to 1.2ms of 83 at the
+// quiet point. The target measures what of it lands in its bursts, and that goes
+// on top of /proc's. So does cpuPick a round: the kernel closes the slice, picks
+// the next task, and only then switches.
 //
 // The target is a C program of one thread. This process was its own target
 // once, and its runtime's threads, which make most of its slices, put /proc a
@@ -69,12 +83,12 @@ func checkCPUAccuracy(g *grader, _ int) {
 	}
 	defer func() { _ = in.Close(); _ = cmd.Wait() }()
 	lines := bufio.NewReader(out)
-	run := func(busy time.Duration, rounds int) (burned time.Duration, err error) {
+	run := func(busy time.Duration, rounds int) (burned, uncharged time.Duration, err error) {
 		if _, err = fmt.Fprintln(in, busy.Microseconds(), rounds); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
-		_, err = fmt.Fscan(lines, (*int64)(&burned))
-		return burned, err
+		_, err = fmt.Fscan(lines, (*int64)(&burned), (*int64)(&uncharged))
+		return burned, uncharged, err
 	}
 
 	t, err := bpf.OpenCPUTracer(bpf.TargetPID(cmd.Process.Pid))
@@ -84,7 +98,7 @@ func checkCPUAccuracy(g *grader, _ int) {
 	}
 	defer t.Close()
 	// The axis knows a thread from its first switch-out on.
-	if _, err := run(0, 3); err != nil {
+	if _, _, err := run(0, 3); err != nil {
 		g.broken(axis, "the target", err)
 		return
 	}
@@ -115,7 +129,7 @@ func checkCPUAccuracy(g *grader, _ int) {
 			g.broken(axis, claim, err)
 			continue
 		}
-		burned, err := run(p.busy, 300)
+		burned, uncharged, err := run(p.busy, cpuRounds)
 		if err != nil {
 			g.broken(axis, claim, err)
 			return
@@ -128,10 +142,12 @@ func checkCPUAccuracy(g *grader, _ int) {
 		seen, proc = seen-seen0, proc-proc0
 		const us = time.Microsecond
 		slack := proc / 100
-		g.check(axis, claim, seen >= burned-slack && seen <= proc+slack,
-			fmt.Sprintf("%v (its own clock) to %v (/proc schedstat), ±1%%", burned.Round(100*us), proc.Round(100*us)), seen.Round(100*us).String())
+		uncharged = max(uncharged, 0) + cpuRounds*cpuPick
+		g.check(axis, claim, seen >= burned-slack && seen <= proc+uncharged+slack,
+			fmt.Sprintf("%v (its own clock) to %v (/proc schedstat, and %v on the CPU it was not charged for), ±1%%",
+				burned.Round(100*us), (proc+uncharged).Round(100*us), uncharged.Round(100*us)), seen.Round(100*us).String())
 		// The bounds grade it only while they are close.
-		g.check(axis, "the two bounds are close, "+p.name, burned <= proc && burned >= proc/100*70, "70% to 100%",
-			fmt.Sprintf("%d%%", 100*burned/proc))
+		g.check(axis, "the two bounds are close, "+p.name, burned <= proc && burned >= (proc+uncharged)/100*70, "70% to 100%",
+			fmt.Sprintf("%d%%", 100*burned/(proc+uncharged)))
 	}
 }

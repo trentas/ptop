@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -198,16 +199,20 @@ static void *ticker(void *arg)
     return arg;
 }
 
+static int hogged; // the hog's work is done
+
 static void *hog(void *arg)
 {
-    long until = *(long *)arg;
-    while (now() < until)
+    while (!__atomic_load_n(&hogged, __ATOMIC_RELAXED))
         ;
     return arg;
 }
 
 // The main thread, SCHED_IDLE, naps 1ms at a time on a CPU another one spins
-// on: it wakes, and waits for the CPU. Each nap prints how long it took.
+// on: it wakes, and waits for the CPU. Each nap prints how long it took. How soon
+// the scheduler lets it in is the scheduler's: under BORE a run of 200ms waited
+// 15ms in all, or 89. So it naps until it has waited 80ms, 3s at most. The timer
+// slack, which would be sleep past the 1ms asked for, is off.
 static void busy(void)
 {
     cpu_set_t all, one;
@@ -221,17 +226,19 @@ static void busy(void)
     if (sched_setaffinity(0, sizeof(one), &one) != 0)
         die("pin");
     pthread_t t;
-    static long until;
-    until = now() + 200 * MS;
-    pthread_create(&t, 0, hog, &until);
+    pthread_create(&t, 0, hog, 0);
+    prctl(PR_SET_TIMERSLACK, 1);
     struct sched_param sp = {0};
     if (sched_setscheduler(0, SCHED_IDLE, &sp) != 0)
         die("SCHED_IDLE");
-    while (now() < until) {
+    long began = now(), late = 0;
+    while (late < 80 * MS && now() < began + 3000 * MS) {
         long s = now();
         nap(MS);
+        late += now() - s - MS;
         step("busynap", s);
     }
+    __atomic_store_n(&hogged, 1, __ATOMIC_RELAXED);
     pthread_join(t, 0);
 }
 

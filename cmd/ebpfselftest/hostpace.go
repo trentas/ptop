@@ -3,11 +3,11 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
@@ -15,9 +15,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/trentas/ptop/internal/bpf"
 	"github.com/trentas/ptop/pkg/collector"
 )
 
@@ -34,8 +36,9 @@ import (
 //     would read up to twice it. A 20ms run of the work beside the hog must take 1.5x its
 //     CPU time in wall time, which shows the hog shared the CPU, and what a
 //     reading over a long span would have called it.
-//   - where the CPU has cpufreq, its minimum and then its maximum frequency:
-//     the pace must move by the frequency ratio, within 10%.
+//   - where the CPU has cpufreq, its minimum and then its base frequency (its
+//     maximum where the kernel names no base): the pace must move by the
+//     frequency ratio, within 10%.
 //
 // The issue asked for the pace beside a hog within 10% of the idle pace. That
 // holds only where a CPU's speed does not follow its load. On the arm64
@@ -48,7 +51,7 @@ import (
 
 const (
 	paceCaseEvery   = 100 * time.Millisecond
-	paceCaseSamples = 80 // alternating idle and hog
+	paceCaseSamples = 80        // alternating idle and hog
 	paceRefSteps    = 64 * 8192 // the planted reference: 64 of the collector's rounds
 	paceTolerance   = 0.10
 )
@@ -184,47 +187,72 @@ func checkHostPace(g *grader, _ int) {
 	paceFrequency(g, cpu, next, drain)
 }
 
-// paceFrequency forces the target's CPU to its lowest frequency and then its
-// highest, and grades the pace against the ratio. It restores the CPU's
-// limits on the way out. A CPU without cpufreq (most VMs) is a condition of
+// paceFrequency forces the core of the target's CPU to its lowest frequency and
+// then its highest without turbo, where the kernel names it, and grades the pace against the ratio. It restores each
+// thread's limits on the way out. A CPU without cpufreq (most VMs) is a condition of
 // the host.
 func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error), drain func()) {
 	const claim = "the pace moves by the frequency ratio"
-	dir := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq", cpu)
-	read := func(name string) (int, error) {
-		b, err := os.ReadFile(filepath.Join(dir, name))
+	read := func(cpu int, name string) (int, error) {
+		b, err := os.ReadFile(cpufreqFile(cpu, name))
 		if err != nil {
 			return 0, err
 		}
 		return strconv.Atoi(strings.TrimSpace(string(b)))
 	}
-	write := func(name string, khz int) error {
-		return os.WriteFile(filepath.Join(dir, name), []byte(strconv.Itoa(khz)), 0)
+	write := func(cpu int, name string, khz int) error {
+		return os.WriteFile(cpufreqFile(cpu, name), []byte(strconv.Itoa(khz)), 0)
 	}
-	lo, errLo := read("cpuinfo_min_freq")
-	hi, errHi := read("cpuinfo_max_freq")
-	origMin, errMin := read("scaling_min_freq")
-	origMax, errMax := read("scaling_max_freq")
-	if err := errors.Join(errLo, errHi, errMin, errMax); err != nil {
+	lo, errLo := read(cpu, "cpuinfo_min_freq")
+	hi, errHi := read(cpu, "cpuinfo_max_freq")
+	if err := errors.Join(errLo, errHi); err != nil {
 		g.skip("hostpace", claim, fmt.Sprintf("no cpufreq on CPU %d (%v)", cpu, err))
 		return
+	}
+	// Past the base frequency the clock is what the other cores leave of the
+	// turbo: an i7-11800H held at 4.6 GHz ran at 4.48 alone and at 4.18 beside
+	// seven busy cores, and the pacer and the counter do not run at one time.
+	if base, err := read(cpu, "base_frequency"); err == nil && base > lo && base < hi {
+		hi = base
 	}
 	if lo >= hi {
 		g.skip("hostpace", claim, fmt.Sprintf("CPU %d runs at one frequency, %d kHz", cpu, lo))
 		return
 	}
+	// A core has one clock, and it runs at the most any of its threads asks for.
+	threads, err := coreThreads(cpu)
+	if err != nil {
+		g.broken("hostpace", claim, err)
+		return
+	}
+	type limits struct{ min, max int }
+	orig := map[int]limits{}
+	for _, c := range threads {
+		origMin, errMin := read(c, "scaling_min_freq")
+		origMax, errMax := read(c, "scaling_max_freq")
+		if err := errors.Join(errMin, errMax); err != nil {
+			g.broken("hostpace", claim, fmt.Errorf("CPU %d's frequency limits: %w", c, err))
+			return
+		}
+		orig[c] = limits{origMin, origMax}
+	}
 	// Each write keeps scaling_min_freq <= scaling_max_freq: widen, then narrow.
-	set := func(minKHz, maxKHz int) error {
-		return errors.Join(write("scaling_min_freq", lo), write("scaling_max_freq", maxKHz), write("scaling_min_freq", minKHz))
+	set := func(c, minKHz, maxKHz int) error {
+		return errors.Join(write(c, "scaling_min_freq", lo), write(c, "scaling_max_freq", maxKHz), write(c, "scaling_min_freq", minKHz))
 	}
 	defer func() {
-		if err := set(origMin, origMax); err != nil {
-			fmt.Fprintf(os.Stderr, "hostpace: restoring CPU %d's frequency limits: %v\n", cpu, err)
+		for c, l := range orig {
+			if err := set(c, l.min, l.max); err != nil {
+				fmt.Fprintf(os.Stderr, "hostpace: restoring CPU %d's frequency limits: %v\n", c, err)
+			}
 		}
 	}()
+	by := "the cycle counter"
 	at := func(khz int) (pace, cur float64, err error) {
-		if err := set(khz, khz); err != nil {
-			return 0, 0, err
+		for _, c := range threads {
+			if err := set(c, khz, khz); err != nil {
+				return 0, 0, err
+			}
 		}
 		time.Sleep(300 * time.Millisecond)
 		drain() // samples measured before the write
@@ -235,7 +263,10 @@ func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error),
 				return 0, 0, err
 			}
 			paces = append(paces, p.LoopNsMedian)
-			if c, err := read("scaling_cur_freq"); err == nil {
+			if c, noCounter := coreClockKHz(cpu); noCounter == nil {
+				curs = append(curs, c)
+			} else if c, err := read(cpu, "scaling_cur_freq"); err == nil {
+				by = fmt.Sprintf("scaling_cur_freq: %v", noCounter)
 				curs = append(curs, float64(c))
 			}
 		}
@@ -263,12 +294,73 @@ func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error),
 				return
 			}
 			g.check("hostpace", claim, within(got/want, 1, paceTolerance),
-				fmt.Sprintf("%.2f (%.0f / %.0f MHz)", want, fastKHz/1000, slowKHz/1000),
+				fmt.Sprintf("%.2f (%.0f / %.0f MHz, by %s)", want, fastKHz/1000, slowKHz/1000, by),
 				fmt.Sprintf("%.2f (%.0f / %.0f ns)", got, slowPace, fastPace))
 			return
 		}
 	}
 	g.broken("hostpace", claim, err)
+}
+
+// coreClockKHz is the clock cpu ran at, from the cycles it took: the median of
+// 64 rounds of the collector's length. A CPU just moved to is still raising its
+// clock: an i7-11800H's first round ran at 1.1 to 1.6 GHz and the rest at 4.53
+// (#277). scaling_cur_freq is no reading of it on a CPU that is
+// mostly idle: held at 4.6 GHz, with one pace throughout, an i7-11800H's read
+// 4600, 2954 and 3301 MHz in three runs (#277).
+func coreClockKHz(cpu int) (float64, error) {
+	var khz float64
+	var err error
+	if e := onCPU(cpu, func() {
+		attr := unix.PerfEventAttr{Type: unix.PERF_TYPE_HARDWARE, Config: unix.PERF_COUNT_HW_CPU_CYCLES,
+			Read_format: unix.PERF_FORMAT_TOTAL_TIME_ENABLED | unix.PERF_FORMAT_TOTAL_TIME_RUNNING}
+		attr.Size = uint32(unsafe.Sizeof(attr))
+		var fd int
+		if fd, err = unix.PerfEventOpen(&attr, 0, -1, -1, unix.PERF_FLAG_FD_CLOEXEC); err != nil {
+			return
+		}
+		defer unix.Close(fd)
+		read := func() (cycles, ns uint64) {
+			var b [24]byte // the count, the time enabled, the time counted
+			if n, e := unix.Read(fd, b[:]); e != nil || n != len(b) {
+				err = fmt.Errorf("read the cycle counter: %d bytes, %v", n, e)
+			}
+			return binary.NativeEndian.Uint64(b[:]), binary.NativeEndian.Uint64(b[16:])
+		}
+		var rounds []float64
+		c0, t0 := read()
+		for range paceRefSteps / 8192 {
+			paceCaseSink ^= paceChain(c0|1, 8192)
+			c1, t1 := read()
+			if err == nil && (t1 <= t0 || c1 <= c0) {
+				err = errors.New("the cycle counter did not count")
+			}
+			if err != nil {
+				return
+			}
+			rounds = append(rounds, float64(c1-c0)/float64(t1-t0)*1e6)
+			c0, t0 = c1, t1
+		}
+		khz = medianOf(rounds)
+	}); e != nil {
+		return 0, e
+	}
+	return khz, err
+}
+
+func cpufreqFile(cpu int, name string) string {
+	return fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq/%s", cpu, name)
+}
+
+// coreThreads are the CPUs that share cpu's core, itself included. Limited
+// alone, CPU 15 of an i7-11800H said 800 MHz and ran at its idle sibling's
+// 4.6 GHz: the pace moved 1.05x (#277).
+func coreThreads(cpu int) ([]int, error) {
+	b, err := os.ReadFile(fmt.Sprintf("/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", cpu))
+	if err != nil {
+		return nil, err
+	}
+	return bpf.ParseCPUList(strings.TrimSpace(string(b)))
 }
 
 func within(v, want, tol float64) bool { return v >= want*(1-tol) && v <= want*(1+tol) }
