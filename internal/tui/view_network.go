@@ -17,9 +17,10 @@ import (
 //	│ ⣿⣶⣤⣀⣤⣶⣿ rx 109.6KB                        │                   │
 //	├── Active Connections ─────────────────────┤                   │
 //	│ TCP 12  ESTABLISHED 9  CLOSE_WAIT 2  UDP 1 │                   │
-//	│ TYPE REMOTE       STATE   LAT      TX/RX   │ 12:34 NET TCP …   │
+//	│ TYPE REMOTE  ORIGIN  STATE   LAT   TX/RX   │ 12:34 NET TCP …   │
 //	│ ...                                         │                   │
 //	├── Anomalies ────────────────────────┤                          │
+//	│ ⚠ peer not reading → 10.0.1.5:5432 …│                          │
 //	│ ⚠ refused → 10.0.1.5:5432 (RST 1.5ms)│                          │
 //	├── Latency Trend ────────────────────┤                          │
 //	│ remote        ▇▇▇▇▇▇  42ms          │                          │
@@ -80,18 +81,92 @@ func renderNetworkView(m Model, w, h int) string {
 	return lipgloss.JoinHorizontal(lipgloss.Top, left, stream)
 }
 
-// renderNetAnomalies lists recent kernel network errors (#56) newest-first.
+// connStall is one side of a connection that stopped reading (#229).
+type connStall struct {
+	conn   collector.NetConn
+	target bool // the target's side; false: the peer's
+	ms     float64
+}
+
+// connStalls is which sides of c stopped reading, by the report's rule: only a
+// window that is 0 is a stall. One that is not can hold data back too.
+func connStalls(c collector.NetConn) []connStall {
+	var out []connStall
+	if c.RecvFull {
+		out = append(out, connStall{c, true, c.RecvFullMs})
+	}
+	if c.SendWaiting && c.WindowsRead && c.SendWindow == 0 {
+		out = append(out, connStall{c, false, c.SendWaitMs})
+	}
+	return out
+}
+
+// netStalls is every stall, longest first.
+func netStalls(conns []collector.NetConn) []connStall {
+	var out []connStall
+	for _, c := range conns {
+		out = append(out, connStalls(c)...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ms > out[j].ms })
+	return out
+}
+
+// stallMessage says which side stopped reading and for how long. Whose fault it
+// is the windows do not say.
+func stallMessage(s connStall) string {
+	if s.target {
+		return fmt.Sprintf("target not reading ← %s for %s, %s unread", s.conn.Remote, fmtIdle(s.ms), fmtBytes(s.conn.UnreadBytes))
+	}
+	msg := fmt.Sprintf("peer not reading → %s for %s, %s unsent", s.conn.Remote, fmtIdle(s.ms), fmtBytes(s.conn.UnsentBytes))
+	if s.conn.RwndMeasured && s.conn.RwndLimitedMs > s.ms {
+		msg += fmt.Sprintf(" (%s in all)", fmtIdle(s.conn.RwndLimitedMs))
+	}
+	return msg
+}
+
+// windowsNote is what the panel says of the windows when none is shut, or ""
+// with no TCP connection to say it of. The windows are read per connection, and
+// not at all in cgroup mode or before Linux 6.1.
+func windowsNote(conns []collector.NetConn) string {
+	var tcp, read int
+	for _, c := range conns {
+		if c.Type != "TCP" {
+			continue
+		}
+		tcp++
+		if c.WindowsRead {
+			read++
+		}
+	}
+	switch {
+	case tcp == 0:
+		return ""
+	case read == 0:
+		return MutedStyle.Render("(socket windows not read)")
+	case read < tcp:
+		return GreenStyle.Render("✓ no side stopped reading") + MutedStyle.Render(fmt.Sprintf(" (%d of %d read)", read, tcp))
+	}
+	return GreenStyle.Render("✓ no side stopped reading")
+}
+
+// renderNetAnomalies lists the connections where a side stopped reading (#229),
+// which hold now, and then the recent kernel network errors (#56) newest-first.
 // Errors only ever come from the real eBPF collector — never simulated — so a
 // mock network source honestly reports that they're unavailable rather than
 // inventing anomalies.
 func renderNetAnomalies(m Model, w, h int) string {
-	if len(m.NetErrors) == 0 {
+	stalls := netStalls(m.NetConns)
+	if len(m.NetErrors) == 0 && len(stalls) == 0 {
 		// Refused, reset and retransmit come only from the eBPF network
 		// probe. Any other lane (the demo, macOS's libproc) watched for none,
 		// and an all-clear there would be a reading nobody took.
 		switch {
 		case m.netSource == "eBPF":
-			return GreenStyle.Render("✓ no network errors")
+			ok := GreenStyle.Render("✓ no network errors")
+			if note := windowsNote(m.NetConns); note != "" && h != 1 {
+				ok += "\n" + note
+			}
+			return ok
 		case netErrorsUnavailable:
 			return MutedStyle.Render("(network errors are not measured on macOS)")
 		default:
@@ -99,6 +174,18 @@ func renderNetAnomalies(m Model, w, h int) string {
 		}
 	}
 	lines := []string{}
+	for i, s := range stalls {
+		if h > 0 && len(lines) >= h {
+			break
+		}
+		// The errors are history and these hold now, but a wall of stalls
+		// must not hide that there are errors, nor how many stalls there are.
+		if left := len(stalls) - i; h > 0 && i > 0 && i >= h-1-minInt(len(m.NetErrors), h/3) && left > 1 {
+			lines = append(lines, AmberStyle.Render(truncate(fmt.Sprintf("⚠ %d more where a side stopped reading", left), w)))
+			break
+		}
+		lines = append(lines, AmberStyle.Render(truncate("⚠ "+stallMessage(s), w)))
+	}
 	for _, e := range m.NetErrors {
 		if h > 0 && len(lines) >= h {
 			break

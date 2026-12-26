@@ -188,6 +188,7 @@ ptop/
 │       ├── snapshot.go            JSON / JSONL export
 │       ├── view_overview.go       F1
 │       ├── view_syscalls.go       F2
+│       ├── syscall_failures.go    F2's failed calls: order by verdict, what is not counted or not shown (#326)
 │       ├── view_network.go        F3
 │       ├── view_threads.go        F4
 │       ├── view_io.go             F5

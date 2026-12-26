@@ -350,7 +350,12 @@ func stableSyscallEntries(counts map[string]uint64, names []string) []syscallEnt
 // AVG is latencyNs/count: wall-clock per call, blocking included, so a wait
 // syscall's large mean is idleness rather than slowness. A syscall with no
 // entry in latencyNs was never timed and shows "—", not "0ns" (#139).
-func renderSyscallTable(counts, latencyNs map[string]uint64, w, h int) string {
+//
+// ERR is how many of COUNT failed (#242), blank when none did and "—" when rows
+// is nil: nobody counted. A read or write that hit several classes of fd (#176)
+// is split under its row, since one mean over a socket and an eventfd says
+// nothing of either.
+func renderSyscallTable(counts, latencyNs map[string]uint64, rows []collector.SyscallEvent, w, h int) string {
 	all := sortedSyscalls(counts)
 	if len(all) == 0 {
 		return MutedStyle.Render("(no data)")
@@ -363,63 +368,114 @@ func renderSyscallTable(counts, latencyNs map[string]uint64, w, h int) string {
 	if maxCount == 0 {
 		maxCount = 1
 	}
+	byName := make(map[string][]collector.SyscallEvent, len(rows))
+	for _, r := range rows {
+		byName[r.Name] = append(byName[r.Name], r)
+	}
 
 	// The names come from the kernel's own table now, and many are longer
 	// than the curated list's were (sched_getaffinity, clock_nanosleep).
-	const nameW = 18
+	nameW := 18
 	const countW = 8
+	const errW = 6
 	const avgW = 9
 	const pctW = 7
-	barW := w - nameW - countW - avgW - pctW - 4
-	if barW < 5 {
-		barW = 5
+	const minBarW = 5
+	// The columns that do not fit go whole, the derivable one first: % is
+	// COUNT over the total.
+	if nameW+1+minBarW+1+countW > w {
+		nameW = maxInt(w-minBarW-countW-2, 6)
+	}
+	used := nameW + 1 + minBarW + 1 + countW
+	showErr := used+1+errW <= w
+	if showErr {
+		used += 1 + errW
+	}
+	showAvg := used+1+avgW <= w
+	if showAvg {
+		used += 1 + avgW
+	}
+	showPct := used+1+pctW <= w
+	if showPct {
+		used += 1 + pctW
+	}
+	barW := minBarW + maxInt(w-used, 0)
+
+	cell := func(text string, cw int, c lipgloss.Color) string {
+		return lipgloss.NewStyle().Foreground(c).Background(ColorPanel).Width(cw).Align(lipgloss.Right).Render(text)
+	}
+	line := func(name, bar, count, errs, avg, pct string) string {
+		parts := []string{name, bar, count}
+		if showErr {
+			parts = append(parts, errs)
+		}
+		if showAvg {
+			parts = append(parts, avg)
+		}
+		if showPct {
+			parts = append(parts, pct)
+		}
+		return panelRow(parts...)
+	}
+	mean := func(latNs, count uint64) string {
+		return cell(fmtNs(float64(latNs)/float64(count)), avgW, ColorText)
 	}
 
-	header := MutedStyle.Render(
-		padRight("SYSCALL", nameW) + " " +
-			padRight("FREQUENCY", barW) + " " +
-			lipgloss.NewStyle().Width(countW).Background(ColorPanel).Align(lipgloss.Right).Render("COUNT") + " " +
-			lipgloss.NewStyle().Width(avgW).Background(ColorPanel).Align(lipgloss.Right).Render("AVG") + " " +
-			lipgloss.NewStyle().Width(pctW).Background(ColorPanel).Align(lipgloss.Right).Render("%"),
-	)
-
-	lines := []string{header}
-	maxRows := h - 3
-	if maxRows < 0 {
-		maxRows = 0
-	}
-	if len(all) > maxRows {
-		all = all[:maxRows]
-	}
-
+	lines := []string{line(
+		MutedStyle.Render(padRight("SYSCALL", nameW)), MutedStyle.Render(padRight(truncate("FREQUENCY", barW), barW)),
+		cell("COUNT", countW, ColorMuted), cell("ERR", errW, ColorMuted), cell("AVG", avgW, ColorMuted), cell("%", pctW, ColorMuted))}
+	maxRows := maxInt(h-3, 0)
+	split := maxRows >= 12 // below that the split costs more syscalls than it explains
+	shown := 0
 	for i, s := range all {
+		if len(lines)-1 >= maxRows {
+			break
+		}
+		shown++
 		c := syscallBarColors[i%len(syscallBarColors)]
 		name := lipgloss.NewStyle().Foreground(c).Background(ColorPanel).Width(nameW).Render(truncate(s.name, nameW))
-		bar := HorizontalBar(float64(s.count), float64(maxCount), barW, c)
-		count := lipgloss.NewStyle().
-			Foreground(ColorText).Background(ColorPanel).Width(countW).Align(lipgloss.Right).
-			Render(fmt.Sprintf("%d", s.count))
-		avgText, avgColor := "—", ColorDim
+		avg := cell("—", avgW, ColorDim)
 		if lat, timed := latencyNs[s.name]; timed && s.count > 0 {
-			avgText, avgColor = fmtNs(float64(lat)/float64(s.count)), ColorText
+			avg = mean(lat, s.count)
 		}
-		avg := lipgloss.NewStyle().
-			Foreground(avgColor).Background(ColorPanel).Width(avgW).Align(lipgloss.Right).
-			Render(avgText)
 		pct := 0.0
 		if total > 0 {
 			pct = float64(s.count) / float64(total) * 100
 		}
-		pctStr := lipgloss.NewStyle().
-			Foreground(ColorMuted).Background(ColorPanel).Width(pctW).Align(lipgloss.Right).
-			Render(fmt.Sprintf("%.1f%%", pct))
-		lines = append(lines, panelRow(name, bar, count, avg, pctStr))
+		errText, errColor := "—", ColorDim
+		if rows != nil {
+			errText, errColor = syscallErrCell(byName[s.name])
+		}
+		lines = append(lines, line(name, HorizontalBar(float64(s.count), float64(maxCount), barW, c),
+			cell(fmt.Sprintf("%d", s.count), countW, ColorText), cell(errText, errW, errColor), avg,
+			cell(fmt.Sprintf("%.1f%%", pct), pctW, ColorMuted)))
 
+		if !split {
+			continue
+		}
+		for _, r := range byName[s.name] {
+			classes := append([]collector.FdClassStat(nil), r.FdClasses...)
+			// All of them or none: a part of the split would read as the whole.
+			if len(classes) < 2 || len(lines)-1+len(classes) > maxRows {
+				continue
+			}
+			sort.SliceStable(classes, func(i, j int) bool { return classes[i].Count > classes[j].Count })
+			for _, cl := range classes {
+				clAvg := cell("—", avgW, ColorDim)
+				if cl.Count > 0 {
+					clAvg = mean(cl.LatencyNs, cl.Count)
+				}
+				lines = append(lines, line(MutedStyle.Render(padRight(truncate("  "+cl.Class, nameW), nameW)), panelGap(barW),
+					cell(fmt.Sprintf("%d", cl.Count), countW, ColorMuted), panelGap(errW), clAvg, panelGap(pctW)))
+			}
+		}
 	}
 
-	footer := DimStyle.Render(strings.Repeat("─", w)) + "\n" +
-		MutedStyle.Render("total events  ") + BrightStyle.Render(fmt.Sprintf("%d", total))
-	return strings.Join(lines, "\n") + "\n" + footer
+	footer := MutedStyle.Render("total events  ") + BrightStyle.Render(fmt.Sprintf("%d", total))
+	if n := len(all) - shown; n > 0 {
+		footer += MutedStyle.Render(fmt.Sprintf("  · %d more syscall%s", n, plural(n)))
+	}
+	return strings.Join(lines, "\n") + "\n" + DimStyle.Render(strings.Repeat("─", w)) + "\n" + footer
 }
 
 // ─── Threads ─────────────────────────────────────────────────────────────────
@@ -825,53 +881,88 @@ func renderNetThroughput(txH, rxH []float64, maxTx, maxRx float64, w, h int) str
 	return lipgloss.JoinHorizontal(lipgloss.Top, sparks, panelSp1, labels)
 }
 
+// renderNetMini is the connection table, F1's and, with showTraffic, F3's. The
+// arrow is which way most bytes went (NetConn.Dir); who opened the connection
+// (#195) is a word in a column of its own, so the two never read as one. The
+// last columns go, whole, when the peer would be left no room.
 func renderNetMini(conns []collector.NetConn, w, h int, showTraffic bool) string {
 	const typeW = 5
 	const stateW = 12
 	const latW = 7
+	const originW = 8
 	const txrxW = 18
-	overhead := typeW + stateW + latW + 4
-	if showTraffic {
-		overhead += txrxW + 1
+	const minRemoteW = 16
+	remoteW := w - (typeW + stateW + latW + 3)
+	if showTraffic = showTraffic && remoteW-(txrxW+1) >= minRemoteW; showTraffic {
+		remoteW -= txrxW + 1
 	}
-	remoteW := w - overhead
-	if remoteW < 8 {
-		remoteW = 8
+	showOrigin := showTraffic && remoteW-(originW+1) >= minRemoteW
+	if showOrigin {
+		remoteW -= originW + 1
+	}
+	showLat := remoteW >= 8
+	if !showLat {
+		remoteW = maxInt(remoteW+latW+1, 8)
 	}
 
-	headerCols := padRight("TYPE", typeW) + " " +
-		padRight("REMOTE", remoteW) + " " +
-		padRight("STATE", stateW) + " " +
-		lipgloss.NewStyle().Width(latW).Background(ColorPanel).Align(lipgloss.Right).Render("LAT")
-	if showTraffic {
-		headerCols += " " + lipgloss.NewStyle().Width(txrxW).Background(ColorPanel).Align(lipgloss.Right).Render("TX/RX")
+	right := func(text string, cw int, c lipgloss.Color) string {
+		return lipgloss.NewStyle().Foreground(c).Background(ColorPanel).Width(cw).Align(lipgloss.Right).Render(text)
 	}
-	header := MutedStyle.Render(headerCols)
+	head := []string{padRight("TYPE", typeW), padRight("REMOTE", remoteW)}
+	if showOrigin {
+		head = append(head, padRight("ORIGIN", originW))
+	}
+	head = append(head, padRight("STATE", stateW))
+	if showLat {
+		head = append(head, right("LAT", latW, ColorMuted))
+	}
+	if showTraffic {
+		head = append(head, right("TX/RX", txrxW, ColorMuted))
+	}
 
-	lines := []string{header}
+	lines := []string{MutedStyle.Render(strings.Join(head, " "))}
 	for _, c := range conns {
 		if h > 0 && len(lines) >= h {
 			break
 		}
-		t := lipgloss.NewStyle().Foreground(ColorBlue).Background(ColorPanel).Width(typeW).Render(c.Type)
 		dir := c.Dir
 		if dir == "" {
 			dir = "↔"
 		}
-		remote := lipgloss.NewStyle().Foreground(ColorBright).Background(ColorPanel).Width(remoteW).Render(truncate(dir+" "+c.Remote+connName(c), remoteW))
-		state := lipgloss.NewStyle().Foreground(netStateColor(c.State)).Background(ColorPanel).Width(stateW).Render(c.State)
-		latText, latColor := netLatency(c, "%.0fms")
-		lat := lipgloss.NewStyle().Foreground(latColor).Background(ColorPanel).Width(latW).Align(lipgloss.Right).
-			Render(latText)
-		if showTraffic {
-			txrx := lipgloss.NewStyle().Foreground(ColorMuted).Background(ColorPanel).Width(txrxW).Align(lipgloss.Right).
-				Render(fmt.Sprintf("↑%s ↓%s", fmtBytes(c.TxBytes), fmtBytes(c.RxBytes)))
-			lines = append(lines, panelRow(t, remote, state, lat, txrx))
-		} else {
-			lines = append(lines, panelRow(t, remote, state, lat))
+		cells := []string{
+			lipgloss.NewStyle().Foreground(ColorBlue).Background(ColorPanel).Width(typeW).Render(c.Type),
+			lipgloss.NewStyle().Foreground(ColorBright).Background(ColorPanel).Width(remoteW).Render(truncate(dir+" "+c.Remote+connName(c), remoteW)),
 		}
+		if showOrigin {
+			text, color := connOrigin(c)
+			cells = append(cells, lipgloss.NewStyle().Foreground(color).Background(ColorPanel).Width(originW).Render(text))
+		}
+		state := lipgloss.NewStyle().Foreground(netStateColor(c.State)).Background(ColorPanel).Render(truncate(c.State, stateW-1))
+		if len(connStalls(c)) > 0 {
+			state += AmberStyle.Render("⚠")
+		}
+		cells = append(cells, padRight(state, stateW))
+		if showLat {
+			latText, latColor := netLatency(c, "%.0fms")
+			cells = append(cells, right(latText, latW, latColor))
+		}
+		if showTraffic {
+			cells = append(cells, right(fmt.Sprintf("↑%s ↓%s", fmtBytes(c.TxBytes), fmtBytes(c.RxBytes)), txrxW, ColorMuted))
+		}
+		lines = append(lines, panelRow(cells...))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// connOrigin says who opened a connection. "—" is unknown, never a guess.
+func connOrigin(c collector.NetConn) (string, lipgloss.Color) {
+	switch c.Origin {
+	case collector.ConnOriginConnected:
+		return "opened", ColorText
+	case collector.ConnOriginAccepted:
+		return "accepted", ColorTeal
+	}
+	return "—", ColorDim
 }
 
 // connName is what follows a connection's peer: the name it was resolved from

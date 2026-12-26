@@ -68,6 +68,26 @@ Every panel uses `internal/tui/panel.go` for its titled box. The root model
 distributes dimensions via `tea.WindowSizeMsg` — never query the terminal
 directly.
 
+### What F2 and F3 say of failures and windows
+
+- **`SyscallRows` nil is "nobody counted", not "none failed".** The ERR column
+  then reads "—" and the Failed Calls panel says so. A measured none is a blank
+  cell and "✓ no failed syscalls".
+- **Failures are ordered by verdict before count**: unexpected, undetermined,
+  expected. A busy event loop's EAGAIN is the most frequent failure there is,
+  and by count alone it buried the rest.
+- **Every count on F2 is since attach**, failures included, so ERR is a share of
+  COUNT.
+- **"(F3)" marks a failure F3 counts too**, from its connection. One event, two
+  views: the two are never added.
+- **A stall is a window that is 0**, the report's rule (`connStalls`). A wait on
+  a window that is not 0 is no stall. The line names the side that stopped
+  reading, not whose fault it is.
+- **ORIGIN is a word and the arrow is a direction.** The arrow is where most
+  bytes went and moves with them.
+- **Columns that do not fit go whole.** A row one column too wide wraps inside
+  its panel and pushes the last rows out of it.
+
 ### Sparklines
 
 Unicode braille, **two samples per cell** — each column filled from the bottom

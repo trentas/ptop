@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/lipgloss"
+
 	"github.com/trentas/ptop/pkg/collector"
 )
 
@@ -228,5 +230,100 @@ func TestNetworkViewShowsConnSummary(t *testing.T) {
 	}
 	if withSummary == 0 || withoutSummary == 0 {
 		t.Errorf("want heights with and without the summary, got %d with and %d without", withSummary, withoutSummary)
+	}
+}
+
+func stalledConns() []collector.NetConn {
+	open := collector.NetWindows{WindowsRead: true, RecvWindow: 65536, SendWindow: 65536}
+	return []collector.NetConn{
+		{Type: "TCP", State: "ESTABLISHED", Remote: "10.9.0.1:443", Dir: "→", Origin: collector.ConnOriginConnected, NetWindows: open},
+		{Type: "TCP", State: "ESTABLISHED", Remote: "10.9.0.2:5000", Dir: "→", Origin: collector.ConnOriginAccepted,
+			NetWindows: collector.NetWindows{WindowsRead: true, SendWindow: 65536, RecvFull: true, RecvFullMs: 1200, UnreadBytes: 64 << 10}},
+		{Type: "TCP", State: "ESTABLISHED", Remote: "10.9.0.3:9092", Dir: "→",
+			NetWindows: collector.NetWindows{WindowsRead: true, RecvWindow: 65536, SendWaiting: true, SendWaitMs: 2300,
+				UnsentBytes: 48 << 10, RwndMeasured: true, RwndLimitedMs: 4100}},
+		// Waiting on a window that is not 0: held back, not stalled.
+		{Type: "TCP", State: "ESTABLISHED", Remote: "10.9.0.4:80", Dir: "→",
+			NetWindows: collector.NetWindows{WindowsRead: true, RecvWindow: 65536, SendWindow: 512, SendWaiting: true, SendWaitMs: 9000}},
+	}
+}
+
+// Each stall names the side that stopped reading (#229), longest first, and a
+// connection that is only slow is not one.
+func TestNetStallsNameTheSide(t *testing.T) {
+	m := Model{netSource: "eBPF", NetConns: stalledConns()}
+	out := renderNetAnomalies(m, 120, 8)
+	want := "⚠ peer not reading → 10.9.0.3:9092 for 2.3s, 48.0KB unsent (4.1s in all)\n" +
+		"⚠ target not reading ← 10.9.0.2:5000 for 1.2s, 64.0KB unread"
+	if out != want {
+		t.Errorf("anomalies\n got %q\nwant %q", out, want)
+	}
+
+	table := renderNetMini(m.NetConns, 110, 10, true)
+	for remote, stalled := range map[string]bool{"10.9.0.1": false, "10.9.0.2": true, "10.9.0.3": true, "10.9.0.4": false} {
+		if line := lineWith(table, remote); strings.Contains(line, "ESTABLISHED⚠") != stalled {
+			t.Errorf("%s: stall mark = %v, want %v: %q", remote, !stalled, stalled, line)
+		}
+	}
+
+	// Errors are not hidden by the stalls, nor the stalls that do not fit.
+	m.NetErrors = []collector.NetError{{Kind: "refused", Remote: "10.9.0.9:1"}}
+	for i := 0; i < 5; i++ {
+		m.NetConns = append(m.NetConns, stalledConns()[1])
+	}
+	out = renderNetAnomalies(m, 120, 5)
+	if n := strings.Count(out, "\n") + 1; n > 5 {
+		t.Errorf("%d rows in 5:\n%s", n, out)
+	}
+	for _, w := range []string{"refused → 10.9.0.9:1", "more where a side stopped reading"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q:\n%s", w, out)
+		}
+	}
+}
+
+// The windows nobody read are not an all-clear, and some of them read is said.
+func TestNetWindowsHonestSource(t *testing.T) {
+	read := stalledConns()[0]
+	unread := collector.NetConn{Type: "TCP", Remote: "10.9.0.8:80"}
+	for _, tc := range []struct {
+		conns     []collector.NetConn
+		want, not string
+	}{
+		{[]collector.NetConn{read}, "✓ no side stopped reading", "read)"},
+		{[]collector.NetConn{unread}, "windows not read", "✓ no side"},
+		{[]collector.NetConn{read, unread}, "(1 of 2 read)", ""},
+		{[]collector.NetConn{{Type: "UNIX"}}, "✓ no network errors", "side"},
+	} {
+		got := renderNetAnomalies(Model{netSource: "eBPF", NetConns: tc.conns}, 80, 4)
+		if !strings.Contains(got, tc.want) || (tc.not != "" && strings.Contains(got, tc.not)) {
+			t.Errorf("%d conns = %q, want %q and not %q", len(tc.conns), got, tc.want, tc.not)
+		}
+	}
+}
+
+// Who opened a connection is not which way its bytes went (#195).
+func TestNetOriginColumn(t *testing.T) {
+	table := renderNetMini(stalledConns(), 110, 10, true)
+	for remote, want := range map[string]string{"10.9.0.1": "opened", "10.9.0.2": "accepted", "10.9.0.3": "—"} {
+		line := lineWith(table, remote)
+		if !strings.Contains(line, "→") || !strings.Contains(line, want) {
+			t.Errorf("%s = %q, want → and %q", remote, line, want)
+		}
+	}
+	if line := lineWith(table, "10.9.0.3"); strings.Contains(line, "opened") || strings.Contains(line, "accepted") {
+		t.Errorf("an unknown origin was guessed: %q", line)
+	}
+}
+
+func TestNetTableFits(t *testing.T) {
+	for w := 31; w <= 140; w++ {
+		for _, traffic := range []bool{false, true} {
+			for _, l := range strings.Split(renderNetMini(stalledConns(), w, 10, traffic), "\n") {
+				if n := lipgloss.Width(l); n > w {
+					t.Fatalf("w=%d traffic=%v: %d columns: %q", w, traffic, n, l)
+				}
+			}
+		}
 	}
 }

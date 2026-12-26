@@ -9,8 +9,10 @@ import (
 // renderSyscallsView (F2) — assets/mockup.jsx → SyscallView
 //
 //   ┌── Syscall Frequency (2/3) ────────────┬── Event Stream (1/3) ───┐
-//   │ name   ▇▇▇▇▇▇▇▇  count  avg  pct      │ 12:34:56 SYS read fd=3  │
+//   │ name   ▇▇▇▇▇▇▇▇  count  err  avg  pct │ 12:34:56 SYS read fd=3  │
 //   │ ...                                   │ ...                     │
+//   ├── Failed Calls ───────────────────────┤                         │
+//   │ ! sendmsg ECONNRESET socket    3  …   │                         │
 //   └───────────────────────────────────────┴─────────────────────────┘
 func renderSyscallsView(m Model, w, h int) string {
 	if w < minTerminalWidth || h < minContentHeight {
@@ -30,15 +32,20 @@ func renderSyscallsView(m Model, w, h int) string {
 	leftW := w * 2 / 3
 	rightW := w - leftW
 
+	failH := failuresHeight(m.SyscallRows, h)
+	freqH := h - failH
 	freq := Panel("Syscall Frequency",
-		renderSyscallTable(m.SyscallCounts, m.SyscallLatNs, leftW-2, h-3),
-		leftW, h)
+		renderSyscallTable(m.SyscallCounts, m.SyscallLatNs, m.SyscallRows, leftW-2, freqH-3),
+		leftW, freqH)
+	failed := Panel("Failed Calls",
+		renderSyscallFailures(m.SyscallRows, leftW-2, failH-3),
+		leftW, failH)
 
 	stream := Panel("Event Stream",
 		renderTimelineCompact(filterTimelineByCategory(m.Timeline, "syscall"), rightW-2, h-3),
 		rightW, h)
 
-	return lipgloss.JoinHorizontal(lipgloss.Top, freq, stream)
+	return lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.JoinVertical(lipgloss.Left, freq, failed), stream)
 }
 
 func filterTimelineByCategory(events []collector.TimelineEvent, cat string) []collector.TimelineEvent {
