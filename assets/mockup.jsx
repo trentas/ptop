@@ -918,13 +918,49 @@ function TimelineView({ data }) {
   );
 }
 
+// F8 (#331): what became of the queries on port 53. A search list's steps are
+// NXDOMAIN answers that were no failure: a row of their own, muted.
+function DNSView() {
+  const rows=[
+    ["10.96.0.10","A","search step",90,540,"256–512µs","muted"],["10.96.0.10","A","answered",60,360,"512µs–1ms","green"],
+    ["10.96.0.10","A","NXDOMAIN",3,18,"256–512µs","amber"],["10.96.0.10","AAAA","timeout",1,3,"","red"],
+  ];
+  const cell=(t,w,right)=><span style={{ width:w, flex:w?undefined:1, textAlign:right?"right":"left" }}>{t}</span>;
+  const row=(r,color,k)=><div key={k} style={{ display:"flex", gap:8, color }}>{cell(r[0])}{cell(r[1],40)}{cell(r[2],110)}{cell(r[3],44,true)}{cell(r[4],44,true)}{cell(r[5],70,true)}</div>;
+  const body={ padding:"4px 12px", fontSize:9 };
+  return (
+    <div style={{ display:"flex", flex:1, gap:1, overflow:"hidden", padding:1 }}>
+      <div style={{ display:"flex", flexDirection:"column", flex:3, gap:1 }}>
+        <Box title="▸ Queries on port 53" flex={1.3}><div style={body}>
+          <div><span style={{ color:COLORS.bright }}>921</span> queries · <span style={{ color:COLORS.amber }}>3 sent again, median 4.2–8.4s later</span></div>
+          {row(["RESOLVER","TYPE","OUTCOME","IN 10s","TOTAL","MEDIAN"],COLORS.muted,"h")}
+          {rows.map((r,i)=>row(r,COLORS[r[6]],i))}
+        </div></Box>
+        <Box title="▸ Names that failed" flex={1}><div style={body}>
+          <div><span style={{ color:COLORS.amber }}>NXDOMAIN</span> 18 cahce.internal</div>
+          <div><span style={{ color:COLORS.red }}>timeout</span> 3 api.example.com</div>
+        </div></Box>
+      </div>
+      <div style={{ display:"flex", flexDirection:"column", flex:2, gap:1 }}>
+        <Box title="▸ Lookups" flex={1.3}><div style={body}>
+          <div>getaddrinfo 360 calls, mean 1.8ms</div>
+          <div style={{ color:COLORS.red }}>18 failed: EAI_NONAME 18</div>
+          <div style={{ color:COLORS.amber }}>search list A: 180 lookups took 540 extra queries</div>
+          <div style={{ color:COLORS.dim }}>Go dialer not measured</div>
+        </div></Box>
+        <Box title="▸ Most asked zones" flex={1}><div style={body}><div>example.com 720</div><div>internal 180</div></div></Box>
+      </div>
+    </div>
+  );
+}
+
 // ─── App ──────────────────────────────────────────────────────────────────────
 
 export default function App() {
   const data = useSimulatedData();
 
   useEffect(()=>{
-    const handler=e=>{ const map={F1:"overview",F2:"syscalls",F3:"network",F4:"threads",F5:"io",F6:"fd",F7:"timeline"}; if(map[e.key]){ e.preventDefault(); data.setActiveTab(map[e.key]); } };
+    const handler=e=>{ const map={F1:"overview",F2:"syscalls",F3:"network",F4:"threads",F5:"io",F6:"fd",F7:"timeline",F8:"dns"}; if(map[e.key]){ e.preventDefault(); data.setActiveTab(map[e.key]); } };
     window.addEventListener("keydown",handler);
     return ()=>window.removeEventListener("keydown",handler);
   },[data.setActiveTab]);
@@ -937,6 +973,7 @@ export default function App() {
       case "io":       return <IOView       data={data}/>;
       case "fd":       return <FDView       data={data}/>;
       case "timeline": return <TimelineView data={data}/>;
+      case "dns":      return <DNSView/>;
       default:         return <OverviewView data={data}/>;
     }
   };
@@ -947,7 +984,7 @@ export default function App() {
       <TabBar active={data.activeTab} onChange={data.setActiveTab}/>
       <div style={{ flex:1, display:"flex", flexDirection:"column", overflow:"hidden", gap:1, padding:1 }}>{renderView()}</div>
       <div style={{ borderTop:`1px solid ${COLORS.border}`, padding:"2px 12px", display:"flex", gap:16, fontSize:9, color:COLORS.dim, backgroundColor:"#0a0d11", flexShrink:0 }}>
-        <span><span style={{ color:COLORS.cyan }}>F1-F7</span> tabs</span>
+        <span><span style={{ color:COLORS.cyan }}>F1-F8</span> tabs</span>
         <span><span style={{ color:COLORS.cyan }}>q</span> quit</span>
         <span><span style={{ color:COLORS.cyan }}>p</span> pause</span>
         <span><span style={{ color:COLORS.cyan }}>/</span> filter</span>

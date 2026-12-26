@@ -165,6 +165,22 @@ high and REQ/CONN at 1, beside a pool with NEW at 0.
 - Columns go by `drop` on a narrow panel. NEW and REQ/CONN go last, since they are
   what tells the two kinds of client apart.
 
+### F8, what became of the lookups (#331)
+
+- **IN 10s and TOTAL are both there.** Lookups are rare, and a window alone is
+  empty most of the time. TOTAL is exact, since the attach.
+- **A step of a search list is a row of its own**, not NXDOMAIN, and its names are
+  not under "Names that failed": with `ndots:5` they are most of the queries, and
+  none of them is a failure.
+- **What is not seen is said**: queries over TLS are counted without their names,
+  and a target with no query on port 53 reads as that, not as one that asks
+  nothing. Of `getaddrinfo` and Go's dialer, the one that is not watched is "not
+  measured".
+- **Timeouts and SERVFAIL go on the timeline**, as the change between two
+  readings. The first tells no news: its counts can be older than the view.
+- On a short terminal the zones go first, then the lookups.
+- With eight tabs the short labels need a padding of 1 at 50 columns.
+
 ### What the capture costs and lost (#334)
 
 - **The status bar says the cost from 1% of the target's CPU**, or from half of

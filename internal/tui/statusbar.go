@@ -19,7 +19,7 @@ func renderStatusBar(m Model) string {
 
 	// long and short versions of the keybindings
 	longParts := []string{
-		hint("F1-F7", "tabs"),
+		hint("F1-F8", "tabs"),
 		hint("q", "quit"),
 		hint("p", "pause"),
 		hint("/", "filter"),
@@ -27,13 +27,13 @@ func renderStatusBar(m Model) string {
 		hint("e", "export"),
 	}
 	shortParts := []string{
-		hint("F1-F7", "tabs"),
+		hint("F1-F8", "tabs"),
 		hint("q", "quit"),
 		hint("p", "pause"),
 		hint("/", "filter"),
 	}
 	miniParts := []string{
-		hint("F1-F7", "tabs"),
+		hint("F1-F8", "tabs"),
 		hint("q", "quit"),
 	}
 

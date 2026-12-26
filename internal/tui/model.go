@@ -40,6 +40,7 @@ const (
 	TabIO
 	TabFD
 	TabTimeline
+	TabDNS
 	TabCount
 )
 
@@ -59,6 +60,7 @@ var tabNames = []string{
 	"F5 I/O",
 	"F6 FD",
 	"F7 Timeline",
+	"F8 DNS",
 }
 
 // ─── Config ──────────────────────────────────────────────────────────────────
@@ -155,6 +157,11 @@ type JVMPausesMsg collector.JVMPauses
 type CaptureCostMsg collector.CaptureCost
 type LifecycleLostMsg collector.LifecycleLost
 
+// DNSMsg is what became of the queries on port 53 (#237), ResolverMsg the calls
+// that asked for a name (#217). Both cumulative.
+type DNSMsg collector.DNS
+type ResolverMsg collector.Resolver
+
 // exportTickMsg fires periodically when continuous export is ON.
 type exportTickMsg time.Time
 
@@ -234,6 +241,10 @@ type Model struct {
 	// F3's table by peer (#328), and whether it is the one shown.
 	PeerTrail trail[peerReading]
 	showPeers bool
+
+	// F8 (#331): view_dns.go.
+	DNSTrail trail[collector.DNS]
+	Resolver *collector.Resolver // nil: no reading yet
 
 	// UI state
 	ActiveTab int
@@ -792,6 +803,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.Cost = m.Cost.add(collector.CaptureCost(v))
 		return m, m.waitBus()
 
+	case DNSMsg:
+		return m.applyDNS(collector.DNS(v)), m.waitBus()
+
+	case ResolverMsg:
+		r := collector.Resolver(v)
+		m.Resolver = &r
+		return m, m.waitBus()
+
 	case LifecycleLostMsg:
 		m.LifecycleLost = collector.LifecycleLost(v)
 		return m, m.waitBus()
@@ -942,6 +961,8 @@ func (m Model) renderFrame() string {
 		content = renderFDView(m, contentW, contentH)
 	case TabTimeline:
 		content = renderTimelineView(m, contentW, contentH)
+	case TabDNS:
+		content = renderDNSView(m, contentW, contentH)
 	default:
 		content = renderOverviewView(m, contentW, contentH)
 	}
@@ -1117,6 +1138,7 @@ func (m *Model) simHost(at time.Time) {
 	m.Cost = m.Cost.add(collector.CaptureCost{Timestamp: at, PtopKnown: true, PtopCPUPct: 2.1,
 		Probes: []collector.ProbeCost{{Probe: collector.SubsystemHeap, EstimatePct: 0.2, TargetSharePct: 0.6, TargetShareKnown: true}}})
 	m.simPeers(at, up)
+	m.simDNS(at, up)
 	n := uint64(up * 2)
 	*m = m.applyGoPauses(collector.GoPauses{Timestamp: at, Count: n, SumNs: n * 90e3, Buckets: []uint64{0, 0, 0, 0, 0, 0, n, 0}})
 }
@@ -1750,6 +1772,10 @@ func busMsg(v interface{}) tea.Msg {
 		return CaptureCostMsg(t)
 	case collector.LifecycleLost:
 		return LifecycleLostMsg(t)
+	case collector.DNS:
+		return DNSMsg(t)
+	case collector.Resolver:
+		return ResolverMsg(t)
 	case collector.SignalEvent:
 		return SignalMsg(t)
 	case collector.TLSPayload:
@@ -1891,9 +1917,9 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 	case collector.SubsystemOffCPU:
 		m.offCPUSource, m.OffCPU, m.OffCPUWin = "", nil, offCPUWindow{}
 	case collector.SubsystemDNS:
-		m.dnsSource = ""
+		m.dnsSource, m.DNSTrail = "", trail[collector.DNS]{}
 	case collector.SubsystemResolver:
-		m.resolverSource = ""
+		m.resolverSource, m.Resolver = "", nil
 	case collector.SubsystemTLSMeta:
 		m.tlsMetaSource = ""
 	case collector.SubsystemTLSVerify:
