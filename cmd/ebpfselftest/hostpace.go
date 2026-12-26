@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -238,6 +240,7 @@ func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error),
 			}
 		}
 	}()
+	by := "the cycle counter"
 	at := func(khz int) (pace, cur float64, err error) {
 		for _, c := range threads {
 			if err := set(c, khz, khz); err != nil {
@@ -253,7 +256,10 @@ func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error),
 				return 0, 0, err
 			}
 			paces = append(paces, p.LoopNsMedian)
-			if c, err := read(cpu, "scaling_cur_freq"); err == nil {
+			if c, noCounter := coreClockKHz(cpu); noCounter == nil {
+				curs = append(curs, c)
+			} else if c, err := read(cpu, "scaling_cur_freq"); err == nil {
+				by = fmt.Sprintf("scaling_cur_freq: %v", noCounter)
 				curs = append(curs, float64(c))
 			}
 		}
@@ -281,12 +287,50 @@ func paceFrequency(g *grader, cpu int, next func() (*collector.HostPace, error),
 				return
 			}
 			g.check("hostpace", claim, within(got/want, 1, paceTolerance),
-				fmt.Sprintf("%.2f (%.0f / %.0f MHz)", want, fastKHz/1000, slowKHz/1000),
+				fmt.Sprintf("%.2f (%.0f / %.0f MHz, by %s)", want, fastKHz/1000, slowKHz/1000, by),
 				fmt.Sprintf("%.2f (%.0f / %.0f ns)", got, slowPace, fastPace))
 			return
 		}
 	}
 	g.broken("hostpace", claim, err)
+}
+
+// coreClockKHz is the clock cpu ran at, from the cycles it took over a few
+// milliseconds of work. scaling_cur_freq is no reading of it on a CPU that is
+// mostly idle: held at 4.6 GHz, with one pace throughout, an i7-11800H's read
+// 4600, 2954 and 3301 MHz in three runs (#277).
+func coreClockKHz(cpu int) (float64, error) {
+	var khz float64
+	var err error
+	if e := onCPU(cpu, func() {
+		attr := unix.PerfEventAttr{Type: unix.PERF_TYPE_HARDWARE, Config: unix.PERF_COUNT_HW_CPU_CYCLES,
+			Read_format: unix.PERF_FORMAT_TOTAL_TIME_ENABLED | unix.PERF_FORMAT_TOTAL_TIME_RUNNING}
+		attr.Size = uint32(unsafe.Sizeof(attr))
+		var fd int
+		if fd, err = unix.PerfEventOpen(&attr, 0, -1, -1, unix.PERF_FLAG_FD_CLOEXEC); err != nil {
+			return
+		}
+		defer unix.Close(fd)
+		read := func() (cycles, ns uint64) {
+			var b [24]byte // the count, the time enabled, the time counted
+			if n, e := unix.Read(fd, b[:]); e != nil || n != len(b) {
+				err = fmt.Errorf("read the cycle counter: %d bytes, %v", n, e)
+			}
+			return binary.NativeEndian.Uint64(b[:]), binary.NativeEndian.Uint64(b[16:])
+		}
+		c0, t0 := read()
+		paceCaseSink ^= paceChain(c0|1, paceRefSteps)
+		c1, t1 := read()
+		if err == nil && (t1 <= t0 || c1 <= c0) {
+			err = errors.New("the cycle counter did not count")
+		}
+		if err == nil {
+			khz = float64(c1-c0) / float64(t1-t0) * 1e6
+		}
+	}); e != nil {
+		return 0, e
+	}
+	return khz, err
 }
 
 func cpufreqFile(cpu int, name string) string {
