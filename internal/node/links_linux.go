@@ -9,7 +9,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-type routeSocket int
+type routeSocket struct {
+	polled
+	fd int
+}
 
 // openLinks opens a routing socket in the network namespace of the machine's
 // first process. ptop's own can be a container's.
@@ -61,17 +64,20 @@ func openRoute() (linkSocket, error) {
 		_ = unix.Close(fd)
 		return nil, err
 	}
-	return routeSocket(fd), nil
+	p, err := newPolled(fd, "rtnetlink")
+	if err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+	return routeSocket{p, fd}, nil
 }
 
-func (s routeSocket) Read(b []byte) (int, error) { return unix.Read(int(s), b) }
-func (s routeSocket) Close() error               { return unix.Close(int(s)) }
-func (s routeSocket) fd() int                    { return int(s) }
+func (s routeSocket) Read(b []byte) (int, error) { return unix.Read(s.fd, b) }
 
 func (s routeSocket) List() error {
 	b := make([]byte, nlmsgHeader+ifinfoHeader)
 	binary.NativeEndian.PutUint32(b, uint32(len(b)))
 	binary.NativeEndian.PutUint16(b[4:], unix.RTM_GETLINK)
 	binary.NativeEndian.PutUint16(b[6:], unix.NLM_F_REQUEST|unix.NLM_F_DUMP)
-	return unix.Sendto(int(s), b, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK})
+	return unix.Sendto(s.fd, b, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK})
 }

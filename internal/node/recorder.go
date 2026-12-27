@@ -292,6 +292,7 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	go r.read()
 	go r.watchLosses()
 	go r.watchLog()
+	go r.watchLinks()
 	go r.govern()
 	return r
 }
