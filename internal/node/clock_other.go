@@ -11,6 +11,8 @@ import (
 
 func sinceBoot() time.Duration { return 0 }
 
+func sinceBootRaw() time.Duration { return 0 }
+
 func measureBoot() (time.Time, time.Duration) { return time.Time{}, 0 }
 
 func watchClock(<-chan struct{}, func()) error { return errors.New("node mode runs on Linux") }
