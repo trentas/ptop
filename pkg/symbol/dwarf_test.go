@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,9 @@ import (
 // is Linux/C tooling, and a machine without cc simply cannot exercise it.
 func buildCFixture(t *testing.T, extraFlags ...string) string {
 	t.Helper()
+	if runtime.GOOS == "darwin" {
+		t.Skip("the host compiler makes Mach-O; the DWARF path reads ELF")
+	}
 	cc := ""
 	for _, cand := range []string{"cc", "clang", "gcc"} {
 		if p, err := exec.LookPath(cand); err == nil {

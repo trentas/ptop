@@ -109,6 +109,9 @@ func TestLossIsSaidOnItsPanel(t *testing.T) {
 		{"F7", collector.LifecycleLost{RingLost: 1200, Untracked: 1}, "1.2k fork, exec or exit events lost · 1 task not tracked"},
 		{"F1", collector.LifecycleLost{Untracked: 1}, "EVENT STREAM · INCOMPLETE"},
 	} {
+		if c.view == "F5" && ioFilesUnavailable {
+			continue // macOS: no per-file probe to lose anything
+		}
 		m := liveModel(140, Config{})
 		render := func(m Model) string { return ansiRe.ReplaceAllString(views[c.view](m), "") }
 		if strings.Contains(render(m), c.want) {

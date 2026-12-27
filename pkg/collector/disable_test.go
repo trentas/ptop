@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -112,10 +113,11 @@ func TestSetConfigOff(t *testing.T) {
 // NewSet must honour Disable even in the no-eBPF path, where the /proc
 // collectors are the ones that would otherwise start.
 func TestNewSetHonoursDisableWithoutEBPF(t *testing.T) {
-	full := NewSet(SetConfig{PID: 1, NoEBPF: true})
+	pid := os.Getpid() // one macOS lets anybody read, which 1 is not
+	full := NewSet(SetConfig{PID: pid, NoEBPF: true})
 	defer full.Stop()
 
-	off := NewSet(SetConfig{PID: 1, NoEBPF: true, Disable: map[string]bool{
+	off := NewSet(SetConfig{PID: pid, NoEBPF: true, Disable: map[string]bool{
 		SubsystemCPU: true, SubsystemFD: true,
 	}})
 	defer off.Stop()

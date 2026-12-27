@@ -59,6 +59,31 @@ jobs:
       - name: go build (ebpf tag)
         run: go build -tags=ebpf -o /tmp/ptop-ebpf ./cmd/ptop
 
+  # The macOS binaries need cgo against libproc, so no Linux job compiles them.
+  # v1.19.0's release was the first thing to try, and failed.
+  darwin:
+    name: macOS · vet · build · test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go vet
+        run: go vet ./...
+
+      # As .goreleaser.yaml builds them.
+      - name: go build (arm64, amd64)
+        run: |
+          CGO_ENABLED=1 GOARCH=arm64 go build -trimpath -o /tmp/ptop-arm64 ./cmd/ptop
+          CGO_ENABLED=1 GOARCH=amd64 CC="clang -arch x86_64" go build -trimpath -o /tmp/ptop-amd64 ./cmd/ptop
+
+      - name: go test
+        run: go test -count=1 ./...
+
   # ─── Planted-behaviour suite (#155) ─────────────────────────────────────
   # `go test -tags=ebpf` compiles the probes and never loads one: it runs as
   # an unprivileged user. Every accuracy bug in the axes so far (#108, #109,

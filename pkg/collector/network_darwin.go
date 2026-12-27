@@ -38,6 +38,8 @@ type NetworkEBPFCollector struct {
 	pid  int
 	ch   chan interface{}
 	stop chan struct{}
+
+	names *connNames // Set gives it; nothing here resolves, so no row has a name
 }
 
 func NewNetworkEBPFCollector() *NetworkEBPFCollector {
