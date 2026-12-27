@@ -97,6 +97,47 @@ func TestClockTellsAStepFromItsError(t *testing.T) {
 	}
 }
 
+// The notice of a step comes late, before or after the kernel's record of who
+// made it. What ran between the two has the time the clock read.
+func TestAStepIsWhereItWasMade(t *testing.T) {
+	for _, first := range []string{"record", "notice"} {
+		var s steppedClock
+		c := newClock(s.measure)
+		time.Sleep(2 * time.Millisecond)
+		made := c.now()
+		s.by.Add(int64(-time.Hour))
+		if first == "record" {
+			c.setting(made)
+		}
+		time.Sleep(15 * time.Millisecond)
+		ran := c.now()
+		time.Sleep(15 * time.Millisecond)
+		c.check()
+		if first == "notice" {
+			c.setting(made)
+		}
+		if got, before := c.wall(ran), c.wall(made.Add(-time.Millisecond)); before.Sub(got) < 59*time.Minute {
+			t.Errorf("the %s first: %v between the step and its notice, %v before it", first, got, before)
+		}
+		if e := c.known(); len(e) != 2 || !e[1].from.Equal(made) {
+			t.Errorf("the %s first: the step is %v after it was made", first, e[len(e)-1].from.Sub(made))
+		}
+	}
+	// Two that may have made it say nothing of when.
+	var s steppedClock
+	c := newClock(s.measure)
+	time.Sleep(time.Millisecond)
+	c.setting(c.now())
+	time.Sleep(time.Millisecond)
+	c.setting(c.now())
+	s.by.Add(int64(time.Hour))
+	time.Sleep(time.Millisecond)
+	c.check()
+	if e := c.known(); len(e) != 2 || !e[1].from.Equal(c.checked) {
+		t.Errorf("two records: %v, want the notice's %v", e, c.checked)
+	}
+}
+
 // The clock jumps by more than the rings' age. What they hold is as old as it
 // was, and keeps the time it was recorded at.
 func TestAStepOfTheClockLosesNothing(t *testing.T) {
