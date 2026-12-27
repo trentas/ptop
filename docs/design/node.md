@@ -349,7 +349,11 @@ fails, a timeout. `node_event` is the cause, by a closed set of classes
   - *The reader sleeps on the log* and wakes for its first line, then lets them
     gather for 0.1s. Read on a 0.1s tick, a first line was timed up to that much
     late: a window that ended "now" said 0, and whole, of an error 1ms old (8 of
-    8). What is left is the time it takes to wake.
+    8). What is left is the time it takes to wake. It waits by Go's poller.
+    With a `poll(2)` of its own the notice of a clock that was set came over 20ms
+    late in 4 selftests of 14, and in none of 26 before: the events between had
+    the wrong time. Why was not found: on a dev host a raw poll delays another
+    file's notice by 2ms at worst.
   - The log is read before the time of asking is: a line this reading finds would
     be outside the window that asked.
 - **`clock_step` is the recorder's own finding** (`clock.go`): it compares the wall

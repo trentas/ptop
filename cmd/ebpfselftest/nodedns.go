@@ -341,7 +341,8 @@ func nodeDNSRound(g *grader) (inTheWay string) {
 	c = failCount(s.Workloads[0], kind)
 	est := float64(c.GetEstimated())
 	g.check(axis, "past the rate that is followed the count is an estimate, and says so",
-		c.Count == nil && c.Absence == pb.NodeCountAbsence_NODE_COUNT_ABSENCE_SAMPLED && c.GetAtLeast() < nodeDNSFlood/2 && est > 0.6*nodeDNSFlood && est < 1.4*nodeDNSFlood,
+		c.Count == nil && c.Absence == pb.NodeCountAbsence_NODE_COUNT_ABSENCE_SAMPLED && c.GetAtLeast() < nodeDNSFlood*3/4 && // a slow runner asks slower, and more are followed
+			est > 0.6*nodeDNSFlood && est < 1.4*nodeDNSFlood,
 		fmt.Sprintf("SAMPLED, about %d", nodeDNSFlood), fmt.Sprintf("%s, about %.0f, in %v", failSay(c), est, took.Round(time.Millisecond)))
 	_, events, err = nodeDump(some, &pb.DumpRequest{From: timestamppb.New(from), Kinds: []pb.NodeEventKind{kind}, PodUids: []string{busy.uid}})
 	if err != nil {

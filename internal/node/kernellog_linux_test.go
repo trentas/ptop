@@ -14,11 +14,12 @@ import (
 // polledLog can be waited for, as /dev/kmsg can.
 type polledLog struct {
 	fakeLog
+	polled
 	event int
 }
 
 func (l *polledLog) open() (logFile, error) { return l, nil }
-func (l *polledLog) fd() int                { return l.event }
+func (l *polledLog) Close() error           { return nil }
 
 func (l *polledLog) Read(b []byte) (int, error) {
 	n, err := l.fakeLog.Read(b)
@@ -37,8 +38,12 @@ func TestALogLineIsReadAsItIsWritten(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer unix.Close(event)
-		log := &polledLog{event: event}
+		p, err := newPolled(event, "eventfd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.f.Close()
+		log := &polledLog{event: event, polled: p}
 		r, _ := testRecorder(t, Options{setting: hungOn, openLog: log.open})
 		from := time.Now()
 		time.Sleep(13 * time.Millisecond)

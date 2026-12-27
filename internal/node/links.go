@@ -151,19 +151,21 @@ func (l *linkLane) start() (why string) {
 
 func (l *linkLane) stop() {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.sock != nil {
-		_ = l.sock.Close()
-	}
+	s := l.sock
 	l.sock = nil
+	l.mu.Unlock()
+	if s != nil { // it waits for a read that wants mu
+		_ = s.Close()
+	}
 }
 
-// read returns what changed since the last time.
-func (l *linkLane) read() (out []linkChange) {
+// read returns what changed since the last time, and whether the kernel told of
+// any link.
+func (l *linkLane) read() (out []linkChange, told bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.sock == nil {
-		return nil
+		return nil, false
 	}
 	for range 1000 {
 		n, err := l.sock.Read(l.buf)
@@ -171,17 +173,19 @@ func (l *linkLane) read() (out []linkChange) {
 		case errors.Is(err, syscall.EINTR):
 			continue
 		case errors.Is(err, syscall.ENOBUFS): // some were dropped: how it all is now is asked for
+			told = true
 			l.lost++
 			_ = l.sock.List()
 			continue
 		case err != nil: // EAGAIN
-			return out
+			return out, told
 		}
+		told = true
 		for _, k := range parseLinks(l.buf[:n]) {
 			out = append(out, l.changed(k)...)
 		}
 	}
-	return out
+	return out, told
 }
 
 // changed compares a link with how it was. The first time one is seen says
@@ -227,10 +231,10 @@ func (l *linkLane) changed(k link) (out []linkChange) {
 	return out
 }
 
-func (l *linkLane) fd() int {
+func (l *linkLane) opened() linkSocket {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return fdOf(l.sock)
+	return l.sock
 }
 
 func (l *linkLane) takeLost() uint64 {
@@ -247,9 +251,20 @@ func (l *linkLane) unwatched() string {
 	return l.why
 }
 
-// readLinks files what the interfaces did since the last time.
-func (r *Recorder) readLinks() {
-	for _, c := range r.links.read() {
+// watchLinks reads what the network interfaces do until the recorder ends. A
+// change has no time of its own, and each is woken for.
+func (r *Recorder) watchLinks() {
+	defer r.links.stop()
+	for !r.stopped() {
+		r.waitFor(r.links.opened(), logEvery, r.readLinks)
+	}
+}
+
+// readLinks files what the interfaces did since the last time, and reports
+// whether the kernel told of any.
+func (r *Recorder) readLinks() bool {
+	changes, told := r.links.read()
+	for _, c := range changes {
 		ev := &pb.NodeHostEvent{Class: c.class, Device: utf8(c.link.name)}
 		if c.class == linkDown {
 			taken := !c.link.up
@@ -260,4 +275,5 @@ func (r *Recorder) readLinks() {
 			r.happened(&pb.NodeEvent{Owner: machine, Detail: &pb.NodeEvent_HostEvent{HostEvent: ev}}, at)
 		}
 	}
+	return told
 }
