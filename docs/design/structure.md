@@ -179,6 +179,7 @@ ptop/
 │       ├── sparkline.go           braille sparkline component
 │       ├── format.go              human-readable formatters (bytes, ns, ...)
 │       ├── panel.go               titled box layout helper
+│       ├── printable.go           the target's text, made safe for the terminal
 │       ├── panels.go              reusable inner panel renderers
 │       ├── header.go              top bar (badges + uptime + clock)
 │       ├── tabbar.go              F1-F7 tab bar
