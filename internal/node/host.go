@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/trentas/ptop/internal/bpf"
 	"github.com/trentas/ptop/pkg/collector"
@@ -40,6 +41,8 @@ type hostClass struct {
 
 	// A class the kernel has to look for: with what, and how that is off.
 	detector, off string
+
+	seen bool // by ptop itself
 }
 
 func (c hostClass) hooked() bool { return c.rec != 0 }
@@ -55,9 +58,9 @@ var hostClasses = []hostClass{
 	{class: hardLockup, detector: "hard lockup detector", off: "kernel.nmi_watchdog or kernel.watchdog_thresh is 0"},
 	{class: rcuStall, detector: "RCU stall detector", off: "rcupdate.rcu_cpu_stall_suppress is set"},
 	{class: storageTimeout},
-	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_CLOCK_STEP},
-	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_DOWN},
-	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_UP},
+	{class: clockStep, seen: true},
+	{class: linkDown, seen: true},
+	{class: linkUp, seen: true},
 	{class: unclassified},
 }
 
@@ -223,7 +226,7 @@ func kernelSetting(c pb.NodeHostEventClass) (value int, built bool) {
 // hostStatus is status for one class of the machine's own events.
 func (v *window) hostStatus(c hostClass) (pb.NodeCountAbsence, string) {
 	log := logTells(c.class)
-	if !c.hooked() && !log {
+	if !c.hooked() && !log && !c.seen {
 		return notImplemented, "this ptop does not record it"
 	}
 	if _, on := v.since[failures]; !on {
@@ -233,7 +236,11 @@ func (v *window) hostStatus(c hostClass) (pb.NodeCountAbsence, string) {
 	if c.detector != "" && !det.built {
 		return disabledInKernel, "the kernel was built without its " + c.detector
 	}
-	if !c.hooked() && v.logWhy != "" {
+	links := c.class == linkDown || c.class == linkUp
+	switch {
+	case links && v.linkWhy != "":
+		return unsupported, v.linkWhy
+	case !c.hooked() && !c.seen && v.logWhy != "":
 		return unsupported, v.logWhy
 	}
 	if why, gone := v.missing[c.hook]; c.hooked() && gone {
@@ -251,7 +258,7 @@ func (v *window) hostStatus(c hostClass) (pb.NodeCountAbsence, string) {
 	if why, detail := v.held(failures); why != whole {
 		return why, detail
 	}
-	byLog := v.logWhy == "" && (!c.hooked() || c.class == fsError)
+	byLog := v.logWhy == "" && (!c.hooked() && !c.seen || c.class == fsError)
 	for _, l := range v.losses {
 		if l.touches(nodeEvent) && (l.host == 0 || l.host == c.class) && (!l.log || byLog) {
 			return lossAbsence(l)
@@ -272,6 +279,12 @@ func (v *window) hostStatus(c hostClass) (pb.NodeCountAbsence, string) {
 		return whole, fmt.Sprintf("ext4 and btrfs say it in the kernel's log; of others, and of a remount, the mount table is read every %v", v.every)
 	case softLockup, hardLockup, rcuStall, storageTimeout:
 		return whole, "lines of the kernel's log, in the words of " + logKernels
+	case clockStep:
+		if why, gone := v.missing[bpf.NodeHookClockAdjust]; gone {
+			return whole, "who set it is not always known: " + why
+		}
+	case linkDown, linkUp:
+		return whole, "of the interfaces between the machine and its pods (veth), none"
 	case unclassified:
 		return whole, "lines of the kernel's log at error level or worse that no pattern knows"
 	}
@@ -288,8 +301,8 @@ func (v *window) hostWhole() (pb.NodeCountAbsence, string) {
 			return why, detail
 		}
 	}
-	if v.logWhy != "" {
-		return unsupported, v.logWhy
+	if why := cmp.Or(v.logWhy, v.linkWhy); why != "" {
+		return unsupported, why
 	}
 	return whole, ""
 }
@@ -338,13 +351,8 @@ func (v *window) countHost(events []*pb.NodeEvent) (out []*pb.NodeHostEventCount
 		n := &pb.NodeHostEventCount{Class: c.class}
 		out = append(out, n)
 		n.Absence, n.Detail = v.hostStatus(c)
-		switch n.Absence {
-		case disabled, notImplemented:
+		if !v.tells(c, n.Absence) {
 			continue // nothing could have been recorded
-		case unsupported:
-			if !logTells(c.class) || v.logWhy != "" {
-				continue
-			}
 		}
 		t := by[c.class]
 		if t == nil {
@@ -410,4 +418,98 @@ func (l loss) wireHost(k pb.NodeEventKind) pb.NodeHostEventClass {
 		return 0
 	}
 	return l.host
+}
+
+// tells reports whether a class is recorded in a window of this status.
+func (v *window) tells(c hostClass, why pb.NodeCountAbsence) bool {
+	switch why {
+	case disabled, notImplemented:
+		return false
+	case unsupported:
+		return c.hooked() && logTells(c.class) && v.logWhy == ""
+	}
+	return true
+}
+
+// hostNow says why a class would not be seen as things are now. The caller
+// holds mu.
+func (r *Recorder) hostNow(class pb.NodeHostEventClass, missing map[bpf.NodeHook]string) (pb.NodeCountAbsence, string) {
+	i := slices.IndexFunc(hostClasses, func(c hostClass) bool { return c.class == class })
+	if i < 0 {
+		return notImplemented, "this ptop does not record it"
+	}
+	now := r.clock.now()
+	r.readDetectors(now)
+	v := &window{
+		from: now, to: now, asked: now, clock: r.clock, every: r.src.AggInterval(), missing: missing, detectors: r.detectors,
+		since: map[pb.NodeEventClass]time.Time{failures: {}},
+	}
+	v.logWhy, _ = r.log.state()
+	v.linkWhy = r.links.unwatched()
+	why, detail := v.hostStatus(hostClasses[i])
+	if why != disabledInKernel && v.tells(hostClasses[i], why) {
+		return whole, ""
+	}
+	return why, detail
+}
+
+// setter is a process that was about to set the wall clock.
+type setter struct {
+	at    time.Time
+	proc  *pb.NodeProcess
+	owner *pb.NodeOwner
+}
+
+const (
+	// stepSettle is how long after a step the kernel's record of who made it
+	// has been read.
+	stepSettle = 500 * time.Millisecond
+	maxSetters = 64
+)
+
+func (r *Recorder) setting(rec bpf.NodeRecord) {
+	r.clock.setting(r.clock.base.Add(rec.Boot))
+	s := setter{at: r.clock.base.Add(rec.Boot), proc: process(rec), owner: r.owners.of(rec.CgroupID)}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.setters = append(r.setters, s); len(r.setters) > maxSetters {
+		r.setters = r.setters[1:]
+	}
+}
+
+// fileSteps files the steps of the wall clock up to a time, with who made each.
+// Two processes that set it between two looks at it leave that unknown.
+func (r *Recorder) fileSteps(to time.Time) {
+	for _, s := range r.clock.takeSteps(to) {
+		var by *setter
+		r.mu.Lock()
+		one := true
+		for i, k := range r.setters {
+			if k.at.Before(s.since) || k.at.After(s.at) {
+				continue
+			}
+			one = one && (by == nil || by.proc.GetPid() == k.proc.GetPid())
+			by = &r.setters[i]
+		}
+		h := &pb.NodeHostEvent{Class: clockStep, StepNs: int64(s.by)}
+		ev := &pb.NodeEvent{Owner: machine, Detail: &pb.NodeEvent_HostEvent{HostEvent: h}}
+		if by != nil && one {
+			ev.Process, ev.Owner, h.Command = by.proc, by.owner, by.proc.GetComm()
+		}
+		r.mu.Unlock()
+		r.happened(ev, s.at)
+	}
+}
+
+// happened files an event of the machine's own that ptop saw.
+func (r *Recorder) happened(ev *pb.NodeEvent, at time.Time) {
+	ev = &pb.NodeEvent{Time: timestamppb.New(at), Kind: nodeEvent, Owner: ev.Owner, Process: ev.Process, Detail: ev.Detail}
+	msg, err := proto.Marshal(ev)
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.file(ev, at, msg)
+	r.match(ev, at, 0)
 }

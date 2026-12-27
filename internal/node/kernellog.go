@@ -283,13 +283,15 @@ func newPolled(fd int, name string) (polled, error) {
 
 func (p polled) Close() error { return p.f.Close() }
 
-// wait calls read, and again each time there is more, until it found something
-// or the time is over.
+// wait calls read, and again each time there is more, until it found something,
+// the time is over or the file is closed. An error is of a file that cannot be
+// waited for.
 func (p polled) wait(most time.Duration, read func() bool) error {
 	if err := p.f.SetReadDeadline(time.Now().Add(most)); err != nil {
 		return err
 	}
-	return p.c.Read(func(uintptr) bool { return read() })
+	_ = p.c.Read(func(uintptr) bool { return read() })
+	return nil
 }
 
 // waitFor is wait of a file that has it. Any other is read once the time is
@@ -299,7 +301,7 @@ func (r *Recorder) waitFor(f any, most time.Duration, read func() bool) (some bo
 	if p, ok := f.(interface {
 		wait(time.Duration, func() bool) error
 	}); ok {
-		if err := p.wait(most, found); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		if p.wait(most, found) == nil {
 			return some
 		}
 	}

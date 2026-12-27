@@ -91,6 +91,8 @@ const (
 	argReqSockPtr
 	// argCredPtr: a pointer to struct cred (#214).
 	argCredPtr
+	// argTimexPtr: a pointer to struct __kernel_timex (#239).
+	argTimexPtr
 	// argCgroupPtr: a pointer to struct cgroup (#214).
 	argCgroupPtr
 	// argCharPtr: a kernel string.
@@ -108,6 +110,7 @@ var argStructs = map[argKind]string{
 	argSockPtr:    "sock",
 	argReqSockPtr: "request_sock",
 	argCredPtr:    "cred",
+	argTimexPtr:   "__kernel_timex",
 	argCgroupPtr:  "cgroup",
 	argTaskPtr:    "task_struct",
 	argSiginfoPtr: "kernel_siginfo",
@@ -207,6 +210,9 @@ var attachPoints = []attachPoint{
 	{Collector: "node", Kind: AttachKindRawTP, Group: "sched", Name: "sched_process_hang", Program: "handle_node_hung_task",
 		Lane: nodeLaneName,
 		Args: []argWant{{Index: 0, Name: "tsk", Kind: argTaskPtr}}},
+	{Collector: "node", Kind: AttachKindKprobe, Name: "do_settimeofday64", Program: "handle_node_clock_set", Lane: nodeLaneName},
+	{Collector: "node", Kind: AttachKindKprobe, Name: "do_adjtimex", Program: "handle_node_clock_adjust", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "txc", Kind: argTimexPtr}}},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udp_sendmsg", Program: "handle_node_dns_send", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udpv6_sendmsg", Program: "handle_node_dns_send6", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFexit, Name: "udp_recvmsg", Program: "handle_node_dns_recv", Lane: nodeLaneName, Args: udpMessageArgs},
@@ -511,7 +517,7 @@ func matches(t btf.Type, k argKind) bool {
 		}
 		c, ok := btf.UnderlyingType(ptr.Target).(*btf.Int)
 		return ok && c.Size == 1
-	case argSockPtr, argReqSockPtr, argCredPtr, argCgroupPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr:
+	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr:
 		want := argStructs[k]
 		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
 		if !ok {

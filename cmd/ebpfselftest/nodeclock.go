@@ -3,10 +3,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -171,4 +174,19 @@ func checkNodeClock(g *grader, _ int) {
 	}
 	g.check(axis, "a window by the times the clock read then holds what ran in it, and no more",
 		h.Complete && len(at) == 1 && timed(at, "late"), "whole, with late alone", say(h, at))
+
+	s, err := rec.Summarize(context.Background(), &pb.SummarizeRequest{})
+	if err != nil {
+		g.broken(axis, "a summary", err)
+		return
+	}
+	n := hostCount(s, pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_CLOCK_STEP)
+	self, _ := os.ReadFile("/proc/self/comm")
+	of := func(by time.Duration) bool {
+		return slices.ContainsFunc(n.Rows, func(r *pb.NodeHostEventRow) bool {
+			return r.Count == 1 && r.Event.Command == strings.TrimSpace(string(self)) && (time.Duration(r.Event.StepNs)-by).Abs() < time.Millisecond
+		})
+	}
+	g.check(axis, "each step is told, with its size and the command that made it", n.GetCount() == 2 && of(-nodeClockStep) && of(nodeClockStep),
+		fmt.Sprintf("%v and %v by %s", -nodeClockStep, nodeClockStep, strings.TrimSpace(string(self))), hostSay(n))
 }

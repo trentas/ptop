@@ -189,11 +189,15 @@ enum NodeHostEventClass {
   // A disk did not answer a command in its time. One that then fails is a
   // BLOCK_IO_ERROR too.
   NODE_HOST_EVENT_CLASS_STORAGE_TIMEOUT = 9; // device: a disk, or an ATA port
-
-  // No ptop records these yet.
-  NODE_HOST_EVENT_CLASS_CLOCK_STEP = 10;
-  NODE_HOST_EVENT_CLASS_LINK_DOWN = 11;
-  NODE_HOST_EVENT_CLASS_LINK_UP = 12;
+  // The wall clock was set, by more than the microseconds ptop's comparison of
+  // it with the machine's own takes. It has the process that was about to set
+  // it, and its owner, where one was seen: the clock of a virtual machine that
+  // was paused moves by itself.
+  NODE_HOST_EVENT_CLASS_CLOCK_STEP = 10; // step_ns, command
+  // An interface of the machine lost its carrier, or was taken down; and has
+  // both again. Those between the machine and a pod (veth) are left out.
+  NODE_HOST_EVENT_CLASS_LINK_DOWN = 11; // device, taken_down
+  NODE_HOST_EVENT_CLASS_LINK_UP = 12; // device
   // A line of the kernel's log at error level or worse that is none of these.
   // What a program wrote to the log is not the kernel's, and is not counted.
   NODE_HOST_EVENT_CLASS_UNCLASSIFIED = 13;
@@ -212,6 +216,9 @@ message NodeHostEvent {
   optional uint32 cpu = 8;
   optional uint32 bank = 9; // which of the CPU's units reported it
   optional bool corrected = 10; // false: it could not be
+  sint64 step_ns = 11; // negative: backwards
+  string command = 12; // of the process that set the clock
+  optional bool taken_down = 13; // false: it lost its carrier
 }
 
 // NodeExit is a process's end.
@@ -404,7 +411,7 @@ message NodeLoss {
   // Or, past a thousand losses, the oldest ones merged across kinds, which
   // leave the window incomplete.
   NodeEventKind kind = 3;
-  uint64 records = 4;
+  uint64 records = 4; // 0: how many is not known
   // Runs of the kind's program the kernel skipped, because it was already
   // running on that CPU: each may be an event missed, or none.
   bool skipped_runs = 5;
@@ -615,6 +622,8 @@ enum NodeTriggerKind {
   NODE_TRIGGER_KIND_CONNECT_FAILURE = 4; // connect_failure
   NODE_TRIGGER_KIND_RESET_RECEIVED = 5; // reset_phase
   NODE_TRIGGER_KIND_DNS_FAILURE = 8; // dns_failure
+  // One of the machine's own. The only condition that is no workload's.
+  NODE_TRIGGER_KIND_NODE_EVENT = 13; // host_class; scope node, and no capture
   // No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
   NODE_TRIGGER_KIND_SYSCALL_ERROR = 6;
   NODE_TRIGGER_KIND_ACCEPT_OVERFLOW = 7;
@@ -622,7 +631,6 @@ enum NodeTriggerKind {
   NODE_TRIGGER_KIND_LATENCY_ABOVE = 10;
   NODE_TRIGGER_KIND_PACKET_DROP = 11;
   NODE_TRIGGER_KIND_LIMIT_NEAR = 12;
-  NODE_TRIGGER_KIND_NODE_EVENT = 13;
   NODE_TRIGGER_KIND_THROTTLED = 14;
 }
 
@@ -665,10 +673,13 @@ enum NodeResetPhase {
 message NodeTrigger {
   NodeTriggerKind kind = 1;
 
-  // Whose. One of the two.
+  // Whose. One of the three.
   oneof scope {
     uint64 cgroup_id = 2; // with the cgroups below it
     string pod_uid = 3;
+    // The machine, with NODE_TRIGGER_KIND_NODE_EVENT alone. The window kept is
+    // of every workload.
+    bool node = 16;
   }
 
   NodeExitCause exit_cause = 4;
@@ -692,6 +703,7 @@ message NodeTrigger {
   bool enable_collectors = 14;
 
   NodeDnsFailureKind dns_failure = 15;
+  NodeHostEventClass host_class = 17;
 }
 
 // NodeTriggerCapture asks for a capture as the trigger fires: of the process,

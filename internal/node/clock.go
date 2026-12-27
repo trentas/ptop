@@ -1,6 +1,9 @@
 package node
 
 import (
+	"fmt"
+	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -14,6 +17,9 @@ import (
 // maxSteps bounds the steps remembered. Past it the oldest is forgotten.
 const maxSteps = 1024
 
+// noticeLate is how late the notice of a step is worth a word.
+const noticeLate = 10 * time.Millisecond
+
 // clock is the recorder's own time: the wall clock as it read when the
 // recorder started, moved on by the boot clock. The rings, the windows, the
 // losses and the triggers are kept by it, so that a step of the wall clock
@@ -25,9 +31,19 @@ type clock struct {
 	base    time.Time // the machine's boot, on the own time
 	measure func() (boot time.Time, off time.Duration)
 
-	mu    sync.Mutex
-	eras  []era // in order; the first goes back for ever
-	erred time.Duration
+	mu      sync.Mutex
+	eras    []era // in order; the first goes back for ever
+	erred   time.Duration
+	checked time.Time   // on the own time
+	steps   []step      // that nobody has taken
+	since   time.Time   // the look before the one that saw the last step
+	set     []time.Time // the last few times a process was about to set it
+}
+
+// step is one of the wall clock.
+type step struct {
+	since, at time.Time // between which it happened, on the own time
+	by        time.Duration
 }
 
 // era is a time in which the wall clock did not step.
@@ -41,7 +57,7 @@ type span struct{ from, to time.Time }
 
 func newClock(measure func() (time.Time, time.Duration)) *clock {
 	boot, off := measure()
-	return &clock{base: boot, measure: measure, eras: []era{{}}, erred: off}
+	return &clock{base: boot, measure: measure, eras: []era{{}}, erred: off, checked: boot.Add(sinceBoot())}
 }
 
 // now is the own time. It has no monotonic reading: time.Since and time.Until
@@ -54,18 +70,74 @@ func (c *clock) now() time.Time { return c.base.Add(sinceBoot()) }
 func (c *clock) check() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	since := c.checked
 	boot, off := c.measure()
 	if boot.IsZero() {
 		return
 	}
+	c.checked = c.now()
 	ahead := boot.Sub(c.base)
-	if moved := (ahead - c.eras[len(c.eras)-1].ahead).Abs(); moved <= max(off, c.erred)+time.Microsecond {
+	moved := ahead - c.eras[len(c.eras)-1].ahead
+	if moved.Abs() <= max(off, c.erred)+time.Microsecond {
 		return
 	}
-	c.eras, c.erred = append(c.eras, era{c.now(), ahead}), off
+	c.eras, c.erred, c.since = append(c.eras, era{c.checked, ahead}), off, since
+	c.place()
+	if c.steps = append(c.steps, step{since, c.checked, moved}); len(c.steps) > maxSteps {
+		c.steps = c.steps[1:]
+	}
 	if len(c.eras) > maxSteps {
 		c.eras = append([]era{{ahead: c.eras[1].ahead}}, c.eras[2:]...) // others may be reading these
 	}
+}
+
+// setting takes the kernel's record of a process that was about to set the wall
+// clock.
+func (c *clock) setting(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.set = append(c.set, at); len(c.set) > maxSetters {
+		c.set = c.set[1:]
+	}
+	c.place()
+}
+
+// place puts the last step where it was made, when one record of the kernel's
+// says so. The notice of a step comes after it, and what ran between the two
+// would have the time of before. The caller holds mu.
+func (c *clock) place() {
+	last := len(c.eras) - 1
+	if last == 0 || c.since.IsZero() {
+		return
+	}
+	seen := c.eras[last].from
+	var made time.Time
+	for _, at := range c.set {
+		if at.After(c.since) && at.Before(seen) {
+			if !made.IsZero() {
+				return
+			}
+			made = at
+		}
+	}
+	if made.IsZero() || !made.After(c.eras[last-1].from) {
+		return
+	}
+	c.eras = slices.Clone(c.eras) // others may be reading them
+	c.eras[last].from, c.since = made, time.Time{}
+	if late := seen.Sub(made); late > noticeLate {
+		fmt.Fprintf(os.Stderr, "[ptop] node: a step of the wall clock was noticed %v after it was made\n", late.Round(time.Microsecond))
+	}
+}
+
+// takeSteps returns the steps up to a time, once.
+func (c *clock) takeSteps(to time.Time) (out []step) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for len(c.steps) > 0 && !c.steps[0].at.After(to) {
+		out, c.steps = append(out, c.steps[0]), c.steps[1:]
+	}
+	return out
 }
 
 func (c *clock) known() []era {

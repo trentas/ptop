@@ -79,6 +79,8 @@ var nodeHooks = []nodeHook{
 	{NodeHookFSError, "handle_node_fs_error", "ext4", "ext4_error", "no filesystem's error is seen", true},
 	{NodeHookHungTask, "handle_node_hung_task", "", "", "no hung task is seen", true},
 	{NodeHookMachineCheck, "handle_node_machine_check", "mce", "mce_record", "no machine check is seen", true},
+	{NodeHookClockSet, "handle_node_clock_set", "", "", "who sets the clock is not always known", false},
+	{NodeHookClockAdjust, "handle_node_clock_adjust", "", "", "who sets the clock is not always known", false},
 }
 
 // wanted reports whether opts asks for a hook. NodeHookTCP's program is
@@ -207,10 +209,14 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			attached++
 		}
 		// A kprobe that attached says what it may still miss.
+		what := "credential changes"
+		if h.hook == NodeHookClockSet || h.hook == NodeHookClockAdjust {
+			what = "who set the clock"
+		}
 		for _, ap := range points {
 			if ap.Program == h.prog && ap.Kind == AttachKindKprobe {
 				for _, g := range view.check(ap).Gaps {
-					t.Gaps = append(t.Gaps, "credential changes, at a kprobe on "+ap.Name+": "+g)
+					t.Gaps = append(t.Gaps, what+", at a kprobe on "+ap.Name+": "+g)
 				}
 			}
 		}

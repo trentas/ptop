@@ -69,7 +69,7 @@ func TestHostEventsAreCountedByClass(t *testing.T) {
 	s := summarize(t, r, &pb.SummarizeRequest{From: timestamppb.New(began), PodUids: []string{podUID}})
 	for c, want := range map[pb.NodeHostEventClass]string{
 		blockError: "10", fsError: "0", hungTask: "2", machineCheck: "3",
-		pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_CLOCK_STEP: "NOT_IMPLEMENTED",
+		clockStep: "0", linkDown: "0",
 	} {
 		if got := sayHost(hostEvents(t, s, c)); got != want {
 			t.Errorf("%v: %s, want %s", c, got, want)

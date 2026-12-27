@@ -39,12 +39,7 @@ func event(rec bpf.NodeRecord, own *owners, clk *clock) *pb.NodeEvent {
 	}
 	owner := own.of(rec.CgroupID)
 	ev := &pb.NodeEvent{Time: timestamppb.New(boot.Add(rec.Boot)), Kind: kind, Owner: owner}
-	if rec.PID != 0 {
-		ev.Process = &pb.NodeProcess{
-			Pid: rec.PID, ParentPid: rec.PPID, Uid: rec.UID,
-			Comm: utf8(rec.Comm), ParentComm: utf8(rec.ParentComm),
-		}
-	}
+	ev.Process = process(rec)
 	switch rec.Kind {
 	case bpf.NodeExec:
 		x := &pb.NodeExec{
@@ -189,3 +184,13 @@ func connectionReason(a bpf.NodeAggregate) string {
 
 // utf8 makes a kernel string one protobuf takes.
 func utf8(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
+
+func process(rec bpf.NodeRecord) *pb.NodeProcess {
+	if rec.PID == 0 {
+		return nil
+	}
+	return &pb.NodeProcess{
+		Pid: rec.PID, ParentPid: rec.PPID, Uid: rec.UID,
+		Comm: utf8(rec.Comm), ParentComm: utf8(rec.ParentComm),
+	}
+}

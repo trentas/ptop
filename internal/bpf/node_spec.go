@@ -37,12 +37,15 @@ const (
 	NodeHungTask     NodeKind = 14
 	NodeMachineCheck NodeKind = 15
 
-	nodeKinds = 16 // node.bpf.c's
+	// NodeClockSet is a process about to set the clock.
+	NodeClockSet NodeKind = 16
+
+	nodeKinds = 17 // node.bpf.c's
 
 	// NodeDNSFailure is made in ptop, from the DNS lane's messages (#237).
-	NodeDNSFailure NodeKind = 16
+	NodeDNSFailure NodeKind = 17
 	// NodeLogLine too, from the kernel's log (#239).
-	NodeLogLine NodeKind = 17
+	NodeLogLine NodeKind = 18
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -80,6 +83,8 @@ func (k NodeKind) String() string {
 		return "hung_task"
 	case NodeMachineCheck:
 		return "machine_check"
+	case NodeClockSet:
+		return "clock_set"
 	case NodeDNSFailure:
 		return "dns_failure"
 	case NodeLogLine:
@@ -345,6 +350,8 @@ const (
 	NodeHookFSError
 	NodeHookHungTask
 	NodeHookMachineCheck
+	NodeHookClockSet
+	NodeHookClockAdjust
 )
 
 // NodeCost is what the programs have cost since the attach: every run
