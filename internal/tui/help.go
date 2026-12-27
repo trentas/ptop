@@ -129,7 +129,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		row("Ctrl+U", "Clear what's being typed"),
 		"",
 		sectionTitle.Render("State"),
-		row("c", "F3: the connections, or how each peer is doing"),
+		row("c", "F3: connections or peers · F8: DNS or TLS"),
 		row("p, Space", "Pause / resume the display"),
 		row("?", "Open / close this screen"),
 		row("q, Ctrl+C", "Quit"),
@@ -192,7 +192,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 			"needs eBPF (uprobes on libc and Go's dialer)"),
 		// A command's start (#243): the TUI watches a pid, which has none.
 		statusRowProbe("startup", collector.SubsystemStartup, "", "ptop -- <command> only"),
-		// The TLS handshakes (#215): eBPF-only, no panel yet.
+		// The TLS handshakes (#215), F8: eBPF-only.
 		statusRowProbe("tlsmeta", collector.SubsystemTLSMeta, m.tlsMetaSource,
 			"needs eBPF (raw_syscalls, BTF)"),
 		statusRowProbe("tlsverify", collector.SubsystemTLSVerify, m.tlsVerifySource,

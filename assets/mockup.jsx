@@ -931,7 +931,7 @@ function DNSView() {
   return (
     <div style={{ display:"flex", flex:1, gap:1, overflow:"hidden", padding:1 }}>
       <div style={{ display:"flex", flexDirection:"column", flex:3, gap:1 }}>
-        <Box title="▸ Queries on port 53" flex={1.3}><div style={body}>
+        <Box title="▸ Queries on port 53 · c TLS" flex={1.3}><div style={body}>
           <div><span style={{ color:COLORS.bright }}>921</span> queries · <span style={{ color:COLORS.amber }}>3 sent again, median 4.2–8.4s later</span></div>
           {row(["RESOLVER","TYPE","OUTCOME","IN 10s","TOTAL","MEDIAN"],COLORS.muted,"h")}
           {rows.map((r,i)=>row(r,COLORS[r[6]],i))}
@@ -954,6 +954,40 @@ function DNSView() {
   );
 }
 
+// F8's other half (#332), on the key c. What the library was told, never whether
+// it is enough; a handshake says only what went in the clear.
+function TLSView() {
+  const body={ padding:"4px 12px", fontSize:9 };
+  const line=(k,parts)=><div key={k}>{parts.map(([t,c],i)=><span key={i} style={{ color:COLORS[c] }}>{t}</span>)}</div>;
+  return (
+    <div style={{ display:"flex", flexDirection:"column", flex:1, gap:1, overflow:"hidden", padding:1 }}>
+      <Box title="▸ TLS handshakes · c DNS" flex={1.4}><div style={body}>
+        {line(0,[["2.3k","bright"],[" handshakes · ","muted"],["1 TLS connection older than the capture, not in the list","amber"]])}
+        {line(1,[["WITH · IN 10s · TOTAL · OUTCOME, VERSION, NAME, CIPHER, KEY EXCHANGE, CERTIFICATE","muted"]])}
+        {line(2,[["10.0.1.9:8443  0  15  ","muted"],["alert unknown_ca, sent by the peer","red"],[" · no name asked for","bright"]])}
+        {line(3,[["on :443  2  75  ","muted"],["TLS 1.0","amber"],[" · www.example.com","bright"],[" · TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA · secp256r1","muted"]])}
+        {line(4,[["203.0.113.7:443  60  1.8k  ","muted"],["TLS 1.3","green"],[" · api.example.com","bright"],[" · TLS_AES_128_GCM_SHA256 · x25519","muted"]])}
+      </div></Box>
+      <Box title="▸ Certificate checks, as a client" flex={1}><div style={body}>
+        {line(0,[["2.1k","bright"],[" handshakes · ","muted"],["OpenSSL not measured","dim"]])}
+        {line(1,[["Whether the name in the certificate is compared is not known, in any row.","dim"]])}
+        {line(2,[["not checked  315  ","amber"],["10.0.1.9:8443 · ","muted"],["begun in main.(*store).dial (store.go:88)","cyan"]])}
+        {line(3,[["checked  1.8k  ","bright"],["203.0.113.7:443 · ","muted"],["api.example.com","bright"]])}
+      </div></Box>
+      <Box title="▸ HTTP in the clear" flex={0.5}><div style={body}>
+        {line(0,[["198.51.100.4:80  3 connections","amber"]])}
+        {line(1,[["12 connections to private addresses, not listed","muted"]])}
+      </div></Box>
+    </div>
+  );
+}
+
+function LookupsView() {
+  const [tls,setTLS]=useState(false);
+  useEffect(()=>{ const f=e=>{ if(e.key==="c") setTLS(v=>!v); }; window.addEventListener("keydown",f); return ()=>window.removeEventListener("keydown",f); },[]);
+  return tls ? <TLSView/> : <DNSView/>;
+}
+
 // ─── App ──────────────────────────────────────────────────────────────────────
 
 export default function App() {
@@ -973,7 +1007,7 @@ export default function App() {
       case "io":       return <IOView       data={data}/>;
       case "fd":       return <FDView       data={data}/>;
       case "timeline": return <TimelineView data={data}/>;
-      case "dns":      return <DNSView/>;
+      case "dns":      return <LookupsView/>;
       default:         return <OverviewView data={data}/>;
     }
   };

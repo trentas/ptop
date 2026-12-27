@@ -27,11 +27,11 @@ func renderDNSView(m Model, w, h int) string {
 	dnsWhy, noDNS := m.notRunning(collector.SubsystemDNS, m.dnsSource, "needs eBPF (raw_syscalls, BTF)")
 	callsWhy, noCalls := m.notRunning(collector.SubsystemResolver, m.resolverSource, "needs eBPF (uprobes on libc and Go's dialer)")
 	if noDNS && noCalls {
-		return noSourcePanel("DNS", dnsWhy, w, h)
+		return noSourcePanel("DNS · c TLS", dnsWhy, w, h)
 	}
 
 	queries := func(w, h int) string {
-		return Panel("Queries on port 53", dnsBody(m, noDNS, dnsWhy, w-2, h-3, renderDNSRows), w, h)
+		return Panel("Queries on port 53 · c TLS", dnsBody(m, noDNS, dnsWhy, w-2, h-3, renderDNSRows), w, h)
 	}
 	failed := func(w, h int) string {
 		return Panel("Names that failed", dnsBody(m, noDNS, dnsWhy, w-2, h-3, renderDNSFailures), w, h)

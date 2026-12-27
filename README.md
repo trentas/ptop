@@ -21,7 +21,7 @@ in the target.
 | **F5 I/O**      | dual throughput, top files, latency histogram | VFS read/write/fsync syscall tracking |
 | **F6 FDs**      | live FD table by type, with bytes and active flag | `/proc/<pid>/fd` + open/close events |
 | **F7 Timeline** | unified event stream tagged by category | all of the above |
-| **F8 DNS** | queries by resolver and outcome, names that failed, search list cost, resolver calls | eBPF |
+| **F8 DNS/TLS** | queries by resolver and outcome, names that failed, search list cost, resolver calls; TLS versions, failed handshakes, certificate checks | `raw_syscalls` + uprobes on libc, libssl and Go |
 
 ## Snapshot
 
@@ -30,7 +30,7 @@ what the live binary renders against a real PID.
 
 ```text
 ⬡ ptop │ api-server  PID 1   Go 1.25   RUNNING   15 fds                                                          uptime 00:00  │  18:06:31
-  F1 Overview  │  F2 Syscalls  │  F3 Network  │  F4 Threads  │  F5 I/O  │  F6 FD  │  F7 Timeline  │  F8 DNS      q quit · / filter · p pause
+  F1 Overview  │  F2 Syscalls  │  F3 Network  │  F4 Threads  │  F5 I/O  │  F6 FD  │  F7 Timeline  │  F8 DNS/TLS  q quit · / filter · p pause
 ┌──────────────────────────────────────────────────────────────────────────────────┐┌──────────────────────────────────────────────────────┐
 │ ▸ CPU                                                                            ││ ▸ I/O THROUGHPUT                                     │
 │     ⡀⡀⡀ ⡀⡀ ⡄  ⡀ ⡀⡀  ⡀⡀⡄ ⡀⡄⡀⡀⡀⡄⡄⡀⡄⡀  ⡀⡄⡀⡀⡀ ⡀⡄⡀ ⡄⡀⡄⡀⡀   ⡀⡄⡀⡀ ⡀⡀ ⡀⡀        20%││  ⡏⡆⡏⡄⡇ ⡄ ⡟⡟⡏⡄⡟ ⡟⡟⡄⡆⡏ ⡏⡟⡇ ⡆ ⡆⡟⡇⡀⡀⡏⡇⡿⡀⡀⡀⡇  read/s  │
@@ -401,7 +401,7 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 | `F1`–`F8` (or `1`–`8`, `Tab`/`Shift+Tab`) | switch tab |
 | `p`, `Space` | pause / resume |
 | `/` | filter (cycles types in F6) |
-| `c` | F3: connections, or how each peer is doing |
+| `c` | F3: connections or peers; F8: DNS or TLS |
 | `?` | help overlay (collector status with eBPF/proc/mock source) |
 | `s` | one-shot JSON snapshot |
 | `e` | toggle continuous JSONL export |
@@ -573,7 +573,7 @@ overlay shows which one is active per tab.
 | **F5 I/O**      | ✅ throughput + iowait | ✅ + top files + histogram |
 | **F6 FDs**      | ✅ resolved sockets, bytes, active | ✅ same + active socket detection |
 | **F7 Timeline** | partial — only `fd` events | ✅ all categories |
-| **F8 DNS**      | ❌ no `/proc` source | ✅ queries on port 53 + getaddrinfo and Go's dialer |
+| **F8 DNS/TLS**  | ❌ no `/proc` source | ✅ port 53, getaddrinfo, Go's dialer, TLS handshakes and checks |
 
 `/proc` sources used in `--no-ebpf`:
 
