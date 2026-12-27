@@ -159,10 +159,12 @@ message NodeDnsFailure {
 // NodeHostEventClass is what went wrong on the machine itself (#239).
 enum NodeHostEventClass {
   NODE_HOST_EVENT_CLASS_UNSPECIFIED = 0;
-  // A disk failed a request. The kernel's own retries are not told apart. From
-  // Linux 5.18.
+  // A disk failed a request. The kernel's own retries are not told apart.
+  // Before Linux 5.18, at least the lines of the kernel's log, which leaves
+  // some out.
   NODE_HOST_EVENT_CLASS_BLOCK_IO_ERROR = 1; // device, operation, errno
-  // A filesystem found an error in itself. ext4 alone.
+  // A filesystem found an error in itself: ext4; and XFS and btrfs, as the
+  // kernel's log tells it.
   NODE_HOST_EVENT_CLASS_FS_ERROR = 2; // device, filesystem
   // A task stayed blocked for longer than the kernel's hung-task detector
   // allows (kernel.hung_task_timeout_secs). It is told again at every check
@@ -171,16 +173,29 @@ enum NodeHostEventClass {
   // The processor reported a machine check. x86 alone.
   NODE_HOST_EVENT_CLASS_MACHINE_CHECK = 4; // cpu, bank, corrected
 
-  // No ptop records these yet.
-  NODE_HOST_EVENT_CLASS_FS_READONLY = 5;
-  NODE_HOST_EVENT_CLASS_SOFT_LOCKUP = 6;
-  NODE_HOST_EVENT_CLASS_HARD_LOCKUP = 7;
+  // A mounted filesystem became read-only: by itself, after an error, or
+  // because someone remounted it so.
+  NODE_HOST_EVENT_CLASS_FS_READONLY = 5; // device, filesystem
+
+  // These are lines of the kernel's log. None carries its text.
+
+  // A CPU ran nothing but one thread in the kernel for 20 seconds, by default.
+  // It is told again while it lasts.
+  NODE_HOST_EVENT_CLASS_SOFT_LOCKUP = 6; // cpu, thread
+  // A CPU did not take even interrupts.
+  NODE_HOST_EVENT_CLASS_HARD_LOCKUP = 7; // cpu
+  // RCU waited too long for a CPU or a task.
   NODE_HOST_EVENT_CLASS_RCU_STALL = 8;
-  NODE_HOST_EVENT_CLASS_STORAGE_TIMEOUT = 9;
+  // A disk did not answer a command in its time. One that then fails is a
+  // BLOCK_IO_ERROR too.
+  NODE_HOST_EVENT_CLASS_STORAGE_TIMEOUT = 9; // device: a disk, or an ATA port
+
+  // No ptop records these yet.
   NODE_HOST_EVENT_CLASS_CLOCK_STEP = 10;
   NODE_HOST_EVENT_CLASS_LINK_DOWN = 11;
   NODE_HOST_EVENT_CLASS_LINK_UP = 12;
   // A line of the kernel's log at error level or worse that is none of these.
+  // What a program wrote to the log is not the kernel's, and is not counted.
   NODE_HOST_EVENT_CLASS_UNCLASSIFIED = 13;
 }
 
@@ -396,7 +411,8 @@ message NodeLoss {
   // DNS queries not followed: the machine made more than ptop follows. The
   // counts of the failures are estimates.
   bool sampled = 6;
-  // Of NODE_EVENT_KIND_NODE_EVENT: the class, where it is known.
+  // Of NODE_EVENT_KIND_NODE_EVENT: the class, where it is known. It is not of a
+  // line of the kernel's log that was not read.
   NodeHostEventClass host_class = 7;
 }
 

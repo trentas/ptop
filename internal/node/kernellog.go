@@ -1,0 +1,281 @@
+package node
+
+import (
+	"errors"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/trentas/ptop/internal/bpf"
+	pb "github.com/trentas/ptop/pkg/streampb"
+)
+
+const (
+	logEvery = 100 * time.Millisecond
+	// logBatch is the lines read at once: a storm costs ptop so much a second
+	// and no more, and what the kernel overwrites meanwhile is a loss.
+	logBatch = 200
+	// logFlush is as many as an answer reads for itself.
+	logFlush = 4000
+	// logSlack is how far a line's time may be from the machine's clock.
+	logSlack = 150 * time.Millisecond
+
+	maxLogRows = 1000
+)
+
+// logFile is /dev/kmsg: a line a read, and none waited for.
+type logFile interface {
+	Read([]byte) (int, error)
+	Close() error
+}
+
+type kmsg int
+
+func openKmsg() (logFile, error) {
+	fd, err := syscall.Open("/dev/kmsg", syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	const end = 2                                       // SEEK_END: what comes from now on
+	if _, err := syscall.Seek(fd, 0, end); err != nil { // the device returns 0
+		_ = syscall.Close(fd)
+		return nil, err
+	}
+	return kmsg(fd), nil
+}
+
+func (k kmsg) Read(b []byte) (int, error) { return syscall.Read(int(k), b) }
+func (k kmsg) Close() error               { return syscall.Close(int(k)) }
+
+// logLane reads the kernel's log and counts its lines by class. No text of one
+// leaves it.
+type logLane struct {
+	every  time.Duration
+	open   func() (logFile, error)
+	hooked func() map[bpf.NodeHook]string // that did not attach
+
+	mu     sync.Mutex
+	file   logFile
+	why    string // it cannot be read
+	buf    []byte
+	next   uint64        // sequence number, once one was read
+	lost   uint64        // lines the kernel overwrote first
+	behind bool          // there is more than the last reading took
+	offset time.Duration // of the machine's clock from the log's
+	timed  bool
+	now    time.Duration // up to when it has been read, on CLOCK_BOOTTIME
+	rows   map[logRow]*bpf.NodeAggregate
+	ro     map[string]wentReadonly
+}
+
+type logRow struct {
+	interval time.Duration
+	bpf.NodeLogCount
+}
+
+// wentReadonly is a filesystem that did, and which of the two said so: the log
+// and the mount table tell most of them both.
+type wentReadonly struct {
+	at     time.Duration
+	mounts bool
+}
+
+const sameReadonly = 30 * time.Second
+
+func newLogLane(every time.Duration, open func() (logFile, error), hooked func() map[bpf.NodeHook]string) *logLane {
+	return &logLane{every: every, open: open, hooked: hooked, buf: make([]byte, 8192),
+		rows: map[logRow]*bpf.NodeAggregate{}, ro: map[string]wentReadonly{}}
+}
+
+// start opens the log at its end, with nothing counted.
+func (l *logLane) start() (why string) {
+	l.stop()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	f, err := l.open()
+	if err != nil {
+		l.why = "the kernel's log cannot be read: open /dev/kmsg: " + err.Error()
+		switch {
+		case errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EACCES):
+			l.why += " (CAP_SYSLOG is probably missing)"
+		case errors.Is(err, syscall.ENOENT):
+			l.why += " (a container has to be given the device)"
+		}
+		return l.why
+	}
+	l.file, l.why, l.now = f, "", sinceBoot()
+	return ""
+}
+
+func (l *logLane) stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file != nil {
+		_ = l.file.Close()
+	}
+	l.file, l.next, l.behind, l.timed = nil, 0, false, false
+	clear(l.rows)
+	clear(l.ro)
+}
+
+// read takes up to most lines.
+func (l *logLane) read(most int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file == nil {
+		return
+	}
+	missing := l.hooked()
+	attached := func(h bpf.NodeHook) bool { _, gone := missing[h]; return !gone }
+	var last time.Duration // the last line's, on the log's clock
+	for range most {
+		asked := sinceBoot()
+		n, err := l.file.Read(l.buf)
+		switch {
+		case errors.Is(err, syscall.EINTR), errors.Is(err, syscall.EPIPE): // overwritten: the next line's number says how many
+			continue
+		case errors.Is(err, syscall.EINVAL): // longer than any the kernel makes
+			l.lost++
+			continue
+		case err != nil: // EAGAIN
+			l.behind, l.now = false, asked
+			if last != 0 {
+				l.time(asked - last)
+			}
+			return
+		}
+		line, ok := parseLogLine(string(l.buf[:n]))
+		if !ok {
+			continue
+		}
+		if l.next != 0 && line.seq > l.next {
+			l.lost += line.seq - l.next
+		}
+		l.next = line.seq + 1
+		last = time.Duration(line.us) * time.Microsecond
+		if !l.timed {
+			l.time(asked - last)
+		}
+		at := min(last+l.offset, asked)
+		l.now = max(l.now, at)
+		e, counts := classLog(line, attached)
+		if counts && !(e.Class == int32(fsReadonly) && l.toldReadonly(e.Device, at, false)) {
+			l.count(e, at)
+		}
+	}
+	l.behind = true
+}
+
+// time sets the log's clock, which stops while the machine is suspended and
+// keeps its own pace, by a line just read. The caller holds mu.
+func (l *logLane) time(offset time.Duration) {
+	if !l.timed || offset < l.offset || offset > l.offset+logSlack {
+		l.offset, l.timed = offset, true
+	}
+}
+
+// count counts a line. The caller holds mu.
+func (l *logLane) count(e bpf.NodeLogCount, at time.Duration) {
+	k := logRow{at.Truncate(l.every), e}
+	a := l.rows[k]
+	if a == nil && len(l.rows) >= maxLogRows {
+		k.NodeLogCount = bpf.NodeLogCount{Class: e.Class, CPU: -1}
+		a = l.rows[k]
+	}
+	if a == nil {
+		a = &bpf.NodeAggregate{Kind: bpf.NodeLogLine, Interval: k.interval, First: at, Last: at, Log: k.NodeLogCount}
+		l.rows[k] = a
+	}
+	a.Count++
+	a.First, a.Last = min(a.First, at), max(a.Last, at)
+}
+
+// toldReadonly notes that a filesystem became read-only, and reports whether
+// the other one had said so. The caller holds mu.
+func (l *logLane) toldReadonly(device string, at time.Duration, mounts bool) bool {
+	for d, w := range l.ro {
+		if at-w.at > sameReadonly {
+			delete(l.ro, d)
+		}
+	}
+	if w, ok := l.ro[device]; ok && w.mounts != mounts {
+		return true
+	}
+	l.ro[device] = wentReadonly{at, mounts}
+	return false
+}
+
+// readonly counts the filesystems the mount table says became read-only.
+func (l *logLane) readonly(gone []mounted, name func(string) string) {
+	if len(gone) == 0 {
+		return
+	}
+	l.read(logFlush) // the log says it first
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	at := sinceBoot()
+	for _, m := range gone {
+		if dev := name(m.device); !l.toldReadonly(dev, at, true) {
+			l.count(bpf.NodeLogCount{Class: int32(fsReadonly), Device: dev, Filesystem: m.fs, CPU: -1}, at)
+		}
+	}
+}
+
+// aggregates takes the counts of the intervals that were over by done, and
+// copies the rest.
+func (l *logLane) aggregates(done time.Duration) (ended, open []bpf.NodeAggregate) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for k, a := range l.rows {
+		if k.interval+l.every <= min(done, l.now) {
+			ended = append(ended, *a)
+			delete(l.rows, k)
+		} else {
+			open = append(open, *a)
+		}
+	}
+	return ended, open
+}
+
+func (l *logLane) takeLost() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := l.lost
+	l.lost = 0
+	return n
+}
+
+// state says why the log is not read, and whether some of it was still to be.
+func (l *logLane) state() (why string, behind bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.why, l.behind
+}
+
+// watchLog reads the log until the recorder ends.
+func (r *Recorder) watchLog() {
+	t := time.NewTicker(logEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-r.stop:
+			r.log.stop()
+			return
+		case <-t.C:
+			r.log.read(logBatch)
+		}
+	}
+}
+
+// logged is a class's event as the log told it.
+func logged(e bpf.NodeLogCount) *pb.NodeHostEvent {
+	ev := &pb.NodeHostEvent{
+		Class: pb.NodeHostEventClass(e.Class), Device: utf8(e.Device), Filesystem: e.Filesystem,
+		Operation: e.Operation, Errno: e.Errno, Thread: utf8(e.Thread),
+	}
+	if e.CPU >= 0 {
+		cpu := uint32(e.CPU)
+		ev.Cpu = &cpu
+	}
+	return ev
+}

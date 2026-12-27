@@ -224,6 +224,12 @@ func testRecorder(t *testing.T, opts Options) (*Recorder, *fake) {
 	own.walk()
 	f := newFake()
 	opts.self = func() (time.Duration, uint64, bool) { return 0, 0, true }
+	if opts.openLog == nil {
+		opts.openLog = (&fakeLog{}).open
+	}
+	if opts.mounts == nil {
+		opts.mounts = func() ([]byte, error) { return nil, nil }
+	}
 	r := start(f, own, nil, nil, opts)
 	t.Cleanup(func() { _ = r.Close() })
 	return r, f
