@@ -18,6 +18,16 @@ func sinceBoot() time.Duration {
 	return time.Duration(ts.Nano())
 }
 
+// sinceBootRaw is CLOCK_MONOTONIC_RAW: the hardware's own pace, as the kernel's
+// log has, where NTP hurries and slows sinceBoot. It stops in a suspend.
+func sinceBootRaw() time.Duration {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC_RAW, &ts); err != nil {
+		return 0
+	}
+	return time.Duration(ts.Nano())
+}
+
 // measureBoot is when the machine booted, on the wall clock as it reads now. It
 // is worked out from two clocks, and what happens between the two reads is its
 // error, so the closest pair of a few is kept. The error is never forwards: an
