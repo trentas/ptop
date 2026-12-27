@@ -168,7 +168,7 @@ func TestTheKernelsLogIsCounted(t *testing.T) {
 	if e := hostEvents(t, s, unclassified).Rows; len(e) != 1 || e[0].Event.Cpu != nil {
 		t.Errorf("unclassified lines: %v", e)
 	}
-	if at := hostEvents(t, s, fsReadonly).First.AsTime(); at.Before(began.Add(-logSlack)) || at.After(time.Now()) {
+	if at := hostEvents(t, s, fsReadonly).First.AsTime(); at.Before(began) || at.After(time.Now()) {
 		t.Errorf("a line's time is %v, want about %v", at, began)
 	}
 	h, evs := dump(t, r, &pb.DumpRequest{From: timestamppb.New(began), Kinds: []pb.NodeEventKind{nodeEvent}})
@@ -236,18 +236,44 @@ func TestALogThatCannotBeReadIsNoZero(t *testing.T) {
 	}
 }
 
-// The log's clock stops with the machine, and a storm's lines are timed by
-// when they were written.
+// A line is never timed before it was written, which would put it outside the
+// window of who asks from then on, however NTP bends the machine's clock and
+// however late the line is read. The log's clock stops in a suspend.
 func TestALogLinesTime(t *testing.T) {
-	l := newLogLane(time.Second, nil, nil)
-	for _, c := range []struct{ offset, want time.Duration }{
-		{5 * time.Second, 5 * time.Second},
-		{5*time.Second + 90*time.Millisecond, 5 * time.Second},         // read late
-		{5*time.Second - 20*time.Millisecond, 4980 * time.Millisecond}, // read sooner
-		{65 * time.Second, 65 * time.Second},                           // suspended for a minute
-	} {
-		if l.time(c.offset); l.offset != c.want {
-			t.Errorf("after %v: %v, want %v", c.offset, l.offset, c.want)
+	log := &fakeLog{}
+	l := newLogLane(time.Hour, log.open, func() map[bpf.NodeHook]string { return nil })
+	raw, ahead, skew := 100*time.Second, 7*time.Second, 0.0
+	l.raw = func() time.Duration { return raw }
+	l.boot = func() time.Duration { return raw + ahead + time.Duration(float64(raw-100*time.Second)*skew) }
+	if why := l.start(); why != "" {
+		t.Fatal(why)
+	}
+	for _, ppm := range []float64{0, 500, -500, 80_000} { // the last is chrony's fastest
+		skew = ppm / 1e6
+		raw = 100 * time.Second
+		l.stop()
+		l.start()
+		for i := range 2000 {
+			raw += time.Duration(i%7) * time.Millisecond
+			if i == 1000 {
+				ahead += time.Minute // suspended
+				l.read(1)
+			}
+			wrote := l.boot()
+			log.lines = append(log.lines, fmt.Sprintf("3,%d,%d,-;an error", i, (raw-90*time.Second)/time.Microsecond))
+			raw += time.Duration(i%5) * time.Millisecond // read late
+			l.read(1)
+			if i%3 == 0 {
+				l.read(1) // and found empty
+			}
+			_, open := l.aggregates(0)
+			if len(open) != 1 {
+				t.Fatalf("%d counts", len(open))
+			}
+			if at := open[0].Last; at < wrote || at > l.boot() {
+				t.Fatalf("%v ppm, line %d: written at %v, told at %v, read at %v", ppm, i, wrote, at, l.boot())
+			}
+			clear(l.rows)
 		}
 	}
 }

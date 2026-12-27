@@ -17,8 +17,6 @@ const (
 	logBatch = 200
 	// logFlush is as many as an answer reads for itself.
 	logFlush = 4000
-	// logSlack is how far a line's time may be from the machine's clock.
-	logSlack = 150 * time.Millisecond
 
 	maxLogRows = 1000
 )
@@ -53,6 +51,8 @@ type logLane struct {
 	every  time.Duration
 	open   func() (logFile, error)
 	hooked func() map[bpf.NodeHook]string // that did not attach
+	// The machine's clock, and the raw one, which keeps the log's pace.
+	boot, raw func() time.Duration
 
 	mu     sync.Mutex
 	file   logFile
@@ -61,8 +61,10 @@ type logLane struct {
 	next   uint64        // sequence number, once one was read
 	lost   uint64        // lines the kernel overwrote first
 	behind bool          // there is more than the last reading took
-	offset time.Duration // of the machine's clock from the log's
+	offset time.Duration // of the raw clock from the log's
 	timed  bool
+	empty  time.Duration // when it was last found so, on the raw clock: what is read next was written later
+	apart  time.Duration // the machine's clock from the raw one, then
 	now    time.Duration // up to when it has been read, on CLOCK_BOOTTIME
 	rows   map[logRow]*bpf.NodeAggregate
 	ro     map[string]wentReadonly
@@ -83,7 +85,7 @@ type wentReadonly struct {
 const sameReadonly = 30 * time.Second
 
 func newLogLane(every time.Duration, open func() (logFile, error), hooked func() map[bpf.NodeHook]string) *logLane {
-	return &logLane{every: every, open: open, hooked: hooked, buf: make([]byte, 8192),
+	return &logLane{every: every, open: open, hooked: hooked, boot: sinceBoot, raw: sinceBootRaw, buf: make([]byte, 8192),
 		rows: map[logRow]*bpf.NodeAggregate{}, ro: map[string]wentReadonly{}}
 }
 
@@ -103,7 +105,8 @@ func (l *logLane) start() (why string) {
 		}
 		return l.why
 	}
-	l.file, l.why, l.now = f, "", sinceBoot()
+	l.file, l.why, l.now, l.empty = f, "", l.boot(), l.raw()
+	l.apart = l.now - l.empty
 	return ""
 }
 
@@ -127,9 +130,8 @@ func (l *logLane) read(most int) {
 	}
 	missing := l.hooked()
 	attached := func(h bpf.NodeHook) bool { _, gone := missing[h]; return !gone }
-	var last time.Duration // the last line's, on the log's clock
 	for range most {
-		asked := sinceBoot()
+		asked, raw := l.boot(), l.raw()
 		n, err := l.file.Read(l.buf)
 		switch {
 		case errors.Is(err, syscall.EINTR), errors.Is(err, syscall.EPIPE): // overwritten: the next line's number says how many
@@ -138,10 +140,7 @@ func (l *logLane) read(most int) {
 			l.lost++
 			continue
 		case err != nil: // EAGAIN
-			l.behind, l.now = false, asked
-			if last != 0 {
-				l.time(asked - last)
-			}
+			l.behind, l.now, l.empty, l.apart = false, asked, raw, asked-raw
 			return
 		}
 		line, ok := parseLogLine(string(l.buf[:n]))
@@ -152,11 +151,11 @@ func (l *logLane) read(most int) {
 			l.lost += line.seq - l.next
 		}
 		l.next = line.seq + 1
-		last = time.Duration(line.us) * time.Microsecond
-		if !l.timed {
-			l.time(asked - last)
-		}
-		at := min(last+l.offset, asked)
+		// NTP moved the machine's clock from the raw one since the line was
+		// written. The larger distance is late at worst, and the log's own clock
+		// was cut to a microsecond.
+		at := l.time(time.Duration(line.us)*time.Microsecond, l.raw()) + max(l.apart, asked-raw) + time.Microsecond
+		at = min(at, l.boot())
 		l.now = max(l.now, at)
 		e, counts := classLog(line, attached)
 		if counts && !(e.Class == int32(fsReadonly) && l.toldReadonly(e.Device, at, false)) {
@@ -166,12 +165,15 @@ func (l *logLane) read(most int) {
 	l.behind = true
 }
 
-// time sets the log's clock, which stops while the machine is suspended and
-// keeps its own pace, by a line just read. The caller holds mu.
-func (l *logLane) time(offset time.Duration) {
-	if !l.timed || offset < l.offset || offset > l.offset+logSlack {
-		l.offset, l.timed = offset, true
+// time is when a line was written, on the raw clock. It was after the log was
+// last found empty and before it was read, and each line narrows how far the
+// two clocks are apart. The caller holds mu.
+func (l *logLane) time(line, read time.Duration) time.Duration {
+	if !l.timed {
+		l.offset, l.timed = read-line, true
 	}
+	l.offset = min(max(l.offset, l.empty-line), read-line)
+	return line + l.offset
 }
 
 // count counts a line. The caller holds mu.
