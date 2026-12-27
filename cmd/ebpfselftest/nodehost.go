@@ -36,6 +36,7 @@ const (
 	hostBlockErrors = 7
 	hostFSErrors    = 4
 	hostHungFor     = 4500 * time.Millisecond
+	hostWakes       = 100 * time.Millisecond
 
 	hungTimeout  = "hung_task_timeout_secs"
 	hungInterval = "hung_task_check_interval_secs"
@@ -114,6 +115,12 @@ func hostSay(n *pb.NodeHostEventCount) string {
 	s := strings.TrimPrefix(n.Absence.String(), "NODE_COUNT_ABSENCE_")
 	if n.Count != nil {
 		s = strconv.FormatUint(*n.Count, 10)
+	}
+	if n.AtLeast != nil {
+		s += fmt.Sprintf(" at least %d", *n.AtLeast)
+	}
+	if n.AtMost != nil {
+		s += fmt.Sprintf(" at most %d", *n.AtMost)
 	}
 	for _, r := range n.Rows {
 		s += fmt.Sprintf(", %d of [%v]", r.Count, r.Event)
@@ -279,6 +286,85 @@ func checkNodeHost(g *grader, _ int) {
 	g.check(axis, "a dump has the same ones", dumped == hostBlockErrors+hostFSErrors, strconv.Itoa(hostBlockErrors+hostFSErrors), fmt.Sprint(dumped))
 
 	checkNodeHung(g, axis, mnt, summary, func(s *pb.SummarizeResponse) *pb.NodeHostEventCount { return hostCount(s, hung) })
+	// Last: it leaves the ext4 read-only.
+	checkNodeLog(g, axis, badName, goodName, mnt, rec, summary, rowsOf)
+}
+
+// checkNodeLog has the kernel write to its log: an ext4 that remounts itself
+// read-only, and disks with no ext4 on them, each an error no pattern knows.
+// Then a program writes the same words.
+func checkNodeLog(g *grader, axis, badName, goodName, mnt string, rec *node.Recorder,
+	summary func(from, to time.Time) *pb.SummarizeResponse, rowsOf func(*pb.NodeHostEventCount, string) []*pb.NodeHostEventRow) {
+	const (
+		readonly     = pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_FS_READONLY
+		unclassified = pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_UNCLASSIFIED
+		fsErr        = pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_FS_ERROR
+		notExt4      = 3
+		secret       = "ptop-selftest-secret"
+	)
+	broken := func(what string, err error) { g.broken(axis, what, err) }
+	// now is a time by which the recorder has woken for what was planted.
+	now := func() time.Time { time.Sleep(hostWakes); return time.Now() }
+	log, err := os.OpenFile("/dev/kmsg", os.O_RDWR|unix.O_NONBLOCK, 0)
+	if err != nil {
+		broken("the kernel's log", err)
+		return
+	}
+	defer log.Close()
+
+	summary(time.Now(), time.Now()) // what came before is read
+	from := time.Now()
+	if err := unix.Mount("", mnt, "", unix.MS_REMOUNT, "errors=remount-ro"); err != nil {
+		broken("remount the ext4", err)
+		return
+	}
+	if err := os.WriteFile("/sys/fs/ext4/"+goodName+"/trigger_fs_error", []byte(secret), 0); err != nil {
+		broken("an error in the ext4", err)
+		return
+	}
+	if _, err := log.WriteString("<3>EXT4-fs (sdz9): Remounting filesystem read-only " + secret); err != nil {
+		broken("write to the kernel's log", err)
+		return
+	}
+	s := summary(from, now())
+	if s == nil {
+		return
+	}
+	n := hostCount(s, readonly)
+	rows := rowsOf(n, goodName)
+	g.check(axis, "a filesystem that remounts itself read-only is told once", n.Count != nil && len(rows) == 1 && rows[0].Count == 1 &&
+		rows[0].Event.Filesystem == "ext4" && len(rowsOf(n, "sdz9")) == 0, "1 of "+goodName+", and none of sdz9", hostSay(n))
+	n = hostCount(s, fsErr)
+	rows = rowsOf(n, goodName)
+	g.check(axis, "its error is not counted again from the log", len(rows) == 1 && rows[0].Count == 1, "1 of "+goodName, hostSay(n))
+
+	time.Sleep(failEvery) // ext4 said more, which no pattern knows: counts are by interval
+	summary(time.Now(), time.Now())
+	disks := time.Now()
+	for range notExt4 {
+		if err := unix.Mount("/dev/"+badName, mnt, "ext4", 0, ""); err == nil {
+			_ = unix.Unmount(mnt, unix.MNT_DETACH)
+			broken("a mount of a disk with no ext4", errors.New("it was mounted"))
+			return
+		}
+	}
+	if _, err := log.WriteString("<3>an error, " + secret); err != nil {
+		broken("write to the kernel's log", err)
+		return
+	}
+	if s = summary(disks, now()); s == nil {
+		return
+	}
+	n = hostCount(s, unclassified)
+	g.check(axis, "an error of the kernel's that no pattern knows is counted, and a program's is not", n.Count != nil && *n.Count == notExt4,
+		strconv.Itoa(notExt4), hostSay(n))
+	h, events, err := nodeDump(rec, &pb.DumpRequest{From: timestamppb.New(from), Kinds: []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_NODE_EVENT}})
+	if err != nil {
+		broken("dump the machine's events", err)
+		return
+	}
+	told := fmt.Sprint(s, h, events)
+	g.check(axis, "no line's text is in any answer", !strings.Contains(told, secret), "none", fmt.Sprintf("%d bytes of answers, with it: %v", len(told), strings.Contains(told, secret)))
 }
 
 // checkNodeHung freezes a filesystem under a container's process, with the

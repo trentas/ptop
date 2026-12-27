@@ -29,6 +29,7 @@ type window struct {
 	// clock was set back and read the times asked for twice.
 	spans     []span
 	clock     *clock
+	every     time.Duration                   // failures are counted together for so long
 	since     map[pb.NodeEventClass]time.Time // of the classes recorded
 	rings     map[pb.NodeEventClass]*pb.NodeRing
 	events    []event1        // of the classes asked for, by time
@@ -37,7 +38,9 @@ type window struct {
 	undecided []*pb.NodeOwner // of names that did not exist, and may be steps of a walk
 	missing   map[bpf.NodeHook]string
 	budget    *pb.NodeBudget
-	hung      detector
+	detectors map[pb.NodeHostEventClass]detector
+	logWhy    string // the kernel's log is not read
+	logBehind bool   // it was not read to its end
 	hostSince map[bpf.NodeHook]time.Time
 }
 
@@ -65,13 +68,15 @@ func (r *Recorder) asked(from, to *timestamppb.Timestamp) func(now time.Time) []
 // is taken, with the counts of the intervals that have not ended.
 func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span, sec, fail bool, taken func(open []event1)) (*window, error) {
 	r.clock.check()
+	r.log.read(logFlush) // before the time of asking: a line is no older than its reading
 	v := &window{
-		asked: r.clock.now(), clock: r.clock, since: map[pb.NodeEventClass]time.Time{}, rings: map[pb.NodeEventClass]*pb.NodeRing{},
+		asked: r.clock.now(), clock: r.clock, every: r.src.AggInterval(), since: map[pb.NodeEventClass]time.Time{}, rings: map[pb.NodeEventClass]*pb.NodeRing{},
 		missing: r.src.Missing(),
 	}
 	if err := r.sync(ctx); err != nil {
 		return nil, err
 	}
+	v.logWhy, v.logBehind = r.log.state()
 	r.readLosses()
 
 	r.aggMu.Lock()
@@ -83,8 +88,8 @@ func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span,
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rest := r.takeCounted(ended, open, true)
-	r.hung.read(v.asked)
-	v.hung, v.hostSince = r.hung, maps.Clone(r.hostSince)
+	r.readDetectors(v.asked)
+	v.detectors, v.hostSince = maps.Clone(r.detectors), maps.Clone(r.hostSince)
 	for class, g := range r.rings {
 		g.expire(v.asked)
 		v.since[class] = g.since
@@ -249,6 +254,9 @@ func (v *window) held(c pb.NodeEventClass) (pb.NodeCountAbsence, string) {
 }
 
 func lossAbsence(l loss) (pb.NodeCountAbsence, string) {
+	if l.log {
+		return wasLost, "the kernel's log was written faster than ptop reads it"
+	}
 	if l.skipped {
 		return wasLost, "the kernel skipped runs of its program, which may have missed some"
 	}

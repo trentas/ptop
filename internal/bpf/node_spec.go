@@ -41,6 +41,8 @@ const (
 
 	// NodeDNSFailure is made in ptop, from the DNS lane's messages (#237).
 	NodeDNSFailure NodeKind = 16
+	// NodeLogLine too, from the kernel's log (#239).
+	NodeLogLine NodeKind = 17
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -80,6 +82,8 @@ func (k NodeKind) String() string {
 		return "machine_check"
 	case NodeDNSFailure:
 		return "dns_failure"
+	case NodeLogLine:
+		return "log_line"
 	}
 	return fmt.Sprintf("kind_%d", uint32(k))
 }
@@ -181,6 +185,17 @@ type NodeAggregate struct {
 	DNS NodeDNSCount
 
 	Host NodeHostCount
+	Log  NodeLogCount
+}
+
+// NodeLogCount is what a line of the kernel's log says, of what a pattern
+// takes from it.
+type NodeLogCount struct {
+	Class              int32 // pb.NodeHostEventClass
+	Device, Filesystem string
+	Operation, Errno   string
+	Thread             string
+	CPU                int32 // -1: it names none
 }
 
 // NodeHostCount is what an aggregate of the machine's own events shares.

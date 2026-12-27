@@ -139,6 +139,9 @@ ptop/
 │   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)
 │   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)
 │   │   ├── host.go                what the machine itself did wrong, by class: coverage, counts, devices' names (#239)
+│   │   ├── kernellog.go           the kernel's log, read from /dev/kmsg and counted by class; its time and its losses (#239)
+│   │   ├── logtable.go            the texts of the log ptop knows, by class, with their source files
+│   │   ├── mounts.go              which filesystems became read-only, from the mount table
 │   │   ├── budget.go              the budget, the order kinds are shed in, the governor that decides: no clock, no I/O (#220)
 │   │   ├── govern.go              what node mode costs, read every second; hooks detached and put back; the sheds on a dump (#220)
 │   │   ├── trigger.go             a trigger: what is refused and why, whose events it waits for, what fires it (#235)

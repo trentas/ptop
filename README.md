@@ -1288,10 +1288,12 @@ by an estimate marked as one (`SAMPLED`). Not seen: DNS over TCP, TLS or HTTPS.
 arm64 kernels before 6.4 cannot run it, and the probe says so.
 
 **What the machine itself did wrong** (#239) is in the same answer, whichever pods
-it was asked for: requests a disk failed (from Linux 5.18), errors ext4 found in
-a filesystem, tasks the kernel reports as hung, machine checks (x86). Each has the
-device, the CPU or the blocked process, never a line of the kernel's log, and a 0
-only where this kernel tells that class.
+it was asked for: requests a disk failed or did not answer in time, errors a
+filesystem found in itself, one that became read-only, tasks the kernel reports
+as hung, CPU lockups, RCU stalls, machine checks (x86). Each has the device, the
+CPU or the blocked process, and a 0 only where this kernel looks for that class.
+Some are told by the kernel's log (`/dev/kmsg`): ptop reads it, never sends a line
+of it, and counts as `UNCLASSIFIED` the errors it does not know.
 
 **Triggers keep the evidence of what comes and goes** (#235). A client arms a
 condition on one pod or cgroup with `Arm`, for up to 14 days: a process that

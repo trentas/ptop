@@ -30,28 +30,35 @@ const (
 )
 
 // hostClass is one class of them, and the hook and record it comes from. One
-// with no record is a class no ptop makes yet.
+// with neither those nor a line of the kernel's log is a class no ptop makes
+// yet.
 type hostClass struct {
 	class pb.NodeHostEventClass
 	hook  bpf.NodeHook
 	rec   bpf.NodeKind
 	needs string // of a kernel, for the hook to attach
+
+	// A class the kernel has to look for: with what, and how that is off.
+	detector, off string
 }
 
+func (c hostClass) hooked() bool { return c.rec != 0 }
+
 var hostClasses = []hostClass{
-	{blockError, bpf.NodeHookBlockError, bpf.NodeBlockError, "it needs Linux 5.18"},
-	{fsError, bpf.NodeHookFSError, bpf.NodeFSError, "ext4 alone tells its errors, and it is not loaded"},
-	{hungTask, bpf.NodeHookHungTask, bpf.NodeHungTask, "it needs a kernel built with the hung-task detector"},
-	{machineCheck, bpf.NodeHookMachineCheck, bpf.NodeMachineCheck, "x86 alone has them"},
-	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_FS_READONLY},
-	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_SOFT_LOCKUP},
-	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_HARD_LOCKUP},
-	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_RCU_STALL},
-	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_STORAGE_TIMEOUT},
+	{class: blockError, hook: bpf.NodeHookBlockError, rec: bpf.NodeBlockError, needs: "it needs Linux 5.18"},
+	{class: fsError, hook: bpf.NodeHookFSError, rec: bpf.NodeFSError, needs: "ext4 alone has an event for its errors, and it is not loaded"},
+	{class: hungTask, hook: bpf.NodeHookHungTask, rec: bpf.NodeHungTask, needs: "it needs a kernel built with the hung-task detector",
+		detector: "hung-task detector", off: "kernel.hung_task_timeout_secs is 0"},
+	{class: machineCheck, hook: bpf.NodeHookMachineCheck, rec: bpf.NodeMachineCheck, needs: "x86 alone has them"},
+	{class: fsReadonly},
+	{class: softLockup, detector: "soft lockup detector", off: "kernel.soft_watchdog or kernel.watchdog_thresh is 0"},
+	{class: hardLockup, detector: "hard lockup detector", off: "kernel.nmi_watchdog or kernel.watchdog_thresh is 0"},
+	{class: rcuStall, detector: "RCU stall detector", off: "rcupdate.rcu_cpu_stall_suppress is set"},
+	{class: storageTimeout},
 	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_CLOCK_STEP},
 	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_DOWN},
 	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_UP},
-	{class: pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_UNCLASSIFIED},
+	{class: unclassified},
 }
 
 func hostWhere(ok func(hostClass) bool) (hostClass, bool) {
@@ -139,8 +146,9 @@ func (d *devices) refresh() {
 // it.
 const gone = "\x00"
 
-func (d *devices) name(n bpf.NodeDevice) string {
-	id := n.String()
+func (d *devices) name(n bpf.NodeDevice) string { return d.named(n.String()) }
+
+func (d *devices) named(id string) string {
 	if d == nil {
 		return id
 	}
@@ -155,66 +163,117 @@ func (d *devices) name(n bpf.NodeDevice) string {
 	return id
 }
 
-// detector follows whether the kernel looks for hung tasks: a machine can have
-// it off, and then no hung task is not "none hung". The caller holds
-// Recorder.mu.
+// detector follows whether the kernel looks for a class: a machine can have it
+// off, and then no hung task is not "none hung".
 type detector struct {
-	timeout func() (seconds int, built bool)
-	seconds int
-	built   bool
-	off     time.Time // when it was last seen off
+	value int // seconds, of the ones that have a time; 0: off
+	built bool
+	off   time.Time // when it was last seen off
 }
 
-func (d *detector) read(now time.Time) {
-	if d.seconds, d.built = d.timeout(); d.seconds == 0 {
-		d.off = now
+// readDetectors reads them all. The caller holds mu, or is alone.
+func (r *Recorder) readDetectors(now time.Time) {
+	for _, c := range hostClasses {
+		if c.detector == "" {
+			continue
+		}
+		d := r.detectors[c.class]
+		if d.value, d.built = r.opts.setting(c.class); d.value == 0 {
+			d.off = now
+		}
+		r.detectors[c.class] = d
 	}
 }
 
-// hungTaskTimeout is kernel.hung_task_timeout_secs. A kernel built without the
-// detector has none.
-func hungTaskTimeout() (seconds int, built bool) {
-	b, err := os.ReadFile("/proc/sys/kernel/hung_task_timeout_secs")
-	if err != nil {
-		return 0, false
+func kernelSetting(c pb.NodeHostEventClass) (value int, built bool) {
+	read := func(path string) (int, bool) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return 0, false
+		}
+		n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		return n, true
 	}
-	seconds, _ = strconv.Atoi(strings.TrimSpace(string(b)))
-	return seconds, true
+	const sysctl = "/proc/sys/kernel/"
+	watchdog := func(which string) (int, bool) {
+		on, built := read(sysctl + which)
+		thresh, _ := read(sysctl + "watchdog_thresh")
+		if on == 0 {
+			thresh = 0
+		}
+		return thresh, built
+	}
+	switch c {
+	case hungTask:
+		return read(sysctl + "hung_task_timeout_secs")
+	case softLockup:
+		return watchdog("soft_watchdog")
+	case hardLockup:
+		return watchdog("nmi_watchdog")
+	case rcuStall:
+		const rcu = "/sys/module/rcupdate/parameters/rcu_cpu_stall_"
+		if off, _ := read(rcu + "suppress"); off != 0 {
+			return 0, true
+		}
+		return read(rcu + "timeout")
+	}
+	return 0, false
 }
 
 // hostStatus is status for one class of the machine's own events.
 func (v *window) hostStatus(c hostClass) (pb.NodeCountAbsence, string) {
-	if c.rec == 0 {
+	log := logTells(c.class)
+	if !c.hooked() && !log {
 		return notImplemented, "this ptop does not record it"
 	}
 	if _, on := v.since[failures]; !on {
 		return disabled, "its class is not in --events"
 	}
-	if c.class == hungTask && !v.hung.built {
-		return disabledInKernel, "the kernel was built without its hung-task detector"
+	det := v.detectors[c.class]
+	if c.detector != "" && !det.built {
+		return disabledInKernel, "the kernel was built without its " + c.detector
 	}
-	if why, gone := v.missing[c.hook]; gone {
+	if !c.hooked() && v.logWhy != "" {
+		return unsupported, v.logWhy
+	}
+	if why, gone := v.missing[c.hook]; c.hooked() && gone {
+		if log && v.logWhy == "" {
+			return unsupported, c.needs + "; these are lines of the kernel's log, which leaves some out: " + why
+		}
 		return unsupported, c.needs + ": " + why
 	}
-	if c.class == hungTask && !v.hung.off.Before(v.from) {
-		return disabledInKernel, "the hung-task detector is off, or was for part of the window (kernel.hung_task_timeout_secs is 0)"
+	if c.detector != "" && !det.off.Before(v.from) {
+		return disabledInKernel, "the " + c.detector + " is off, or was for part of the window (" + c.off + ")"
 	}
-	if since := v.hostSince[c.hook]; v.from.Before(since) {
+	if since := v.hostSince[c.hook]; c.hooked() && v.from.Before(since) {
 		return notCovered, "it has been watched since " + v.clock.wall(since).UTC().Format(time.RFC3339)
 	}
 	if why, detail := v.held(failures); why != whole {
 		return why, detail
 	}
+	byLog := v.logWhy == "" && (!c.hooked() || c.class == fsError)
 	for _, l := range v.losses {
-		if l.touches(nodeEvent) && (l.host == 0 || l.host == c.class) {
+		if l.touches(nodeEvent) && (l.host == 0 || l.host == c.class) && (!l.log || byLog) {
 			return lossAbsence(l)
 		}
 	}
+	if byLog && v.logBehind {
+		return wasLost, "the kernel's log was written faster than ptop reads it"
+	}
 	switch c.class {
 	case fsError:
-		return whole, "of ext4 alone"
+		if v.logWhy != "" {
+			return whole, "of ext4 alone: " + v.logWhy
+		}
+		return whole, "of ext4, and of XFS and btrfs as many as their lines in the kernel's log"
 	case hungTask:
-		return whole, fmt.Sprintf("a task blocked for more than %ds is reported, at every check that finds it so", v.hung.seconds)
+		return whole, fmt.Sprintf("a task blocked for more than %ds is reported, at every check that finds it so", det.value)
+	case fsReadonly:
+		return whole, fmt.Sprintf("ext4 and btrfs say it in the kernel's log; of others, and of a remount, the mount table is read every %v", v.every)
+	case softLockup, hardLockup, rcuStall, storageTimeout:
+		return whole, "lines of the kernel's log, in the words of " + logKernels
+	case unclassified:
+		return whole, "lines of the kernel's log at error level or worse that no pattern knows"
 	}
 	return whole, ""
 }
@@ -228,6 +287,9 @@ func (v *window) hostWhole() (pb.NodeCountAbsence, string) {
 		default:
 			return why, detail
 		}
+	}
+	if v.logWhy != "" {
+		return unsupported, v.logWhy
 	}
 	return whole, ""
 }
@@ -277,8 +339,12 @@ func (v *window) countHost(events []*pb.NodeEvent) (out []*pb.NodeHostEventCount
 		out = append(out, n)
 		n.Absence, n.Detail = v.hostStatus(c)
 		switch n.Absence {
-		case disabled, notImplemented, unsupported:
+		case disabled, notImplemented:
 			continue // nothing could have been recorded
+		case unsupported:
+			if !logTells(c.class) || v.logWhy != "" {
+				continue
+			}
 		}
 		t := by[c.class]
 		if t == nil {
@@ -316,16 +382,19 @@ func (v *window) countHost(events []*pb.NodeEvent) (out []*pb.NodeHostEventCount
 	return out
 }
 
-// watchHost reads what the machine's own events depend on: whether hung tasks
-// are looked for, whether ext4 has been loaded, and what the devices are
-// called. Once a second.
+// watchHost reads what the machine's own events depend on: what the kernel
+// looks for, whether ext4 has been loaded, what the devices are called, and
+// which filesystems are read-only. Once a second.
 func (r *Recorder) watchHost(now time.Time) {
-	if d := r.owners.devices; d != nil && now.Sub(r.devicesAt) >= r.src.AggInterval() {
-		d.refresh()
+	if d := r.owners.devices; now.Sub(r.devicesAt) >= r.src.AggInterval() {
+		if d != nil {
+			d.refresh()
+		}
+		r.log.readonly(r.mounts.refresh(), d.named)
 		r.devicesAt = now
 	}
 	r.mu.Lock()
-	r.hung.read(now)
+	r.readDetectors(now)
 	r.mu.Unlock()
 	for _, h := range r.src.AttachLate() {
 		since := r.clock.now()

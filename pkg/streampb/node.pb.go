@@ -252,10 +252,12 @@ type NodeHostEventClass int32
 
 const (
 	NodeHostEventClass_NODE_HOST_EVENT_CLASS_UNSPECIFIED NodeHostEventClass = 0
-	// A disk failed a request. The kernel's own retries are not told apart. From
-	// Linux 5.18.
+	// A disk failed a request. The kernel's own retries are not told apart.
+	// Before Linux 5.18, at least the lines of the kernel's log, which leaves
+	// some out.
 	NodeHostEventClass_NODE_HOST_EVENT_CLASS_BLOCK_IO_ERROR NodeHostEventClass = 1 // device, operation, errno
-	// A filesystem found an error in itself. ext4 alone.
+	// A filesystem found an error in itself: ext4; and XFS and btrfs, as the
+	// kernel's log tells it.
 	NodeHostEventClass_NODE_HOST_EVENT_CLASS_FS_ERROR NodeHostEventClass = 2 // device, filesystem
 	// A task stayed blocked for longer than the kernel's hung-task detector
 	// allows (kernel.hung_task_timeout_secs). It is told again at every check
@@ -263,16 +265,25 @@ const (
 	NodeHostEventClass_NODE_HOST_EVENT_CLASS_HUNG_TASK NodeHostEventClass = 3 // thread, tid; the event's process and owner
 	// The processor reported a machine check. x86 alone.
 	NodeHostEventClass_NODE_HOST_EVENT_CLASS_MACHINE_CHECK NodeHostEventClass = 4 // cpu, bank, corrected
+	// A mounted filesystem became read-only: by itself, after an error, or
+	// because someone remounted it so.
+	NodeHostEventClass_NODE_HOST_EVENT_CLASS_FS_READONLY NodeHostEventClass = 5 // device, filesystem
+	// A CPU ran nothing but one thread in the kernel for 20 seconds, by default.
+	// It is told again while it lasts.
+	NodeHostEventClass_NODE_HOST_EVENT_CLASS_SOFT_LOCKUP NodeHostEventClass = 6 // cpu, thread
+	// A CPU did not take even interrupts.
+	NodeHostEventClass_NODE_HOST_EVENT_CLASS_HARD_LOCKUP NodeHostEventClass = 7 // cpu
+	// RCU waited too long for a CPU or a task.
+	NodeHostEventClass_NODE_HOST_EVENT_CLASS_RCU_STALL NodeHostEventClass = 8
+	// A disk did not answer a command in its time. One that then fails is a
+	// BLOCK_IO_ERROR too.
+	NodeHostEventClass_NODE_HOST_EVENT_CLASS_STORAGE_TIMEOUT NodeHostEventClass = 9 // device: a disk, or an ATA port
 	// No ptop records these yet.
-	NodeHostEventClass_NODE_HOST_EVENT_CLASS_FS_READONLY     NodeHostEventClass = 5
-	NodeHostEventClass_NODE_HOST_EVENT_CLASS_SOFT_LOCKUP     NodeHostEventClass = 6
-	NodeHostEventClass_NODE_HOST_EVENT_CLASS_HARD_LOCKUP     NodeHostEventClass = 7
-	NodeHostEventClass_NODE_HOST_EVENT_CLASS_RCU_STALL       NodeHostEventClass = 8
-	NodeHostEventClass_NODE_HOST_EVENT_CLASS_STORAGE_TIMEOUT NodeHostEventClass = 9
-	NodeHostEventClass_NODE_HOST_EVENT_CLASS_CLOCK_STEP      NodeHostEventClass = 10
-	NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_DOWN       NodeHostEventClass = 11
-	NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_UP         NodeHostEventClass = 12
+	NodeHostEventClass_NODE_HOST_EVENT_CLASS_CLOCK_STEP NodeHostEventClass = 10
+	NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_DOWN  NodeHostEventClass = 11
+	NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_UP    NodeHostEventClass = 12
 	// A line of the kernel's log at error level or worse that is none of these.
+	// What a program wrote to the log is not the kernel's, and is not counted.
 	NodeHostEventClass_NODE_HOST_EVENT_CLASS_UNCLASSIFIED NodeHostEventClass = 13
 )
 
@@ -2710,7 +2721,8 @@ type NodeLoss struct {
 	// DNS queries not followed: the machine made more than ptop follows. The
 	// counts of the failures are estimates.
 	Sampled bool `protobuf:"varint,6,opt,name=sampled,proto3" json:"sampled,omitempty"`
-	// Of NODE_EVENT_KIND_NODE_EVENT: the class, where it is known.
+	// Of NODE_EVENT_KIND_NODE_EVENT: the class, where it is known. It is not of a
+	// line of the kernel's log that was not read.
 	HostClass     NodeHostEventClass `protobuf:"varint,7,opt,name=host_class,json=hostClass,proto3,enum=ptop.v1.NodeHostEventClass" json:"host_class,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

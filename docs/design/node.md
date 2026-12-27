@@ -307,8 +307,8 @@ fails, a timeout. `node_event` is the cause, by a closed set of classes
 - **Coverage is by class,** since a kernel can tell one and not another. An event
   the kernel does not have is `UNSUPPORTED_KERNEL` in its class and no gap in the
   probe: arm64 has no machine checks to miss.
-- **The hung-task detector can be off** (`kernel.hung_task_timeout_secs` 0, or a
-  kernel built without it). That is `DISABLED_IN_KERNEL`, over any window it was
+- **A detector can be off** (`kernel.hung_task_timeout_secs` 0, `nmi_watchdog` 0 on
+  many machines, or a kernel built without it). That is `DISABLED_IN_KERNEL`, over any window it was
   off in. It is read once a second and at each request.
 - **ext4 can be a module that its first mount loads.** The hook is tried each
   second until it attaches. The class is `NOT_COVERED` for a window that began
@@ -322,12 +322,52 @@ fails, a timeout. `node_event` is the cause, by a closed set of classes
   `mce_record` grew. Both are read through the kernel's BTF. A record it does not
   have fails the load of the whole object, so the program is taken out first
   (`checkNodeRecord`).
+- **The rest is in the kernel's log** (`kernellog.go`, `logtable.go`):
+  `fs_readonly`, soft and hard lockups, RCU stalls, `storage_timeout`, the errors
+  of XFS and btrfs, disks' errors before 5.18, and `unclassified`.
+  - *`/dev/kmsg`, not the `printk:console` tracepoint.* It has each line's level,
+    without which nothing is `unclassified`; its facility, which a program cannot
+    claim to be the kernel's, so a pod that writes "I/O error, dev sda" counts
+    nowhere; and a sequence number, so that a line overwritten unread is a loss
+    with a size.
+  - *It takes CAP_SYSLOG,* and in a container the device. Without them the probe
+    is `partial` and none of these classes has a number.
+  - *No text leaves it:* a class, and what a pattern captures of a device, a CPU,
+    a thread. The texts are no interface. Each pattern names the source file it
+    was read in, and `logKernels` the versions.
+  - *One event, one count.* With its hook attached, a hook's class ignores the
+    log's line of the same (`logPattern.hook`). Without it, the lines are `at_least`:
+    the kernel rate-limits them.
+  - *A storm costs so much and no more:* 2,000 lines a second are read. What the
+    kernel overwrites meanwhile, and what is still to be read when somebody asks,
+    is `LOST` for the classes of the log and for no other.
+  - *A line's time* is on the log's clock, which stops in a suspend and which NTP
+    does not touch, so it is compared with `CLOCK_MONOTONIC_RAW`. A line was
+    written after the log was last found empty and before it was read: each one
+    narrows the distance, and none is timed early. The boot clock, which NTP
+    bends, moved 200µs a second from the raw one on one host.
+  - *The reader sleeps on the log* and wakes for its first line, then lets them
+    gather for 0.1s. Read on a 0.1s tick, a first line was timed up to that much
+    late: a window that ended "now" said 0, and whole, of an error 1ms old (8 of
+    8). What is left is the time it takes to wake. It waits by Go's poller.
+    With a `poll(2)` of its own the notice of a clock that was set came over 20ms
+    late in 4 selftests of 14, and in none of 26 before: the events between had
+    the wrong time. Why was not found: on a dev host a raw poll delays another
+    file's notice by 2ms at worst.
+  - The log is read before the time of asking is: a line this reading finds would
+    be outside the window that asked.
+- **`fs_readonly` has two sources.** ext4 and btrfs say it in the log. From 6.12 to
+  6.14 ext4 stops writes and the mount table goes on saying `rw`. Of the others,
+  and of a remount by hand, the mount table of pid 1 is compared every 10s, by
+  filesystem and not by mount. A filesystem both tell within 30s is counted once.
 - **What it cannot say:**
+  - XFS that shuts itself down is an `fs_error`: it does not become read-only;
+  - the CPUs of an RCU stall, which are on lines of their own;
+  - lockups and storage timeouts are tested on lines from the kernels' source: none
+    was planted;
   - a hung task is told again at every check: the count is of reports;
   - a request the kernel marks quiet, and an error of a device with no requests
     (device mapper, md), are not told: the disk under it is;
-  - filesystems other than ext4, and disks before 5.18, until the kernel's log is
-    read;
   - no machine check has been planted. The hook is attached and its layout
     checked; what it counts is tested on a record made by hand.
 
@@ -335,7 +375,10 @@ The selftest's `nodehost` case writes to a loop device whose file has no room an
 compares the errnos its writer was given. It has an ext4 find errors in itself
 (`trigger_fs_error`), then freezes it under a container's process, with the
 detector set to a second for five, and compares with the kernel's own count
-(`hung_task_detect_count`). It plants nothing where `hung_task_panic` is set.
+(`hung_task_detect_count`). It plants nothing where `hung_task_panic` is set. At
+last the ext4 remounts itself read-only, the kernel refuses to mount a disk with
+no ext4, and a program writes the same words to `/dev/kmsg`, which must count
+nowhere and appear in no answer.
 
 ### A trigger keeps the evidence of what comes and goes (#235)
 

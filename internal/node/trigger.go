@@ -439,6 +439,7 @@ func (r *Recorder) watchFailures() *Refusal {
 	}
 	r.owners.watchOOM()
 	r.dns.clear()
+	_ = r.log.start() // why not is in each answer
 	r.src.WatchFailures(true)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -457,4 +458,5 @@ func (r *Recorder) unwatchFailures() {
 	delete(r.rings, failures)
 	r.mu.Unlock()
 	r.src.WatchFailures(false)
+	r.log.stop()
 }

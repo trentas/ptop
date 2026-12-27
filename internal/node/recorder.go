@@ -82,7 +82,10 @@ type Options struct {
 
 	self    func() (cpu time.Duration, rss uint64, ok bool) // tests: ptop's own cost
 	measure func() (boot time.Time, off time.Duration)      // tests: the wall clock
-	hung    func() (seconds int, built bool)                // tests: the hung-task detector's timeout
+	// tests: a detector's setting in the kernel, 0 for off
+	setting func(pb.NodeHostEventClass) (value int, built bool)
+	openLog func() (logFile, error) // tests: the kernel's log
+	mounts  func() ([]byte, error)  // tests: the machine's mount table
 }
 
 // Recorder records until Close, and serves dumps meanwhile.
@@ -94,6 +97,7 @@ type Recorder struct {
 	clock  *clock // every time below is by it
 
 	dns     *dnsLane
+	log     *logLane
 	flushed chan struct{}
 	syncMu  sync.Mutex // one flush at a time
 	done    chan struct{}
@@ -117,9 +121,10 @@ type Recorder struct {
 	records  uint64 // read since the start
 
 	// The machine's own events (#239).
-	hung      detector
+	detectors map[pb.NodeHostEventClass]detector
 	hostSince map[bpf.NodeHook]time.Time // of the hooks attached after the start
 	devicesAt time.Time                  // when the devices' names were read; watchLosses' alone
+	mounts    mountTable                 // watchLosses' alone
 
 	// Triggers (#235). armMu is before mu: arming and disarming, whole.
 	armMu        sync.Mutex
@@ -175,6 +180,7 @@ type loss struct {
 	skipped bool
 	sampled bool                  // left out, to keep the pace
 	host    pb.NodeHostEventClass // of the machine's own events: which, if known
+	log     bool                  // lines of the kernel's log: of the classes told by it
 }
 
 // touches reports whether the loss can leave k short. A cgroup's creation is
@@ -229,8 +235,14 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.measure == nil {
 		opts.measure = measureBoot
 	}
-	if opts.hung == nil {
-		opts.hung = hungTaskTimeout
+	if opts.setting == nil {
+		opts.setting = kernelSetting
+	}
+	if opts.openLog == nil {
+		opts.openLog = openKmsg
+	}
+	if opts.mounts == nil {
+		opts.mounts = machineMounts
 	}
 	clk := newClock(opts.measure)
 	now := clk.now()
@@ -245,15 +257,22 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 		lost:     map[bpf.NodeKind]uint64{},
 		skipped:  map[bpf.NodeHook]uint64{},
 		lostRead: now, started: now, news: make(chan struct{}),
-		hung: detector{timeout: opts.hung}, hostSince: map[bpf.NodeHook]time.Time{}, devicesAt: now,
+		detectors: map[pb.NodeHostEventClass]detector{}, hostSince: map[bpf.NodeHook]time.Time{}, devicesAt: now,
+		mounts: mountTable{read: opts.mounts},
 	}
-	r.hung.read(now)
+	r.readDetectors(now)
 	r.dns = newDNSLane(src)
+	r.log = newLogLane(src.AggInterval(), opts.openLog, src.Missing)
 	if opts.Watch.Core {
 		r.rings[core] = &ring{maxBytes: opts.RingBytes, maxAge: opts.RingAge, since: now}
 	}
 	if opts.Watch.Failures {
 		r.rings[failures] = r.failureRing(now)
+		r.mounts.refresh()
+		if why := r.log.start(); why != "" {
+			missed = append(missed[:len(missed):len(missed)], why)
+			r.probe.Detail = strings.TrimSuffix(why+"; "+r.probe.Detail, "; ")
+		}
 	}
 	if len(missed) > 0 {
 		r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
@@ -263,6 +282,7 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	}
 	go r.read()
 	go r.watchLosses()
+	go r.watchLog()
 	go r.govern()
 	return r
 }
@@ -377,7 +397,8 @@ func (r *Recorder) readCounted(wanted bool) (ended, open []bpf.NodeAggregate) {
 		r.aggErr.Do(func() { fmt.Fprintf(os.Stderr, "[ptop] node: reading the counted failures: %v\n", err) })
 	}
 	dnsEnded, dnsOpen := r.dns.aggregates(done, wanted)
-	ended, open = append(ended, dnsEnded...), append(open, dnsOpen...)
+	logEnded, logOpen := r.log.aggregates(done)
+	ended, open = append(append(ended, dnsEnded...), logEnded...), append(append(open, dnsOpen...), logOpen...)
 	return ended, open
 }
 
@@ -453,6 +474,9 @@ func (r *Recorder) readLosses() {
 		add(loss{n: n - r.leftOut, kinds: kindsOfHooks(bpf.NodeHookDNS), sampled: true})
 		r.leftOut = n
 	}
+	if n := r.log.takeLost(); n > 0 {
+		add(loss{n: n, kinds: []pb.NodeEventKind{nodeEvent}, log: true})
+	}
 	r.lostRead = now
 	for len(r.losses) > maxLosses {
 		a, b := r.losses[0], &r.losses[1]
@@ -463,6 +487,7 @@ func (r *Recorder) readLosses() {
 		if a.host != b.host {
 			b.host = 0
 		}
+		b.log = a.log && b.log
 		b.skipped, b.sampled = a.skipped && b.skipped, a.sampled && b.sampled
 		b.n += a.n
 		r.losses = r.losses[1:]

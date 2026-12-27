@@ -33,7 +33,7 @@ func sayHost(n *pb.NodeHostEventCount) string {
 	return say(&pb.NodeKindCount{Count: n.Count, Absence: n.Absence, AtLeast: n.AtLeast, AtMost: n.AtMost})
 }
 
-func hungOn() (int, bool) { return 120, true }
+func hungOn(pb.NodeHostEventClass) (int, bool) { return 120, true }
 
 func planted(kind bpf.NodeKind, n uint64, at time.Duration, h bpf.NodeHostCount) bpf.NodeAggregate {
 	a := bpf.NodeAggregate{Interval: at.Truncate(aggEvery), Kind: kind, Count: n, First: at, Last: at, Host: h}
@@ -46,7 +46,7 @@ func planted(kind bpf.NodeKind, n uint64, at time.Duration, h bpf.NodeHostCount)
 // The machine's own events are counted by class and by their fields, whichever
 // pods a summary is of, and are no pod's.
 func TestHostEventsAreCountedByClass(t *testing.T) {
-	r, f := testRecorder(t, Options{hung: hungOn})
+	r, f := testRecorder(t, Options{setting: hungOn})
 	began := time.Now()
 	plantPod(f)
 	const sda, sdb = 8 << 20, 8<<20 | 16
@@ -129,7 +129,7 @@ func TestHostEventsAreCountedByClass(t *testing.T) {
 func TestHostEventsGiveNoZeroTheyCannotStandBehind(t *testing.T) {
 	var seconds atomic.Int32
 	seconds.Store(120)
-	r, f := testRecorder(t, Options{hung: func() (int, bool) { return int(seconds.Load()), true }})
+	r, f := testRecorder(t, Options{setting: func(pb.NodeHostEventClass) (int, bool) { return int(seconds.Load()), true }})
 	f.mu.Lock()
 	f.missing = map[bpf.NodeHook]string{bpf.NodeHookBlockError: "no such file", bpf.NodeHookFSError: "no such file"}
 	f.mu.Unlock()
@@ -145,7 +145,7 @@ func TestHostEventsGiveNoZeroTheyCannotStandBehind(t *testing.T) {
 	}
 	began := time.Now()
 	s := check("as it began", began, map[pb.NodeHostEventClass]string{
-		blockError: "UNSUPPORTED_KERNEL", fsError: "UNSUPPORTED_KERNEL", hungTask: "0", machineCheck: "0"})
+		blockError: "UNSUPPORTED_KERNEL >=0", fsError: "UNSUPPORTED_KERNEL >=0", hungTask: "0", machineCheck: "0"})
 	if d := hostEvents(t, s, blockError).Detail; !strings.Contains(d, "5.18") {
 		t.Errorf("why no disk is watched: %q", d)
 	}
@@ -185,14 +185,14 @@ func TestHostEventsGiveNoZeroTheyCannotStandBehind(t *testing.T) {
 }
 
 func TestHostEventsOfAKernelWithoutTheDetector(t *testing.T) {
-	r, f := testRecorder(t, Options{hung: func() (int, bool) { return 0, false }})
+	r, f := testRecorder(t, Options{setting: func(pb.NodeHostEventClass) (int, bool) { return 0, false }})
 	f.mu.Lock()
 	f.missing = map[bpf.NodeHook]string{bpf.NodeHookHungTask: "no such event"}
 	f.mu.Unlock()
 	if n := hostEvents(t, summarize(t, r, &pb.SummarizeRequest{}), hungTask); sayHost(n) != "DISABLED_IN_KERNEL >=0" {
 		t.Errorf("%v", n)
 	}
-	off, _ := testRecorder(t, Options{hung: hungOn, Watch: bpf.NodeOptions{Core: true}})
+	off, _ := testRecorder(t, Options{setting: hungOn, Watch: bpf.NodeOptions{Core: true}})
 	if n := hostEvents(t, summarize(t, off, &pb.SummarizeRequest{}), machineCheck); sayHost(n) != "DISABLED" {
 		t.Errorf("with the class off: %v", n)
 	}

@@ -114,6 +114,11 @@ func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Ti
 			IntervalStart: at(a.Interval), IntervalNs: uint64(every), Count: a.Count, First: at(a.First), Last: at(a.Last),
 		},
 	}
+	if a.Kind == bpf.NodeLogLine {
+		ev.Kind, ev.Owner = nodeEvent, machine
+		ev.Detail = &pb.NodeEvent_HostEvent{HostEvent: logged(a.Log)}
+		return ev
+	}
 	if c, ok := hostOfKind(a.Kind); ok {
 		ev.Owner = machine
 		ev.Detail = &pb.NodeEvent_HostEvent{HostEvent: hostCounted(a, c, own.devices)}
