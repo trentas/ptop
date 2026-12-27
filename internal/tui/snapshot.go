@@ -56,12 +56,18 @@ type Snapshot struct {
 // SnapshotData is all the captured telemetry — only fields with a real or
 // simulated source that reflect data to be analyzed offline.
 type SnapshotData struct {
-	CPUHistory     []float64                      `json:"cpu_history"`
-	SyscallCounts  map[string]uint64              `json:"syscall_counts"`
-	SyscallLatNs   map[string]uint64              `json:"syscall_latency_ns"` // summed over the same calls (#139); a missing name was not timed
-	Syscalls       []collector.SyscallEvent       `json:"syscalls"`           // the same rows as published: failures (#242) and fd classes (#176); null: nothing counted them
-	OffCPU         *collector.OffCPU              `json:"off_cpu,omitempty"`  // cumulative, as published (#228); absent: no reading
-	Waits          *collector.Waits               `json:"waits,omitempty"`    // the threads blocked at the last snapshot (#244)
+	CPUHistory    []float64                `json:"cpu_history"`
+	SyscallCounts map[string]uint64        `json:"syscall_counts"`
+	SyscallLatNs  map[string]uint64        `json:"syscall_latency_ns"` // summed over the same calls (#139); a missing name was not timed
+	Syscalls      []collector.SyscallEvent `json:"syscalls"`           // the same rows as published: failures (#242) and fd classes (#176); null: nothing counted them
+	OffCPU        *collector.OffCPU        `json:"off_cpu,omitempty"`  // cumulative, as published (#228); absent: no reading
+	Waits         *collector.Waits         `json:"waits,omitempty"`    // the threads blocked at the last snapshot (#244)
+	Host          *collector.HostSample    `json:"host,omitempty"`     // limits, throttling, pressure, steal and pace (#151, #153, #273)
+	// Cumulative, as published; absent: no reading, or not that runtime.
+	RunqLatency    *collector.PauseHistogram      `json:"runq_latency,omitempty"`
+	GoPauses       *collector.PauseHistogram      `json:"go_pauses,omitempty"`
+	JVMSafepoints  *collector.PauseHistogram      `json:"jvm_safepoints,omitempty"`
+	JVMCollections *collector.PauseHistogram      `json:"jvm_collections,omitempty"`
 	NetConns       []collector.NetConn            `json:"network_connections"`
 	NetErrors      []collector.NetError           `json:"network_errors"`
 	MemStats       collector.MemStats             `json:"memory"`
@@ -126,6 +132,11 @@ func buildSnapshot(m Model) Snapshot {
 			Syscalls:       m.SyscallRows,
 			OffCPU:         m.OffCPU,
 			Waits:          m.Waits,
+			Host:           lastOf(m.HostTrail),
+			RunqLatency:    lastOf(m.RunqTrail),
+			GoPauses:       lastOf(m.GoTrail),
+			JVMSafepoints:  lastOf(m.JVMSafeTrail),
+			JVMCollections: lastOf(m.JVMGCTrail),
 			NetConns:       append([]collector.NetConn(nil), m.NetConns...),
 			NetErrors:      append([]collector.NetError(nil), m.NetErrors...),
 			MemStats:       m.MemStats,

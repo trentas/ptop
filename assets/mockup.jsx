@@ -44,6 +44,13 @@ function useSimulatedData() {
     { func:"runtime.scanobject",                 file:"mgcmark.go:1421", samples:168 },
     { func:"libc.so.6",                          file:"",               samples:120 },
   ]};
+  // What held the target back (#329, #330), each segment a [text, color], the most
+  // important first: those that do not fit are dropped whole. No limit, no
+  // pressure and no Go or JVM runtime: no line.
+  const held = [
+    [["throttled in 30% of periods","red"],[", 840.0ms in 10s","muted"],[" · limit 0.5 CPU","muted"],[" · cpu pressure ","muted"],["12%","amber"]],
+    [["Go stops ","muted"],["20","bright"],[" in 10s, stopped ","muted"],["1.8ms","amber"],[" · longest 64µs–128µs","muted"]],
+  ];
   const [syscallCounts,    setSyscallCounts]    = useState(()=>Object.fromEntries(SYSCALLS.map(s=>[s,Math.floor(Math.random()*200)])));
   // Mean wall-clock ns per call (#139). Wait syscalls park for milliseconds; the rest return in microseconds.
   const [syscallAvgNs]                          = useState(()=>Object.fromEntries(SYSCALLS.map(s=>[s,/wait|poll|select|futex|sleep/.test(s)?2e6+Math.random()*80e6:300+Math.random()*20e3])));
@@ -193,7 +200,7 @@ function useSimulatedData() {
     return ()=>clearInterval(iv);
   },[]);
 
-  return { tick, cpuHistory, cpuSites, syscallCounts, syscallAvgNs, syscallFailures, blocked, offCpu, netEvents, netTxHistory, netRxHistory, memStats, threads, ioReadHistory, ioWriteHistory, ioFiles, ioTotals, ioLatencyBuckets, fds, fdCountHistory, fdEvents, timeline, activeTab, setActiveTab };
+  return { tick, cpuHistory, cpuSites, held, syscallCounts, syscallAvgNs, syscallFailures, blocked, offCpu, netEvents, netTxHistory, netRxHistory, memStats, threads, ioReadHistory, ioWriteHistory, ioFiles, ioTotals, ioLatencyBuckets, fds, fdCountHistory, fdEvents, timeline, activeTab, setActiveTab };
 }
 
 // ─── Shared primitives ────────────────────────────────────────────────────────
@@ -376,7 +383,7 @@ function NetPanel({ events, showTraffic }) {
 function MemPanel({ stats }) {
   return (
     <div style={{ padding:"6px 10px", display:"flex", flexDirection:"column", gap:6 }}>
-      {[{ label:"RSS", value:`${stats.rss.toFixed(0)} MB`, color:COLORS.cyan },{ label:"RSS anon", value:`${stats.heap.toFixed(0)} MB`, color:COLORS.purple },{ label:"Page faults", value:stats.pageFaults, color:COLORS.amber },{ label:"Faults/s", value:stats.allocs, color:COLORS.green }].map(({label,value,color})=>(
+      {[{ label:"RSS", value:`${stats.rss.toFixed(0)} MB`, color:COLORS.cyan },{ label:"cgroup", value:"limit 512.0MB", color:COLORS.amber },{ label:"RSS anon", value:`${stats.heap.toFixed(0)} MB`, color:COLORS.purple },{ label:"Page faults", value:stats.pageFaults, color:COLORS.amber },{ label:"Faults/s", value:stats.allocs, color:COLORS.green }].map(({label,value,color})=>(
         <div key={label} style={{ display:"flex", justifyContent:"space-between", fontSize:10 }}><span style={{ color:COLORS.muted }}>{label}</span><span style={{ color }}>{value}</span></div>
       ))}
     </div>
@@ -498,6 +505,7 @@ function OverviewView({ data }) {
       <div style={{ display:"flex", flexDirection:"column", flex:2, gap:1 }}>
         <Box title="▸ CPU" flex={1.55}>
           <Sparkline history={data.cpuHistory} color={data.cpuHistory[data.cpuHistory.length-1]>80?COLORS.red:data.cpuHistory[data.cpuHistory.length-1]>50?COLORS.amber:COLORS.green} label="cpu usage" value={`${data.cpuHistory[data.cpuHistory.length-1].toFixed(0)}%`}/>
+          <div style={{ padding:"2px 10px 0", fontSize:9 }}>{data.held.map((l,i)=><div key={i}>{l.map(([t,c])=><span key={t} style={{ color:COLORS[c] }}>{t}</span>)}</div>)}</div>
           <CpuSites data={data.cpuSites}/>
         </Box>
         <Box title="▸ Top Syscalls" flex={1.25}><SyscallBars counts={data.syscallCounts}/></Box>

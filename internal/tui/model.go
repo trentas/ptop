@@ -142,6 +142,14 @@ type LockGraphMsg []collector.LockEntry
 type WaitsMsg collector.Waits
 type OffCPUMsg collector.OffCPU
 
+// HostMsg is the machine and the target's cgroup (#153, #151, #273);
+// RunqLatencyMsg the waits for a CPU; the other two a runtime's own stops
+// (#175, #189). All but the first are cumulative.
+type HostMsg collector.HostSample
+type RunqLatencyMsg collector.RunqLatency
+type GoPausesMsg collector.GoPauses
+type JVMPausesMsg collector.JVMPauses
+
 // exportTickMsg fires periodically when continuous export is ON.
 type exportTickMsg time.Time
 
@@ -200,6 +208,18 @@ type Model struct {
 	Waits          *collector.Waits  // the last snapshot of blocked threads (#244); nil: none taken
 	OffCPU         *collector.OffCPU // the last cumulative reading (#228), for the export; nil: none taken
 	OffCPUWin      offCPUWindow      // its recent steps, for F4
+
+	// What held the target back (#329, #330), as the last readings of each:
+	// held.go turns them into the CPU panel's lines.
+	HostTrail    trail[collector.HostSample]
+	PaceFirstNs  float64 // the session's first pace; 0: none measured yet
+	RunqTrail    trail[collector.PauseHistogram]
+	GoTrail      trail[collector.PauseHistogram]
+	JVMSafeTrail trail[collector.PauseHistogram]
+	JVMGCTrail   trail[collector.PauseHistogram]
+	JVMSeen      bool // a reading came; the next two are lanes it had not
+	JVMSafeOff   bool
+	JVMGCOff     bool
 
 	// UI state
 	ActiveTab int
@@ -743,6 +763,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.OffCPUWin = m.OffCPUWin.add(o)
 		return m, m.waitBus()
 
+	case HostMsg:
+		return m.applyHost(collector.HostSample(v)), m.waitBus()
+
+	case RunqLatencyMsg:
+		m.RunqTrail = m.RunqTrail.add(v.Timestamp, collector.PauseHistogram{Count: v.Count, SumNs: v.SumNs, Buckets: v.Buckets})
+		return m, m.waitBus()
+
+	case GoPausesMsg:
+		return m.applyGoPauses(collector.GoPauses(v)), m.waitBus()
+
+	case JVMPausesMsg:
+		return m.applyJVMPauses(collector.JVMPauses(v)), m.waitBus()
+
 	case IOEBPFMsg:
 		s := collector.IOEBPFSnapshot(v)
 		m.IOStats.TopFiles = s.TopFiles
@@ -1047,6 +1080,21 @@ func (m *Model) simOffCPU(at time.Time) {
 	m.OffCPU, m.OffCPUWin = &o, m.OffCPUWin.add(o)
 }
 
+// simHost adds the demo's reading of what held it back, for at: a limit of half
+// a CPU that throttles it, and a Go runtime that collects twice a second.
+func (m *Model) simHost(at time.Time) {
+	up := at.Sub(m.StartedAt).Seconds() + 60
+	*m = m.applyHost(collector.HostSample{
+		Timestamp: at, StealKnown: true, StealPct: 0.2,
+		Limits:     collector.CgroupLimits{Cgroup: "/app.slice", CPUMax: "50000 100000", MemoryMax: "536870912"},
+		Throttling: &collector.CPUThrottling{NrPeriods: uint64(up * 10), NrThrottled: uint64(up * 3), ThrottledUsec: uint64(up * 84e3)},
+		Pressure:   collector.CgroupPressure{CPU: &collector.Pressure{Some: collector.PressureStall{Avg10: 12}}},
+		Pace:       &collector.HostPace{LoopNsMedian: 16450, CPUsMeasured: 8, CPUsEligible: 8},
+	})
+	n := uint64(up * 2)
+	*m = m.applyGoPauses(collector.GoPauses{Timestamp: at, Count: n, SumNs: n * 90e3, Buckets: []uint64{0, 0, 0, 0, 0, 0, n, 0}})
+}
+
 // seedMockData fills every panel for the demo, so it does not start empty. It
 // runs only when nothing real is attached (Model.demo): with a real target a
 // subsystem that has no source shows why instead of invented data (#149).
@@ -1098,6 +1146,7 @@ func (m *Model) seedMockData() {
 	m.Waits = simWaits(time.Now())
 	for i := offCPUWindowSteps; i >= 0; i-- {
 		m.simOffCPU(time.Now().Add(-time.Duration(i) * time.Second))
+		m.simHost(time.Now().Add(-time.Duration(i) * time.Second))
 	}
 
 	// I/O history
@@ -1264,6 +1313,7 @@ func (m *Model) simulate() {
 	r := m.rng
 	m.Waits = simWaits(time.Now())
 	m.simOffCPU(time.Now())
+	m.simHost(time.Now())
 
 	// CPU — only simulates if the real collector isn't running.
 	// When real, the field is fed via CpuMsg.
@@ -1648,6 +1698,14 @@ func busMsg(v interface{}) tea.Msg {
 		return WaitsMsg(t)
 	case collector.OffCPU:
 		return OffCPUMsg(t)
+	case collector.HostSample:
+		return HostMsg(t)
+	case collector.RunqLatency:
+		return RunqLatencyMsg(t)
+	case collector.GoPauses:
+		return GoPausesMsg(t)
+	case collector.JVMPauses:
+		return JVMPausesMsg(t)
 	case collector.SignalEvent:
 		return SignalMsg(t)
 	case collector.TLSPayload:
@@ -1800,6 +1858,11 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.waitsSource, m.Waits = "", nil
 	case collector.SubsystemThreads:
 		m.usingMockThreads, m.threadsSource, m.Threads = true, "", nil
+		m.RunqTrail = trail[collector.PauseHistogram]{}
+	case collector.SubsystemGoPause:
+		m.GoTrail = trail[collector.PauseHistogram]{}
+	case collector.SubsystemJVMPause:
+		m.JVMSeen, m.JVMSafeTrail, m.JVMGCTrail = false, trail[collector.PauseHistogram]{}, trail[collector.PauseHistogram]{}
 	case collector.SubsystemMemory:
 		m.usingMockMem, m.memSource, m.MemStats = true, "", collector.MemStats{}
 	case collector.SubsystemHeap:

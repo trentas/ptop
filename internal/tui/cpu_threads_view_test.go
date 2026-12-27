@@ -38,7 +38,7 @@ func TestCPUSparklineDoesNotFlattenSeveralCores(t *testing.T) {
 	for i := range history {
 		history[i] = 250
 	}
-	out := ansiRe.ReplaceAllString(renderCPU(history, cpuSiteSummary{}, true, 60, 2), "")
+	out := ansiRe.ReplaceAllString(renderCPU(history, nil, cpuSiteSummary{}, true, 60, 2), "")
 	if !strings.Contains(out, "cpu · 0–300%") {
 		t.Errorf("label does not name the 300%% ceiling:\n%s", out)
 	}
@@ -49,7 +49,7 @@ func TestCPUSparklineDoesNotFlattenSeveralCores(t *testing.T) {
 	for i := range history {
 		history[i] = 40
 	}
-	if out := ansiRe.ReplaceAllString(renderCPU(history, cpuSiteSummary{}, true, 60, 2), ""); !strings.Contains(out, "cpu usage") {
+	if out := ansiRe.ReplaceAllString(renderCPU(history, nil, cpuSiteSummary{}, true, 60, 2), ""); !strings.Contains(out, "cpu usage") {
 		t.Errorf("under one core the label stays \"cpu usage\":\n%s", out)
 	}
 }

@@ -24,7 +24,7 @@ func Panel(title, body string, w, h int) string {
 		Foreground(ColorCyan).
 		Width(inner).
 		MaxWidth(inner).
-		Render(" ▸ " + strings.ToUpper(title))
+		Render(truncate(" ▸ "+strings.ToUpper(title), inner)) // a title that wraps is a row the box did not count
 
 	// MaxWidth as well as Width, and for the same reason MaxHeight is here:
 	// Width is a MINIMUM. A body line wider than the box made the box grow to
@@ -46,7 +46,10 @@ func Panel(title, body string, w, h int) string {
 		MaxHeight(bodyH).
 		Render(body)
 
-	stack := lipgloss.JoinVertical(lipgloss.Left, titleBar, bodyArea)
+	stack := titleBar
+	if bodyH > 0 { // MaxHeight(0) is no maximum: the whole body, past the box
+		stack = lipgloss.JoinVertical(lipgloss.Left, titleBar, bodyArea)
+	}
 
 	return lipgloss.NewStyle().
 		Border(lipgloss.NormalBorder()).

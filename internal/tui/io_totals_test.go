@@ -97,7 +97,7 @@ func TestIOMiniDoesNotWrap(t *testing.T) {
 	known := ioKnown{Throughput: true, Syscalls: true, IOWait: true}
 	for _, w := range []int{54, 40, 30} {
 		io := collector.IOStats{ReadOps: 190434, WriteOps: 93729}
-		out := renderIOMini(io, readH, writeH, 1<<30, 1<<30, known, w)
+		out := renderIOMini(io, readH, writeH, 1<<30, 1<<30, known, "", w)
 		if h := lipgloss.Height(out); h != 3 {
 			t.Errorf("w=%d: I/O mini is %d lines, want 3 (two sparklines and the stats row):\n%s", w, h, out)
 			continue
@@ -115,7 +115,7 @@ func TestIOMiniDoesNotWrap(t *testing.T) {
 		}
 	}
 	// At the overview's width at 140 columns every item fits, io-wait included.
-	out := renderIOMini(collector.IOStats{ReadOps: 190434, WriteOps: 93729}, readH, writeH, 1<<30, 1<<30, known, 54)
+	out := renderIOMini(collector.IOStats{ReadOps: 190434, WriteOps: 93729}, readH, writeH, 1<<30, 1<<30, known, "", 54)
 	if !strings.Contains(out, "io-wait 0.0%") {
 		t.Errorf("io-wait dropped at w=54:\n%s", out)
 	}
