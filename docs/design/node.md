@@ -348,13 +348,16 @@ fails, a timeout. `node_event` is the cause, by a closed set of classes
     kernel overwrites meanwhile, and what is still to be read when somebody asks,
     is `LOST` for the classes of the log and for no other.
   - *A line's time* is on the log's clock, which stops in a suspend and which NTP
-    does not touch. So it is compared with `CLOCK_MONOTONIC_RAW`, and a line was
-    written after the log was last found empty and before it was read. It is good
-    to 0.1s, late and never early. Compared with the boot clock, which NTP bends
-    by 200µs a second on one host, lines came out before the window that somebody
-    opened just ahead of them: the selftest missed 2 of its 4 plants. The log is
-    read before the time of asking is: a first line is timed by its reading, and
-    after it would be outside the window that asked.
+    does not touch, so it is compared with `CLOCK_MONOTONIC_RAW`. A line was
+    written after the log was last found empty and before it was read: each one
+    narrows the distance, and none is timed early. The boot clock, which NTP
+    bends, moved 200µs a second from the raw one on one host.
+  - *The reader sleeps on the log* and wakes for its first line, then lets them
+    gather for 0.1s. Read on a 0.1s tick, a first line was timed up to that much
+    late: a window that ended "now" said 0, and whole, of an error 1ms old (8 of
+    8). What is left is the time it takes to wake.
+  - The log is read before the time of asking is: a line this reading finds would
+    be outside the window that asked.
 - **`clock_step` is the recorder's own finding** (`clock.go`): it compares the wall
   clock with the machine's anyway, and the kernel cancels a timer at each step.
   So a clock that moves with no call, a virtual machine's after a pause, is told
@@ -371,6 +374,7 @@ fails, a timeout. `node_event` is the cause, by a closed set of classes
     read.
   - A full socket is a loss for the two classes, and every link is asked for
     again.
+  - A message has no time: a change is timed by the reader, which wakes for it.
 - **`fs_readonly` has two sources.** ext4 and btrfs say it in the log. From 6.12 to
   6.14 ext4 stops writes and the mount table goes on saying `rw`. Of the others,
   and of a remount by hand, the mount table of pid 1 is compared every 10s, by

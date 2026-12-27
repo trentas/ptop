@@ -227,6 +227,12 @@ func (l *linkLane) changed(k link) (out []linkChange) {
 	return out
 }
 
+func (l *linkLane) fd() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return fdOf(l.sock)
+}
+
 func (l *linkLane) takeLost() uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()

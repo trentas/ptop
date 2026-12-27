@@ -66,6 +66,7 @@ func openRoute() (linkSocket, error) {
 
 func (s routeSocket) Read(b []byte) (int, error) { return unix.Read(int(s), b) }
 func (s routeSocket) Close() error               { return unix.Close(int(s)) }
+func (s routeSocket) fd() int                    { return int(s) }
 
 func (s routeSocket) List() error {
 	b := make([]byte, nlmsgHeader+ifinfoHeader)

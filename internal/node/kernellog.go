@@ -121,12 +121,12 @@ func (l *logLane) stop() {
 	clear(l.ro)
 }
 
-// read takes up to most lines.
-func (l *logLane) read(most int) {
+// read takes up to most lines, and reports whether there was any.
+func (l *logLane) read(most int) (any bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.file == nil {
-		return
+		return false
 	}
 	missing := l.hooked()
 	attached := func(h bpf.NodeHook) bool { _, gone := missing[h]; return !gone }
@@ -141,8 +141,9 @@ func (l *logLane) read(most int) {
 			continue
 		case err != nil: // EAGAIN
 			l.behind, l.now, l.empty, l.apart = false, asked, raw, asked-raw
-			return
+			return any
 		}
+		any = true
 		line, ok := parseLogLine(string(l.buf[:n]))
 		if !ok {
 			continue
@@ -163,6 +164,7 @@ func (l *logLane) read(most int) {
 		}
 	}
 	l.behind = true
+	return any
 }
 
 // time is when a line was written, on the raw clock. It was after the log was
@@ -254,20 +256,52 @@ func (l *logLane) state() (why string, behind bool) {
 	return l.why, l.behind
 }
 
+// polled is a file that can be waited for.
+type polled interface{ fd() int }
+
+func fdOf(f any) int {
+	if p, ok := f.(polled); ok {
+		return p.fd()
+	}
+	return -1
+}
+
+func (k kmsg) fd() int { return int(k) }
+
+func (l *logLane) fd() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return fdOf(l.file)
+}
+
 // watchLog reads the log, and what the network interfaces do, until the
-// recorder ends.
+// recorder ends. It wakes for a line, so that the first of them is timed when it
+// was written, and then lets them gather: a storm wakes it once each logEvery.
+// An interface's change has no time of its own, and is always woken for.
 func (r *Recorder) watchLog() {
-	t := time.NewTicker(logEvery)
-	defer t.Stop()
-	for {
+	defer r.log.stop()
+	defer r.links.stop()
+	for due := time.Now(); ; {
+		wait, log, links := time.Until(due), -1, r.links.fd()
+		if wait <= 0 {
+			wait, log = logEvery, r.log.fd()
+		}
+		if log >= 0 || links >= 0 {
+			waitRead(wait, log, links)
+		} else {
+			select {
+			case <-r.stop:
+			case <-time.After(wait):
+			}
+		}
 		select {
 		case <-r.stop:
-			r.log.stop()
-			r.links.stop()
 			return
-		case <-t.C:
-			r.log.read(logBatch)
-			r.readLinks()
+		default:
+		}
+		r.readLinks()
+		if now := time.Now(); !now.Before(due) && r.log.read(logBatch) {
+			due = now.Add(logEvery)
 		}
 	}
 }

@@ -11,6 +11,8 @@ import (
 
 func sinceBoot() time.Duration { return 0 }
 
+func waitRead(most time.Duration, _ ...int) { time.Sleep(most) }
+
 func sinceBootRaw() time.Duration { return 0 }
 
 func measureBoot() (time.Time, time.Duration) { return time.Time{}, 0 }
