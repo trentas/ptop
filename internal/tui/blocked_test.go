@@ -257,7 +257,7 @@ func TestOffCPUSaysWhatItCannot(t *testing.T) {
 func TestThreadsViewFits(t *testing.T) {
 	v := hungWaits()
 	m := withOffCPU(offReading(0, 0, 0), offReading(1, 3e9, 1e9))
-	m.Waits, m.threadsSource = &v, "eBPF"
+	m.Waits, m.threadsSource, m.usingMockThreads = &v, "eBPF", false // macOS lets nobody read process 1
 	for i := 0; i < 12; i++ {
 		m.Threads = append(m.Threads, collector.ThreadInfo{TID: i, Name: fmt.Sprintf("thread-%02d", i), State: "blocked", Waiting: "futex_wait_queue"})
 		m.LockGraph = append(m.LockGraph, collector.LockEntry{UAddr: uint64(i), Func: strings.Repeat("f", 40), WaitDelta: 7})
