@@ -79,6 +79,7 @@ func event(rec bpf.NodeRecord, own *owners, clk *clock) *pb.NodeEvent {
 		if g.Sender == pb.SignalSender_SIGNAL_SENDER_PROCESS {
 			g.SenderPid, g.SenderComm = rec.Signal.SenderPID, utf8(rec.Signal.SenderComm)
 			g.SenderOwner = own.of(rec.Signal.SenderCgroupID)
+			g.SenderClass = senderClass(g.SenderComm, g.SenderOwner, owner)
 		}
 		ev.Detail = &pb.NodeEvent_Signal{Signal: g}
 	case bpf.NodeOOM:

@@ -219,6 +219,12 @@ counts.
   SIGURG, SIGPROF and SIGCHLD come by the thousand and are no failure.
   - A SIGKILL the kernel sends to a process that is ending already is left out.
     The end of a pid namespace's init sends one to each of its own threads.
+  - *What the sender is to the receiver* (`sender.go`, #353): `runtime`, `same_pod`,
+    `other_workload` or `host`, by the two owners. A runtime is so by its command
+    name and by running in no container, since a pod's process can be called
+    `runc`. The names are a table with a version, which the answers carry. A sender
+    whose cgroup was never read has no class. Nor does a class say who asked the
+    runtime to: a failed probe, an eviction and a deletion look the same.
 - **A connection's failure is `sk_err` at its CLOSE** (#236), in the hook node
   mode has on `inet_sock_set_state`. A socket whose owner has closed it is left
   out: nobody was left to see that error.
@@ -387,6 +393,11 @@ last the ext4 remounts itself read-only, the kernel refuses to mount a disk with
 no ext4, and a program writes the same words to `/dev/kmsg`, which must count
 nowhere and appear in no answer. A dummy interface is taken down and up under an
 armed trigger, with a `veth` beside it. The `nodeclock` case grades both steps.
+
+The `nodesender` case ends a pod's processes from each side, with a copy of the
+shell called `runc` inside the pod and outside. Then Docker's and Podman's real
+runtimes end a container each, where the machine has them: that is what says the
+table's names are the runtimes'.
 
 ### A trigger keeps the evidence of what comes and goes (#235)
 

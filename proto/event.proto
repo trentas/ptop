@@ -1643,8 +1643,8 @@ enum SignalSender {
   // SIGTRAP, SIGSYS with a fault code), or a signal its own process sent.
   SIGNAL_SENDER_SELF = 2;
   // Another process: kill, tgkill, sigqueue, or a child's exit (SIGCHLD).
-  // Node mode (#214) splits it into the container runtime, the same pod,
-  // another workload and the host.
+  // Node mode, which knows the owner of every process, says whose it is in
+  // NodeSignal.sender_class. Here sender_cgroup_id is what there is.
   SIGNAL_SENDER_PROCESS = 3;
 }
 

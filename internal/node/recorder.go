@@ -582,7 +582,7 @@ func (r *Recorder) header(v *window, req *pb.DumpRequest) (*pb.DumpHeader, []eve
 	h := &pb.DumpHeader{
 		From: timestamppb.New(v.from), To: timestamppb.New(v.to), CoveredFrom: timestamppb.New(v.covered(sec, fail)),
 		Complete: true, Ptop: r.opts.Build, Ring: v.rings[core], FailureRing: v.rings[failures],
-		Losses: v.wireLosses(nil), Sheds: v.wireSheds(nil), Probe: v.probe(r.probe), Budget: v.budget,
+		Losses: v.wireLosses(nil), Sheds: v.wireSheds(nil), Probe: v.probe(r.probe), Budget: v.budget, RuntimeNamesVersion: runtimeNamesVersion,
 	}
 	for _, i := range kinds {
 		if !i.made() || !wantsKind(req, i.kind) {
