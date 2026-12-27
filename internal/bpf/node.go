@@ -209,10 +209,14 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			attached++
 		}
 		// A kprobe that attached says what it may still miss.
+		what := "credential changes"
+		if h.hook == NodeHookClockSet || h.hook == NodeHookClockAdjust {
+			what = "who set the clock"
+		}
 		for _, ap := range points {
 			if ap.Program == h.prog && ap.Kind == AttachKindKprobe {
 				for _, g := range view.check(ap).Gaps {
-					t.Gaps = append(t.Gaps, "credential changes, at a kprobe on "+ap.Name+": "+g)
+					t.Gaps = append(t.Gaps, what+", at a kprobe on "+ap.Name+": "+g)
 				}
 			}
 		}
