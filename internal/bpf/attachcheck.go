@@ -204,6 +204,9 @@ var attachPoints = []attachPoint{
 			{Index: 2, Name: "task", Kind: argTaskPtr},
 			{Index: 4, Name: "result", Kind: argInt},
 		}},
+	{Collector: "node", Kind: AttachKindRawTP, Group: "sched", Name: "sched_process_hang", Program: "handle_node_hung_task",
+		Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "tsk", Kind: argTaskPtr}}},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udp_sendmsg", Program: "handle_node_dns_send", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udpv6_sendmsg", Program: "handle_node_dns_send6", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFexit, Name: "udp_recvmsg", Program: "handle_node_dns_recv", Lane: nodeLaneName, Args: udpMessageArgs},
@@ -340,6 +343,9 @@ func readKallsyms(r io.Reader, want map[string]bool) (map[string]*symState, erro
 // kallsymsPath is read by the checks; a test points it elsewhere.
 var kallsymsPath = "/proc/kallsyms"
 
+// noSuchEvent is why a tp_btf program is refused where there is no event.
+const noSuchEvent = "this kernel has no such event"
+
 // loadKernelView reads the kernel's BTF and, when any point is a kprobe,
 // /proc/kallsyms. BTF that cannot be loaded is an error: every check needs it.
 // kallsyms that cannot be read is not: the kprobe checks then say so as a gap.
@@ -463,7 +469,7 @@ func (v kernelView) prototype(ap attachPoint) ([]btf.FuncParam, string) {
 		var td *btf.Typedef
 		if err := v.btf.TypeByName("btf_trace_"+ap.Name, &td); err != nil {
 			if errors.Is(err, btf.ErrNotFound) {
-				return nil, "this kernel has no such event"
+				return nil, noSuchEvent
 			}
 			return nil, fmt.Sprintf("its prototype could not be read from the kernel's BTF: %v", err)
 		}

@@ -285,6 +285,11 @@ func checkTracepointProgram(p *ebpf.ProgramSpec, format func(group, event string
 	c.ctx = s
 	if _, ok := relocatedStruct(s); ok {
 		c.Relocated = true
+		// Its fields are the BTF's to check. An event can share its record's
+		// type with others, and be absent where they are not.
+		if _, err := format(group, event); errors.Is(err, fs.ErrNotExist) {
+			c.Err = err
+		}
 		return c, true
 	}
 	fields, err := format(group, event)
@@ -419,6 +424,10 @@ var tracepointRoles = map[string]struct {
 	"node/handle_node_tcp":  {optional: true},
 	"node/handle_node_exit": {optional: true},
 	"node/handle_node_oom":  {optional: true},
+	// One is of 5.18, one of ext4's, and one of x86 (#239).
+	"node/handle_node_block_error":   {optional: true},
+	"node/handle_node_fs_error":      {optional: true},
+	"node/handle_node_machine_check": {optional: true},
 	// The byte lane from 6.4; the kprobes stand in for it.
 	"network/handle_send_length": {lane: netTracepointLaneName},
 	"network/handle_recv_length": {lane: netTracepointLaneName},
@@ -449,6 +458,8 @@ func measureTracepoints(objs []tpObject, kernel *btf.Spec,
 			v := AttachVerdict{Collector: o.Collector, Kind: AttachKindTracepoint, Name: c.Event, Group: c.Group,
 				Lane: role.lane, Required: !role.optional && role.lane == "", Relocated: c.Relocated}
 			switch {
+			case c.Relocated && c.Err != nil && !v.Required:
+				v.Absent = true
 			case c.Relocated:
 				if kernel != nil {
 					v.Refused = checkRelocated(c.ctx, kernel)

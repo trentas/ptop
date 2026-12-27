@@ -137,8 +137,9 @@ an interval on the wire (`NodeShed`).
     had the connections off half the time.
   - Shed again soon after, the cooldown doubles, up to 16 minutes.
 - **The order** (`shedOrder`): DNS (#237), the rest of the failure class
-  (#234), connections, credential changes, execs. A cgroup's creation is never shed: it fires once a
-  container and names the rest.
+  (#234), connections, credential changes, execs. A cgroup's creation is never
+  shed: it fires once a container and names the rest. Nor are the machine's own
+  events (#239).
 - **The hard stop:** three readings in a row over twice the budget take
   everything but the execs at once. If the execs are the cost, three more take
   them too.
@@ -247,7 +248,7 @@ counts.
   container's id. `Dump` has the rest, and sends the failure kinds only when
   they are named: a client written before them reads the same dump.
 - **Kinds nobody records yet are listed** (failed syscalls, accept overflows,
-  node events, config swaps), so their absence is not read as nothing.
+  config swaps), so their absence is not read as nothing.
 - **It goes first** when the budget is spent (DNS, then the rest of it), before
   the security core. Each unit
   shed has let a burst through, so a flood's first minute can read a point or two
@@ -280,6 +281,61 @@ On the arm64 dev host (7.3), 24 of 24. Each rule undone fails its own check:
 - every workload answered, asked for or not: one too many;
 - before 6.16, two last threads not told apart: 313 to 315 exits for 312, in 3
   runs of 4. It is a race, so the case has 312 processes of 64 threads exit.
+
+### What the machine itself did wrong (#239)
+
+A disk that returns errors reaches every pod as something else: a write that
+fails, a timeout. `node_event` is the cause, by a closed set of classes
+(`host.go`).
+
+- **Four hooks, none on the way of what works** (`node.bpf.c`):
+
+  | Class | Hook | Where |
+  |---|---|---|
+  | `block_io_error` | `block_rq_error` | from 5.18 |
+  | `fs_error` | `ext4_error` | ext4 alone |
+  | `hung_task` | `sched_process_hang` | the detector on |
+  | `machine_check` | `mce_record` | x86 |
+
+  `block_rq_complete`, which has the error before 5.18, runs on every I/O of the
+  machine, and node mode hooks no hot path.
+- **It is no workload's.** A disk's error is told in softirq, in whatever was
+  running, so its owner is `NODE_ATTRIBUTION_NODE`. A summary has them in
+  `host_events`, whichever pods it was asked for, and in no workload: a pod with
+  a 0 would read as "no disk failed under it". A hung task does have an owner, the
+  blocked one's, and its row carries it.
+- **Coverage is by class,** since a kernel can tell one and not another. An event
+  the kernel does not have is `UNSUPPORTED_KERNEL` in its class and no gap in the
+  probe: arm64 has no machine checks to miss.
+- **The hung-task detector can be off** (`kernel.hung_task_timeout_secs` 0, or a
+  kernel built without it). That is `DISABLED_IN_KERNEL`, over any window it was
+  off in. It is read once a second and at each request.
+- **ext4 can be a module that its first mount loads.** The hook is tried each
+  second until it attaches. The class is `NOT_COVERED` for a window that began
+  before.
+- **Disks and filesystems are counted by interval** (`node_agg`), by device,
+  operation and errno: a dying disk fails thousands of requests a second. Their
+  names are read each interval, so that a disk that is gone still has its own.
+- **They are never shed.** Only a failure makes them, and a machine in trouble is
+  when they are wanted.
+- **The layouts moved.** `rwbs` is not where it was before `ioprio` came, and
+  `mce_record` grew. Both are read through the kernel's BTF. A record it does not
+  have fails the load of the whole object, so the program is taken out first
+  (`checkNodeRecord`).
+- **What it cannot say:**
+  - a hung task is told again at every check: the count is of reports;
+  - a request the kernel marks quiet, and an error of a device with no requests
+    (device mapper, md), are not told: the disk under it is;
+  - filesystems other than ext4, and disks before 5.18, until the kernel's log is
+    read;
+  - no machine check has been planted. The hook is attached and its layout
+    checked; what it counts is tested on a record made by hand.
+
+The selftest's `nodehost` case writes to a loop device whose file has no room and
+compares the errnos its writer was given. It has an ext4 find errors in itself
+(`trigger_fs_error`), then freezes it under a container's process, with the
+detector set to a second for five, and compares with the kernel's own count
+(`hung_task_detect_count`). It plants nothing where `hung_task_panic` is set.
 
 ### A trigger keeps the evidence of what comes and goes (#235)
 

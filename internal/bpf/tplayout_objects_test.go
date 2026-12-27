@@ -523,10 +523,13 @@ func formatsFromObjects(t *testing.T) map[string]map[string]tpField {
 		if err != nil {
 			t.Fatal(err)
 		}
+		key := g + "/" + e
 		if _, ok := relocatedStruct(s); ok {
+			if out[key] == nil { // the event is there, and nothing of it is compared
+				out[key], from[key] = map[string]tpField{}, tp.object+"/"+tp.prog.Name
+			}
 			continue
 		}
-		key := g + "/" + e
 		if out[key] == nil {
 			out[key], from[key] = map[string]tpField{}, tp.object+"/"+tp.prog.Name
 		}
@@ -639,14 +642,17 @@ func TestMeasureTracepointsAgainstTheObjects(t *testing.T) {
 
 	// No SELinux, no 6.4 byte tracepoints: not used, not refused. No
 	// sched_switch: refused, since cpu cannot run without it.
+	// Nor the events a kernel before 5.18, one without ext4 and one of arm64
+	// are without (#239).
 	absent := maps.Clone(formats)
-	for _, ev := range []string{"avc/selinux_audited", "sock/sock_send_length", "sock/sock_recv_length", "sched/sched_switch"} {
+	for _, ev := range []string{"block/block_rq_error", "ext4/ext4_error", "mce/mce_record", "avc/selinux_audited", "sock/sock_send_length", "sock/sock_recv_length", "sched/sched_switch"} {
 		delete(absent, ev)
 	}
 	got, _ = measureTracepoints(tracepointObjects(), kernel, formatFunc(absent))
 	for _, v := range got {
 		switch v.Point() {
-		case "avc:selinux_audited", "sock:sock_send_length", "sock:sock_recv_length":
+		case "avc:selinux_audited", "sock:sock_send_length", "sock:sock_recv_length",
+			"block:block_rq_error", "ext4:ext4_error", "mce:mce_record":
 			if !v.Absent || v.Refused != "" {
 				t.Errorf("%s: absent %v, refused %q", v.Point(), v.Absent, v.Refused)
 			}
@@ -665,12 +671,19 @@ func TestMeasureTracepointsAgainstTheObjects(t *testing.T) {
 	}
 }
 
-// forkKernelBTF is a kernel BTF with sched_process_fork's record, holding the
-// named member.
+// forkKernelBTF is a kernel BTF with the records the programs read through it:
+// sched_process_fork's holding the named member, and the others whole.
 func forkKernelBTF(t *testing.T, member string) *btf.Spec {
 	t.Helper()
-	b, err := btf.NewBuilder([]btf.Type{&btf.Struct{Name: "trace_event_raw_sched_process_fork", Size: 48,
-		Members: []btf.Member{{Name: member, Type: cInt, Offset: btf.Bits(44 * 8)}}}}, nil)
+	record := func(name string, members ...string) btf.Type {
+		s := &btf.Struct{Name: "trace_event_raw_" + name, Size: 48}
+		for _, m := range members {
+			s.Members = append(s.Members, btf.Member{Name: m, Type: cInt, Offset: btf.Bits(44 * 8)})
+		}
+		return s
+	}
+	b, err := btf.NewBuilder([]btf.Type{record("sched_process_fork", member),
+		record("block_rq_completion", "dev", "error", "rwbs"), record("mce_record", "status", "cpu", "bank")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

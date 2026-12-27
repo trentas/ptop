@@ -50,24 +50,42 @@ type kindInfo struct {
 	class pb.NodeEventClass
 	hook  bpf.NodeHook
 	rec   bpf.NodeKind
+	host  bool // the machine's own: hostClasses has the hooks and the records
+}
+
+// made reports whether this ptop records the kind.
+func (i kindInfo) made() bool { return i.rec != 0 || i.host }
+
+// of reports whether a record of k is of the kind.
+func (i kindInfo) of(k bpf.NodeKind) bool {
+	_, host := hostOfKind(k)
+	return i.made() && (i.host && host || !i.host && i.rec == k)
+}
+
+// from reports whether the kind comes from any of the hooks.
+func (i kindInfo) from(hooks ...bpf.NodeHook) bool {
+	if i.host {
+		return slices.ContainsFunc(hooks, func(h bpf.NodeHook) bool { _, ok := hostOfHook(h); return ok })
+	}
+	return i.made() && slices.Contains(hooks, i.hook)
 }
 
 var kinds = []kindInfo{
-	{pb.NodeEventKind_NODE_EVENT_KIND_EXEC, core, bpf.NodeHookExec, bpf.NodeExec},
-	{pb.NodeEventKind_NODE_EVENT_KIND_CONNECT, core, bpf.NodeHookTCP, bpf.NodeConnect},
-	{pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT, core, bpf.NodeHookTCP, bpf.NodeAccept},
-	{pb.NodeEventKind_NODE_EVENT_KIND_CRED_CHANGE, core, bpf.NodeHookCred, bpf.NodeCred},
-	{pb.NodeEventKind_NODE_EVENT_KIND_EXIT, failures, bpf.NodeHookExit, bpf.NodeExit},
-	{pb.NodeEventKind_NODE_EVENT_KIND_CLEAN_EXIT, failures, bpf.NodeHookExit, bpf.NodeExit},
-	{pb.NodeEventKind_NODE_EVENT_KIND_SIGNAL, failures, bpf.NodeHookSignal, bpf.NodeSignal},
-	{pb.NodeEventKind_NODE_EVENT_KIND_OOM_KILL, failures, bpf.NodeHookOOM, bpf.NodeOOM},
-	{pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE, failures, bpf.NodeHookTCPFailures, bpf.NodeConnectFailure},
-	{pb.NodeEventKind_NODE_EVENT_KIND_RESET, failures, bpf.NodeHookTCPFailures, bpf.NodeReset},
-	{pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR, failures, bpf.NodeHookTCPFailures, bpf.NodeSockError},
-	{pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE, failures, bpf.NodeHookDNS, bpf.NodeDNSFailure},
+	{pb.NodeEventKind_NODE_EVENT_KIND_EXEC, core, bpf.NodeHookExec, bpf.NodeExec, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_CONNECT, core, bpf.NodeHookTCP, bpf.NodeConnect, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT, core, bpf.NodeHookTCP, bpf.NodeAccept, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_CRED_CHANGE, core, bpf.NodeHookCred, bpf.NodeCred, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_EXIT, failures, bpf.NodeHookExit, bpf.NodeExit, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_CLEAN_EXIT, failures, bpf.NodeHookExit, bpf.NodeExit, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_SIGNAL, failures, bpf.NodeHookSignal, bpf.NodeSignal, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_OOM_KILL, failures, bpf.NodeHookOOM, bpf.NodeOOM, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE, failures, bpf.NodeHookTCPFailures, bpf.NodeConnectFailure, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_RESET, failures, bpf.NodeHookTCPFailures, bpf.NodeReset, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR, failures, bpf.NodeHookTCPFailures, bpf.NodeSockError, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE, failures, bpf.NodeHookDNS, bpf.NodeDNSFailure, false},
 	{kind: pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR, class: failures},
 	{kind: pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT_OVERFLOW, class: failures},
-	{kind: pb.NodeEventKind_NODE_EVENT_KIND_NODE_EVENT, class: failures},
+	{kind: nodeEvent, class: failures, host: true},
 	{kind: pb.NodeEventKind_NODE_EVENT_KIND_CONFIG_REPLACED, class: failures},
 }
 
@@ -79,10 +97,9 @@ func kindOf(k pb.NodeEventKind) (kindInfo, bool) {
 	return kinds[i], true
 }
 
-// kindsWhere lists the kinds a record or a hook makes.
 func kindsWhere(ok func(kindInfo) bool) (out []pb.NodeEventKind) {
 	for _, i := range kinds {
-		if i.rec != 0 && ok(i) {
+		if ok(i) {
 			out = append(out, i.kind)
 		}
 	}
@@ -90,5 +107,5 @@ func kindsWhere(ok func(kindInfo) bool) (out []pb.NodeEventKind) {
 }
 
 func kindsOfHooks(hooks ...bpf.NodeHook) []pb.NodeEventKind {
-	return kindsWhere(func(i kindInfo) bool { return slices.Contains(hooks, i.hook) })
+	return kindsWhere(func(i kindInfo) bool { return i.from(hooks...) })
 }

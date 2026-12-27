@@ -34,6 +34,7 @@ type fake struct {
 
 	skipped map[bpf.NodeHook]uint64
 	missing map[bpf.NodeHook]string
+	late    []bpf.NodeHook // that the next AttachLate attaches
 	aggs    []bpf.NodeAggregate
 	shut    bool
 }
@@ -57,6 +58,19 @@ func (f *fake) WatchFailures(on bool) {
 		}
 	}
 }
+func (f *fake) AttachLate() []bpf.NodeHook {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	late := f.late
+	f.late = nil
+	if len(late) > 0 {
+		f.missing = maps.Clone(f.missing)
+	}
+	for _, h := range late {
+		delete(f.missing, h)
+	}
+	return late
+}
 func (f *fake) Attached(h bpf.NodeHook) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -78,8 +92,12 @@ func (f *fake) Skipped() map[bpf.NodeHook]uint64 {
 	defer f.mu.Unlock()
 	return maps.Clone(f.skipped)
 }
-func (f *fake) Missing() map[bpf.NodeHook]string { return f.missing }
-func (f *fake) AggInterval() time.Duration       { return aggEvery }
+func (f *fake) Missing() map[bpf.NodeHook]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.missing
+}
+func (f *fake) AggInterval() time.Duration { return aggEvery }
 func (f *fake) Aggregates(done time.Duration) (ended, open []bpf.NodeAggregate, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

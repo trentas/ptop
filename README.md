@@ -629,7 +629,7 @@ simulates, as it does for any subsystem with no collector behind it, and the
 stream's probe set reports it `disabled`.
 - `signal.bpf.c` — `signal:signal_generate` → signals delivered, with sender
 - `proc.bpf.c` — `sched_process_{fork,exec,exit}` → exec-lineage subtree
-- `node.bpf.c` — node mode's hooks (`--node`, #214): every exec, TCP connect and accept, and credential change on the machine, each with its cgroup's id; and each cgroup's creation, so a container that has ended still has a name. Every failed exit, signal and OOM kill too, and failed connections counted by interval (#234). No target filter, and nothing on the path of a syscall, a packet or a context switch. Needs the kernel's BTF
+- `node.bpf.c` — node mode's hooks (`--node`, #214): every exec, TCP connect and accept, and credential change on the machine, each with its cgroup's id; and each cgroup's creation, so a container that has ended still has a name. Every failed exit, signal and OOM kill too, and failed connections counted by interval (#234); and what the machine itself did wrong: a disk's failed requests, ext4's errors, hung tasks, machine checks (#239). No target filter, and nothing on the path of a syscall, a packet or a context switch. Needs the kernel's BTF
 - `nodedns.bpf.c` — node mode's DNS (#237): `fentry`/`fexit` on the kernel's UDP send and receive, so a TCP packet and any other syscall cost nothing. A datagram that is not to or from port 53 stops at its port; of one that is, the header and the question are read. Needs the kernel's BTF and BPF trampolines (arm64: 6.4+)
 - `security.bpf.c` — PROT_EXEC `mmap`/`mprotect` + SELinux AVC denials
 - `tls.bpf.c` — libssl `SSL_write`/`SSL_read` (and `_ex`) uprobes → plaintext (opt-in `--tls`), or counts by data class and destination (`--tls-classify`, #216). Reads each call's socket endpoints through the kernel's BTF, and finds the socket of an SSL whose fd it never saw set on `raw_syscalls/sys_enter` (#297)
@@ -1286,6 +1286,12 @@ on the node and the pod that asked it each have their own failures. Past 1,000
 queries a second on the machine a part is followed, and the count is replaced
 by an estimate marked as one (`SAMPLED`). Not seen: DNS over TCP, TLS or HTTPS.
 arm64 kernels before 6.4 cannot run it, and the probe says so.
+
+**What the machine itself did wrong** (#239) is in the same answer, whichever pods
+it was asked for: requests a disk failed (from Linux 5.18), errors ext4 found in
+a filesystem, tasks the kernel reports as hung, machine checks (x86). Each has the
+device, the CPU or the blocked process, never a line of the kernel's log, and a 0
+only where this kernel tells that class.
 
 **Triggers keep the evidence of what comes and goes** (#235). A client arms a
 condition on one pod or cgroup with `Arm`, for up to 14 days: a process that
