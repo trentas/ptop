@@ -49,7 +49,9 @@ func renderIOView(m Model, w, h int) string {
 
 	topFiles := Panel("Top Files",
 		m.orNoSource(srcIOFiles, leftW-2, leftHs[1]-3, func() string {
-			return renderIOTopFiles(m.IOStats.TopFiles, m.topFilesPaths, leftW-2, leftHs[1]-3)
+			return withNote(m.filesLostNote(), leftW-2, leftHs[1]-3, func(h int) string {
+				return renderIOTopFiles(m.IOStats.TopFiles, m.topFilesPaths, leftW-2, h)
+			})
 		}),
 		leftW, leftHs[1])
 
@@ -66,7 +68,9 @@ func renderIOView(m Model, w, h int) string {
 		rightW, rightHs[1])
 
 	events := Panel("I/O Events",
-		renderTimelineCompact(filterTimelineByCategory(m.Timeline, "io"), rightW-2, rightHs[2]-3),
+		withNote(m.fsEventsLostNote(), rightW-2, rightHs[2]-3, func(h int) string {
+			return renderTimelineCompact(filterTimelineByCategory(m.Timeline, "io"), rightW-2, h)
+		}),
 		rightW, rightHs[2])
 
 	left := lipgloss.JoinVertical(lipgloss.Left, throughput, topFiles, latDist)

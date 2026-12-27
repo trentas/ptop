@@ -40,6 +40,7 @@ func renderStatusBar(m Model) string {
 	left := strings.Join(longParts, lblStyle.Render("  ·  "))
 
 	rightParts := []string{}
+	cost := "" // outlives the source label on a narrow bar: a budget may be about to act on it
 	// Toast has priority — replaces the right info for 2s
 	if m.toast != "" {
 		rightParts = append(rightParts, toastStyleFor(m.toast, barBg).Render(m.toast))
@@ -63,6 +64,10 @@ func renderStatusBar(m Model) string {
 				Background(barBg).
 				Render("● REC"))
 		}
+		if s := m.costSegment(); s != "" {
+			cost = lipgloss.NewStyle().Foreground(ColorAmber).Background(barBg).Render(s)
+			rightParts = append(rightParts, cost)
+		}
 		rightParts = append(rightParts, lblStyle.Render(m.sourceLabel()))
 	}
 	right := strings.Join(rightParts, lblStyle.Render("  "))
@@ -76,6 +81,9 @@ func renderStatusBar(m Model) string {
 	}
 	if lipgloss.Width(left)+lipgloss.Width(right)+3 > m.Width {
 		left = strings.Join(miniParts, lblStyle.Render("  ·  "))
+	}
+	if cost != "" && lipgloss.Width(left)+lipgloss.Width(right)+3 > m.Width {
+		right = cost
 	}
 	// Last resort. A toast is SHORTENED rather than dropped: it is the only
 	// thing on this bar that answers a question the operator just asked, and

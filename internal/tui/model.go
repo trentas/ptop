@@ -150,6 +150,11 @@ type RunqLatencyMsg collector.RunqLatency
 type GoPausesMsg collector.GoPauses
 type JVMPausesMsg collector.JVMPauses
 
+// CaptureCostMsg is what the probes cost the target (#154), LifecycleLostMsg
+// what the lifecycle probe could not record (#226).
+type CaptureCostMsg collector.CaptureCost
+type LifecycleLostMsg collector.LifecycleLost
+
 // exportTickMsg fires periodically when continuous export is ON.
 type exportTickMsg time.Time
 
@@ -220,6 +225,11 @@ type Model struct {
 	JVMSeen      bool // a reading came; the next two are lanes it had not
 	JVMSafeOff   bool
 	JVMGCOff     bool
+
+	// What the capture costs, and what its probes lost (#334): cost.go.
+	Cost          captureCost
+	IOLost        collector.IORingLost
+	LifecycleLost collector.LifecycleLost
 
 	// UI state
 	ActiveTab int
@@ -773,12 +783,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case GoPausesMsg:
 		return m.applyGoPauses(collector.GoPauses(v)), m.waitBus()
 
+	case CaptureCostMsg:
+		m.Cost = m.Cost.add(collector.CaptureCost(v))
+		return m, m.waitBus()
+
+	case LifecycleLostMsg:
+		m.LifecycleLost = collector.LifecycleLost(v)
+		return m, m.waitBus()
+
 	case JVMPausesMsg:
 		return m.applyJVMPauses(collector.JVMPauses(v)), m.waitBus()
 
 	case IOEBPFMsg:
 		s := collector.IOEBPFSnapshot(v)
-		m.IOStats.TopFiles = s.TopFiles
+		m.IOStats.TopFiles, m.IOLost = s.TopFiles, s.RingLost
 		// Buckets now come from the current window (read+write counts of this interval).
 		// We merge with existing labels to preserve order.
 		if len(s.Buckets) == len(m.IOStats.LatencyBuckets) {
@@ -1091,6 +1109,8 @@ func (m *Model) simHost(at time.Time) {
 		Pressure:   collector.CgroupPressure{CPU: &collector.Pressure{Some: collector.PressureStall{Avg10: 12}}},
 		Pace:       &collector.HostPace{LoopNsMedian: 16450, CPUsMeasured: 8, CPUsEligible: 8},
 	})
+	m.Cost = m.Cost.add(collector.CaptureCost{Timestamp: at, PtopKnown: true, PtopCPUPct: 2.1,
+		Probes: []collector.ProbeCost{{Probe: collector.SubsystemHeap, EstimatePct: 0.2, TargetSharePct: 0.6, TargetShareKnown: true}}})
 	n := uint64(up * 2)
 	*m = m.applyGoPauses(collector.GoPauses{Timestamp: at, Count: n, SumNs: n * 90e3, Buckets: []uint64{0, 0, 0, 0, 0, 0, n, 0}})
 }
@@ -1706,6 +1726,10 @@ func busMsg(v interface{}) tea.Msg {
 		return GoPausesMsg(t)
 	case collector.JVMPauses:
 		return JVMPausesMsg(t)
+	case collector.CaptureCost:
+		return CaptureCostMsg(t)
+	case collector.LifecycleLost:
+		return LifecycleLostMsg(t)
 	case collector.SignalEvent:
 		return SignalMsg(t)
 	case collector.TLSPayload:
@@ -1875,9 +1899,9 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.usingMockSyscalls, m.syscallsSource, m.SyscallCounts, m.SyscallRows = true, "", nil, nil
 	case collector.SubsystemIO:
 		m.usingMockIOFiles, m.ioFilesSource = true, ""
-		m.IOStats.TopFiles, m.IOStats.LatencyBuckets = nil, nil
+		m.IOStats.TopFiles, m.IOStats.LatencyBuckets, m.IOLost = nil, nil, collector.IORingLost{}
 	case collector.SubsystemNetwork:
-		m.usingMockNet, m.netSource, m.NetConns = true, "", nil
+		m.usingMockNet, m.netSource, m.NetConns, m.NetThroughput = true, "", nil, collector.NetThroughputSample{}
 	case collector.SubsystemFutex:
 		m.locksSource, m.LockGraph = "", nil
 	case collector.SubsystemSecurity:

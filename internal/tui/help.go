@@ -155,7 +155,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// or Go allocator uprobes attached, else unavailable with why (macOS,
 		// --no-ebpf, the attach error, or a target with neither allocator).
 		statusRowProbe("heap", collector.SubsystemHeap, m.heapSource,
-			"needs eBPF + a libc-linked or Go target"),
+			"needs eBPF + a libc-linked or Go target")+sourceStyle.Render(m.probeCostNote(collector.SubsystemHeap)),
 		statusRowMaybeNA("locks", locksUnavailable, "no public __ulock_wait hook on macOS (see #22)",
 			srcLocks, m.locksSource),
 		// Signals (#58) are eBPF-only and never simulated.
@@ -265,6 +265,13 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 			}
 			return line
 		}(),
+	}
+	// What the capture costs (#334): the estimates are on their probes' rows.
+	if cost := m.costLines(); cost != nil {
+		lines = append(lines, "", sectionTitle.Render("Cost"))
+		for _, l := range cost {
+			lines = append(lines, dimRow(l[0], l[1]))
+		}
 	}
 
 	// Scroll: card has border (2 lines) + padding (2 lines) = 4 overhead;

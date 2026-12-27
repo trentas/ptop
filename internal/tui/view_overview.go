@@ -108,7 +108,7 @@ func renderOverviewView(m Model, w, h int) string {
 		}),
 		rightW, rightHs[1])
 
-	netPanel := Panel("Network",
+	netPanel := Panel(lostTitle("Network", m.connsLostNote()),
 		m.orNoSource(srcNetwork, rightW-2, rightHs[2]-3, func() string {
 			return renderNetBody(m, rightW-2, rightHs[2]-3)
 		}),
@@ -120,7 +120,7 @@ func renderOverviewView(m Model, w, h int) string {
 	}
 	memPanel := Panel("Memory", memBody, rightW, rightHs[3])
 
-	timelinePanel := Panel("Event Stream",
+	timelinePanel := Panel(lostTitle("Event Stream", m.procsLostNote(), m.fsEventsLostNote()),
 		renderTimelineCompact(m.Timeline, rightW-2, rightHs[4]-3),
 		rightW, rightHs[4])
 

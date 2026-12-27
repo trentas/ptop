@@ -136,7 +136,8 @@ through.
     it travels in order with the events it explains;
   - the hub replaces its copy of the probe set (`probesMu`), so later
     handshakes are current;
-  - the TUI puts it on the timeline.
+  - the TUI puts it on the timeline. Its status bar shows the estimate before
+    that, from half of the budget (`tui.md`).
 - **`HeapEBPFCollector.Stop` is safe mid-capture.** It runs once, interrupts the
   ring-buffer read, waits for both loops, and only then closes the tracers.
   Before, it was only reached on the way out. It cleared the tracer the reader
