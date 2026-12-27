@@ -443,6 +443,7 @@ func (r *Recorder) watchLosses() {
 			r.mu.Unlock()
 			r.armMu.Lock()
 			r.dropExpired(now)
+			r.watchThrottled(now)
 			r.armMu.Unlock()
 		}
 	}

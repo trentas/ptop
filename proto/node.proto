@@ -56,6 +56,9 @@ enum NodeEventKind {
   // The machine's own trouble: a disk, a filesystem, a processor (#239). Those
   // of its disks and filesystems are counted by interval.
   NODE_EVENT_KIND_NODE_EVENT = 15;
+  // Of a trigger's fire alone (#235): it is measured where one is armed, and is
+  // in no ring, dump or summary.
+  NODE_EVENT_KIND_THROTTLED = 17;
   // Kinds of the class that no ptop records yet. A summary lists them, so that
   // their absence is not read as nothing.
   NODE_EVENT_KIND_SYSCALL_ERROR = 12;
@@ -122,6 +125,7 @@ message NodeEvent {
     NodeConnectionFailure connection_failure = 11;
     NodeDnsFailure dns_failure = 13;
     NodeHostEvent host_event = 14; // NODE_EVENT_KIND_NODE_EVENT
+    NodeThrottled throttled = 15;
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -631,6 +635,14 @@ message NodeDnsFields {
   string query_type = 4;
 }
 
+// NodeThrottled is how often a cgroup's CPU quota ran out: the owner's.
+message NodeThrottled {
+  google.protobuf.Timestamp since = 1;
+  uint64 periods = 2; // in which the cgroup ran
+  uint64 throttled_periods = 3;
+  uint64 throttled_ns = 4; // summed over its CPUs
+}
+
 // NodeTriggerKind is a condition a trigger waits for (#235).
 enum NodeTriggerKind {
   NODE_TRIGGER_KIND_UNSPECIFIED = 0;
@@ -642,6 +654,10 @@ enum NodeTriggerKind {
   NODE_TRIGGER_KIND_DNS_FAILURE = 8; // dns_failure
   // One of the machine's own. The only condition that is no workload's.
   NODE_TRIGGER_KIND_NODE_EVENT = 13; // host_class; scope node, and no capture
+  // The CPU quota of a cgroup in scope ran out in throttled_percent of its
+  // periods, over 10 seconds with 20 periods at least. Refused, INVALID_PARAMETER,
+  // where none has a quota.
+  NODE_TRIGGER_KIND_THROTTLED = 14; // throttled_percent
   // No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
   NODE_TRIGGER_KIND_SYSCALL_ERROR = 6;
   NODE_TRIGGER_KIND_ACCEPT_OVERFLOW = 7;
@@ -649,7 +665,6 @@ enum NodeTriggerKind {
   NODE_TRIGGER_KIND_LATENCY_ABOVE = 10;
   NODE_TRIGGER_KIND_PACKET_DROP = 11;
   NODE_TRIGGER_KIND_LIMIT_NEAR = 12;
-  NODE_TRIGGER_KIND_THROTTLED = 14;
 }
 
 enum NodeExitCause {
@@ -722,6 +737,7 @@ message NodeTrigger {
 
   NodeDnsFailureKind dns_failure = 15;
   NodeHostEventClass host_class = 17;
+  uint32 throttled_percent = 18; // 1 to 100
 }
 
 // NodeTriggerCapture asks for a capture as the trigger fires: of the process,

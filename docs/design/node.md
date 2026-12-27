@@ -405,7 +405,8 @@ A client arms a condition on one pod or cgroup (`Arm`), and when it happens
 ptop keeps the window around it and may capture the process. It adds no hook:
 conditions are evaluated on the events node mode reads anyway.
 
-- **A closed set, and a refusal has a name.** Seven kinds are evaluated: `node_event` (below), `exit`,
+- **A closed set, and a refusal has a name.** Eight kinds are evaluated:
+  `node_event` and `throttled` (both below), `exit`,
   `signal_received`, `oom_kill`, `connect_failure`, `reset_received`,
   `dns_failure`. The rest
   of the issue's table is in the enum and refused, `UNSUPPORTED`; `ListTriggers`
@@ -453,6 +454,17 @@ conditions are evaluated on the events node mode reads anyway.
   is not used. With the rings full it does not fit the default budget. Where the
   budget would shed a kind of event, a running capture is ended first
   (`governor.spare`), and its report covers what it saw.
+- **`throttled` is measured, not recorded** (`throttle.go`). The kernel counts the
+  periods in which a cgroup ran and those in which its quota ran out. `cpu.stat` is
+  read once a second, of the cgroups of an armed trigger alone (64 at most).
+  - The share is over the last 10s, with 20 periods at least: the kernel counts
+    none while a cgroup is idle, and two bad periods of three are no trouble.
+  - What came before it was armed, and before its last fire, is not counted.
+  - It fires on the cgroup with the quota, a pod's or its container's. A capture
+    is of that cgroup.
+  - A scope with no quota is refused, and so is a host whose containers are in
+    cgroup v1. A quota set above the scope is not seen.
+  - Its event is in no ring, dump or summary: between fires nobody measured.
 - **A class that is off is lent.** With `enable_collectors` the failure class is
   turned on for the trigger and off again once no trigger is left. Without it
   the trigger is refused, `COLLECTOR_OFF`.
@@ -466,7 +478,10 @@ turns the ring over, and the window must still hold what came before and after.
 The pods' uids are the run's own: two runs at once read each other's events
 otherwise.
 
-On the arm64 dev host (7.3), 22 of 22. Each rule undone fails its own check:
+Then a pod that burns a CPU at a limit of 0.2 fires `throttled`, one that sleeps
+under the same limit does not, and one with no limit is refused.
+
+On the arm64 dev host (7.3), 22 of 22 (before `throttled`). Each rule undone fails its own check:
 - the workload ignored: the other pod's trigger fires on this one's exits;
 - the signal ignored: a death by SIGUSR1 fires the SIGTERM's;
 - no maximum: a third fire of a trigger that has two;

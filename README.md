@@ -1300,7 +1300,9 @@ of it, and counts as `UNCLASSIFIED` the errors it does not know.
 condition on one pod or cgroup with `Arm`, for up to 14 days: a process that
 ends badly (`exit`), a signal, an OOM kill, a connect that fails, a connection
 that is reset, a DNS query that fails. `node_event` is armed on the node, for one
-class of the machine's own trouble. When it happens ptop:
+class of the machine's own trouble. `throttled` fires when a workload's CPU limit
+was hit in so many percent of the periods of the last 10 seconds. When it
+happens ptop:
 
 - keeps the window around it, which the ring would otherwise overwrite: the
   workload's events from a minute before to ten seconds after, by default;

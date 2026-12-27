@@ -106,6 +106,9 @@ const (
 	// The machine's own trouble: a disk, a filesystem, a processor (#239). Those
 	// of its disks and filesystems are counted by interval.
 	NodeEventKind_NODE_EVENT_KIND_NODE_EVENT NodeEventKind = 15
+	// Of a trigger's fire alone (#235): it is measured where one is armed, and is
+	// in no ring, dump or summary.
+	NodeEventKind_NODE_EVENT_KIND_THROTTLED NodeEventKind = 17
 	// Kinds of the class that no ptop records yet. A summary lists them, so that
 	// their absence is not read as nothing.
 	NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR   NodeEventKind = 12
@@ -130,6 +133,7 @@ var (
 		11: "NODE_EVENT_KIND_SOCK_ERROR",
 		14: "NODE_EVENT_KIND_DNS_FAILURE",
 		15: "NODE_EVENT_KIND_NODE_EVENT",
+		17: "NODE_EVENT_KIND_THROTTLED",
 		12: "NODE_EVENT_KIND_SYSCALL_ERROR",
 		13: "NODE_EVENT_KIND_ACCEPT_OVERFLOW",
 		16: "NODE_EVENT_KIND_CONFIG_REPLACED",
@@ -149,6 +153,7 @@ var (
 		"NODE_EVENT_KIND_SOCK_ERROR":      11,
 		"NODE_EVENT_KIND_DNS_FAILURE":     14,
 		"NODE_EVENT_KIND_NODE_EVENT":      15,
+		"NODE_EVENT_KIND_THROTTLED":       17,
 		"NODE_EVENT_KIND_SYSCALL_ERROR":   12,
 		"NODE_EVENT_KIND_ACCEPT_OVERFLOW": 13,
 		"NODE_EVENT_KIND_CONFIG_REPLACED": 16,
@@ -571,6 +576,10 @@ const (
 	NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE     NodeTriggerKind = 8 // dns_failure
 	// One of the machine's own. The only condition that is no workload's.
 	NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT NodeTriggerKind = 13 // host_class; scope node, and no capture
+	// The CPU quota of a cgroup in scope ran out in throttled_percent of its
+	// periods, over 10 seconds with 20 periods at least. Refused, INVALID_PARAMETER,
+	// where none has a quota.
+	NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED NodeTriggerKind = 14 // throttled_percent
 	// No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
 	NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR   NodeTriggerKind = 6
 	NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW NodeTriggerKind = 7
@@ -578,7 +587,6 @@ const (
 	NodeTriggerKind_NODE_TRIGGER_KIND_LATENCY_ABOVE   NodeTriggerKind = 10
 	NodeTriggerKind_NODE_TRIGGER_KIND_PACKET_DROP     NodeTriggerKind = 11
 	NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR      NodeTriggerKind = 12
-	NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED       NodeTriggerKind = 14
 )
 
 // Enum value maps for NodeTriggerKind.
@@ -592,13 +600,13 @@ var (
 		5:  "NODE_TRIGGER_KIND_RESET_RECEIVED",
 		8:  "NODE_TRIGGER_KIND_DNS_FAILURE",
 		13: "NODE_TRIGGER_KIND_NODE_EVENT",
+		14: "NODE_TRIGGER_KIND_THROTTLED",
 		6:  "NODE_TRIGGER_KIND_SYSCALL_ERROR",
 		7:  "NODE_TRIGGER_KIND_ACCEPT_OVERFLOW",
 		9:  "NODE_TRIGGER_KIND_BLOCKED_WAIT",
 		10: "NODE_TRIGGER_KIND_LATENCY_ABOVE",
 		11: "NODE_TRIGGER_KIND_PACKET_DROP",
 		12: "NODE_TRIGGER_KIND_LIMIT_NEAR",
-		14: "NODE_TRIGGER_KIND_THROTTLED",
 	}
 	NodeTriggerKind_value = map[string]int32{
 		"NODE_TRIGGER_KIND_UNSPECIFIED":     0,
@@ -609,13 +617,13 @@ var (
 		"NODE_TRIGGER_KIND_RESET_RECEIVED":  5,
 		"NODE_TRIGGER_KIND_DNS_FAILURE":     8,
 		"NODE_TRIGGER_KIND_NODE_EVENT":      13,
+		"NODE_TRIGGER_KIND_THROTTLED":       14,
 		"NODE_TRIGGER_KIND_SYSCALL_ERROR":   6,
 		"NODE_TRIGGER_KIND_ACCEPT_OVERFLOW": 7,
 		"NODE_TRIGGER_KIND_BLOCKED_WAIT":    9,
 		"NODE_TRIGGER_KIND_LATENCY_ABOVE":   10,
 		"NODE_TRIGGER_KIND_PACKET_DROP":     11,
 		"NODE_TRIGGER_KIND_LIMIT_NEAR":      12,
-		"NODE_TRIGGER_KIND_THROTTLED":       14,
 	}
 )
 
@@ -1141,6 +1149,7 @@ type NodeEvent struct {
 	//	*NodeEvent_ConnectionFailure
 	//	*NodeEvent_DnsFailure
 	//	*NodeEvent_HostEvent
+	//	*NodeEvent_Throttled
 	Detail isNodeEvent_Detail `protobuf_oneof:"detail"`
 	// Set on failures counted together, which have no process: time is the first.
 	Counted       *NodeCounted `protobuf:"bytes,12,opt,name=counted,proto3" json:"counted,omitempty"`
@@ -1294,6 +1303,15 @@ func (x *NodeEvent) GetHostEvent() *NodeHostEvent {
 	return nil
 }
 
+func (x *NodeEvent) GetThrottled() *NodeThrottled {
+	if x != nil {
+		if x, ok := x.Detail.(*NodeEvent_Throttled); ok {
+			return x.Throttled
+		}
+	}
+	return nil
+}
+
 func (x *NodeEvent) GetCounted() *NodeCounted {
 	if x != nil {
 		return x.Counted
@@ -1341,6 +1359,10 @@ type NodeEvent_HostEvent struct {
 	HostEvent *NodeHostEvent `protobuf:"bytes,14,opt,name=host_event,json=hostEvent,proto3,oneof"` // NODE_EVENT_KIND_NODE_EVENT
 }
 
+type NodeEvent_Throttled struct {
+	Throttled *NodeThrottled `protobuf:"bytes,15,opt,name=throttled,proto3,oneof"`
+}
+
 func (*NodeEvent_Exec) isNodeEvent_Detail() {}
 
 func (*NodeEvent_Connection) isNodeEvent_Detail() {}
@@ -1358,6 +1380,8 @@ func (*NodeEvent_ConnectionFailure) isNodeEvent_Detail() {}
 func (*NodeEvent_DnsFailure) isNodeEvent_Detail() {}
 
 func (*NodeEvent_HostEvent) isNodeEvent_Detail() {}
+
+func (*NodeEvent_Throttled) isNodeEvent_Detail() {}
 
 // NodeCounted is failures of one kind, one owner and the same fields, counted
 // over one interval.
@@ -4260,6 +4284,75 @@ func (x *NodeDnsFields) GetQueryType() string {
 	return ""
 }
 
+// NodeThrottled is how often a cgroup's CPU quota ran out: the owner's.
+type NodeThrottled struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Since            *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=since,proto3" json:"since,omitempty"`
+	Periods          uint64                 `protobuf:"varint,2,opt,name=periods,proto3" json:"periods,omitempty"` // in which the cgroup ran
+	ThrottledPeriods uint64                 `protobuf:"varint,3,opt,name=throttled_periods,json=throttledPeriods,proto3" json:"throttled_periods,omitempty"`
+	ThrottledNs      uint64                 `protobuf:"varint,4,opt,name=throttled_ns,json=throttledNs,proto3" json:"throttled_ns,omitempty"` // summed over its CPUs
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *NodeThrottled) Reset() {
+	*x = NodeThrottled{}
+	mi := &file_node_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NodeThrottled) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NodeThrottled) ProtoMessage() {}
+
+func (x *NodeThrottled) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NodeThrottled.ProtoReflect.Descriptor instead.
+func (*NodeThrottled) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *NodeThrottled) GetSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Since
+	}
+	return nil
+}
+
+func (x *NodeThrottled) GetPeriods() uint64 {
+	if x != nil {
+		return x.Periods
+	}
+	return 0
+}
+
+func (x *NodeThrottled) GetThrottledPeriods() uint64 {
+	if x != nil {
+		return x.ThrottledPeriods
+	}
+	return 0
+}
+
+func (x *NodeThrottled) GetThrottledNs() uint64 {
+	if x != nil {
+		return x.ThrottledNs
+	}
+	return 0
+}
+
 // NodeTrigger is a condition, whose it has to be, and what is kept when it
 // happens. A field that does not go with the condition is refused.
 type NodeTrigger struct {
@@ -4290,13 +4383,14 @@ type NodeTrigger struct {
 	EnableCollectors bool               `protobuf:"varint,14,opt,name=enable_collectors,json=enableCollectors,proto3" json:"enable_collectors,omitempty"`
 	DnsFailure       NodeDnsFailureKind `protobuf:"varint,15,opt,name=dns_failure,json=dnsFailure,proto3,enum=ptop.v1.NodeDnsFailureKind" json:"dns_failure,omitempty"`
 	HostClass        NodeHostEventClass `protobuf:"varint,17,opt,name=host_class,json=hostClass,proto3,enum=ptop.v1.NodeHostEventClass" json:"host_class,omitempty"`
+	ThrottledPercent uint32             `protobuf:"varint,18,opt,name=throttled_percent,json=throttledPercent,proto3" json:"throttled_percent,omitempty"` // 1 to 100
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
 
 func (x *NodeTrigger) Reset() {
 	*x = NodeTrigger{}
-	mi := &file_node_proto_msgTypes[35]
+	mi := &file_node_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4308,7 +4402,7 @@ func (x *NodeTrigger) String() string {
 func (*NodeTrigger) ProtoMessage() {}
 
 func (x *NodeTrigger) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[35]
+	mi := &file_node_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4321,7 +4415,7 @@ func (x *NodeTrigger) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeTrigger.ProtoReflect.Descriptor instead.
 func (*NodeTrigger) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{35}
+	return file_node_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *NodeTrigger) GetKind() NodeTriggerKind {
@@ -4456,6 +4550,13 @@ func (x *NodeTrigger) GetHostClass() NodeHostEventClass {
 	return NodeHostEventClass_NODE_HOST_EVENT_CLASS_UNSPECIFIED
 }
 
+func (x *NodeTrigger) GetThrottledPercent() uint32 {
+	if x != nil {
+		return x.ThrottledPercent
+	}
+	return 0
+}
+
 type isNodeTrigger_Scope interface {
 	isNodeTrigger_Scope()
 }
@@ -4494,7 +4595,7 @@ type NodeTriggerCapture struct {
 
 func (x *NodeTriggerCapture) Reset() {
 	*x = NodeTriggerCapture{}
-	mi := &file_node_proto_msgTypes[36]
+	mi := &file_node_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4506,7 +4607,7 @@ func (x *NodeTriggerCapture) String() string {
 func (*NodeTriggerCapture) ProtoMessage() {}
 
 func (x *NodeTriggerCapture) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[36]
+	mi := &file_node_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4519,7 +4620,7 @@ func (x *NodeTriggerCapture) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeTriggerCapture.ProtoReflect.Descriptor instead.
 func (*NodeTriggerCapture) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{36}
+	return file_node_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *NodeTriggerCapture) GetSeconds() uint32 {
@@ -4545,7 +4646,7 @@ type ArmRequest struct {
 
 func (x *ArmRequest) Reset() {
 	*x = ArmRequest{}
-	mi := &file_node_proto_msgTypes[37]
+	mi := &file_node_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4557,7 +4658,7 @@ func (x *ArmRequest) String() string {
 func (*ArmRequest) ProtoMessage() {}
 
 func (x *ArmRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[37]
+	mi := &file_node_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4570,7 +4671,7 @@ func (x *ArmRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArmRequest.ProtoReflect.Descriptor instead.
 func (*ArmRequest) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{37}
+	return file_node_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ArmRequest) GetTrigger() *NodeTrigger {
@@ -4593,7 +4694,7 @@ type ArmResponse struct {
 
 func (x *ArmResponse) Reset() {
 	*x = ArmResponse{}
-	mi := &file_node_proto_msgTypes[38]
+	mi := &file_node_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4605,7 +4706,7 @@ func (x *ArmResponse) String() string {
 func (*ArmResponse) ProtoMessage() {}
 
 func (x *ArmResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[38]
+	mi := &file_node_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4618,7 +4719,7 @@ func (x *ArmResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArmResponse.ProtoReflect.Descriptor instead.
 func (*ArmResponse) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{38}
+	return file_node_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ArmResponse) GetTriggerId() uint64 {
@@ -4637,7 +4738,7 @@ type DisarmRequest struct {
 
 func (x *DisarmRequest) Reset() {
 	*x = DisarmRequest{}
-	mi := &file_node_proto_msgTypes[39]
+	mi := &file_node_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4649,7 +4750,7 @@ func (x *DisarmRequest) String() string {
 func (*DisarmRequest) ProtoMessage() {}
 
 func (x *DisarmRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[39]
+	mi := &file_node_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4662,7 +4763,7 @@ func (x *DisarmRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisarmRequest.ProtoReflect.Descriptor instead.
 func (*DisarmRequest) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{39}
+	return file_node_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *DisarmRequest) GetTriggerId() uint64 {
@@ -4681,7 +4782,7 @@ type DisarmResponse struct {
 
 func (x *DisarmResponse) Reset() {
 	*x = DisarmResponse{}
-	mi := &file_node_proto_msgTypes[40]
+	mi := &file_node_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4693,7 +4794,7 @@ func (x *DisarmResponse) String() string {
 func (*DisarmResponse) ProtoMessage() {}
 
 func (x *DisarmResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[40]
+	mi := &file_node_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4706,7 +4807,7 @@ func (x *DisarmResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisarmResponse.ProtoReflect.Descriptor instead.
 func (*DisarmResponse) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{40}
+	return file_node_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *DisarmResponse) GetFound() bool {
@@ -4724,7 +4825,7 @@ type ListTriggersRequest struct {
 
 func (x *ListTriggersRequest) Reset() {
 	*x = ListTriggersRequest{}
-	mi := &file_node_proto_msgTypes[41]
+	mi := &file_node_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4736,7 +4837,7 @@ func (x *ListTriggersRequest) String() string {
 func (*ListTriggersRequest) ProtoMessage() {}
 
 func (x *ListTriggersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[41]
+	mi := &file_node_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4749,7 +4850,7 @@ func (x *ListTriggersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTriggersRequest.ProtoReflect.Descriptor instead.
 func (*ListTriggersRequest) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{41}
+	return file_node_proto_rawDescGZIP(), []int{42}
 }
 
 type ListTriggersResponse struct {
@@ -4766,7 +4867,7 @@ type ListTriggersResponse struct {
 
 func (x *ListTriggersResponse) Reset() {
 	*x = ListTriggersResponse{}
-	mi := &file_node_proto_msgTypes[42]
+	mi := &file_node_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4778,7 +4879,7 @@ func (x *ListTriggersResponse) String() string {
 func (*ListTriggersResponse) ProtoMessage() {}
 
 func (x *ListTriggersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[42]
+	mi := &file_node_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4791,7 +4892,7 @@ func (x *ListTriggersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTriggersResponse.ProtoReflect.Descriptor instead.
 func (*ListTriggersResponse) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{42}
+	return file_node_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ListTriggersResponse) GetRecorderStarted() *timestamppb.Timestamp {
@@ -4846,7 +4947,7 @@ type NodeTriggerStatus struct {
 
 func (x *NodeTriggerStatus) Reset() {
 	*x = NodeTriggerStatus{}
-	mi := &file_node_proto_msgTypes[43]
+	mi := &file_node_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4858,7 +4959,7 @@ func (x *NodeTriggerStatus) String() string {
 func (*NodeTriggerStatus) ProtoMessage() {}
 
 func (x *NodeTriggerStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[43]
+	mi := &file_node_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4871,7 +4972,7 @@ func (x *NodeTriggerStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeTriggerStatus.ProtoReflect.Descriptor instead.
 func (*NodeTriggerStatus) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{43}
+	return file_node_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *NodeTriggerStatus) GetTriggerId() uint64 {
@@ -4941,7 +5042,7 @@ type WatchFiresRequest struct {
 
 func (x *WatchFiresRequest) Reset() {
 	*x = WatchFiresRequest{}
-	mi := &file_node_proto_msgTypes[44]
+	mi := &file_node_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4953,7 +5054,7 @@ func (x *WatchFiresRequest) String() string {
 func (*WatchFiresRequest) ProtoMessage() {}
 
 func (x *WatchFiresRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[44]
+	mi := &file_node_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4966,7 +5067,7 @@ func (x *WatchFiresRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchFiresRequest.ProtoReflect.Descriptor instead.
 func (*WatchFiresRequest) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{44}
+	return file_node_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *WatchFiresRequest) GetAfterFireId() uint64 {
@@ -4985,7 +5086,7 @@ type WatchFiresResponse struct {
 
 func (x *WatchFiresResponse) Reset() {
 	*x = WatchFiresResponse{}
-	mi := &file_node_proto_msgTypes[45]
+	mi := &file_node_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4997,7 +5098,7 @@ func (x *WatchFiresResponse) String() string {
 func (*WatchFiresResponse) ProtoMessage() {}
 
 func (x *WatchFiresResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[45]
+	mi := &file_node_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5010,7 +5111,7 @@ func (x *WatchFiresResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchFiresResponse.ProtoReflect.Descriptor instead.
 func (*WatchFiresResponse) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{45}
+	return file_node_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *WatchFiresResponse) GetFire() *NodeTriggerFire {
@@ -5048,7 +5149,7 @@ type NodeTriggerFire struct {
 
 func (x *NodeTriggerFire) Reset() {
 	*x = NodeTriggerFire{}
-	mi := &file_node_proto_msgTypes[46]
+	mi := &file_node_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5060,7 +5161,7 @@ func (x *NodeTriggerFire) String() string {
 func (*NodeTriggerFire) ProtoMessage() {}
 
 func (x *NodeTriggerFire) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[46]
+	mi := &file_node_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5073,7 +5174,7 @@ func (x *NodeTriggerFire) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeTriggerFire.ProtoReflect.Descriptor instead.
 func (*NodeTriggerFire) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{46}
+	return file_node_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *NodeTriggerFire) GetFireId() uint64 {
@@ -5183,7 +5284,7 @@ const file_node_proto_rawDesc = "" +
 	"\x03uid\x18\x03 \x01(\rR\x03uid\x12\x12\n" +
 	"\x04comm\x18\x04 \x01(\tR\x04comm\x12\x1f\n" +
 	"\vparent_comm\x18\x05 \x01(\tR\n" +
-	"parentComm\"\xec\x05\n" +
+	"parentComm\"\xa4\x06\n" +
 	"\tNodeEvent\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12*\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x16.ptop.v1.NodeEventKindR\x04kind\x12(\n" +
@@ -5203,7 +5304,8 @@ const file_node_proto_rawDesc = "" +
 	"\vdns_failure\x18\r \x01(\v2\x17.ptop.v1.NodeDnsFailureH\x00R\n" +
 	"dnsFailure\x127\n" +
 	"\n" +
-	"host_event\x18\x0e \x01(\v2\x16.ptop.v1.NodeHostEventH\x00R\thostEvent\x12.\n" +
+	"host_event\x18\x0e \x01(\v2\x16.ptop.v1.NodeHostEventH\x00R\thostEvent\x126\n" +
+	"\tthrottled\x18\x0f \x01(\v2\x16.ptop.v1.NodeThrottledH\x00R\tthrottled\x12.\n" +
 	"\acounted\x18\f \x01(\v2\x14.ptop.v1.NodeCountedR\acountedB\b\n" +
 	"\x06detail\"\x9a\x02\n" +
 	"\vNodeCounted\x12A\n" +
@@ -5494,7 +5596,12 @@ const file_node_proto_rawDesc = "" +
 	"\x05rcode\x18\x02 \x01(\tR\x05rcode\x12\x14\n" +
 	"\x05errno\x18\x03 \x01(\tR\x05errno\x12\x1d\n" +
 	"\n" +
-	"query_type\x18\x04 \x01(\tR\tqueryType\"\xb7\x06\n" +
+	"query_type\x18\x04 \x01(\tR\tqueryType\"\xab\x01\n" +
+	"\rNodeThrottled\x120\n" +
+	"\x05since\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12\x18\n" +
+	"\aperiods\x18\x02 \x01(\x04R\aperiods\x12+\n" +
+	"\x11throttled_periods\x18\x03 \x01(\x04R\x10throttledPeriods\x12!\n" +
+	"\fthrottled_ns\x18\x04 \x01(\x04R\vthrottledNs\"\xe4\x06\n" +
 	"\vNodeTrigger\x12,\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x18.ptop.v1.NodeTriggerKindR\x04kind\x12\x1d\n" +
 	"\tcgroup_id\x18\x02 \x01(\x04H\x00R\bcgroupId\x12\x19\n" +
@@ -5519,7 +5626,8 @@ const file_node_proto_rawDesc = "" +
 	"\vdns_failure\x18\x0f \x01(\x0e2\x1b.ptop.v1.NodeDnsFailureKindR\n" +
 	"dnsFailure\x12:\n" +
 	"\n" +
-	"host_class\x18\x11 \x01(\x0e2\x1b.ptop.v1.NodeHostEventClassR\thostClassB\a\n" +
+	"host_class\x18\x11 \x01(\x0e2\x1b.ptop.v1.NodeHostEventClassR\thostClass\x12+\n" +
+	"\x11throttled_percent\x18\x12 \x01(\rR\x10throttledPercentB\a\n" +
 	"\x05scopeB\x13\n" +
 	"\x11_cooldown_secondsB\x0e\n" +
 	"\f_pre_secondsB\x0f\n" +
@@ -5579,7 +5687,7 @@ const file_node_proto_rawDesc = "" +
 	"\x0eNodeEventClass\x12 \n" +
 	"\x1cNODE_EVENT_CLASS_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eNODE_EVENT_CLASS_SECURITY_CORE\x10\x01\x12\x1c\n" +
-	"\x18NODE_EVENT_CLASS_FAILURE\x10\x02*\xa6\x04\n" +
+	"\x18NODE_EVENT_CLASS_FAILURE\x10\x02*\xc5\x04\n" +
 	"\rNodeEventKind\x12\x1f\n" +
 	"\x1bNODE_EVENT_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14NODE_EVENT_KIND_EXEC\x10\x01\x12\x1b\n" +
@@ -5595,7 +5703,8 @@ const file_node_proto_rawDesc = "" +
 	"\x12\x1e\n" +
 	"\x1aNODE_EVENT_KIND_SOCK_ERROR\x10\v\x12\x1f\n" +
 	"\x1bNODE_EVENT_KIND_DNS_FAILURE\x10\x0e\x12\x1e\n" +
-	"\x1aNODE_EVENT_KIND_NODE_EVENT\x10\x0f\x12!\n" +
+	"\x1aNODE_EVENT_KIND_NODE_EVENT\x10\x0f\x12\x1d\n" +
+	"\x19NODE_EVENT_KIND_THROTTLED\x10\x11\x12!\n" +
 	"\x1dNODE_EVENT_KIND_SYSCALL_ERROR\x10\f\x12#\n" +
 	"\x1fNODE_EVENT_KIND_ACCEPT_OVERFLOW\x10\r\x12#\n" +
 	"\x1fNODE_EVENT_KIND_CONFIG_REPLACED\x10\x10*\xc4\x01\n" +
@@ -5655,15 +5764,15 @@ const file_node_proto_rawDesc = "" +
 	"!NODE_TRIGGER_KIND_CONNECT_FAILURE\x10\x04\x12$\n" +
 	" NODE_TRIGGER_KIND_RESET_RECEIVED\x10\x05\x12!\n" +
 	"\x1dNODE_TRIGGER_KIND_DNS_FAILURE\x10\b\x12 \n" +
-	"\x1cNODE_TRIGGER_KIND_NODE_EVENT\x10\r\x12#\n" +
+	"\x1cNODE_TRIGGER_KIND_NODE_EVENT\x10\r\x12\x1f\n" +
+	"\x1bNODE_TRIGGER_KIND_THROTTLED\x10\x0e\x12#\n" +
 	"\x1fNODE_TRIGGER_KIND_SYSCALL_ERROR\x10\x06\x12%\n" +
 	"!NODE_TRIGGER_KIND_ACCEPT_OVERFLOW\x10\a\x12\"\n" +
 	"\x1eNODE_TRIGGER_KIND_BLOCKED_WAIT\x10\t\x12#\n" +
 	"\x1fNODE_TRIGGER_KIND_LATENCY_ABOVE\x10\n" +
 	"\x12!\n" +
 	"\x1dNODE_TRIGGER_KIND_PACKET_DROP\x10\v\x12 \n" +
-	"\x1cNODE_TRIGGER_KIND_LIMIT_NEAR\x10\f\x12\x1f\n" +
-	"\x1bNODE_TRIGGER_KIND_THROTTLED\x10\x0e*\x9b\x01\n" +
+	"\x1cNODE_TRIGGER_KIND_LIMIT_NEAR\x10\f*\x9b\x01\n" +
 	"\rNodeExitCause\x12\x1f\n" +
 	"\x1bNODE_EXIT_CAUSE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13NODE_EXIT_CAUSE_ANY\x10\x01\x12\x1a\n" +
@@ -5722,7 +5831,7 @@ func file_node_proto_rawDescGZIP() []byte {
 }
 
 var file_node_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
+var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
 var file_node_proto_goTypes = []any{
 	(NodeEventClass)(0),           // 0: ptop.v1.NodeEventClass
 	(NodeEventKind)(0),            // 1: ptop.v1.NodeEventKind
@@ -5772,30 +5881,31 @@ var file_node_proto_goTypes = []any{
 	(*NodeOomFields)(nil),         // 45: ptop.v1.NodeOomFields
 	(*NodeConnectionFields)(nil),  // 46: ptop.v1.NodeConnectionFields
 	(*NodeDnsFields)(nil),         // 47: ptop.v1.NodeDnsFields
-	(*NodeTrigger)(nil),           // 48: ptop.v1.NodeTrigger
-	(*NodeTriggerCapture)(nil),    // 49: ptop.v1.NodeTriggerCapture
-	(*ArmRequest)(nil),            // 50: ptop.v1.ArmRequest
-	(*ArmResponse)(nil),           // 51: ptop.v1.ArmResponse
-	(*DisarmRequest)(nil),         // 52: ptop.v1.DisarmRequest
-	(*DisarmResponse)(nil),        // 53: ptop.v1.DisarmResponse
-	(*ListTriggersRequest)(nil),   // 54: ptop.v1.ListTriggersRequest
-	(*ListTriggersResponse)(nil),  // 55: ptop.v1.ListTriggersResponse
-	(*NodeTriggerStatus)(nil),     // 56: ptop.v1.NodeTriggerStatus
-	(*WatchFiresRequest)(nil),     // 57: ptop.v1.WatchFiresRequest
-	(*WatchFiresResponse)(nil),    // 58: ptop.v1.WatchFiresResponse
-	(*NodeTriggerFire)(nil),       // 59: ptop.v1.NodeTriggerFire
-	(*timestamppb.Timestamp)(nil), // 60: google.protobuf.Timestamp
-	(*ExitStatus)(nil),            // 61: ptop.v1.ExitStatus
-	(SignalSender)(0),             // 62: ptop.v1.SignalSender
-	(*OomKillEvent)(nil),          // 63: ptop.v1.OomKillEvent
-	(*ProbeInfo)(nil),             // 64: ptop.v1.ProbeInfo
-	(*PtopBuild)(nil),             // 65: ptop.v1.PtopBuild
-	(OomScope)(0),                 // 66: ptop.v1.OomScope
-	(*CaptureReport)(nil),         // 67: ptop.v1.CaptureReport
+	(*NodeThrottled)(nil),         // 48: ptop.v1.NodeThrottled
+	(*NodeTrigger)(nil),           // 49: ptop.v1.NodeTrigger
+	(*NodeTriggerCapture)(nil),    // 50: ptop.v1.NodeTriggerCapture
+	(*ArmRequest)(nil),            // 51: ptop.v1.ArmRequest
+	(*ArmResponse)(nil),           // 52: ptop.v1.ArmResponse
+	(*DisarmRequest)(nil),         // 53: ptop.v1.DisarmRequest
+	(*DisarmResponse)(nil),        // 54: ptop.v1.DisarmResponse
+	(*ListTriggersRequest)(nil),   // 55: ptop.v1.ListTriggersRequest
+	(*ListTriggersResponse)(nil),  // 56: ptop.v1.ListTriggersResponse
+	(*NodeTriggerStatus)(nil),     // 57: ptop.v1.NodeTriggerStatus
+	(*WatchFiresRequest)(nil),     // 58: ptop.v1.WatchFiresRequest
+	(*WatchFiresResponse)(nil),    // 59: ptop.v1.WatchFiresResponse
+	(*NodeTriggerFire)(nil),       // 60: ptop.v1.NodeTriggerFire
+	(*timestamppb.Timestamp)(nil), // 61: google.protobuf.Timestamp
+	(*ExitStatus)(nil),            // 62: ptop.v1.ExitStatus
+	(SignalSender)(0),             // 63: ptop.v1.SignalSender
+	(*OomKillEvent)(nil),          // 64: ptop.v1.OomKillEvent
+	(*ProbeInfo)(nil),             // 65: ptop.v1.ProbeInfo
+	(*PtopBuild)(nil),             // 66: ptop.v1.PtopBuild
+	(OomScope)(0),                 // 67: ptop.v1.OomScope
+	(*CaptureReport)(nil),         // 68: ptop.v1.CaptureReport
 }
 var file_node_proto_depIdxs = []int32{
 	2,   // 0: ptop.v1.NodeOwner.attribution:type_name -> ptop.v1.NodeAttribution
-	60,  // 1: ptop.v1.NodeEvent.time:type_name -> google.protobuf.Timestamp
+	61,  // 1: ptop.v1.NodeEvent.time:type_name -> google.protobuf.Timestamp
 	1,   // 2: ptop.v1.NodeEvent.kind:type_name -> ptop.v1.NodeEventKind
 	13,  // 3: ptop.v1.NodeEvent.owner:type_name -> ptop.v1.NodeOwner
 	14,  // 4: ptop.v1.NodeEvent.process:type_name -> ptop.v1.NodeProcess
@@ -5808,132 +5918,134 @@ var file_node_proto_depIdxs = []int32{
 	22,  // 11: ptop.v1.NodeEvent.connection_failure:type_name -> ptop.v1.NodeConnectionFailure
 	17,  // 12: ptop.v1.NodeEvent.dns_failure:type_name -> ptop.v1.NodeDnsFailure
 	18,  // 13: ptop.v1.NodeEvent.host_event:type_name -> ptop.v1.NodeHostEvent
-	16,  // 14: ptop.v1.NodeEvent.counted:type_name -> ptop.v1.NodeCounted
-	60,  // 15: ptop.v1.NodeCounted.interval_start:type_name -> google.protobuf.Timestamp
-	60,  // 16: ptop.v1.NodeCounted.first:type_name -> google.protobuf.Timestamp
-	60,  // 17: ptop.v1.NodeCounted.last:type_name -> google.protobuf.Timestamp
-	3,   // 18: ptop.v1.NodeHostEvent.class:type_name -> ptop.v1.NodeHostEventClass
-	61,  // 19: ptop.v1.NodeExit.status:type_name -> ptop.v1.ExitStatus
-	60,  // 20: ptop.v1.NodeExit.process_started:type_name -> google.protobuf.Timestamp
-	62,  // 21: ptop.v1.NodeSignal.sender:type_name -> ptop.v1.SignalSender
-	13,  // 22: ptop.v1.NodeSignal.sender_owner:type_name -> ptop.v1.NodeOwner
-	4,   // 23: ptop.v1.NodeSignal.sender_class:type_name -> ptop.v1.NodeSenderClass
-	63,  // 24: ptop.v1.NodeOomKill.kill:type_name -> ptop.v1.OomKillEvent
-	13,  // 25: ptop.v1.NodeOomKill.limit_owner:type_name -> ptop.v1.NodeOwner
-	60,  // 26: ptop.v1.NodeExec.namespace_started:type_name -> google.protobuf.Timestamp
-	60,  // 27: ptop.v1.NodeExec.file_changed:type_name -> google.protobuf.Timestamp
-	26,  // 28: ptop.v1.NodeCredChange.before:type_name -> ptop.v1.NodeCreds
-	26,  // 29: ptop.v1.NodeCredChange.after:type_name -> ptop.v1.NodeCreds
-	60,  // 30: ptop.v1.DumpRequest.from:type_name -> google.protobuf.Timestamp
-	60,  // 31: ptop.v1.DumpRequest.to:type_name -> google.protobuf.Timestamp
-	1,   // 32: ptop.v1.DumpRequest.kinds:type_name -> ptop.v1.NodeEventKind
-	29,  // 33: ptop.v1.DumpResponse.header:type_name -> ptop.v1.DumpHeader
-	15,  // 34: ptop.v1.DumpResponse.event:type_name -> ptop.v1.NodeEvent
-	60,  // 35: ptop.v1.DumpHeader.from:type_name -> google.protobuf.Timestamp
-	60,  // 36: ptop.v1.DumpHeader.to:type_name -> google.protobuf.Timestamp
-	60,  // 37: ptop.v1.DumpHeader.covered_from:type_name -> google.protobuf.Timestamp
-	32,  // 38: ptop.v1.DumpHeader.losses:type_name -> ptop.v1.NodeLoss
-	64,  // 39: ptop.v1.DumpHeader.probe:type_name -> ptop.v1.ProbeInfo
-	65,  // 40: ptop.v1.DumpHeader.ptop:type_name -> ptop.v1.PtopBuild
-	33,  // 41: ptop.v1.DumpHeader.ring:type_name -> ptop.v1.NodeRing
-	30,  // 42: ptop.v1.DumpHeader.sheds:type_name -> ptop.v1.NodeShed
-	31,  // 43: ptop.v1.DumpHeader.budget:type_name -> ptop.v1.NodeBudget
-	33,  // 44: ptop.v1.DumpHeader.failure_ring:type_name -> ptop.v1.NodeRing
-	1,   // 45: ptop.v1.NodeShed.kinds:type_name -> ptop.v1.NodeEventKind
-	60,  // 46: ptop.v1.NodeShed.from:type_name -> google.protobuf.Timestamp
-	60,  // 47: ptop.v1.NodeShed.to:type_name -> google.protobuf.Timestamp
-	5,   // 48: ptop.v1.NodeShed.reason:type_name -> ptop.v1.NodeShedReason
-	60,  // 49: ptop.v1.NodeLoss.after:type_name -> google.protobuf.Timestamp
-	60,  // 50: ptop.v1.NodeLoss.before:type_name -> google.protobuf.Timestamp
-	1,   // 51: ptop.v1.NodeLoss.kind:type_name -> ptop.v1.NodeEventKind
-	3,   // 52: ptop.v1.NodeLoss.host_class:type_name -> ptop.v1.NodeHostEventClass
-	60,  // 53: ptop.v1.SummarizeRequest.from:type_name -> google.protobuf.Timestamp
-	60,  // 54: ptop.v1.SummarizeRequest.to:type_name -> google.protobuf.Timestamp
-	0,   // 55: ptop.v1.SummarizeRequest.classes:type_name -> ptop.v1.NodeEventClass
-	60,  // 56: ptop.v1.SummarizeResponse.from:type_name -> google.protobuf.Timestamp
-	60,  // 57: ptop.v1.SummarizeResponse.to:type_name -> google.protobuf.Timestamp
-	38,  // 58: ptop.v1.SummarizeResponse.coverage:type_name -> ptop.v1.NodeClassCoverage
-	39,  // 59: ptop.v1.SummarizeResponse.kinds:type_name -> ptop.v1.NodeKindStatus
-	40,  // 60: ptop.v1.SummarizeResponse.workloads:type_name -> ptop.v1.NodeWorkload
-	64,  // 61: ptop.v1.SummarizeResponse.probe:type_name -> ptop.v1.ProbeInfo
-	65,  // 62: ptop.v1.SummarizeResponse.ptop:type_name -> ptop.v1.PtopBuild
-	31,  // 63: ptop.v1.SummarizeResponse.budget:type_name -> ptop.v1.NodeBudget
-	36,  // 64: ptop.v1.SummarizeResponse.host_events:type_name -> ptop.v1.NodeHostEventCount
-	3,   // 65: ptop.v1.NodeHostEventCount.class:type_name -> ptop.v1.NodeHostEventClass
-	6,   // 66: ptop.v1.NodeHostEventCount.absence:type_name -> ptop.v1.NodeCountAbsence
-	60,  // 67: ptop.v1.NodeHostEventCount.first:type_name -> google.protobuf.Timestamp
-	60,  // 68: ptop.v1.NodeHostEventCount.last:type_name -> google.protobuf.Timestamp
-	37,  // 69: ptop.v1.NodeHostEventCount.rows:type_name -> ptop.v1.NodeHostEventRow
-	60,  // 70: ptop.v1.NodeHostEventRow.first:type_name -> google.protobuf.Timestamp
-	60,  // 71: ptop.v1.NodeHostEventRow.last:type_name -> google.protobuf.Timestamp
-	18,  // 72: ptop.v1.NodeHostEventRow.event:type_name -> ptop.v1.NodeHostEvent
-	13,  // 73: ptop.v1.NodeHostEventRow.owner:type_name -> ptop.v1.NodeOwner
-	0,   // 74: ptop.v1.NodeClassCoverage.class:type_name -> ptop.v1.NodeEventClass
-	60,  // 75: ptop.v1.NodeClassCoverage.covered_from:type_name -> google.protobuf.Timestamp
-	33,  // 76: ptop.v1.NodeClassCoverage.ring:type_name -> ptop.v1.NodeRing
-	30,  // 77: ptop.v1.NodeClassCoverage.sheds:type_name -> ptop.v1.NodeShed
-	32,  // 78: ptop.v1.NodeClassCoverage.losses:type_name -> ptop.v1.NodeLoss
-	1,   // 79: ptop.v1.NodeKindStatus.kind:type_name -> ptop.v1.NodeEventKind
-	6,   // 80: ptop.v1.NodeKindStatus.absence:type_name -> ptop.v1.NodeCountAbsence
-	13,  // 81: ptop.v1.NodeWorkload.owner:type_name -> ptop.v1.NodeOwner
-	41,  // 82: ptop.v1.NodeWorkload.counts:type_name -> ptop.v1.NodeKindCount
-	1,   // 83: ptop.v1.NodeKindCount.kind:type_name -> ptop.v1.NodeEventKind
-	6,   // 84: ptop.v1.NodeKindCount.absence:type_name -> ptop.v1.NodeCountAbsence
-	60,  // 85: ptop.v1.NodeKindCount.first:type_name -> google.protobuf.Timestamp
-	60,  // 86: ptop.v1.NodeKindCount.last:type_name -> google.protobuf.Timestamp
-	42,  // 87: ptop.v1.NodeKindCount.rows:type_name -> ptop.v1.NodeFailureRow
-	60,  // 88: ptop.v1.NodeFailureRow.first:type_name -> google.protobuf.Timestamp
-	60,  // 89: ptop.v1.NodeFailureRow.last:type_name -> google.protobuf.Timestamp
-	43,  // 90: ptop.v1.NodeFailureRow.exit:type_name -> ptop.v1.NodeExitFields
-	44,  // 91: ptop.v1.NodeFailureRow.signal:type_name -> ptop.v1.NodeSignalFields
-	45,  // 92: ptop.v1.NodeFailureRow.oom_kill:type_name -> ptop.v1.NodeOomFields
-	46,  // 93: ptop.v1.NodeFailureRow.connection:type_name -> ptop.v1.NodeConnectionFields
-	47,  // 94: ptop.v1.NodeFailureRow.dns:type_name -> ptop.v1.NodeDnsFields
-	62,  // 95: ptop.v1.NodeSignalFields.sender:type_name -> ptop.v1.SignalSender
-	2,   // 96: ptop.v1.NodeSignalFields.sender_attribution:type_name -> ptop.v1.NodeAttribution
-	4,   // 97: ptop.v1.NodeSignalFields.sender_class:type_name -> ptop.v1.NodeSenderClass
-	66,  // 98: ptop.v1.NodeOomFields.scope:type_name -> ptop.v1.OomScope
-	2,   // 99: ptop.v1.NodeOomFields.limit_attribution:type_name -> ptop.v1.NodeAttribution
-	7,   // 100: ptop.v1.NodeTrigger.kind:type_name -> ptop.v1.NodeTriggerKind
-	8,   // 101: ptop.v1.NodeTrigger.exit_cause:type_name -> ptop.v1.NodeExitCause
-	9,   // 102: ptop.v1.NodeTrigger.connect_failure:type_name -> ptop.v1.NodeConnectFailureKind
-	11,  // 103: ptop.v1.NodeTrigger.reset_phase:type_name -> ptop.v1.NodeResetPhase
-	49,  // 104: ptop.v1.NodeTrigger.capture:type_name -> ptop.v1.NodeTriggerCapture
-	10,  // 105: ptop.v1.NodeTrigger.dns_failure:type_name -> ptop.v1.NodeDnsFailureKind
-	3,   // 106: ptop.v1.NodeTrigger.host_class:type_name -> ptop.v1.NodeHostEventClass
-	48,  // 107: ptop.v1.ArmRequest.trigger:type_name -> ptop.v1.NodeTrigger
-	60,  // 108: ptop.v1.ListTriggersResponse.recorder_started:type_name -> google.protobuf.Timestamp
-	56,  // 109: ptop.v1.ListTriggersResponse.triggers:type_name -> ptop.v1.NodeTriggerStatus
-	7,   // 110: ptop.v1.ListTriggersResponse.supported:type_name -> ptop.v1.NodeTriggerKind
-	7,   // 111: ptop.v1.ListTriggersResponse.unsupported:type_name -> ptop.v1.NodeTriggerKind
-	48,  // 112: ptop.v1.NodeTriggerStatus.trigger:type_name -> ptop.v1.NodeTrigger
-	60,  // 113: ptop.v1.NodeTriggerStatus.armed_at:type_name -> google.protobuf.Timestamp
-	60,  // 114: ptop.v1.NodeTriggerStatus.expires_at:type_name -> google.protobuf.Timestamp
-	6,   // 115: ptop.v1.NodeTriggerStatus.not_watched:type_name -> ptop.v1.NodeCountAbsence
-	59,  // 116: ptop.v1.WatchFiresResponse.fire:type_name -> ptop.v1.NodeTriggerFire
-	48,  // 117: ptop.v1.NodeTriggerFire.trigger:type_name -> ptop.v1.NodeTrigger
-	60,  // 118: ptop.v1.NodeTriggerFire.fired_at:type_name -> google.protobuf.Timestamp
-	15,  // 119: ptop.v1.NodeTriggerFire.event:type_name -> ptop.v1.NodeEvent
-	29,  // 120: ptop.v1.NodeTriggerFire.window:type_name -> ptop.v1.DumpHeader
-	12,  // 121: ptop.v1.NodeTriggerFire.capture:type_name -> ptop.v1.NodeCaptureOutcome
-	67,  // 122: ptop.v1.NodeTriggerFire.report:type_name -> ptop.v1.CaptureReport
-	27,  // 123: ptop.v1.NodeRecorderService.Dump:input_type -> ptop.v1.DumpRequest
-	34,  // 124: ptop.v1.NodeRecorderService.Summarize:input_type -> ptop.v1.SummarizeRequest
-	50,  // 125: ptop.v1.NodeRecorderService.Arm:input_type -> ptop.v1.ArmRequest
-	52,  // 126: ptop.v1.NodeRecorderService.Disarm:input_type -> ptop.v1.DisarmRequest
-	54,  // 127: ptop.v1.NodeRecorderService.ListTriggers:input_type -> ptop.v1.ListTriggersRequest
-	57,  // 128: ptop.v1.NodeRecorderService.WatchFires:input_type -> ptop.v1.WatchFiresRequest
-	28,  // 129: ptop.v1.NodeRecorderService.Dump:output_type -> ptop.v1.DumpResponse
-	35,  // 130: ptop.v1.NodeRecorderService.Summarize:output_type -> ptop.v1.SummarizeResponse
-	51,  // 131: ptop.v1.NodeRecorderService.Arm:output_type -> ptop.v1.ArmResponse
-	53,  // 132: ptop.v1.NodeRecorderService.Disarm:output_type -> ptop.v1.DisarmResponse
-	55,  // 133: ptop.v1.NodeRecorderService.ListTriggers:output_type -> ptop.v1.ListTriggersResponse
-	58,  // 134: ptop.v1.NodeRecorderService.WatchFires:output_type -> ptop.v1.WatchFiresResponse
-	129, // [129:135] is the sub-list for method output_type
-	123, // [123:129] is the sub-list for method input_type
-	123, // [123:123] is the sub-list for extension type_name
-	123, // [123:123] is the sub-list for extension extendee
-	0,   // [0:123] is the sub-list for field type_name
+	48,  // 14: ptop.v1.NodeEvent.throttled:type_name -> ptop.v1.NodeThrottled
+	16,  // 15: ptop.v1.NodeEvent.counted:type_name -> ptop.v1.NodeCounted
+	61,  // 16: ptop.v1.NodeCounted.interval_start:type_name -> google.protobuf.Timestamp
+	61,  // 17: ptop.v1.NodeCounted.first:type_name -> google.protobuf.Timestamp
+	61,  // 18: ptop.v1.NodeCounted.last:type_name -> google.protobuf.Timestamp
+	3,   // 19: ptop.v1.NodeHostEvent.class:type_name -> ptop.v1.NodeHostEventClass
+	62,  // 20: ptop.v1.NodeExit.status:type_name -> ptop.v1.ExitStatus
+	61,  // 21: ptop.v1.NodeExit.process_started:type_name -> google.protobuf.Timestamp
+	63,  // 22: ptop.v1.NodeSignal.sender:type_name -> ptop.v1.SignalSender
+	13,  // 23: ptop.v1.NodeSignal.sender_owner:type_name -> ptop.v1.NodeOwner
+	4,   // 24: ptop.v1.NodeSignal.sender_class:type_name -> ptop.v1.NodeSenderClass
+	64,  // 25: ptop.v1.NodeOomKill.kill:type_name -> ptop.v1.OomKillEvent
+	13,  // 26: ptop.v1.NodeOomKill.limit_owner:type_name -> ptop.v1.NodeOwner
+	61,  // 27: ptop.v1.NodeExec.namespace_started:type_name -> google.protobuf.Timestamp
+	61,  // 28: ptop.v1.NodeExec.file_changed:type_name -> google.protobuf.Timestamp
+	26,  // 29: ptop.v1.NodeCredChange.before:type_name -> ptop.v1.NodeCreds
+	26,  // 30: ptop.v1.NodeCredChange.after:type_name -> ptop.v1.NodeCreds
+	61,  // 31: ptop.v1.DumpRequest.from:type_name -> google.protobuf.Timestamp
+	61,  // 32: ptop.v1.DumpRequest.to:type_name -> google.protobuf.Timestamp
+	1,   // 33: ptop.v1.DumpRequest.kinds:type_name -> ptop.v1.NodeEventKind
+	29,  // 34: ptop.v1.DumpResponse.header:type_name -> ptop.v1.DumpHeader
+	15,  // 35: ptop.v1.DumpResponse.event:type_name -> ptop.v1.NodeEvent
+	61,  // 36: ptop.v1.DumpHeader.from:type_name -> google.protobuf.Timestamp
+	61,  // 37: ptop.v1.DumpHeader.to:type_name -> google.protobuf.Timestamp
+	61,  // 38: ptop.v1.DumpHeader.covered_from:type_name -> google.protobuf.Timestamp
+	32,  // 39: ptop.v1.DumpHeader.losses:type_name -> ptop.v1.NodeLoss
+	65,  // 40: ptop.v1.DumpHeader.probe:type_name -> ptop.v1.ProbeInfo
+	66,  // 41: ptop.v1.DumpHeader.ptop:type_name -> ptop.v1.PtopBuild
+	33,  // 42: ptop.v1.DumpHeader.ring:type_name -> ptop.v1.NodeRing
+	30,  // 43: ptop.v1.DumpHeader.sheds:type_name -> ptop.v1.NodeShed
+	31,  // 44: ptop.v1.DumpHeader.budget:type_name -> ptop.v1.NodeBudget
+	33,  // 45: ptop.v1.DumpHeader.failure_ring:type_name -> ptop.v1.NodeRing
+	1,   // 46: ptop.v1.NodeShed.kinds:type_name -> ptop.v1.NodeEventKind
+	61,  // 47: ptop.v1.NodeShed.from:type_name -> google.protobuf.Timestamp
+	61,  // 48: ptop.v1.NodeShed.to:type_name -> google.protobuf.Timestamp
+	5,   // 49: ptop.v1.NodeShed.reason:type_name -> ptop.v1.NodeShedReason
+	61,  // 50: ptop.v1.NodeLoss.after:type_name -> google.protobuf.Timestamp
+	61,  // 51: ptop.v1.NodeLoss.before:type_name -> google.protobuf.Timestamp
+	1,   // 52: ptop.v1.NodeLoss.kind:type_name -> ptop.v1.NodeEventKind
+	3,   // 53: ptop.v1.NodeLoss.host_class:type_name -> ptop.v1.NodeHostEventClass
+	61,  // 54: ptop.v1.SummarizeRequest.from:type_name -> google.protobuf.Timestamp
+	61,  // 55: ptop.v1.SummarizeRequest.to:type_name -> google.protobuf.Timestamp
+	0,   // 56: ptop.v1.SummarizeRequest.classes:type_name -> ptop.v1.NodeEventClass
+	61,  // 57: ptop.v1.SummarizeResponse.from:type_name -> google.protobuf.Timestamp
+	61,  // 58: ptop.v1.SummarizeResponse.to:type_name -> google.protobuf.Timestamp
+	38,  // 59: ptop.v1.SummarizeResponse.coverage:type_name -> ptop.v1.NodeClassCoverage
+	39,  // 60: ptop.v1.SummarizeResponse.kinds:type_name -> ptop.v1.NodeKindStatus
+	40,  // 61: ptop.v1.SummarizeResponse.workloads:type_name -> ptop.v1.NodeWorkload
+	65,  // 62: ptop.v1.SummarizeResponse.probe:type_name -> ptop.v1.ProbeInfo
+	66,  // 63: ptop.v1.SummarizeResponse.ptop:type_name -> ptop.v1.PtopBuild
+	31,  // 64: ptop.v1.SummarizeResponse.budget:type_name -> ptop.v1.NodeBudget
+	36,  // 65: ptop.v1.SummarizeResponse.host_events:type_name -> ptop.v1.NodeHostEventCount
+	3,   // 66: ptop.v1.NodeHostEventCount.class:type_name -> ptop.v1.NodeHostEventClass
+	6,   // 67: ptop.v1.NodeHostEventCount.absence:type_name -> ptop.v1.NodeCountAbsence
+	61,  // 68: ptop.v1.NodeHostEventCount.first:type_name -> google.protobuf.Timestamp
+	61,  // 69: ptop.v1.NodeHostEventCount.last:type_name -> google.protobuf.Timestamp
+	37,  // 70: ptop.v1.NodeHostEventCount.rows:type_name -> ptop.v1.NodeHostEventRow
+	61,  // 71: ptop.v1.NodeHostEventRow.first:type_name -> google.protobuf.Timestamp
+	61,  // 72: ptop.v1.NodeHostEventRow.last:type_name -> google.protobuf.Timestamp
+	18,  // 73: ptop.v1.NodeHostEventRow.event:type_name -> ptop.v1.NodeHostEvent
+	13,  // 74: ptop.v1.NodeHostEventRow.owner:type_name -> ptop.v1.NodeOwner
+	0,   // 75: ptop.v1.NodeClassCoverage.class:type_name -> ptop.v1.NodeEventClass
+	61,  // 76: ptop.v1.NodeClassCoverage.covered_from:type_name -> google.protobuf.Timestamp
+	33,  // 77: ptop.v1.NodeClassCoverage.ring:type_name -> ptop.v1.NodeRing
+	30,  // 78: ptop.v1.NodeClassCoverage.sheds:type_name -> ptop.v1.NodeShed
+	32,  // 79: ptop.v1.NodeClassCoverage.losses:type_name -> ptop.v1.NodeLoss
+	1,   // 80: ptop.v1.NodeKindStatus.kind:type_name -> ptop.v1.NodeEventKind
+	6,   // 81: ptop.v1.NodeKindStatus.absence:type_name -> ptop.v1.NodeCountAbsence
+	13,  // 82: ptop.v1.NodeWorkload.owner:type_name -> ptop.v1.NodeOwner
+	41,  // 83: ptop.v1.NodeWorkload.counts:type_name -> ptop.v1.NodeKindCount
+	1,   // 84: ptop.v1.NodeKindCount.kind:type_name -> ptop.v1.NodeEventKind
+	6,   // 85: ptop.v1.NodeKindCount.absence:type_name -> ptop.v1.NodeCountAbsence
+	61,  // 86: ptop.v1.NodeKindCount.first:type_name -> google.protobuf.Timestamp
+	61,  // 87: ptop.v1.NodeKindCount.last:type_name -> google.protobuf.Timestamp
+	42,  // 88: ptop.v1.NodeKindCount.rows:type_name -> ptop.v1.NodeFailureRow
+	61,  // 89: ptop.v1.NodeFailureRow.first:type_name -> google.protobuf.Timestamp
+	61,  // 90: ptop.v1.NodeFailureRow.last:type_name -> google.protobuf.Timestamp
+	43,  // 91: ptop.v1.NodeFailureRow.exit:type_name -> ptop.v1.NodeExitFields
+	44,  // 92: ptop.v1.NodeFailureRow.signal:type_name -> ptop.v1.NodeSignalFields
+	45,  // 93: ptop.v1.NodeFailureRow.oom_kill:type_name -> ptop.v1.NodeOomFields
+	46,  // 94: ptop.v1.NodeFailureRow.connection:type_name -> ptop.v1.NodeConnectionFields
+	47,  // 95: ptop.v1.NodeFailureRow.dns:type_name -> ptop.v1.NodeDnsFields
+	63,  // 96: ptop.v1.NodeSignalFields.sender:type_name -> ptop.v1.SignalSender
+	2,   // 97: ptop.v1.NodeSignalFields.sender_attribution:type_name -> ptop.v1.NodeAttribution
+	4,   // 98: ptop.v1.NodeSignalFields.sender_class:type_name -> ptop.v1.NodeSenderClass
+	67,  // 99: ptop.v1.NodeOomFields.scope:type_name -> ptop.v1.OomScope
+	2,   // 100: ptop.v1.NodeOomFields.limit_attribution:type_name -> ptop.v1.NodeAttribution
+	61,  // 101: ptop.v1.NodeThrottled.since:type_name -> google.protobuf.Timestamp
+	7,   // 102: ptop.v1.NodeTrigger.kind:type_name -> ptop.v1.NodeTriggerKind
+	8,   // 103: ptop.v1.NodeTrigger.exit_cause:type_name -> ptop.v1.NodeExitCause
+	9,   // 104: ptop.v1.NodeTrigger.connect_failure:type_name -> ptop.v1.NodeConnectFailureKind
+	11,  // 105: ptop.v1.NodeTrigger.reset_phase:type_name -> ptop.v1.NodeResetPhase
+	50,  // 106: ptop.v1.NodeTrigger.capture:type_name -> ptop.v1.NodeTriggerCapture
+	10,  // 107: ptop.v1.NodeTrigger.dns_failure:type_name -> ptop.v1.NodeDnsFailureKind
+	3,   // 108: ptop.v1.NodeTrigger.host_class:type_name -> ptop.v1.NodeHostEventClass
+	49,  // 109: ptop.v1.ArmRequest.trigger:type_name -> ptop.v1.NodeTrigger
+	61,  // 110: ptop.v1.ListTriggersResponse.recorder_started:type_name -> google.protobuf.Timestamp
+	57,  // 111: ptop.v1.ListTriggersResponse.triggers:type_name -> ptop.v1.NodeTriggerStatus
+	7,   // 112: ptop.v1.ListTriggersResponse.supported:type_name -> ptop.v1.NodeTriggerKind
+	7,   // 113: ptop.v1.ListTriggersResponse.unsupported:type_name -> ptop.v1.NodeTriggerKind
+	49,  // 114: ptop.v1.NodeTriggerStatus.trigger:type_name -> ptop.v1.NodeTrigger
+	61,  // 115: ptop.v1.NodeTriggerStatus.armed_at:type_name -> google.protobuf.Timestamp
+	61,  // 116: ptop.v1.NodeTriggerStatus.expires_at:type_name -> google.protobuf.Timestamp
+	6,   // 117: ptop.v1.NodeTriggerStatus.not_watched:type_name -> ptop.v1.NodeCountAbsence
+	60,  // 118: ptop.v1.WatchFiresResponse.fire:type_name -> ptop.v1.NodeTriggerFire
+	49,  // 119: ptop.v1.NodeTriggerFire.trigger:type_name -> ptop.v1.NodeTrigger
+	61,  // 120: ptop.v1.NodeTriggerFire.fired_at:type_name -> google.protobuf.Timestamp
+	15,  // 121: ptop.v1.NodeTriggerFire.event:type_name -> ptop.v1.NodeEvent
+	29,  // 122: ptop.v1.NodeTriggerFire.window:type_name -> ptop.v1.DumpHeader
+	12,  // 123: ptop.v1.NodeTriggerFire.capture:type_name -> ptop.v1.NodeCaptureOutcome
+	68,  // 124: ptop.v1.NodeTriggerFire.report:type_name -> ptop.v1.CaptureReport
+	27,  // 125: ptop.v1.NodeRecorderService.Dump:input_type -> ptop.v1.DumpRequest
+	34,  // 126: ptop.v1.NodeRecorderService.Summarize:input_type -> ptop.v1.SummarizeRequest
+	51,  // 127: ptop.v1.NodeRecorderService.Arm:input_type -> ptop.v1.ArmRequest
+	53,  // 128: ptop.v1.NodeRecorderService.Disarm:input_type -> ptop.v1.DisarmRequest
+	55,  // 129: ptop.v1.NodeRecorderService.ListTriggers:input_type -> ptop.v1.ListTriggersRequest
+	58,  // 130: ptop.v1.NodeRecorderService.WatchFires:input_type -> ptop.v1.WatchFiresRequest
+	28,  // 131: ptop.v1.NodeRecorderService.Dump:output_type -> ptop.v1.DumpResponse
+	35,  // 132: ptop.v1.NodeRecorderService.Summarize:output_type -> ptop.v1.SummarizeResponse
+	52,  // 133: ptop.v1.NodeRecorderService.Arm:output_type -> ptop.v1.ArmResponse
+	54,  // 134: ptop.v1.NodeRecorderService.Disarm:output_type -> ptop.v1.DisarmResponse
+	56,  // 135: ptop.v1.NodeRecorderService.ListTriggers:output_type -> ptop.v1.ListTriggersResponse
+	59,  // 136: ptop.v1.NodeRecorderService.WatchFires:output_type -> ptop.v1.WatchFiresResponse
+	131, // [131:137] is the sub-list for method output_type
+	125, // [125:131] is the sub-list for method input_type
+	125, // [125:125] is the sub-list for extension type_name
+	125, // [125:125] is the sub-list for extension extendee
+	0,   // [0:125] is the sub-list for field type_name
 }
 
 func init() { file_node_proto_init() }
@@ -5954,6 +6066,7 @@ func file_node_proto_init() {
 		(*NodeEvent_ConnectionFailure)(nil),
 		(*NodeEvent_DnsFailure)(nil),
 		(*NodeEvent_HostEvent)(nil),
+		(*NodeEvent_Throttled)(nil),
 	}
 	file_node_proto_msgTypes[3].OneofWrappers = []any{}
 	file_node_proto_msgTypes[5].OneofWrappers = []any{}
@@ -5974,7 +6087,7 @@ func file_node_proto_init() {
 		(*NodeFailureRow_Dns)(nil),
 	}
 	file_node_proto_msgTypes[30].OneofWrappers = []any{}
-	file_node_proto_msgTypes[35].OneofWrappers = []any{
+	file_node_proto_msgTypes[36].OneofWrappers = []any{
 		(*NodeTrigger_CgroupId)(nil),
 		(*NodeTrigger_PodUid)(nil),
 		(*NodeTrigger_Node)(nil),
@@ -5985,7 +6098,7 @@ func file_node_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_node_proto_rawDesc), len(file_node_proto_rawDesc)),
 			NumEnums:      13,
-			NumMessages:   47,
+			NumMessages:   48,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
