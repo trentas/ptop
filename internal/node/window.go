@@ -24,14 +24,18 @@ type event1 struct {
 // It is taken at one instant.
 type window struct {
 	from, to, asked time.Time
-	since           map[pb.NodeEventClass]time.Time // of the classes recorded
-	rings           map[pb.NodeEventClass]*pb.NodeRing
-	events          []event1        // of the classes asked for, by time
-	losses          []loss          // that touch it
-	sheds           []shed          // that touch it
-	undecided       []*pb.NodeOwner // of names that did not exist, and may be steps of a walk
-	missing         map[bpf.NodeHook]string
-	budget          *pb.NodeBudget
+	// spans are what of from to to was asked for: all of it, unless the wall
+	// clock was set back and read the times asked for twice.
+	spans     []span
+	clock     *clock
+	since     map[pb.NodeEventClass]time.Time // of the classes recorded
+	rings     map[pb.NodeEventClass]*pb.NodeRing
+	events    []event1        // of the classes asked for, by time
+	losses    []loss          // that touch it
+	sheds     []shed          // that touch it
+	undecided []*pb.NodeOwner // of names that did not exist, and may be steps of a walk
+	missing   map[bpf.NodeHook]string
+	budget    *pb.NodeBudget
 }
 
 // answering marks an answer in progress, whose cost is the client's.
@@ -47,13 +51,19 @@ func (r *Recorder) answering() (done func()) {
 	}
 }
 
-// window reads what the kernel has recorded so far, and takes the time from
-// from to to of the classes asked for. No from: as far back as both cover. With
+// asked is the spans of a request's window.
+func (r *Recorder) asked(from, to *timestamppb.Timestamp) func(now time.Time) []span {
+	return func(now time.Time) []span { return r.clock.spans(from, to, now) }
+}
+
+// window reads what the kernel has recorded so far, and takes the time asked
+// for of the classes asked for. No start: as far back as both cover. With
 // taken, the events stay where they are: it is called at the instant the window
 // is taken, with the counts of the intervals that have not ended.
-func (r *Recorder) window(ctx context.Context, from, to *timestamppb.Timestamp, sec, fail bool, taken func(open []event1)) (*window, error) {
+func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span, sec, fail bool, taken func(open []event1)) (*window, error) {
+	r.clock.check()
 	v := &window{
-		asked: time.Now(), since: map[pb.NodeEventClass]time.Time{}, rings: map[pb.NodeEventClass]*pb.NodeRing{},
+		asked: r.clock.now(), clock: r.clock, since: map[pb.NodeEventClass]time.Time{}, rings: map[pb.NodeEventClass]*pb.NodeRing{},
 		missing: r.src.Missing(),
 	}
 	if err := r.sync(ctx); err != nil {
@@ -78,25 +88,33 @@ func (r *Recorder) window(ctx context.Context, from, to *timestamppb.Timestamp, 
 			Bytes: uint64(g.bytes), Events: uint64(g.n),
 		}
 	}
-	v.from, v.to = v.covered(sec, fail), v.asked
-	if from != nil {
-		v.from = from.AsTime()
+	v.spans = spans(v.asked)
+	if v.spans[0].from.IsZero() {
+		since := v.covered(sec, fail)
+		for len(v.spans) > 1 && v.spans[0].to.Before(since) {
+			v.spans = v.spans[1:]
+		}
+		if v.spans[0].from.Before(since) {
+			v.spans[0].from = since
+		}
 	}
-	if to != nil {
-		v.to = to.AsTime()
-	}
+	v.from, v.to = v.spans[0].from, v.spans[len(v.spans)-1].to
 	for _, l := range r.losses {
-		if !l.before.Before(v.from) && !l.after.After(v.to) {
+		if v.meets(l.after, l.before) {
 			v.losses = append(v.losses, l)
 		}
 	}
 	for _, s := range r.sheds {
-		if !s.from.After(v.to) && (s.to.IsZero() || !s.to.Before(v.from)) {
+		to := s.to
+		if to.IsZero() { // it still is
+			to = v.to
+		}
+		if v.meets(s.from, to) {
 			v.sheds = append(v.sheds, s)
 		}
 	}
 	if fail && r.rings[failures] != nil {
-		v.undecided = r.undecided(v.from, v.to)
+		v.undecided = r.undecided(v)
 	}
 	v.budget = r.budget()
 	if taken != nil {
@@ -105,7 +123,7 @@ func (r *Recorder) window(ctx context.Context, from, to *timestamppb.Timestamp, 
 	}
 	if g := r.rings[core]; sec && g != nil {
 		for at, msg := range g.between(v.from, v.to) {
-			if !at.Before(v.from) && !at.After(v.to) {
+			if v.in(at) {
 				v.events = append(v.events, event1{at, msg})
 			}
 		}
@@ -141,11 +159,18 @@ func (v *window) covered(sec, fail bool) time.Time {
 // holds reports whether an event lies in the window, or some of the ones it
 // counts may.
 func (v *window) holds(ev *pb.NodeEvent) bool {
-	first, last := span(ev)
-	return !last.Before(v.from) && !first.After(v.to)
+	return v.meets(times(ev))
 }
 
-func span(ev *pb.NodeEvent) (first, last time.Time) {
+// meets reports whether a time asked for lies between the two.
+func (v *window) meets(first, last time.Time) bool {
+	return slices.ContainsFunc(v.spans, func(s span) bool { return !last.Before(s.from) && !first.After(s.to) })
+}
+
+// in reports whether an instant was asked for.
+func (v *window) in(at time.Time) bool { return v.meets(at, at) }
+
+func times(ev *pb.NodeEvent) (first, last time.Time) {
 	if c := ev.Counted; c != nil {
 		return c.First.AsTime(), c.Last.AsTime()
 	}
@@ -180,7 +205,7 @@ func (v *window) status(i kindInfo) (pb.NodeCountAbsence, string) {
 		return unsupported, why
 	}
 	if v.from.Before(since) {
-		return notCovered, "the ring goes back to " + since.UTC().Format(time.RFC3339)
+		return notCovered, "the ring goes back to " + v.clock.wall(since).UTC().Format(time.RFC3339)
 	}
 	if v.to.After(v.asked) {
 		return notCovered, "the window ends in the future"

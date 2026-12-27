@@ -187,7 +187,7 @@ func TestEachConditionFiresOnItsOwnEvent(t *testing.T) {
 	oomExit.OOMKilled = true
 	count := func(kind bpf.NodeKind, cgroup uint64, errno int32) func() {
 		return func() {
-			now := time.Since(bootWall())
+			now := sinceBoot()
 			a := failed(kind, cgroup, 3, now, now)
 			a.Errno, a.Handshake = errno, kind == bpf.NodeConnectFailure
 			f.mu.Lock()
@@ -298,7 +298,7 @@ func TestTheWindowOfAFireIsKept(t *testing.T) {
 		e.Path = path
 		return e
 	}
-	now := time.Since(bootWall())
+	now := sinceBoot()
 	f.mu.Lock()
 	f.aggs = []bpf.NodeAggregate{failed(bpf.NodeConnectFailure, 9, 7, now, now)} // its interval has not ended
 	f.mu.Unlock()
@@ -440,7 +440,7 @@ func captureScript(t *testing.T, body string) []string {
 
 func TestCapturesOutcomes(t *testing.T) {
 	refused := func(f *fake) {
-		now := time.Since(bootWall())
+		now := sinceBoot()
 		f.mu.Lock()
 		f.aggs = []bpf.NodeAggregate{failed(bpf.NodeConnectFailure, 9, 1, now, now)}
 		f.mu.Unlock()
@@ -492,7 +492,7 @@ func TestACaptureIsOfOneAtATimeAndOfWhatIsAlive(t *testing.T) {
 			}
 		}))
 	}
-	now := time.Since(bootWall())
+	now := sinceBoot()
 	f.mu.Lock()
 	f.aggs = []bpf.NodeAggregate{failed(bpf.NodeConnectFailure, 9, 1, now, now)}
 	f.mu.Unlock()
@@ -524,7 +524,7 @@ func TestCloseEndsACapture(t *testing.T) {
 		t.ConnectFailure, t.Capture = pb.NodeConnectFailureKind_NODE_CONNECT_FAILURE_KIND_ANY, &pb.NodeTriggerCapture{}
 		t.PostSeconds = proto.Uint32(300)
 	}))
-	now := time.Since(bootWall())
+	now := sinceBoot()
 	f.mu.Lock()
 	f.aggs = []bpf.NodeAggregate{failed(bpf.NodeConnectFailure, 9, 1, now, now)}
 	f.mu.Unlock()
@@ -549,7 +549,7 @@ func TestACapturesMemoryIsItsOwn(t *testing.T) {
 	arm(t, r, podTrigger(tConnect, func(t *pb.NodeTrigger) {
 		t.ConnectFailure, t.Capture = pb.NodeConnectFailureKind_NODE_CONNECT_FAILURE_KIND_ANY, &pb.NodeTriggerCapture{}
 	}))
-	now := time.Since(bootWall())
+	now := sinceBoot()
 	f.mu.Lock()
 	f.aggs = []bpf.NodeAggregate{failed(bpf.NodeConnectFailure, 9, 1, now, now)}
 	f.mu.Unlock()

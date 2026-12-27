@@ -169,7 +169,7 @@ func (f *fake) Close() error {
 
 func record(kind bpf.NodeKind, cgroup uint64) bpf.NodeRecord {
 	r := bpf.NodeRecord{
-		Kind: kind, CgroupID: cgroup, Boot: time.Since(bootWall()), PID: 4, Comm: "x\xff", Path: "/bin/x",
+		Kind: kind, CgroupID: cgroup, Boot: sinceBoot(), PID: 4, Comm: "x\xff", Path: "/bin/x",
 		Local: netip.MustParseAddrPort("10.0.0.1:0"), Remote: netip.MustParseAddrPort("192.0.2.9:443"),
 	}
 	if kind == bpf.NodeAccept {
@@ -355,7 +355,7 @@ func TestExecSaysWhetherItsFileCameAfterTheContainer(t *testing.T) {
 		{"no file read", time.Time{}, 100 * time.Second, nil},
 	} {
 		rec.FileChanged, rec.NamespaceBoot = c.changed, c.nsBoot
-		got := event(rec, own, boot).GetExec().FileChangedAfterStart
+		got := event(rec, own, &clock{base: boot, eras: []era{{}}}).GetExec().FileChangedAfterStart
 		if (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
 			t.Errorf("%s: %v", c.name, got)
 		}

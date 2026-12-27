@@ -304,7 +304,7 @@ func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
 	}
 	r.armMu.Lock()
 	defer r.armMu.Unlock()
-	r.dropExpired(time.Now())
+	r.dropExpired(r.clock.now())
 	r.mu.Lock()
 	n, off := len(r.armed), r.rings[failures] == nil
 	r.mu.Unlock()
@@ -329,7 +329,7 @@ func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lastTrigger++
-	a.id, a.at = r.lastTrigger, time.Now()
+	a.id, a.at = r.lastTrigger, r.clock.now()
 	a.expires = a.at.Add(time.Duration(t.TtlSeconds) * time.Second)
 	r.armed = append(r.armed, a)
 	return a.id, nil
@@ -392,7 +392,7 @@ func (r *Recorder) removeArmed(gone func(*armed) bool) bool {
 // ListTriggers says what is armed.
 func (r *Recorder) ListTriggers() *pb.ListTriggersResponse {
 	r.armMu.Lock()
-	r.dropExpired(time.Now())
+	r.dropExpired(r.clock.now())
 	r.armMu.Unlock()
 	missing := r.src.Missing()
 	r.mu.Lock()
@@ -419,7 +419,7 @@ func (r *Recorder) ListTriggers() *pb.ListTriggersResponse {
 		}
 		out.Triggers = append(out.Triggers, s)
 	}
-	return out
+	return outward(r.clock, out)
 }
 
 // watchFailures turns the failure class on for a trigger, and unwatchFailures
@@ -442,7 +442,7 @@ func (r *Recorder) watchFailures() *Refusal {
 	r.src.WatchFailures(true)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.rings[failures] = r.failureRing(time.Now())
+	r.rings[failures] = r.failureRing(r.clock.now())
 	r.borrowed, r.reunit = true, true
 	return nil
 }

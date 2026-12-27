@@ -55,10 +55,10 @@ func (t *tally) add(ev *pb.NodeEvent, v *window) {
 		n = ev.Counted.Count
 	}
 	est := max(n, ev.Counted.GetEstimated())
-	first, last := span(ev)
+	first, last := times(ev)
 	in, out := uint64(0), uint64(0) // of the two whose time is known
 	for _, at := range []time.Time{first, last} {
-		if at.Before(v.from) || at.After(v.to) {
+		if !v.in(at) {
 			out++
 			continue
 		}
@@ -238,7 +238,7 @@ func (r *Recorder) named(req *pb.SummarizeRequest, events []*pb.NodeEvent) (out 
 func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb.SummarizeResponse, error) {
 	defer r.answering()()
 	wants := func(c pb.NodeEventClass) bool { return len(req.Classes) == 0 || slices.Contains(req.Classes, c) }
-	v, err := r.window(ctx, req.From, req.To, wants(core), wants(failures), nil)
+	v, err := r.window(ctx, r.asked(req.From, req.To), wants(core), wants(failures), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +336,7 @@ func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb
 			out.Workloads[n].Counts = append(out.Workloads[n].Counts, w.count(i.kind, why))
 		}
 	}
-	return out, nil
+	return outward(r.clock, out), nil
 }
 
 // count puts one kind's count on the wire, or why there is none. why is the

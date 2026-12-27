@@ -58,8 +58,6 @@ func newDNSLane(src source) *dnsLane {
 	return l
 }
 
-func sinceBoot() time.Duration { return time.Since(bootWall()) }
-
 func (l *dnsLane) read() {
 	defer close(l.done)
 	for {
@@ -187,12 +185,11 @@ func (l *dnsLane) takeDropped() uint64 {
 
 // undecided is whose names did not exist, in a window, and may yet be steps of
 // a walk.
-func (r *Recorder) undecided(from, to time.Time) (out []*pb.NodeOwner) {
-	boot := bootWall()
+func (r *Recorder) undecided(v *window) (out []*pb.NodeOwner) {
 	r.dns.mu.Lock()
 	defer r.dns.mu.Unlock()
 	r.dns.match.Held(func(f collector.DNSFailed) bool {
-		if at := boot.Add(time.Duration(f.At)); !at.Before(from) && !at.After(to) {
+		if v.in(r.clock.base.Add(time.Duration(f.At))) {
 			out = append(out, r.owners.of(f.CgroupID))
 		}
 		return true

@@ -93,7 +93,7 @@ func TestSummaryCountsByWorkload(t *testing.T) {
 	kill := record(bpf.NodeSignal, 9)
 	kill.Signal = bpf.NodeSignalInfo{Number: 9, SenderPID: 77, SenderComm: "runc", SenderCgroupID: 10}
 	f.recs <- kill
-	now := time.Since(bootWall())
+	now := sinceBoot()
 	f.mu.Lock()
 	f.aggs = []bpf.NodeAggregate{failed(bpf.NodeConnectFailure, 9, 40, now, now+time.Microsecond)}
 	f.mu.Unlock()
@@ -226,8 +226,7 @@ func TestSummaryOfAClassThatIsOff(t *testing.T) {
 func TestSummaryBoundsWhatAnEdgeCuts(t *testing.T) {
 	r, f := testRecorder(t, Options{})
 	plantPod(f)
-	boot := bootWall()
-	now := time.Since(boot)
+	boot, now := r.clock.base, sinceBoot()
 	at := func(d time.Duration) *timestamppb.Timestamp { return timestamppb.New(boot.Add(now + d)) }
 	const ms = time.Millisecond
 	time.Sleep(60 * ms)
@@ -259,8 +258,8 @@ func TestSummaryBoundsWhatAnEdgeCuts(t *testing.T) {
 func TestCountedFailuresAreFiledOnce(t *testing.T) {
 	r, f := testRecorder(t, Options{})
 	plantPod(f)
-	boot := bootWall()
-	ago := time.Since(boot) - time.Minute
+	boot := r.clock.base
+	ago := sinceBoot() - time.Minute
 	r.mu.Lock()
 	r.rings[failures].since = boot // as if it had run all along
 	r.mu.Unlock()

@@ -56,6 +56,25 @@ gRPC service of its own (`NodeRecorderService`). A client that expects
 - **The ring is packed bytes**, in segments with no pointers in them. An
   allocation per event, and the GC's headroom over it, made 64 MiB of events
   200 MiB of memory. With segments and GOGC at 20 it is 110.
+- **The recorder keeps its own time** (`clock.go`, #239): the wall clock as it
+  read at the start, moved on by the boot clock. A step of the wall clock of more
+  than the ring's age aged everything held, and evicted it: the evidence of the
+  incident it was. Set back, the last events were after "now" and left out.
+  - Rings, windows, losses, sheds and triggers compare own times. A time is
+    turned into the wall clock's, as it read at that instant, where a message is
+    sent (`outward`), and a request's window into own times (`spans`).
+    `outward` walks the message, so a new field cannot be forgotten. A file's
+    ctime and a capture's report are the wall clock's already.
+  - The kernel says when the clock was set, by cancelling a timer
+    (`TFD_TIMER_CANCEL_ON_SET`), so nothing polls for it. The readings made each
+    second and at each request are the fallback.
+  - Both clocks are slewed together. Only a step moves one against the other, so
+    what is past the measurement's error is one.
+  - A clock set back reads the same times twice, and a window by them is both. The
+    first pass may be from before the ring, and then the window is incomplete:
+    which of the two was meant is not known.
+  - What it cannot say: the clock's steps from before the recorder started, and
+    an event in the instant between a step and its notice.
 - **A hook that does not attach is a gap**, and the probe `partial`. Every
   kprobe is one (#210), so node mode is always `partial` for `commit_creds`.
 - **The cost:** `bench/nodeload/run.sh`,
@@ -84,6 +103,12 @@ On the arm64 dev host (7.3), 17 of 17. Each rule undone fails its own check:
 - every `commit_creds` recorded: 12 changes that changed nothing.
 
 No flush passes there by luck, and fails `internal/node`'s tests every run.
+
+The `nodeclock` case sets the machine's clock back 100ms and forwards again. A
+program that ran just before is in the dump, the ones before, between and after
+have the times the clock read, and a window by those times holds its own. The
+kernel matrix sets its VMs' clocks on by an hour between the plants and the dump:
+past the ring's age, which no selftest does to the machine it runs on.
 
 ### Node mode stays within a budget, and says what that cost (#220)
 
