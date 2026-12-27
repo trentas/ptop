@@ -341,8 +341,12 @@ fails, a timeout. `node_event` is the cause, by a closed set of classes
   - *A storm costs so much and no more:* 2,000 lines a second are read. What the
     kernel overwrites meanwhile, and what is still to be read when somebody asks,
     is `LOST` for the classes of the log and for no other.
-  - *A line's time* is on the log's clock, which stops in a suspend. The shortest
-    distance seen from the machine's is taken, so it is good to 0.1s. The log is
+  - *A line's time* is on the log's clock, which stops in a suspend and which NTP
+    does not touch. So it is compared with `CLOCK_MONOTONIC_RAW`, and a line was
+    written after the log was last found empty and before it was read. It is good
+    to 0.1s, late and never early. Compared with the boot clock, which NTP bends
+    by 200µs a second on one host, lines came out before the window that somebody
+    opened just ahead of them: the selftest missed 2 of its 4 plants. The log is
     read before the time of asking is: a first line is timed by its reading, and
     after it would be outside the window that asked.
 - **`clock_step` is the recorder's own finding** (`clock.go`): it compares the wall
