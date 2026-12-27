@@ -75,6 +75,8 @@ type SnapshotData struct {
 	Resolver       *collector.Resolver            `json:"resolver,omitempty"`       // cumulative (#217); absent: no reading
 	TLSHandshakes  *collector.TLSHandshakes       `json:"tls_handshakes,omitempty"` // cumulative (#215); absent: no reading
 	TLSVerify      *collector.TLSVerification     `json:"tls_verification,omitempty"`
+	Modules        *collector.LoadedModules       `json:"modules,omitempty"`      // mapped executable (#290); absent: no reading
+	ConfigReads    *collector.ConfigReads         `json:"config_reads,omitempty"` // kubelet volumes (#245)
 	NetConns       []collector.NetConn            `json:"network_connections"`
 	NetErrors      []collector.NetError           `json:"network_errors"`
 	MemStats       collector.MemStats             `json:"memory"`
@@ -144,6 +146,8 @@ func buildSnapshot(m Model) Snapshot {
 			Resolver:       m.Resolver,
 			TLSHandshakes:  lastOf(m.TLSTrail),
 			TLSVerify:      m.TLSVerify,
+			Modules:        m.Modules,
+			ConfigReads:    m.Configs,
 			CaptureCost:    nonZero(m.Cost.last, m.Cost.last.Timestamp.IsZero()),
 			IOLost:         nonZero(m.IOLost, m.IOLost == collector.IORingLost{}),
 			LifecycleLost:  nonZero(m.LifecycleLost, m.LifecycleLost.RingLost+m.LifecycleLost.Untracked == 0),

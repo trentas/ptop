@@ -214,6 +214,22 @@ columns.
   Go is not measured. Without them an empty list reads as "no TLS".
 - With ECH the name is marked: it can be a cover.
 
+### F6, the files behind the process (#333)
+
+`c` switches F6 between the descriptors and the files the target runs from.
+
+- **What is no longer the file on disk comes first**, then what was loaded after
+  the attach. "replaced or removed" is one state: the mapping does not say which.
+- **An empty column says why.** A build-id is "none" or "not readable"; the summary
+  line says when a package database was not read.
+- **The config files have a panel only where there is a kubelet volume.** A key is
+  "opened" and never "applied", and a volume with no replacement seen says from
+  when: one before the watch is unknown.
+- **The timeline compares inventories by path and count.** By build-id, one read
+  late looked like a module unloaded and another loaded. One entry a reading: a
+  runtime loads fifty at once.
+- `/` filters by path and package here. Over the descriptors it cycles types.
+
 ### What the capture costs and lost (#334)
 
 - **The status bar says the cost from 1% of the target's CPU**, or from half of

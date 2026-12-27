@@ -111,6 +111,9 @@ func TestDNSNoSource(t *testing.T) {
 	if got := view(failed("resolver")); !strings.Contains(got, "resolver calls not measured: ") || !strings.Contains(got, "168") && !strings.Contains(got, "queries") {
 		t.Errorf("the queries alone:\n%s", got)
 	}
+	if got := view(Model{cfg: Config{NoEBPF: true}}); !strings.Contains(got, "disabled: --no-ebpf") {
+		t.Errorf("the flag is not named:\n%s", got)
+	}
 	if got := view(Model{dnsSource: "eBPF", resolverSource: "eBPF"}); !strings.Contains(got, "(measuring…)") {
 		t.Errorf("before a reading:\n%s", got)
 	}

@@ -167,6 +167,11 @@ type ResolverMsg collector.Resolver
 type TLSHandshakesMsg collector.TLSHandshakes
 type TLSVerificationMsg collector.TLSVerification
 
+// ModulesMsg is the files mapped executable (#290), ConfigReadsMsg the mounted
+// config files the target opened (#245). Each is the whole of it.
+type ModulesMsg collector.LoadedModules
+type ConfigReadsMsg collector.ConfigReads
+
 // exportTickMsg fires periodically when continuous export is ON.
 type exportTickMsg time.Time
 
@@ -255,6 +260,11 @@ type Model struct {
 	TLSTrail  trail[collector.TLSHandshakes]
 	TLSVerify *collector.TLSVerification // nil: no reading yet
 	showTLS   bool
+
+	// F6's other half (#333): view_files.go. nil: no reading yet.
+	Modules   *collector.LoadedModules
+	Configs   *collector.ConfigReads
+	showFiles bool
 
 	// UI state
 	ActiveTab int
@@ -816,6 +826,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case DNSMsg:
 		return m.applyDNS(collector.DNS(v)), m.waitBus()
 
+	case ModulesMsg:
+		return m.applyModules(collector.LoadedModules(v)), m.waitBus()
+
+	case ConfigReadsMsg:
+		return m.applyConfigs(collector.ConfigReads(v)), m.waitBus()
+
 	case TLSHandshakesMsg:
 		m.TLSTrail = m.TLSTrail.add(v.Timestamp, collector.TLSHandshakes(v))
 		return m, m.waitBus()
@@ -977,7 +993,11 @@ func (m Model) renderFrame() string {
 	case TabIO:
 		content = renderIOView(m, contentW, contentH)
 	case TabFD:
-		content = renderFDView(m, contentW, contentH)
+		if m.showFiles {
+			content = renderFilesView(m, contentW, contentH)
+		} else {
+			content = renderFDView(m, contentW, contentH)
+		}
 	case TabTimeline:
 		content = renderTimelineView(m, contentW, contentH)
 	case TabDNS:
@@ -1163,6 +1183,7 @@ func (m *Model) simHost(at time.Time) {
 	m.simPeers(at, up)
 	m.simDNS(at, up)
 	m.simTLS(at, up)
+	m.simFiles(at)
 	n := uint64(up * 2)
 	*m = m.applyGoPauses(collector.GoPauses{Timestamp: at, Count: n, SumNs: n * 90e3, Buckets: []uint64{0, 0, 0, 0, 0, 0, n, 0}})
 }
@@ -1805,6 +1826,10 @@ func busMsg(v interface{}) tea.Msg {
 		return TLSHandshakesMsg(t)
 	case collector.TLSVerification:
 		return TLSVerificationMsg(t)
+	case collector.LoadedModules:
+		return ModulesMsg(t)
+	case collector.ConfigReads:
+		return ConfigReadsMsg(t)
 	case collector.SignalEvent:
 		return SignalMsg(t)
 	case collector.TLSPayload:
@@ -1947,6 +1972,8 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.offCPUSource, m.OffCPU, m.OffCPUWin = "", nil, offCPUWindow{}
 	case collector.SubsystemDNS:
 		m.dnsSource, m.DNSTrail = "", trail[collector.DNS]{}
+	case collector.SubsystemModules:
+		m.modulesSource, m.Modules = "", nil
 	case collector.SubsystemResolver:
 		m.resolverSource, m.Resolver = "", nil
 	case collector.SubsystemTLSMeta:
@@ -1974,7 +2001,7 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.usingMockSyscalls, m.syscallsSource, m.SyscallCounts, m.SyscallRows = true, "", nil, nil
 	case collector.SubsystemIO:
 		m.usingMockIOFiles, m.ioFilesSource = true, ""
-		m.IOStats.TopFiles, m.IOStats.LatencyBuckets, m.IOLost = nil, nil, collector.IORingLost{}
+		m.IOStats.TopFiles, m.IOStats.LatencyBuckets, m.IOLost, m.Configs = nil, nil, collector.IORingLost{}, nil
 	case collector.SubsystemNetwork:
 		m.usingMockNet, m.netSource, m.NetConns, m.NetThroughput = true, "", nil, collector.NetThroughputSample{}
 		m.PeerTrail = trail[peerReading]{}

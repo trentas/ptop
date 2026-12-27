@@ -74,6 +74,9 @@ func (m Model) notRunning(probe, source, needs string) (string, bool) {
 	if why, off := m.probeOff(probe); off {
 		return why, true
 	}
+	if m.cfg.NoEBPF && strings.HasPrefix(needs, "needs eBPF") {
+		return "disabled: --no-ebpf", true
+	}
 	return needs, true
 }
 

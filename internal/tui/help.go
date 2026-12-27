@@ -129,7 +129,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		row("Ctrl+U", "Clear what's being typed"),
 		"",
 		sectionTitle.Render("State"),
-		row("c", "F3: connections or peers · F8: DNS or TLS"),
+		row("c", "F3: connections or peers · F6: fds or loaded files · F8: DNS or TLS"),
 		row("p, Space", "Pause / resume the display"),
 		row("?", "Open / close this screen"),
 		row("q, Ctrl+C", "Quit"),
@@ -235,7 +235,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 			"needs eBPF + a Go target"),
 		statusRowProbe("jvmpause", collector.SubsystemJVMPause, m.pauseSource(collector.SubsystemJVMPause),
 			"needs eBPF + a JVM target"),
-		// The files mapped executable (#290): /proc, never simulated, no panel.
+		// The files mapped executable (#290), F6: /proc.
 		statusRowProbe("modules", collector.SubsystemModules, m.modulesSource,
 			"read from /proc/<pid>/maps, Linux only"),
 		// The view is one consumer of the collector bus (#71), never the only

@@ -200,6 +200,7 @@ ptop/
 │       ├── offcpu_window.go       F4's asleep time over the last readings, by reason and site (#325)
 │       ├── view_io.go             F5
 │       ├── view_fd.go             F6
+│       ├── view_files.go          F6's other half: loaded modules, mounted config files (#333)
 │       ├── view_tls.go            F8's other half: handshakes, certificate checks, HTTP in the clear (#332)
 │       ├── view_dns.go            F8: DNS queries by outcome, failed names, resolver calls (#331)
 │       ├── view_timeline.go       F7

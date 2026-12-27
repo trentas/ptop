@@ -89,6 +89,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		switch m.ActiveTab {
 		case TabNetwork:
 			m.showPeers = !m.showPeers
+		case TabFD:
+			m.showFiles = !m.showFiles
 		case TabDNS:
 			m.showTLS = !m.showTLS
 		}
@@ -108,7 +110,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		// In F6, if the substring filter is empty, first `/` cycles types
 		// (legacy behavior for quick ergonomics). When a filter is active
 		// or in other views, opens input mode.
-		if m.ActiveTab == TabFD && m.filter == "" {
+		if m.ActiveTab == TabFD && !m.showFiles && m.filter == "" {
 			for i, f := range fdFilters {
 				if f == m.FDFilter {
 					m.FDFilter = fdFilters[(i+1)%len(fdFilters)]

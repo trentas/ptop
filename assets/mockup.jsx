@@ -918,6 +918,33 @@ function TimelineView({ data }) {
   );
 }
 
+// F6's other half (#333), on the key c. The files that are no longer the ones on
+// disk come first; the second box is there only with kubelet volumes.
+function FilesView() {
+  const body={ padding:"4px 12px", fontSize:9 };
+  const mods=[["replaced or removed","/usr/lib/x86_64-linux-gnu/libssl.so.3","–","4f1c7a90be22","amber"],["","/app/server","–","9d02e1c4ab8f","muted"],["","/usr/lib/x86_64-linux-gnu/libc.so.6","libc6 2.36-9+deb12u9","c289da5071a3","muted"]];
+  const row=(r,k)=><div key={k} style={{ display:"flex", gap:8, color:COLORS[r[4]] }}><span style={{ width:110 }}>{r[0]}</span><span style={{ flex:1 }}>{r[1]}</span><span style={{ width:150 }}>{r[2]}</span><span style={{ width:80 }}>{r[3]}</span></div>;
+  return (
+    <div style={{ display:"flex", flexDirection:"column", flex:1, gap:1, overflow:"hidden", padding:1 }}>
+      <Box title="▸ Loaded modules · c file descriptors" flex={2}><div style={body}>
+        <div><span style={{ color:COLORS.bright }}>3</span> loaded · <span style={{ color:COLORS.amber }}>1 no longer the file on disk</span></div>
+        {row(["","PATH","PACKAGE","BUILD-ID","muted"],"h")}{mods.map(row)}
+      </div></Box>
+      <Box title="▸ Mounted config files" flex={1}><div style={body}>
+        <div><span style={{ color:COLORS.bright }}>app-config</span> configmap at /etc/app · <span style={{ color:COLORS.cyan }}>replaced 1×, last by 12:04:10</span></div>
+        <div>&nbsp; app.yaml <span style={{ color:COLORS.green }}>opened since the last replacement</span> · 2 opens, last 12:04:12</div>
+        <div>&nbsp; limits.yaml <span style={{ color:COLORS.amber }}>NOT opened since the last replacement</span> · 1 open, last 12:03:50</div>
+      </div></Box>
+    </div>
+  );
+}
+
+function DescriptorsView({ data }) {
+  const [files,setFiles]=useState(false);
+  useEffect(()=>{ const f=e=>{ if(e.key==="c") setFiles(v=>!v); }; window.addEventListener("keydown",f); return ()=>window.removeEventListener("keydown",f); },[]);
+  return files ? <FilesView/> : <FDView data={data}/>;
+}
+
 // F8 (#331): what became of the queries on port 53. A search list's steps are
 // NXDOMAIN answers that were no failure: a row of their own, muted.
 function DNSView() {
@@ -1005,7 +1032,7 @@ export default function App() {
       case "network":  return <NetworkView  data={data}/>;
       case "threads":  return <ThreadView   data={data}/>;
       case "io":       return <IOView       data={data}/>;
-      case "fd":       return <FDView       data={data}/>;
+      case "fd":       return <DescriptorsView data={data}/>;
       case "timeline": return <TimelineView data={data}/>;
       case "dns":      return <LookupsView/>;
       default:         return <OverviewView data={data}/>;
