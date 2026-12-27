@@ -31,6 +31,10 @@ import (
 // of a container, and one of those mounted a proc over its host's.
 const initMark = "KERNELMATRIX_INIT"
 
+// setsClock lets the node row set the machine's clock. The VM's init asks for
+// it: the clock is nobody else's there.
+var setsClock bool
+
 func isVMInit(pid int, mark string) bool { return pid == 1 && mark == "1" }
 
 func main() {
@@ -54,6 +58,7 @@ func main() {
 	check := flag.Bool("check", false, "with -merge: fail when the committed matrix differs, and write nothing")
 	delta := flag.String("delta", "", "print what changed from this matrix to the committed one, for the release notes")
 	image := flag.String("image", "", "print the pinned image of this series")
+	flag.BoolVar(&setsClock, "setclock", false, "set this machine's clock on by an hour, and back, in the node row: for a VM of run.sh's")
 	flag.Parse()
 
 	var err error

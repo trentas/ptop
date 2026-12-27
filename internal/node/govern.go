@@ -162,7 +162,7 @@ func (r *Recorder) spent() spent {
 // shed takes units off. Their time off begins before the detach and ends after
 // the attach, so that nothing they missed is outside.
 func (r *Recorder) shed(units []shedUnit, why pb.NodeShedReason, use usage) {
-	now := time.Now()
+	now := r.clock.now()
 	r.mu.Lock()
 	for _, u := range units {
 		s := shed{unit: u, from: now, reason: why}
@@ -206,7 +206,7 @@ func (r *Recorder) restore(u shedUnit) error {
 	r.mu.Lock()
 	for i := range r.sheds {
 		if s := &r.sheds[i]; s.unit.name == u.name && s.to.IsZero() {
-			s.to = time.Now()
+			s.to = r.clock.now()
 			if slices.Contains(u.hooks, bpf.NodeHookDNS) {
 				s.to = s.to.Add(collector.DNSTimeout)
 			}

@@ -431,7 +431,7 @@ func initCell() error {
 	}
 	// In a process of its own, started now: cilium/ebpf's rlimit package reads
 	// /proc before main runs, and keeps what it found.
-	cmd := exec.Command("/proc/self/exe", "-cell", "/tmp/out/cell.json", "-kernel", kernel, "-wait", wait, "-only", only,
+	cmd := exec.Command("/proc/self/exe", "-cell", "/tmp/out/cell.json", "-kernel", kernel, "-wait", wait, "-only", only, "-setclock",
 		"-ctarget", t.c, "-java", t.java, "-classes", t.classes)
 	cmd.Env = append(os.Environ(), "TMPDIR=/tmp", "PATH=/usr/sbin:/usr/bin:/sbin:/bin")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr

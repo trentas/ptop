@@ -133,6 +133,7 @@ ptop/
 │   │   ├── class.go               the event classes, and every kind: its class, its hook, or that no ptop records it yet (#234)
 │   │   ├── owner.go               a cgroup id → host, container or pod: the kernel's mkdir records, and a walk for the older ones
 │   │   ├── ring.go                the events held, by bytes and by age, and since when all of them are; one ring a class
+│   │   ├── clock.go               the recorder's own time, which a step of the wall clock does not move, and the wall clock's on the wire (#239)
 │   │   ├── recorder.go            the read loop, the counted failures filed, the losses placed in time, a window's dump
 │   │   ├── dns.go                 the DNS queries that failed, counted by interval as the kernel counts connections (#237)
 │   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)

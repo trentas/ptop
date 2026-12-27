@@ -192,7 +192,7 @@ func (o *owners) watchOOM() {
 	if o.root == "" {
 		return
 	}
-	o.oom = oom.New(o.root, func() uint64 { return uint64(time.Since(bootWall())) })
+	o.oom = oom.New(o.root, func() uint64 { return uint64(sinceBoot()) })
 	for _, c := range o.byID {
 		o.oom.Baseline(c.owner.CgroupPath)
 	}

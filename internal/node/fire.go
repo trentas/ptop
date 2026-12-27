@@ -175,11 +175,11 @@ func (r *Recorder) collect(f *fire, past []event1) {
 	select {
 	case <-r.stop:
 		return
-	case <-time.After(time.Until(f.to) + time.Millisecond):
+	case <-time.After(f.to.Sub(r.clock.now()) + time.Millisecond):
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
 	defer cancel()
-	v, err := r.window(ctx, timestamppb.New(f.from), timestamppb.New(f.to), false, true, func(open []event1) {
+	v, err := r.window(ctx, func(time.Time) []span { return []span{{f.from, f.to}} }, false, true, func(open []event1) {
 		f.open = false
 		kept = append(append(kept, f.live...), open...)
 		f.live = nil
@@ -241,7 +241,7 @@ func (r *Recorder) kept(req *pb.DumpRequest) (*pb.DumpHeader, []event1, error) {
 	case f.dropped:
 		return nil, nil, &Refusal{"NOT_FOUND", fmt.Sprintf("the window of fire %d was dropped", f.id)}
 	case f.window == nil:
-		return nil, nil, &Refusal{"NOT_READY", fmt.Sprintf("the window of fire %d ends at %s", f.id, f.to.UTC().Format(time.RFC3339))}
+		return nil, nil, &Refusal{"NOT_READY", fmt.Sprintf("the window of fire %d ends at %s", f.id, r.clock.wall(f.to).UTC().Format(time.RFC3339))}
 	}
 	if len(req.Kinds) == 0 {
 		return f.window, f.events, nil
@@ -277,7 +277,7 @@ func (r *Recorder) WatchFires(ctx context.Context, after uint64, send func(*pb.N
 			held[f.id] = true
 			was, known := sent[f.id]
 			if f.id > after && (!known || !was && f.ready()) {
-				out = append(out, f.wire())
+				out = append(out, outward(r.clock, f.wire()))
 				sent[f.id] = f.ready()
 			}
 		}

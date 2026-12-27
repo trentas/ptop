@@ -102,7 +102,7 @@ func (r *Recorder) startCapture(f *fire) {
 		f.capture, f.detail = pb.NodeCaptureOutcome_NODE_CAPTURE_OUTCOME_SKIPPED_BUDGET, why
 		return
 	}
-	target, err := captureTarget(f.event)
+	target, err := captureTarget(f.event, r.clock.base)
 	if err != nil {
 		f.capture, f.detail = pb.NodeCaptureOutcome_NODE_CAPTURE_OUTCOME_FAILED, err.Error()
 		if errors.Is(err, errProcessGone) {
@@ -135,7 +135,7 @@ func (r *Recorder) startCapture(f *fire) {
 		switch {
 		case report == nil:
 			f.capture, f.detail = pb.NodeCaptureOutcome_NODE_CAPTURE_OUTCOME_FAILED, err.Error()
-			if _, gone := captureTarget(f.event); errors.Is(gone, errProcessGone) {
+			if _, gone := captureTarget(f.event, r.clock.base); errors.Is(gone, errProcessGone) {
 				f.capture = pb.NodeCaptureOutcome_NODE_CAPTURE_OUTCOME_SKIPPED_PROCESS_GONE
 			}
 		case c.overrun:
@@ -154,10 +154,10 @@ func (r *Recorder) startCapture(f *fire) {
 var errProcessGone = errors.New("the process has ended")
 
 // captureTarget names what a capture is of: the event's process, or its cgroup
-// where the event has none.
-func captureTarget(ev *pb.NodeEvent) ([]string, error) {
+// where the event has none. boot is the machine's, on the event's time.
+func captureTarget(ev *pb.NodeEvent, boot time.Time) ([]string, error) {
 	if pid := ev.GetProcess().GetPid(); pid != 0 {
-		if err := sameProcess(pid, ev.Time.AsTime()); err != nil {
+		if err := sameProcess(pid, ev.Time.AsTime().Sub(boot)); err != nil {
 			return nil, err
 		}
 		return []string{"--pid", strconv.Itoa(int(pid))}, nil

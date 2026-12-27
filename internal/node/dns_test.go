@@ -62,7 +62,7 @@ const (
 func dnsRecorder(t *testing.T) (*Recorder, *dnsPlant, *dnsPlant) {
 	r, f := testRecorder(t, Options{})
 	plantPod(f)
-	boot := time.Since(bootWall())
+	boot := sinceBoot()
 	for _, g := range r.rings { // it has been recording for a while
 		g.since = g.since.Add(-time.Minute)
 	}
@@ -238,7 +238,7 @@ func TestADNSFailureFiresOnceItIsTold(t *testing.T) {
 		a.at = a.at.Add(-time.Minute)
 	}
 	r.mu.Unlock()
-	pod := &dnsPlant{f: f, boot: time.Since(bootWall()), cgroup: 9, pid: 100, id: 1}
+	pod := &dnsPlant{f: f, boot: sinceBoot(), cgroup: 9, pid: 100, id: 1}
 	got := func() string {
 		_ = summarize(t, r, &pb.SummarizeRequest{})
 		by := map[uint64]int{}

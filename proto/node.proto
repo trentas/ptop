@@ -99,6 +99,9 @@ message NodeProcess {
 
 // NodeEvent is one record of the ring.
 message NodeEvent {
+  // Every time node mode sends is the wall clock's as it read at that instant.
+  // Events are in the order they happened, which a clock set back can make
+  // not the order of their times.
   google.protobuf.Timestamp time = 1;
   NodeEventKind kind = 2;
   NodeOwner owner = 3;
@@ -212,7 +215,7 @@ message NodeExec {
   google.protobuf.Timestamp file_changed = 7;
   // file_changed is after namespace_started: the file was not in the image as
   // it is now. Absent in the host's namespace, where there is no start to
-  // compare with.
+  // compare with, and where the clock was set back and leaves both possible.
   optional bool file_changed_after_start = 8;
 }
 
@@ -242,6 +245,8 @@ message NodeCreds {
 // DumpRequest asks for a window of the ring. Every filter that is set has to
 // match.
 message DumpRequest {
+  // By what the wall clock read. Set back, it read some times twice, and both
+  // are in the window: the first may be from before what the ring covers.
   google.protobuf.Timestamp from = 1; // absent: the oldest record held
   google.protobuf.Timestamp to = 2; // absent: now
   repeated string pod_uids = 3;

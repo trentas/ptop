@@ -79,7 +79,8 @@ type Options struct {
 	CaptureCommand []string
 	Build          *pb.PtopBuild
 
-	self func() (cpu time.Duration, rss uint64, ok bool) // tests: ptop's own cost
+	self    func() (cpu time.Duration, rss uint64, ok bool) // tests: ptop's own cost
+	measure func() (boot time.Time, off time.Duration)      // tests: the wall clock
 }
 
 // Recorder records until Close, and serves dumps meanwhile.
@@ -88,6 +89,7 @@ type Recorder struct {
 	src    source
 	probe  *pb.ProbeInfo
 	owners *owners
+	clock  *clock // every time below is by it
 
 	dns     *dnsLane
 	flushed chan struct{}
@@ -216,9 +218,13 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.self == nil {
 		opts.self = self
 	}
-	now := time.Now()
+	if opts.measure == nil {
+		opts.measure = measureBoot
+	}
+	clk := newClock(opts.measure)
+	now := clk.now()
 	r := &Recorder{
-		opts: opts, src: src, owners: own,
+		opts: opts, src: src, owners: own, clock: clk,
 		probe: &pb.ProbeInfo{
 			Name: bpf.NodeProbe, State: pb.ProbeState_PROBE_STATE_ACTIVE, Source: "eBPF",
 			Detail: strings.Join(append(append([]string{}, missed...), unresolved...), "; "),
@@ -238,6 +244,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	}
 	if len(missed) > 0 {
 		r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
+	}
+	if err := watchClock(r.stop, r.clock.check); err != nil {
+		fmt.Fprintf(os.Stderr, "[ptop] node: a step of the wall clock is told within a second, not at once: %v\n", err)
 	}
 	go r.read()
 	go r.watchLosses()
@@ -282,7 +291,7 @@ func (r *Recorder) read() {
 			}
 			continue
 		}
-		ev := event(rec, r.owners, bootWall())
+		ev := event(rec, r.owners, r.clock)
 		if ev == nil {
 			continue
 		}
@@ -306,7 +315,7 @@ func (r *Recorder) takeCounted(ended, open []bpf.NodeAggregate, wanted bool) (re
 	if r.rings[failures] == nil {
 		return nil
 	}
-	boot, every := bootWall(), r.src.AggInterval()
+	boot, every := r.clock.base, r.src.AggInterval()
 	take := func(a bpf.NodeAggregate, to func(*pb.NodeEvent, time.Time, []byte)) {
 		if a.Count == 0 {
 			return
@@ -349,7 +358,7 @@ func (r *Recorder) readCounted(wanted bool) (ended, open []bpf.NodeAggregate) {
 	if r.rings[failures] == nil {
 		return nil, nil
 	}
-	done := time.Since(bootWall()) - countedSettle
+	done := sinceBoot() - countedSettle
 	ended, open, err := r.src.Aggregates(done)
 	if err != nil {
 		r.aggErr.Do(func() { fmt.Fprintf(os.Stderr, "[ptop] node: reading the counted failures: %v\n", err) })
@@ -366,7 +375,9 @@ func (r *Recorder) watchLosses() {
 		select {
 		case <-r.stop:
 			return
-		case now := <-t.C:
+		case <-t.C:
+			r.clock.check()
+			now := r.clock.now()
 			r.readLosses()
 			r.aggMu.Lock()
 			r.mu.Lock()
@@ -393,7 +404,7 @@ func (r *Recorder) watchLosses() {
 func (r *Recorder) readLosses() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	lost, skipped, now := r.src.Lost(), r.src.Skipped(), time.Now()
+	lost, skipped, now := r.src.Lost(), r.src.Skipped(), r.clock.now()
 	add := func(l loss) {
 		l.after, l.before = r.lostRead, now
 		if slices.Contains(l.kinds, pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE) {
@@ -476,11 +487,11 @@ func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.
 		if err != nil {
 			return err
 		}
-		return sendDump(h, events, send)
+		return r.sendDump(h, events, send)
 	}
 	fail := slices.ContainsFunc(req.Kinds, func(k pb.NodeEventKind) bool { i, _ := kindOf(k); return i.class == failures })
 	sec := len(req.Kinds) == 0 || slices.ContainsFunc(req.Kinds, func(k pb.NodeEventKind) bool { i, _ := kindOf(k); return i.class == core })
-	v, err := r.window(ctx, req.From, req.To, sec, fail, nil)
+	v, err := r.window(ctx, r.asked(req.From, req.To), sec, fail, nil)
 	if err != nil {
 		return err
 	}
@@ -488,7 +499,7 @@ func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.
 	if err != nil {
 		return err
 	}
-	return sendDump(h, picked, send)
+	return r.sendDump(h, picked, send)
 }
 
 // header is what a dump of v says it covers, and the events it sends.
@@ -542,8 +553,8 @@ func (r *Recorder) header(v *window, req *pb.DumpRequest) (*pb.DumpHeader, []eve
 	return h, picked, nil
 }
 
-func sendDump(h *pb.DumpHeader, picked []event1, send func(*pb.DumpResponse) error) error {
-	if err := send(&pb.DumpResponse{Kind: &pb.DumpResponse_Header{Header: h}}); err != nil {
+func (r *Recorder) sendDump(h *pb.DumpHeader, picked []event1, send func(*pb.DumpResponse) error) error {
+	if err := send(&pb.DumpResponse{Kind: &pb.DumpResponse_Header{Header: outward(r.clock, h)}}); err != nil {
 		return err
 	}
 	for _, e := range picked {
@@ -551,7 +562,7 @@ func sendDump(h *pb.DumpHeader, picked []event1, send func(*pb.DumpResponse) err
 		if err := proto.Unmarshal(e.msg, ev); err != nil {
 			return err
 		}
-		if err := send(&pb.DumpResponse{Kind: &pb.DumpResponse_Event{Event: ev}}); err != nil {
+		if err := send(&pb.DumpResponse{Kind: &pb.DumpResponse_Event{Event: outward(r.clock, ev)}}); err != nil {
 			return err
 		}
 	}

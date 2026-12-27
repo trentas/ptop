@@ -25,9 +25,10 @@ var eventKinds = map[bpf.NodeKind]pb.NodeEventKind{
 	bpf.NodeDNSFailure:     pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE,
 }
 
-// event puts a record on the wire's terms. boot is when the machine booted, on
-// the wall clock. Nil for a kind this build does not know.
-func event(rec bpf.NodeRecord, own *owners, boot time.Time) *pb.NodeEvent {
+// event puts a record on the wire's terms, but for its times, which are clk's
+// own until it is sent. Nil for a kind this build does not know.
+func event(rec bpf.NodeRecord, own *owners, clk *clock) *pb.NodeEvent {
+	boot := clk.base
 	kind, ok := eventKinds[rec.Kind]
 	if !ok {
 		return nil
@@ -53,8 +54,7 @@ func event(rec bpf.NodeRecord, own *owners, boot time.Time) *pb.NodeEvent {
 			started := boot.Add(rec.NamespaceBoot)
 			x.NamespaceStarted = timestamppb.New(started)
 			if x.FileChanged != nil {
-				after := rec.FileChanged.After(started)
-				x.FileChangedAfterStart = &after
+				x.FileChangedAfterStart = clk.after(rec.FileChanged, started, boot.Add(rec.Boot))
 			}
 		}
 		ev.Detail = &pb.NodeEvent_Exec{Exec: x}
@@ -98,7 +98,8 @@ func event(rec bpf.NodeRecord, own *owners, boot time.Time) *pb.NodeEvent {
 	return ev
 }
 
-// counted is failures counted together, on the wire's terms.
+// counted is failures counted together, as event has them. boot is the
+// machine's, on the own time.
 func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Time) *pb.NodeEvent {
 	at := func(d time.Duration) *timestamppb.Timestamp { return timestamppb.New(boot.Add(d)) }
 	ev := &pb.NodeEvent{

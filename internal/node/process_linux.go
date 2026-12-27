@@ -17,8 +17,8 @@ const initPIDNamespace = 0xEFFFFFFC
 const userHZ = 100 // USER_HZ, on both architectures
 
 // sameProcess checks that pid, as the kernel numbers it, names here the
-// process it was at a time.
-func sameProcess(pid uint32, at time.Time) error {
+// process it was at a time since the boot.
+func sameProcess(pid uint32, at time.Duration) error {
 	var st unix.Stat_t
 	if err := unix.Stat("/proc/self/ns/pid", &st); err != nil || st.Ino != initPIDNamespace {
 		return errors.New("ptop does not run in the host's pid namespace, and cannot name the process")
@@ -31,7 +31,7 @@ func sameProcess(pid uint32, at time.Time) error {
 	if err != nil {
 		return fmt.Errorf("process %d: %w", pid, err)
 	}
-	if started := bootWall().Add(time.Duration(ticks) * time.Second / userHZ); started.After(at.Add(time.Second)) {
+	if started := time.Duration(ticks) * time.Second / userHZ; started > at+time.Second {
 		return errProcessGone // the pid is another's now
 	}
 	return nil

@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/trentas/ptop/internal/kernelmatrix"
 	"github.com/trentas/ptop/internal/node"
 	pb "github.com/trentas/ptop/pkg/streampb"
@@ -55,6 +57,16 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cg.Fd()), Cloneflags: syscall.CLONE_NEWPID}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return row, fmt.Errorf("the container: %w: %s", err, out)
+	}
+
+	// An hour on, everything planted is older than the ring keeps, by the wall
+	// clock (#239).
+	if setsClock {
+		if err := stepClock(time.Hour); err != nil {
+			return row, fmt.Errorf("setting the clock: %w", err)
+		}
+		defer stepClock(-time.Hour)
+		fmt.Fprintf(os.Stderr, "kernelmatrix: %s: the clock was set on by an hour before the dump\n", nodeRow)
 	}
 
 	missing := map[string]bool{"old exec": true, "dropped exec": true, "connect": true, "accept": true, "cred": true,
@@ -232,4 +244,10 @@ func runNodePlant(peer string) error {
 		_ = c.Close()
 	}
 	return nil
+}
+
+// stepClock adds to the machine's clock, in whole seconds.
+func stepClock(by time.Duration) error {
+	_, err := unix.Adjtimex(&unix.Timex{Modes: unix.ADJ_SETOFFSET, Time: unix.Timeval{Sec: int64(by / time.Second)}})
+	return err
 }

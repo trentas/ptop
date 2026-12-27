@@ -940,6 +940,9 @@ func (x *NodeProcess) GetParentComm() string {
 // NodeEvent is one record of the ring.
 type NodeEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every time node mode sends is the wall clock's as it read at that instant.
+	// Events are in the order they happened, which a clock set back can make
+	// not the order of their times.
 	Time  *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
 	Kind  NodeEventKind          `protobuf:"varint,2,opt,name=kind,proto3,enum=ptop.v1.NodeEventKind" json:"kind,omitempty"`
 	Owner *NodeOwner             `protobuf:"bytes,3,opt,name=owner,proto3" json:"owner,omitempty"`
@@ -1668,7 +1671,7 @@ type NodeExec struct {
 	FileChanged *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=file_changed,json=fileChanged,proto3" json:"file_changed,omitempty"`
 	// file_changed is after namespace_started: the file was not in the image as
 	// it is now. Absent in the host's namespace, where there is no start to
-	// compare with.
+	// compare with, and where the clock was set back and leaves both possible.
 	FileChangedAfterStart *bool `protobuf:"varint,8,opt,name=file_changed_after_start,json=fileChangedAfterStart,proto3,oneof" json:"file_changed_after_start,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
@@ -1941,7 +1944,9 @@ func (x *NodeCreds) GetEffectiveCaps() uint64 {
 // DumpRequest asks for a window of the ring. Every filter that is set has to
 // match.
 type DumpRequest struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// By what the wall clock read. Set back, it read some times twice, and both
+	// are in the window: the first may be from before what the ring covers.
 	From         *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"` // absent: the oldest record held
 	To           *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`     // absent: now
 	PodUids      []string               `protobuf:"bytes,3,rep,name=pod_uids,json=podUids,proto3" json:"pod_uids,omitempty"`
