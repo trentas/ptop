@@ -87,6 +87,9 @@ func (r *Recorder) govern() {
 		r.room = room{level: level, known: true}
 		r.room.free, r.room.pct = g.free()
 		r.mu.Unlock()
+		if b.Reading != nil {
+			b.Reading(u.programs+u.ptop+u.capture, level)
+		}
 		prev = now
 
 		switch {

@@ -24,6 +24,7 @@ func TestPacer(t *testing.T) {
 	acquirePacer()
 	acquirePacer()
 	first := paceFor(cpus)
+	at := pacing.last[cpus[0]].at
 	if len(first) != len(cpus) {
 		t.Fatalf("%d readings for %d CPUs", len(first), len(cpus))
 	}
@@ -41,7 +42,7 @@ func TestPacer(t *testing.T) {
 	}
 	releasePacer()
 	time.Sleep(paceFresh())
-	if got := paceFor(cpus[:1]); len(got) != 1 || got[0] == first[0] {
+	if got := paceFor(cpus[:1]); len(got) != 1 || !pacing.last[cpus[0]].at.After(at) { // two rounds can read the same
 		t.Errorf("a stale reading was served: %+v", got)
 	}
 	releasePacer()

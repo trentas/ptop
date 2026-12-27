@@ -21,6 +21,9 @@ type Budget struct {
 	// Tests run the clock faster.
 	Every    time.Duration // between readings
 	Cooldown time.Duration // the shortest time a shed hook stays off
+	// Reading, if set, is told each reading the budget was held to, in % of a
+	// core, and how many units are off after it.
+	Reading func(pct float64, off int)
 }
 
 const (

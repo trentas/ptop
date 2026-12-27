@@ -322,7 +322,8 @@ func checkStartupServe(g *grader, axis, bin string, m treeMembership) {
 
 	t := d.GetTotal()
 	g.within(axis, claim("sleeping is the back-off's, the child's and the last nap"), t.GetSleepingNs(), 400*time.Millisecond, lens(s["backoff"])+lens(s["childnap"]))
-	g.within(axis, claim("waiting for the child is its nap"), t.GetOther().GetChildNs(), 80*time.Millisecond, s["child"][0].len())
+	g.within(axis, claim("waiting for the child is what was left of its nap"), t.GetOther().GetChildNs(),
+		time.Duration(s["childnap"][0].to-s["child"][0].from), s["child"][0].len())
 	g.within(axis, claim("waiting for a caller is what the client made it wait"), t.GetOther().GetAcceptNs(),
 		time.Duration(r.called.from-s["accept"][0].from)-startupSlack, time.Duration(r.called.to-s["accept"][0].from))
 	g.within(axis, claim("on a CPU: the burner, and the rest by the process's own clock"), t.GetOnCpuNs(),
