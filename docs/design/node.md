@@ -361,6 +361,8 @@ fails, a timeout. `node_event` is the cause, by a closed set of classes
   So a clock that moves with no call, a virtual machine's after a pause, is told
   too. Two kprobes say who: `do_settimeofday64`, and `do_adjtimex` with
   `ADJ_SETOFFSET`; the calls that read the clock or change its pace end there.
+  Their record also says when: the notice of a step comes after it, over 20ms at
+  times on the CI's machines, and what ran between had the time of before.
   They run before the clock moves and may be refused, so they are no event: the
   process is named if it alone was about to set the clock between two looks at it.
 - **Links come from a routing socket** (`links.go`) in the network namespace of pid

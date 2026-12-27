@@ -468,6 +468,7 @@ const (
 )
 
 func (r *Recorder) setting(rec bpf.NodeRecord) {
+	r.clock.setting(r.clock.base.Add(rec.Boot))
 	s := setter{at: r.clock.base.Add(rec.Boot), proc: process(rec), owner: r.owners.of(rec.CgroupID)}
 	r.mu.Lock()
 	defer r.mu.Unlock()
