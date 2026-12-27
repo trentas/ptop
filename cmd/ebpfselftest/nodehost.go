@@ -116,6 +116,12 @@ func hostSay(n *pb.NodeHostEventCount) string {
 	if n.Count != nil {
 		s = strconv.FormatUint(*n.Count, 10)
 	}
+	if n.AtLeast != nil {
+		s += fmt.Sprintf(" at least %d", *n.AtLeast)
+	}
+	if n.AtMost != nil {
+		s += fmt.Sprintf(" at most %d", *n.AtMost)
+	}
 	for _, r := range n.Rows {
 		s += fmt.Sprintf(", %d of [%v]", r.Count, r.Event)
 	}
@@ -332,6 +338,7 @@ func checkNodeLog(g *grader, axis, badName, goodName, mnt string, rec *node.Reco
 	rows = rowsOf(n, goodName)
 	g.check(axis, "its error is not counted again from the log", len(rows) == 1 && rows[0].Count == 1, "1 of "+goodName, hostSay(n))
 
+	time.Sleep(failEvery) // ext4 said more, which no pattern knows: counts are by interval
 	summary(time.Now(), time.Now())
 	disks := time.Now()
 	for range notExt4 {

@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"os"
 	"sync"
 	"syscall"
 	"time"
@@ -27,7 +28,10 @@ type logFile interface {
 	Close() error
 }
 
-type kmsg int
+type kmsg struct {
+	polled
+	fd int
+}
 
 func openKmsg() (logFile, error) {
 	fd, err := syscall.Open("/dev/kmsg", syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
@@ -39,11 +43,15 @@ func openKmsg() (logFile, error) {
 		_ = syscall.Close(fd)
 		return nil, err
 	}
-	return kmsg(fd), nil
+	p, err := newPolled(fd, "/dev/kmsg")
+	if err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+	return kmsg{p, fd}, nil
 }
 
-func (k kmsg) Read(b []byte) (int, error) { return syscall.Read(int(k), b) }
-func (k kmsg) Close() error               { return syscall.Close(int(k)) }
+func (k kmsg) Read(b []byte) (int, error) { return syscall.Read(k.fd, b) }
 
 // logLane reads the kernel's log and counts its lines by class. No text of one
 // leaves it.
@@ -112,10 +120,13 @@ func (l *logLane) start() (why string) {
 
 func (l *logLane) stop() {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.file != nil {
-		_ = l.file.Close()
-	}
+	f := l.file
+	defer func() {
+		l.mu.Unlock()
+		if f != nil { // it waits for a read that wants mu
+			_ = f.Close()
+		}
+	}()
 	l.file, l.next, l.behind, l.timed = nil, 0, false, false
 	clear(l.rows)
 	clear(l.ro)
@@ -256,22 +267,66 @@ func (l *logLane) state() (why string, behind bool) {
 	return l.why, l.behind
 }
 
-// polled is a file that can be waited for.
-type polled interface{ fd() int }
-
-func fdOf(f any) int {
-	if p, ok := f.(polled); ok {
-		return p.fd()
-	}
-	return -1
+// polled is a file that can be waited for: by Go's own poller. With a poll(2) of
+// its own instead, the notice of a clock that was set came late at times.
+type polled struct {
+	f *os.File
+	c syscall.RawConn
 }
 
-func (k kmsg) fd() int { return int(k) }
+// newPolled takes a file descriptor that does not block.
+func newPolled(fd int, name string) (polled, error) {
+	f := os.NewFile(uintptr(fd), name)
+	c, err := f.SyscallConn()
+	return polled{f, c}, err
+}
 
-func (l *logLane) fd() int {
+func (p polled) Close() error { return p.f.Close() }
+
+// wait calls read, and again each time there is more, until it found something
+// or the time is over.
+func (p polled) wait(most time.Duration, read func() bool) error {
+	if err := p.f.SetReadDeadline(time.Now().Add(most)); err != nil {
+		return err
+	}
+	return p.c.Read(func(uintptr) bool { return read() })
+}
+
+// waitFor is wait of a file that has it. Any other is read once the time is
+// over.
+func (r *Recorder) waitFor(f any, most time.Duration, read func() bool) (some bool) {
+	found := func() bool { some = read(); return some }
+	if p, ok := f.(interface {
+		wait(time.Duration, func() bool) error
+	}); ok {
+		if err := p.wait(most, found); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			return some
+		}
+	}
+	r.pause(most)
+	return found()
+}
+
+func (r *Recorder) pause(d time.Duration) {
+	select {
+	case <-r.stop:
+	case <-time.After(d):
+	}
+}
+
+func (r *Recorder) stopped() bool {
+	select {
+	case <-r.stop:
+		return true
+	default:
+		return false
+	}
+}
+
+func (l *logLane) opened() logFile {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return fdOf(l.file)
+	return l.file
 }
 
 // watchLog reads the log until the recorder ends. It wakes for a line, so that
@@ -279,26 +334,9 @@ func (l *logLane) fd() int {
 // storm wakes it once each logEvery.
 func (r *Recorder) watchLog() {
 	defer r.log.stop()
-	for due := time.Now(); ; {
-		wait, fd := time.Until(due), -1
-		if wait <= 0 {
-			wait, fd = logEvery, r.log.fd()
-		}
-		if fd >= 0 {
-			waitRead(wait, fd)
-		} else {
-			select {
-			case <-r.stop:
-			case <-time.After(wait):
-			}
-		}
-		select {
-		case <-r.stop:
-			return
-		default:
-		}
-		if now := time.Now(); !now.Before(due) && r.log.read(logBatch) {
-			due = now.Add(logEvery)
+	for !r.stopped() {
+		if r.waitFor(r.log.opened(), logEvery, func() bool { return r.log.read(logBatch) }) {
+			r.pause(logEvery)
 		}
 	}
 }
