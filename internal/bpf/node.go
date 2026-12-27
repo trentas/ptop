@@ -79,6 +79,8 @@ var nodeHooks = []nodeHook{
 	{NodeHookFSError, "handle_node_fs_error", "ext4", "ext4_error", "no filesystem's error is seen", true},
 	{NodeHookHungTask, "handle_node_hung_task", "", "", "no hung task is seen", true},
 	{NodeHookMachineCheck, "handle_node_machine_check", "mce", "mce_record", "no machine check is seen", true},
+	{NodeHookClockSet, "handle_node_clock_set", "", "", "who sets the clock is not always known", false},
+	{NodeHookClockAdjust, "handle_node_clock_adjust", "", "", "who sets the clock is not always known", false},
 }
 
 // wanted reports whether opts asks for a hook. NodeHookTCP's program is

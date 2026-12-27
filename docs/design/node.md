@@ -345,6 +345,22 @@ fails, a timeout. `node_event` is the cause, by a closed set of classes
     distance seen from the machine's is taken, so it is good to 0.1s. The log is
     read before the time of asking is: a first line is timed by its reading, and
     after it would be outside the window that asked.
+- **`clock_step` is the recorder's own finding** (`clock.go`): it compares the wall
+  clock with the machine's anyway, and the kernel cancels a timer at each step.
+  So a clock that moves with no call, a virtual machine's after a pause, is told
+  too. Two kprobes say who: `do_settimeofday64`, and `do_adjtimex` with
+  `ADJ_SETOFFSET`; the calls that read the clock or change its pace end there.
+  They run before the clock moves and may be refused, so they are no event: the
+  process is named if it alone was about to set the clock between two looks at it.
+- **Links come from a routing socket** (`links.go`) in the network namespace of pid
+  1, which ptop enters on a thread that ends there.
+  - The kernel tells of a carrier once a second at most. Its counters say how
+    often it went and came between two messages.
+  - `veth` is left out: a pod's comes and goes with the pod. A bridge's messages
+    of its ports have the same type and do not say the kind, so family 0 alone is
+    read.
+  - A full socket is a loss for the two classes, and every link is asked for
+    again.
 - **`fs_readonly` has two sources.** ext4 and btrfs say it in the log. From 6.12 to
   6.14 ext4 stops writes and the mount table goes on saying `rw`. Of the others,
   and of a remount by hand, the mount table of pid 1 is compared every 10s, by
@@ -357,6 +373,8 @@ fails, a timeout. `node_event` is the cause, by a closed set of classes
   - a hung task is told again at every check: the count is of reports;
   - a request the kernel marks quiet, and an error of a device with no requests
     (device mapper, md), are not told: the disk under it is;
+  - a clock slewed, however far; and two steps between two looks that undo each
+    other;
   - no machine check has been planted. The hook is attached and its layout
     checked; what it counts is tested on a record made by hand.
 
@@ -367,7 +385,8 @@ detector set to a second for five, and compares with the kernel's own count
 (`hung_task_detect_count`). It plants nothing where `hung_task_panic` is set. At
 last the ext4 remounts itself read-only, the kernel refuses to mount a disk with
 no ext4, and a program writes the same words to `/dev/kmsg`, which must count
-nowhere and appear in no answer.
+nowhere and appear in no answer. A dummy interface is taken down and up under an
+armed trigger, with a `veth` beside it. The `nodeclock` case grades both steps.
 
 ### A trigger keeps the evidence of what comes and goes (#235)
 
@@ -375,7 +394,7 @@ A client arms a condition on one pod or cgroup (`Arm`), and when it happens
 ptop keeps the window around it and may capture the process. It adds no hook:
 conditions are evaluated on the events node mode reads anyway.
 
-- **A closed set, and a refusal has a name.** Six kinds are evaluated: `exit`,
+- **A closed set, and a refusal has a name.** Seven kinds are evaluated: `node_event` (below), `exit`,
   `signal_received`, `oom_kill`, `connect_failure`, `reset_received`,
   `dns_failure`. The rest
   of the issue's table is in the enum and refused, `UNSUPPORTED`; `ListTriggers`
@@ -393,6 +412,10 @@ conditions are evaluated on the events node mode reads anyway.
   - The same row is read again and again. What has fired already is told by its
     last occurrence on the kernel's clock. On the wall clock it moved by
     microseconds a reading, and one failure fired twice.
+- **`node_event` is the machine's** (#239), and the only kind whose scope is `node`.
+  It takes one class, no capture, since there is no process to capture, and keeps
+  the window of every workload: what they suffered is the evidence. A class whose
+  detector is off is refused.
 - **The window is kept by copying, not by pinning.** At the fire, the ring's
   events of the window are taken. From then to its end each event that is filed
   goes to the open windows too, and what is still being counted is read as it

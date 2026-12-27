@@ -278,10 +278,15 @@ const (
 	// A disk did not answer a command in its time. One that then fails is a
 	// BLOCK_IO_ERROR too.
 	NodeHostEventClass_NODE_HOST_EVENT_CLASS_STORAGE_TIMEOUT NodeHostEventClass = 9 // device: a disk, or an ATA port
-	// No ptop records these yet.
-	NodeHostEventClass_NODE_HOST_EVENT_CLASS_CLOCK_STEP NodeHostEventClass = 10
-	NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_DOWN  NodeHostEventClass = 11
-	NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_UP    NodeHostEventClass = 12
+	// The wall clock was set, by more than the microseconds ptop's comparison of
+	// it with the machine's own takes. It has the process that was about to set
+	// it, and its owner, where one was seen: the clock of a virtual machine that
+	// was paused moves by itself.
+	NodeHostEventClass_NODE_HOST_EVENT_CLASS_CLOCK_STEP NodeHostEventClass = 10 // step_ns, command
+	// An interface of the machine lost its carrier, or was taken down; and has
+	// both again. Those between the machine and a pod (veth) are left out.
+	NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_DOWN NodeHostEventClass = 11 // device, taken_down
+	NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_UP   NodeHostEventClass = 12 // device
 	// A line of the kernel's log at error level or worse that is none of these.
 	// What a program wrote to the log is not the kernel's, and is not counted.
 	NodeHostEventClass_NODE_HOST_EVENT_CLASS_UNCLASSIFIED NodeHostEventClass = 13
@@ -503,6 +508,8 @@ const (
 	NodeTriggerKind_NODE_TRIGGER_KIND_CONNECT_FAILURE NodeTriggerKind = 4 // connect_failure
 	NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED  NodeTriggerKind = 5 // reset_phase
 	NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE     NodeTriggerKind = 8 // dns_failure
+	// One of the machine's own. The only condition that is no workload's.
+	NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT NodeTriggerKind = 13 // host_class; scope node, and no capture
 	// No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
 	NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR   NodeTriggerKind = 6
 	NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW NodeTriggerKind = 7
@@ -510,7 +517,6 @@ const (
 	NodeTriggerKind_NODE_TRIGGER_KIND_LATENCY_ABOVE   NodeTriggerKind = 10
 	NodeTriggerKind_NODE_TRIGGER_KIND_PACKET_DROP     NodeTriggerKind = 11
 	NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR      NodeTriggerKind = 12
-	NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT      NodeTriggerKind = 13
 	NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED       NodeTriggerKind = 14
 )
 
@@ -524,13 +530,13 @@ var (
 		4:  "NODE_TRIGGER_KIND_CONNECT_FAILURE",
 		5:  "NODE_TRIGGER_KIND_RESET_RECEIVED",
 		8:  "NODE_TRIGGER_KIND_DNS_FAILURE",
+		13: "NODE_TRIGGER_KIND_NODE_EVENT",
 		6:  "NODE_TRIGGER_KIND_SYSCALL_ERROR",
 		7:  "NODE_TRIGGER_KIND_ACCEPT_OVERFLOW",
 		9:  "NODE_TRIGGER_KIND_BLOCKED_WAIT",
 		10: "NODE_TRIGGER_KIND_LATENCY_ABOVE",
 		11: "NODE_TRIGGER_KIND_PACKET_DROP",
 		12: "NODE_TRIGGER_KIND_LIMIT_NEAR",
-		13: "NODE_TRIGGER_KIND_NODE_EVENT",
 		14: "NODE_TRIGGER_KIND_THROTTLED",
 	}
 	NodeTriggerKind_value = map[string]int32{
@@ -541,13 +547,13 @@ var (
 		"NODE_TRIGGER_KIND_CONNECT_FAILURE": 4,
 		"NODE_TRIGGER_KIND_RESET_RECEIVED":  5,
 		"NODE_TRIGGER_KIND_DNS_FAILURE":     8,
+		"NODE_TRIGGER_KIND_NODE_EVENT":      13,
 		"NODE_TRIGGER_KIND_SYSCALL_ERROR":   6,
 		"NODE_TRIGGER_KIND_ACCEPT_OVERFLOW": 7,
 		"NODE_TRIGGER_KIND_BLOCKED_WAIT":    9,
 		"NODE_TRIGGER_KIND_LATENCY_ABOVE":   10,
 		"NODE_TRIGGER_KIND_PACKET_DROP":     11,
 		"NODE_TRIGGER_KIND_LIMIT_NEAR":      12,
-		"NODE_TRIGGER_KIND_NODE_EVENT":      13,
 		"NODE_TRIGGER_KIND_THROTTLED":       14,
 	}
 )
@@ -1490,8 +1496,11 @@ type NodeHostEvent struct {
 	Thread        string                 `protobuf:"bytes,6,opt,name=thread,proto3" json:"thread,omitempty"`         // the blocked thread's name
 	Tid           uint32                 `protobuf:"varint,7,opt,name=tid,proto3" json:"tid,omitempty"`              // 0 in a summary
 	Cpu           *uint32                `protobuf:"varint,8,opt,name=cpu,proto3,oneof" json:"cpu,omitempty"`
-	Bank          *uint32                `protobuf:"varint,9,opt,name=bank,proto3,oneof" json:"bank,omitempty"`            // which of the CPU's units reported it
-	Corrected     *bool                  `protobuf:"varint,10,opt,name=corrected,proto3,oneof" json:"corrected,omitempty"` // false: it could not be
+	Bank          *uint32                `protobuf:"varint,9,opt,name=bank,proto3,oneof" json:"bank,omitempty"`                             // which of the CPU's units reported it
+	Corrected     *bool                  `protobuf:"varint,10,opt,name=corrected,proto3,oneof" json:"corrected,omitempty"`                  // false: it could not be
+	StepNs        int64                  `protobuf:"zigzag64,11,opt,name=step_ns,json=stepNs,proto3" json:"step_ns,omitempty"`              // negative: backwards
+	Command       string                 `protobuf:"bytes,12,opt,name=command,proto3" json:"command,omitempty"`                             // of the process that set the clock
+	TakenDown     *bool                  `protobuf:"varint,13,opt,name=taken_down,json=takenDown,proto3,oneof" json:"taken_down,omitempty"` // false: it lost its carrier
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1592,6 +1601,27 @@ func (x *NodeHostEvent) GetBank() uint32 {
 func (x *NodeHostEvent) GetCorrected() bool {
 	if x != nil && x.Corrected != nil {
 		return *x.Corrected
+	}
+	return false
+}
+
+func (x *NodeHostEvent) GetStepNs() int64 {
+	if x != nil {
+		return x.StepNs
+	}
+	return 0
+}
+
+func (x *NodeHostEvent) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *NodeHostEvent) GetTakenDown() bool {
+	if x != nil && x.TakenDown != nil {
+		return *x.TakenDown
 	}
 	return false
 }
@@ -2714,7 +2744,7 @@ type NodeLoss struct {
 	// Or, past a thousand losses, the oldest ones merged across kinds, which
 	// leave the window incomplete.
 	Kind    NodeEventKind `protobuf:"varint,3,opt,name=kind,proto3,enum=ptop.v1.NodeEventKind" json:"kind,omitempty"`
-	Records uint64        `protobuf:"varint,4,opt,name=records,proto3" json:"records,omitempty"`
+	Records uint64        `protobuf:"varint,4,opt,name=records,proto3" json:"records,omitempty"` // 0: how many is not known
 	// Runs of the kind's program the kernel skipped, because it was already
 	// running on that CPU: each may be an event missed, or none.
 	SkippedRuns bool `protobuf:"varint,5,opt,name=skipped_runs,json=skippedRuns,proto3" json:"skipped_runs,omitempty"`
@@ -4142,12 +4172,13 @@ func (x *NodeDnsFields) GetQueryType() string {
 type NodeTrigger struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Kind  NodeTriggerKind        `protobuf:"varint,1,opt,name=kind,proto3,enum=ptop.v1.NodeTriggerKind" json:"kind,omitempty"`
-	// Whose. One of the two.
+	// Whose. One of the three.
 	//
 	// Types that are valid to be assigned to Scope:
 	//
 	//	*NodeTrigger_CgroupId
 	//	*NodeTrigger_PodUid
+	//	*NodeTrigger_Node
 	Scope          isNodeTrigger_Scope    `protobuf_oneof:"scope"`
 	ExitCause      NodeExitCause          `protobuf:"varint,4,opt,name=exit_cause,json=exitCause,proto3,enum=ptop.v1.NodeExitCause" json:"exit_cause,omitempty"`
 	Signal         string                 `protobuf:"bytes,5,opt,name=signal,proto3" json:"signal,omitempty"` // "SIGSEGV"; one of those NODE_EVENT_KIND_SIGNAL lists
@@ -4165,6 +4196,7 @@ type NodeTrigger struct {
 	// as a trigger needs it. Otherwise such a condition is refused, COLLECTOR_OFF.
 	EnableCollectors bool               `protobuf:"varint,14,opt,name=enable_collectors,json=enableCollectors,proto3" json:"enable_collectors,omitempty"`
 	DnsFailure       NodeDnsFailureKind `protobuf:"varint,15,opt,name=dns_failure,json=dnsFailure,proto3,enum=ptop.v1.NodeDnsFailureKind" json:"dns_failure,omitempty"`
+	HostClass        NodeHostEventClass `protobuf:"varint,17,opt,name=host_class,json=hostClass,proto3,enum=ptop.v1.NodeHostEventClass" json:"host_class,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -4229,6 +4261,15 @@ func (x *NodeTrigger) GetPodUid() string {
 		}
 	}
 	return ""
+}
+
+func (x *NodeTrigger) GetNode() bool {
+	if x != nil {
+		if x, ok := x.Scope.(*NodeTrigger_Node); ok {
+			return x.Node
+		}
+	}
+	return false
 }
 
 func (x *NodeTrigger) GetExitCause() NodeExitCause {
@@ -4315,6 +4356,13 @@ func (x *NodeTrigger) GetDnsFailure() NodeDnsFailureKind {
 	return NodeDnsFailureKind_NODE_DNS_FAILURE_KIND_UNSPECIFIED
 }
 
+func (x *NodeTrigger) GetHostClass() NodeHostEventClass {
+	if x != nil {
+		return x.HostClass
+	}
+	return NodeHostEventClass_NODE_HOST_EVENT_CLASS_UNSPECIFIED
+}
+
 type isNodeTrigger_Scope interface {
 	isNodeTrigger_Scope()
 }
@@ -4327,9 +4375,17 @@ type NodeTrigger_PodUid struct {
 	PodUid string `protobuf:"bytes,3,opt,name=pod_uid,json=podUid,proto3,oneof"`
 }
 
+type NodeTrigger_Node struct {
+	// The machine, with NODE_TRIGGER_KIND_NODE_EVENT alone. The window kept is
+	// of every workload.
+	Node bool `protobuf:"varint,16,opt,name=node,proto3,oneof"`
+}
+
 func (*NodeTrigger_CgroupId) isNodeTrigger_Scope() {}
 
 func (*NodeTrigger_PodUid) isNodeTrigger_Scope() {}
+
+func (*NodeTrigger_Node) isNodeTrigger_Scope() {}
 
 // NodeTriggerCapture asks for a capture as the trigger fires: of the process,
 // or of its cgroup when the event names none.
@@ -5075,7 +5131,7 @@ const file_node_proto_rawDesc = "" +
 	"query_type\x18\x04 \x01(\tR\tqueryType\x12\x1a\n" +
 	"\bresolver\x18\x05 \x01(\tR\bresolver\x12\x12\n" +
 	"\x04name\x18\x06 \x01(\tR\x04name\x12!\n" +
-	"\fname_omitted\x18\a \x01(\bR\vnameOmitted\"\xca\x02\n" +
+	"\fname_omitted\x18\a \x01(\bR\vnameOmitted\"\xb0\x03\n" +
 	"\rNodeHostEvent\x121\n" +
 	"\x05class\x18\x01 \x01(\x0e2\x1b.ptop.v1.NodeHostEventClassR\x05class\x12\x16\n" +
 	"\x06device\x18\x02 \x01(\tR\x06device\x12\x1e\n" +
@@ -5089,11 +5145,16 @@ const file_node_proto_rawDesc = "" +
 	"\x03cpu\x18\b \x01(\rH\x00R\x03cpu\x88\x01\x01\x12\x17\n" +
 	"\x04bank\x18\t \x01(\rH\x01R\x04bank\x88\x01\x01\x12!\n" +
 	"\tcorrected\x18\n" +
-	" \x01(\bH\x02R\tcorrected\x88\x01\x01B\x06\n" +
+	" \x01(\bH\x02R\tcorrected\x88\x01\x01\x12\x17\n" +
+	"\astep_ns\x18\v \x01(\x12R\x06stepNs\x12\x18\n" +
+	"\acommand\x18\f \x01(\tR\acommand\x12\"\n" +
+	"\n" +
+	"taken_down\x18\r \x01(\bH\x03R\ttakenDown\x88\x01\x01B\x06\n" +
 	"\x04_cpuB\a\n" +
 	"\x05_bankB\f\n" +
 	"\n" +
-	"_corrected\"\xc5\x01\n" +
+	"_correctedB\r\n" +
+	"\v_taken_down\"\xc5\x01\n" +
 	"\bNodeExit\x12+\n" +
 	"\x06status\x18\x01 \x01(\v2\x13.ptop.v1.ExitStatusR\x06status\x12\x1d\n" +
 	"\n" +
@@ -5336,11 +5397,12 @@ const file_node_proto_rawDesc = "" +
 	"\x05rcode\x18\x02 \x01(\tR\x05rcode\x12\x14\n" +
 	"\x05errno\x18\x03 \x01(\tR\x05errno\x12\x1d\n" +
 	"\n" +
-	"query_type\x18\x04 \x01(\tR\tqueryType\"\xe5\x05\n" +
+	"query_type\x18\x04 \x01(\tR\tqueryType\"\xb7\x06\n" +
 	"\vNodeTrigger\x12,\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x18.ptop.v1.NodeTriggerKindR\x04kind\x12\x1d\n" +
 	"\tcgroup_id\x18\x02 \x01(\x04H\x00R\bcgroupId\x12\x19\n" +
-	"\apod_uid\x18\x03 \x01(\tH\x00R\x06podUid\x125\n" +
+	"\apod_uid\x18\x03 \x01(\tH\x00R\x06podUid\x12\x14\n" +
+	"\x04node\x18\x10 \x01(\bH\x00R\x04node\x125\n" +
 	"\n" +
 	"exit_cause\x18\x04 \x01(\x0e2\x16.ptop.v1.NodeExitCauseR\texitCause\x12\x16\n" +
 	"\x06signal\x18\x05 \x01(\tR\x06signal\x12H\n" +
@@ -5358,7 +5420,9 @@ const file_node_proto_rawDesc = "" +
 	"\acapture\x18\r \x01(\v2\x1b.ptop.v1.NodeTriggerCaptureR\acapture\x12+\n" +
 	"\x11enable_collectors\x18\x0e \x01(\bR\x10enableCollectors\x12<\n" +
 	"\vdns_failure\x18\x0f \x01(\x0e2\x1b.ptop.v1.NodeDnsFailureKindR\n" +
-	"dnsFailureB\a\n" +
+	"dnsFailure\x12:\n" +
+	"\n" +
+	"host_class\x18\x11 \x01(\x0e2\x1b.ptop.v1.NodeHostEventClassR\thostClassB\a\n" +
 	"\x05scopeB\x13\n" +
 	"\x11_cooldown_secondsB\x0e\n" +
 	"\f_pre_secondsB\x0f\n" +
@@ -5487,15 +5551,15 @@ const file_node_proto_rawDesc = "" +
 	"\x1aNODE_TRIGGER_KIND_OOM_KILL\x10\x03\x12%\n" +
 	"!NODE_TRIGGER_KIND_CONNECT_FAILURE\x10\x04\x12$\n" +
 	" NODE_TRIGGER_KIND_RESET_RECEIVED\x10\x05\x12!\n" +
-	"\x1dNODE_TRIGGER_KIND_DNS_FAILURE\x10\b\x12#\n" +
+	"\x1dNODE_TRIGGER_KIND_DNS_FAILURE\x10\b\x12 \n" +
+	"\x1cNODE_TRIGGER_KIND_NODE_EVENT\x10\r\x12#\n" +
 	"\x1fNODE_TRIGGER_KIND_SYSCALL_ERROR\x10\x06\x12%\n" +
 	"!NODE_TRIGGER_KIND_ACCEPT_OVERFLOW\x10\a\x12\"\n" +
 	"\x1eNODE_TRIGGER_KIND_BLOCKED_WAIT\x10\t\x12#\n" +
 	"\x1fNODE_TRIGGER_KIND_LATENCY_ABOVE\x10\n" +
 	"\x12!\n" +
 	"\x1dNODE_TRIGGER_KIND_PACKET_DROP\x10\v\x12 \n" +
-	"\x1cNODE_TRIGGER_KIND_LIMIT_NEAR\x10\f\x12 \n" +
-	"\x1cNODE_TRIGGER_KIND_NODE_EVENT\x10\r\x12\x1f\n" +
+	"\x1cNODE_TRIGGER_KIND_LIMIT_NEAR\x10\f\x12\x1f\n" +
 	"\x1bNODE_TRIGGER_KIND_THROTTLED\x10\x0e*\x9b\x01\n" +
 	"\rNodeExitCause\x12\x1f\n" +
 	"\x1bNODE_EXIT_CAUSE_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -5730,39 +5794,40 @@ var file_node_proto_depIdxs = []int32{
 	10,  // 101: ptop.v1.NodeTrigger.reset_phase:type_name -> ptop.v1.NodeResetPhase
 	48,  // 102: ptop.v1.NodeTrigger.capture:type_name -> ptop.v1.NodeTriggerCapture
 	9,   // 103: ptop.v1.NodeTrigger.dns_failure:type_name -> ptop.v1.NodeDnsFailureKind
-	47,  // 104: ptop.v1.ArmRequest.trigger:type_name -> ptop.v1.NodeTrigger
-	59,  // 105: ptop.v1.ListTriggersResponse.recorder_started:type_name -> google.protobuf.Timestamp
-	55,  // 106: ptop.v1.ListTriggersResponse.triggers:type_name -> ptop.v1.NodeTriggerStatus
-	6,   // 107: ptop.v1.ListTriggersResponse.supported:type_name -> ptop.v1.NodeTriggerKind
-	6,   // 108: ptop.v1.ListTriggersResponse.unsupported:type_name -> ptop.v1.NodeTriggerKind
-	47,  // 109: ptop.v1.NodeTriggerStatus.trigger:type_name -> ptop.v1.NodeTrigger
-	59,  // 110: ptop.v1.NodeTriggerStatus.armed_at:type_name -> google.protobuf.Timestamp
-	59,  // 111: ptop.v1.NodeTriggerStatus.expires_at:type_name -> google.protobuf.Timestamp
-	5,   // 112: ptop.v1.NodeTriggerStatus.not_watched:type_name -> ptop.v1.NodeCountAbsence
-	58,  // 113: ptop.v1.WatchFiresResponse.fire:type_name -> ptop.v1.NodeTriggerFire
-	47,  // 114: ptop.v1.NodeTriggerFire.trigger:type_name -> ptop.v1.NodeTrigger
-	59,  // 115: ptop.v1.NodeTriggerFire.fired_at:type_name -> google.protobuf.Timestamp
-	14,  // 116: ptop.v1.NodeTriggerFire.event:type_name -> ptop.v1.NodeEvent
-	28,  // 117: ptop.v1.NodeTriggerFire.window:type_name -> ptop.v1.DumpHeader
-	11,  // 118: ptop.v1.NodeTriggerFire.capture:type_name -> ptop.v1.NodeCaptureOutcome
-	66,  // 119: ptop.v1.NodeTriggerFire.report:type_name -> ptop.v1.CaptureReport
-	26,  // 120: ptop.v1.NodeRecorderService.Dump:input_type -> ptop.v1.DumpRequest
-	33,  // 121: ptop.v1.NodeRecorderService.Summarize:input_type -> ptop.v1.SummarizeRequest
-	49,  // 122: ptop.v1.NodeRecorderService.Arm:input_type -> ptop.v1.ArmRequest
-	51,  // 123: ptop.v1.NodeRecorderService.Disarm:input_type -> ptop.v1.DisarmRequest
-	53,  // 124: ptop.v1.NodeRecorderService.ListTriggers:input_type -> ptop.v1.ListTriggersRequest
-	56,  // 125: ptop.v1.NodeRecorderService.WatchFires:input_type -> ptop.v1.WatchFiresRequest
-	27,  // 126: ptop.v1.NodeRecorderService.Dump:output_type -> ptop.v1.DumpResponse
-	34,  // 127: ptop.v1.NodeRecorderService.Summarize:output_type -> ptop.v1.SummarizeResponse
-	50,  // 128: ptop.v1.NodeRecorderService.Arm:output_type -> ptop.v1.ArmResponse
-	52,  // 129: ptop.v1.NodeRecorderService.Disarm:output_type -> ptop.v1.DisarmResponse
-	54,  // 130: ptop.v1.NodeRecorderService.ListTriggers:output_type -> ptop.v1.ListTriggersResponse
-	57,  // 131: ptop.v1.NodeRecorderService.WatchFires:output_type -> ptop.v1.WatchFiresResponse
-	126, // [126:132] is the sub-list for method output_type
-	120, // [120:126] is the sub-list for method input_type
-	120, // [120:120] is the sub-list for extension type_name
-	120, // [120:120] is the sub-list for extension extendee
-	0,   // [0:120] is the sub-list for field type_name
+	3,   // 104: ptop.v1.NodeTrigger.host_class:type_name -> ptop.v1.NodeHostEventClass
+	47,  // 105: ptop.v1.ArmRequest.trigger:type_name -> ptop.v1.NodeTrigger
+	59,  // 106: ptop.v1.ListTriggersResponse.recorder_started:type_name -> google.protobuf.Timestamp
+	55,  // 107: ptop.v1.ListTriggersResponse.triggers:type_name -> ptop.v1.NodeTriggerStatus
+	6,   // 108: ptop.v1.ListTriggersResponse.supported:type_name -> ptop.v1.NodeTriggerKind
+	6,   // 109: ptop.v1.ListTriggersResponse.unsupported:type_name -> ptop.v1.NodeTriggerKind
+	47,  // 110: ptop.v1.NodeTriggerStatus.trigger:type_name -> ptop.v1.NodeTrigger
+	59,  // 111: ptop.v1.NodeTriggerStatus.armed_at:type_name -> google.protobuf.Timestamp
+	59,  // 112: ptop.v1.NodeTriggerStatus.expires_at:type_name -> google.protobuf.Timestamp
+	5,   // 113: ptop.v1.NodeTriggerStatus.not_watched:type_name -> ptop.v1.NodeCountAbsence
+	58,  // 114: ptop.v1.WatchFiresResponse.fire:type_name -> ptop.v1.NodeTriggerFire
+	47,  // 115: ptop.v1.NodeTriggerFire.trigger:type_name -> ptop.v1.NodeTrigger
+	59,  // 116: ptop.v1.NodeTriggerFire.fired_at:type_name -> google.protobuf.Timestamp
+	14,  // 117: ptop.v1.NodeTriggerFire.event:type_name -> ptop.v1.NodeEvent
+	28,  // 118: ptop.v1.NodeTriggerFire.window:type_name -> ptop.v1.DumpHeader
+	11,  // 119: ptop.v1.NodeTriggerFire.capture:type_name -> ptop.v1.NodeCaptureOutcome
+	66,  // 120: ptop.v1.NodeTriggerFire.report:type_name -> ptop.v1.CaptureReport
+	26,  // 121: ptop.v1.NodeRecorderService.Dump:input_type -> ptop.v1.DumpRequest
+	33,  // 122: ptop.v1.NodeRecorderService.Summarize:input_type -> ptop.v1.SummarizeRequest
+	49,  // 123: ptop.v1.NodeRecorderService.Arm:input_type -> ptop.v1.ArmRequest
+	51,  // 124: ptop.v1.NodeRecorderService.Disarm:input_type -> ptop.v1.DisarmRequest
+	53,  // 125: ptop.v1.NodeRecorderService.ListTriggers:input_type -> ptop.v1.ListTriggersRequest
+	56,  // 126: ptop.v1.NodeRecorderService.WatchFires:input_type -> ptop.v1.WatchFiresRequest
+	27,  // 127: ptop.v1.NodeRecorderService.Dump:output_type -> ptop.v1.DumpResponse
+	34,  // 128: ptop.v1.NodeRecorderService.Summarize:output_type -> ptop.v1.SummarizeResponse
+	50,  // 129: ptop.v1.NodeRecorderService.Arm:output_type -> ptop.v1.ArmResponse
+	52,  // 130: ptop.v1.NodeRecorderService.Disarm:output_type -> ptop.v1.DisarmResponse
+	54,  // 131: ptop.v1.NodeRecorderService.ListTriggers:output_type -> ptop.v1.ListTriggersResponse
+	57,  // 132: ptop.v1.NodeRecorderService.WatchFires:output_type -> ptop.v1.WatchFiresResponse
+	127, // [127:133] is the sub-list for method output_type
+	121, // [121:127] is the sub-list for method input_type
+	121, // [121:121] is the sub-list for extension type_name
+	121, // [121:121] is the sub-list for extension extendee
+	0,   // [0:121] is the sub-list for field type_name
 }
 
 func init() { file_node_proto_init() }
@@ -5806,6 +5871,7 @@ func file_node_proto_init() {
 	file_node_proto_msgTypes[35].OneofWrappers = []any{
 		(*NodeTrigger_CgroupId)(nil),
 		(*NodeTrigger_PodUid)(nil),
+		(*NodeTrigger_Node)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

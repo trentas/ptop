@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/trentas/ptop/internal/bpf"
 	"github.com/trentas/ptop/pkg/collector"
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
@@ -50,6 +51,7 @@ var supportedTriggers = []pb.NodeTriggerKind{
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_CONNECT_FAILURE,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT,
 }
 
 func unsupportedTriggers() (out []pb.NodeTriggerKind) {
@@ -144,7 +146,7 @@ func CheckTrigger(req *pb.ArmRequest) (*pb.NodeTrigger, *Refusal) {
 	}
 	switch s := t.Scope.(type) {
 	case nil:
-		return nil, refuse("MISSING_SCOPE", "a trigger is armed for one pod_uid or cgroup_id")
+		return nil, refuse("MISSING_SCOPE", "a trigger is armed for one pod_uid or cgroup_id, or a node_event for the node")
 	case *pb.NodeTrigger_CgroupId:
 		if s.CgroupId == 0 {
 			return nil, refuse("MISSING_SCOPE", "cgroup_id is 0")
@@ -153,6 +155,19 @@ func CheckTrigger(req *pb.ArmRequest) (*pb.NodeTrigger, *Refusal) {
 		if s.PodUid == "" {
 			return nil, refuse("MISSING_SCOPE", "pod_uid is empty")
 		}
+	case *pb.NodeTrigger_Node:
+		if !s.Node {
+			return nil, refuse("MISSING_SCOPE", "node is false")
+		}
+	}
+	if ofNode := t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT; ofNode != t.GetNode() {
+		if ofNode {
+			return nil, refuse("INVALID_PARAMETER", "%s is the machine's: its scope is node", triggerName(t.Kind))
+		}
+		return nil, refuse("INVALID_PARAMETER", "%s is a workload's: its scope is a pod_uid or cgroup_id", triggerName(t.Kind))
+	}
+	if t.GetNode() && t.Capture != nil {
+		return nil, refuse("INVALID_PARAMETER", "a node_event is no process's, and has no capture")
 	}
 	if t.TtlSeconds == 0 {
 		return nil, refuse("MISSING_TTL", "ttl_seconds is mandatory, %d at most", int(maxTTL.Seconds()))
@@ -214,6 +229,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_CONNECT_FAILURE: {"connect_failure"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED:  {"reset_phase"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE:     {"dns_failure"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT:      {"host_class"},
 	}[t.Kind]
 	exitSignal := t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT && t.ExitCause == pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL
 	for _, p := range []struct {
@@ -225,6 +241,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		{"connect_failure", t.ConnectFailure != 0, pb.NodeConnectFailureKind_name[int32(t.ConnectFailure)] != ""},
 		{"reset_phase", t.ResetPhase != 0, pb.NodeResetPhase_name[int32(t.ResetPhase)] != ""},
 		{"dns_failure", t.DnsFailure != 0, pb.NodeDnsFailureKind_name[int32(t.DnsFailure)] != ""},
+		{"host_class", t.HostClass != 0, pb.NodeHostEventClass_name[int32(t.HostClass)] != ""},
 	} {
 		wanted := slices.Contains(takes, p.name)
 		switch {
@@ -282,6 +299,8 @@ func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeE
 		outcome := strings.ToLower(strings.TrimPrefix(t.DnsFailure.String(), "NODE_DNS_FAILURE_KIND_"))
 		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE},
 			func(ev *pb.NodeEvent) bool { return any || ev.GetDnsFailure().GetOutcome() == outcome }
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT:
+		return []pb.NodeEventKind{nodeEvent}, func(ev *pb.NodeEvent) bool { return ev.GetHostEvent().GetClass() == t.HostClass }
 	}
 	// A reset: one that answered a SYN is a connect that failed.
 	kind := pb.NodeEventKind_NODE_EVENT_KIND_RESET
@@ -319,12 +338,13 @@ func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
 			return 0, no
 		}
 	}
-	for _, k := range a.kinds {
-		i, _ := kindOf(k)
-		if why, gone := r.src.Missing()[i.hook]; gone {
-			r.unwatchFailures()
-			return 0, refuse("UNSUPPORTED_KERNEL", "%s", why)
-		}
+	missing := r.src.Missing()
+	r.mu.Lock()
+	why, detail := r.untold(a, missing)
+	r.mu.Unlock()
+	if why != whole {
+		r.unwatchFailures()
+		return 0, refuse("UNSUPPORTED_KERNEL", "%s", detail)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -335,11 +355,30 @@ func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
 	return a.id, nil
 }
 
+// untold says why what a trigger waits for would not be seen as things are now.
+// The caller holds mu.
+func (r *Recorder) untold(a *armed, missing map[bpf.NodeHook]string) (pb.NodeCountAbsence, string) {
+	if a.t.GetNode() {
+		return r.hostNow(a.t.HostClass, missing)
+	}
+	for _, k := range a.kinds {
+		i, _ := kindOf(k)
+		if why, gone := missing[i.hook]; gone {
+			return unsupported, why
+		}
+	}
+	return whole, ""
+}
+
 // scope resolves whose events a trigger waits for. A workload that is not on
 // the node is refused: a mistyped one would wait in silence.
 func (r *Recorder) scope(a *armed) *Refusal {
 	resolved := func(o *pb.NodeOwner) bool {
 		return o.Attribution != pb.NodeAttribution_NODE_ATTRIBUTION_UNRESOLVED
+	}
+	if a.t.GetNode() {
+		a.owner, a.mine = machine, func(*pb.NodeOwner) bool { return true }
+		return nil
 	}
 	if uid := a.t.GetPodUid(); uid != "" {
 		a.mine = func(o *pb.NodeOwner) bool { return o.PodUid == uid && resolved(o) }
@@ -406,11 +445,10 @@ func (r *Recorder) ListTriggers() *pb.ListTriggersResponse {
 			TriggerId: a.id, Trigger: a.t, ArmedAt: timestamppb.New(a.at), ExpiresAt: timestamppb.New(a.expires),
 			Fires: a.fires, Exhausted: a.exhausted(),
 		}
+		if why, detail := r.untold(a, missing); why != whole {
+			s.NotWatched, s.NotWatchedDetail = why, detail
+		}
 		for _, k := range a.kinds {
-			i, _ := kindOf(k)
-			if why, gone := missing[i.hook]; gone {
-				s.NotWatched, s.NotWatchedDetail = unsupported, why
-			}
 			for _, h := range r.sheds {
 				if h.to.IsZero() && slices.Contains(h.unit.kinds, k) {
 					s.NotWatched, s.NotWatchedDetail = wasShed, "to stay within the budget"
@@ -439,7 +477,7 @@ func (r *Recorder) watchFailures() *Refusal {
 	}
 	r.owners.watchOOM()
 	r.dns.clear()
-	_ = r.log.start() // why not is in each answer
+	_, _ = r.log.start(), r.links.start() // why not is in each answer
 	r.src.WatchFailures(true)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -459,4 +497,5 @@ func (r *Recorder) unwatchFailures() {
 	r.mu.Unlock()
 	r.src.WatchFailures(false)
 	r.log.stop()
+	r.links.stop()
 }

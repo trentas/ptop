@@ -84,8 +84,9 @@ type Options struct {
 	measure func() (boot time.Time, off time.Duration)      // tests: the wall clock
 	// tests: a detector's setting in the kernel, 0 for off
 	setting func(pb.NodeHostEventClass) (value int, built bool)
-	openLog func() (logFile, error) // tests: the kernel's log
-	mounts  func() ([]byte, error)  // tests: the machine's mount table
+	openLog func() (logFile, error)    // tests: the kernel's log
+	links   func() (linkSocket, error) // tests: the machine's network interfaces
+	mounts  func() ([]byte, error)     // tests: the machine's mount table
 }
 
 // Recorder records until Close, and serves dumps meanwhile.
@@ -98,6 +99,7 @@ type Recorder struct {
 
 	dns     *dnsLane
 	log     *logLane
+	links   *linkLane
 	flushed chan struct{}
 	syncMu  sync.Mutex // one flush at a time
 	done    chan struct{}
@@ -125,6 +127,7 @@ type Recorder struct {
 	hostSince map[bpf.NodeHook]time.Time // of the hooks attached after the start
 	devicesAt time.Time                  // when the devices' names were read; watchLosses' alone
 	mounts    mountTable                 // watchLosses' alone
+	setters   []setter                   // of the wall clock, the last few
 
 	// Triggers (#235). armMu is before mu: arming and disarming, whole.
 	armMu        sync.Mutex
@@ -241,6 +244,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.openLog == nil {
 		opts.openLog = openKmsg
 	}
+	if opts.links == nil {
+		opts.links = openLinks
+	}
 	if opts.mounts == nil {
 		opts.mounts = machineMounts
 	}
@@ -263,15 +269,18 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	r.readDetectors(now)
 	r.dns = newDNSLane(src)
 	r.log = newLogLane(src.AggInterval(), opts.openLog, src.Missing)
+	r.links = newLinkLane(opts.links)
 	if opts.Watch.Core {
 		r.rings[core] = &ring{maxBytes: opts.RingBytes, maxAge: opts.RingAge, since: now}
 	}
 	if opts.Watch.Failures {
 		r.rings[failures] = r.failureRing(now)
 		r.mounts.refresh()
-		if why := r.log.start(); why != "" {
-			missed = append(missed[:len(missed):len(missed)], why)
-			r.probe.Detail = strings.TrimSuffix(why+"; "+r.probe.Detail, "; ")
+		for _, why := range []string{r.log.start(), r.links.start()} {
+			if why != "" {
+				missed = append(missed[:len(missed):len(missed)], why)
+				r.probe.Detail = strings.TrimSuffix(why+"; "+r.probe.Detail, "; ")
+			}
 		}
 	}
 	if len(missed) > 0 {
@@ -322,6 +331,10 @@ func (r *Recorder) read() {
 			if !rec.PathCut {
 				r.owners.made(rec.CgroupID, rec.Path)
 			}
+			continue
+		}
+		if rec.Kind == bpf.NodeClockSet {
+			r.setting(rec)
 			continue
 		}
 		ev := event(rec, r.owners, r.clock)
@@ -413,6 +426,7 @@ func (r *Recorder) watchLosses() {
 			r.clock.check()
 			now := r.clock.now()
 			r.watchHost(now)
+			r.fileSteps(now.Add(-stepSettle))
 			r.readLosses()
 			r.aggMu.Lock()
 			r.mu.Lock()
@@ -453,6 +467,9 @@ func (r *Recorder) readLosses() {
 		r.losses = append(r.losses, l)
 	}
 	for k, n := range lost {
+		if k == bpf.NodeClockSet { // no event of its own: who set the clock is then not known
+			continue
+		}
 		if gained := n - r.lost[k]; gained > 0 {
 			h, _ := hostOfKind(k)
 			add(loss{n: gained, mkdir: k == bpf.NodeMkdir, kinds: kindsWhere(func(i kindInfo) bool { return i.of(k) }), host: h.class})
@@ -460,6 +477,9 @@ func (r *Recorder) readLosses() {
 		r.lost[k] = n
 	}
 	for h, n := range skipped {
+		if h == bpf.NodeHookClockSet || h == bpf.NodeHookClockAdjust {
+			continue
+		}
 		if gained := n - r.skipped[h]; gained > 0 {
 			c, _ := hostOfHook(h)
 			add(loss{n: gained, mkdir: h == bpf.NodeHookMkdir, kinds: kindsOfHooks(h), skipped: true, host: c.class})
@@ -476,6 +496,11 @@ func (r *Recorder) readLosses() {
 	}
 	if n := r.log.takeLost(); n > 0 {
 		add(loss{n: n, kinds: []pb.NodeEventKind{nodeEvent}, log: true})
+	}
+	if n := r.links.takeLost(); n > 0 {
+		for _, c := range []pb.NodeHostEventClass{linkDown, linkUp} {
+			add(loss{kinds: []pb.NodeEventKind{nodeEvent}, host: c})
+		}
 	}
 	r.lostRead = now
 	for len(r.losses) > maxLosses {

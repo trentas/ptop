@@ -41,6 +41,7 @@ type window struct {
 	detectors map[pb.NodeHostEventClass]detector
 	logWhy    string // the kernel's log is not read
 	logBehind bool   // it was not read to its end
+	linkWhy   string // the network interfaces are not followed
 	hostSince map[bpf.NodeHook]time.Time
 }
 
@@ -68,6 +69,7 @@ func (r *Recorder) asked(from, to *timestamppb.Timestamp) func(now time.Time) []
 // is taken, with the counts of the intervals that have not ended.
 func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span, sec, fail bool, taken func(open []event1)) (*window, error) {
 	r.clock.check()
+	r.readLinks()
 	r.log.read(logFlush) // before the time of asking: a line is no older than its reading
 	v := &window{
 		asked: r.clock.now(), clock: r.clock, every: r.src.AggInterval(), since: map[pb.NodeEventClass]time.Time{}, rings: map[pb.NodeEventClass]*pb.NodeRing{},
@@ -77,7 +79,9 @@ func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span,
 		return nil, err
 	}
 	v.logWhy, v.logBehind = r.log.state()
+	v.linkWhy = r.links.unwatched()
 	r.readLosses()
+	r.fileSteps(v.asked)
 
 	r.aggMu.Lock()
 	defer r.aggMu.Unlock()
@@ -256,6 +260,9 @@ func (v *window) held(c pb.NodeEventClass) (pb.NodeCountAbsence, string) {
 func lossAbsence(l loss) (pb.NodeCountAbsence, string) {
 	if l.log {
 		return wasLost, "the kernel's log was written faster than ptop reads it"
+	}
+	if l.host == linkDown || l.host == linkUp {
+		return wasLost, "the kernel had no room for what it told of the network interfaces"
 	}
 	if l.skipped {
 		return wasLost, "the kernel skipped runs of its program, which may have missed some"

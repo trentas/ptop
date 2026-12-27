@@ -38,6 +38,8 @@
   ],
   "functions": [
     "commit_creds",
+    "do_adjtimex",
+    "do_settimeofday64",
     "tcp_cleanup_rbuf",
     "tcp_sendmsg",
     "udp_recvmsg",

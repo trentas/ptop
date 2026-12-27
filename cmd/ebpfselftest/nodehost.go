@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/trentas/ptop/internal/bpf"
@@ -279,8 +280,78 @@ func checkNodeHost(g *grader, _ int) {
 	g.check(axis, "a dump has the same ones", dumped == hostBlockErrors+hostFSErrors, strconv.Itoa(hostBlockErrors+hostFSErrors), fmt.Sprint(dumped))
 
 	checkNodeHung(g, axis, mnt, summary, func(s *pb.SummarizeResponse) *pb.NodeHostEventCount { return hostCount(s, hung) })
+	checkNodeLinks(g, axis, rec, summary, rowsOf)
 	// Last: it leaves the ext4 read-only.
 	checkNodeLog(g, axis, badName, goodName, mnt, rec, summary, rowsOf)
+}
+
+// checkNodeLinks takes an interface down and up, and a pair between the machine
+// and a pod, with a trigger waiting for the first.
+func checkNodeLinks(g *grader, axis string, rec *node.Recorder,
+	summary func(from, to time.Time) *pb.SummarizeResponse, rowsOf func(*pb.NodeHostEventCount, string) []*pb.NodeHostEventRow) {
+	const (
+		down   = pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_DOWN
+		up     = pb.NodeHostEventClass_NODE_HOST_EVENT_CLASS_LINK_UP
+		dev    = "ptopst0"
+		pair   = "ptopst1"
+		rounds = 3
+	)
+	ip := func(args ...string) bool {
+		if out, err := exec.Command("ip", append([]string{"link"}, args...)...).CombinedOutput(); err != nil {
+			g.broken(axis, "ip link "+strings.Join(args, " "), fmt.Errorf("%w: %s", err, out))
+			return false
+		}
+		return true
+	}
+	defer exec.Command("ip", "link", "del", dev).Run()
+	defer exec.Command("ip", "link", "del", pair).Run()
+	if !ip("add", dev, "type", "dummy") || !ip("add", pair, "type", "veth", "peer", "name", pair+"p") ||
+		!ip("set", dev, "up") || !ip("set", pair, "up") || !ip("set", pair+"p", "up") {
+		return
+	}
+	time.Sleep(300 * time.Millisecond) // they were read
+	id, err := rec.Arm(&pb.ArmRequest{Trigger: &pb.NodeTrigger{
+		Kind: pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT, Scope: &pb.NodeTrigger_Node{Node: true}, HostClass: down,
+		TtlSeconds: 60, MaxFires: 1, PostSeconds: proto.Uint32(1),
+	}})
+	if err != nil {
+		g.broken(axis, "arm a trigger on the node", err)
+		return
+	}
+	defer rec.Disarm(id)
+	from := time.Now()
+	for range rounds {
+		if !ip("set", dev, "down") || !ip("set", dev, "up") {
+			return
+		}
+	}
+	if !ip("set", pair, "down") {
+		return
+	}
+	s := summary(from, time.Now())
+	if s == nil {
+		return
+	}
+	downs, ups := hostCount(s, down), hostCount(s, up)
+	d, u := rowsOf(downs, dev), rowsOf(ups, dev)
+	g.check(axis, "an interface taken down and up is told each time", downs.Count != nil && ups.Count != nil &&
+		len(d) == 1 && d[0].Count == rounds && d[0].Event.GetTakenDown() && len(u) == 1 && u[0].Count == rounds,
+		fmt.Sprintf("%d down, by hand, and %d up of %s", rounds, rounds, dev), hostSay(downs)+"; up "+hostSay(ups))
+	g.check(axis, "an interface between the machine and a pod is not", len(rowsOf(downs, pair)) == 0 && len(rowsOf(downs, pair+"p")) == 0,
+		"none of "+pair, hostSay(downs))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var fired *pb.NodeTriggerFire
+	_ = rec.WatchFires(ctx, 0, func(f *pb.NodeTriggerFire) error {
+		if f.TriggerId == id && f.Ready {
+			fired = f
+			cancel()
+		}
+		return nil
+	})
+	g.check(axis, "a trigger on the node fires on it, and keeps the window", fired.GetEvent().GetHostEvent().GetDevice() == dev && fired.GetWindow() != nil,
+		"a fire on "+dev, fmt.Sprintf("%v, window %v", fired.GetEvent(), fired.GetWindow() != nil))
 }
 
 // checkNodeLog has the kernel write to its log: an ext4 that remounts itself

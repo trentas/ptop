@@ -223,8 +223,8 @@ func TestTheRingLeftByAFloodDoesNotShedTheExecs(t *testing.T) {
 	own.walk()
 	r := start(b, own, nil, nil, Options{
 		Budget:  Budget{MaxCPUPct: 50, Every: every, Cooldown: time.Minute},
-		openLog: (&fakeLog{}).open,
-		self:    func() (time.Duration, uint64, bool) { return time.Duration(b.spent.Load()), 0, true },
+		openLog: (&fakeLog{}).open, links: (&fakeLinks{}).open,
+		self: func() (time.Duration, uint64, bool) { return time.Duration(b.spent.Load()), 0, true },
 	})
 	t.Cleanup(func() { b.release(); _ = r.Close() })
 	b.load(130)

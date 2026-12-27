@@ -7,6 +7,8 @@ fentry     udpv6_sendmsg               node       used   partial: a call site in
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_settimeofday64           node       used   partial: callers of do_settimeofday64.part.0 never reach it; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
@@ -59,6 +61,8 @@ tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
+dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
+dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64.part.0 do_settimeofday64]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
@@ -72,6 +76,8 @@ fentry     udpv6_sendmsg               node       used   partial: a call site in
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_settimeofday64           node       used   partial: callers of do_settimeofday64.part.0 never reach it; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
@@ -124,6 +130,8 @@ tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
+dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
+dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64.part.0 do_settimeofday64]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
@@ -137,6 +145,8 @@ fentry     udpv6_sendmsg               node       used   partial: a call site in
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_settimeofday64           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
@@ -189,6 +199,8 @@ tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
+dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
+dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
@@ -202,6 +214,8 @@ fentry     udpv6_sendmsg               node       used   partial: a call site in
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_settimeofday64           node       used   partial: callers of do_settimeofday64.part.0 never reach it; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
@@ -254,6 +268,8 @@ tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
+dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
+dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64.part.0 do_settimeofday64.part.0.cold do_settimeofday64]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
@@ -267,6 +283,8 @@ fentry     udpv6_sendmsg               node       used   partial: a call site in
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_settimeofday64           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
@@ -319,6 +337,8 @@ tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
+dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
+dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
@@ -332,6 +352,8 @@ fentry     udpv6_sendmsg               node       used   partial: a call site in
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_settimeofday64           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
@@ -384,6 +406,8 @@ tracepoint sock:sock_recv_length       network    unused absent
 tracepoint sock:sock_send_length       network    unused absent
 network bytes on the kprobes
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
+dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
+dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
@@ -397,6 +421,8 @@ fentry     udpv6_sendmsg               node       used   partial: a call site in
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_settimeofday64           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
@@ -449,6 +475,8 @@ tracepoint sock:sock_recv_length       network    used   whole
 tracepoint sock:sock_send_length       network    used   whole
 network bytes on the tracepoints
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
+dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
+dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
@@ -462,6 +490,8 @@ fentry     udpv6_sendmsg               node       used   partial: a call site in
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     do_settimeofday64           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
@@ -514,6 +544,8 @@ tracepoint sock:sock_recv_length       network    used   whole
 tracepoint sock:sock_send_length       network    used   whole
 network bytes on the tracepoints
 dwarf      commit_creds                inlined: No; inlined into []; symbols [commit_creds]
+dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
+dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]

@@ -20,6 +20,9 @@
 //   ext4_error              one an error ext4 found in a filesystem
 //   sched_process_hang      one a task the hung-task detector reports
 //   mce_record              one a machine check
+//   do_settimeofday64,
+//   do_adjtimex             one a call that sets the clock; the ones that read
+//                           it, or change its pace, end at their mode
 //
 // A failure that can repeat fast is not a record: it is counted in a hash, by
 // interval, and ptop reads the counts.
@@ -52,7 +55,8 @@ char LICENSE[] SEC("license") = "GPL";
 #define NODE_FS_ERROR        13
 #define NODE_HUNG_TASK       14
 #define NODE_MACHINE_CHECK   15
-#define NODE_KINDS           16
+#define NODE_CLOCK_SET       16
+#define NODE_KINDS           17
 
 #define NODE_F_TTY        (1u << 0) // the process has a controlling terminal
 #define NODE_F_UNLINKED   (1u << 1) // the executed file has no name left (memfd, deleted)
@@ -913,5 +917,45 @@ int handle_node_machine_check(struct trace_event_raw_mce_record___ptop *ctx)
     k.c = !!(ctx->status & MCI_STATUS_UC);
     count(&k);
     cost_end(NODE_MACHINE_CHECK, t0);
+    return 0;
+}
+
+// Who sets the clock. Whether it moved, and by how much, ptop measures: the
+// call has not been made yet, and may fail.
+static __always_inline int node_clock_set(void)
+{
+    struct node_event *e = bpf_ringbuf_reserve(&node_events, NODE_FIXED, 0);
+    if (!e) {
+        lost(NODE_CLOCK_SET);
+        return 0;
+    }
+    begin(e, NODE_CLOCK_SET);
+    by_current(e);
+    submit(e);
+    return 0;
+}
+
+SEC("kprobe/do_settimeofday64")
+int handle_node_clock_set(void *ctx)
+{
+    __u64 t0 = cost_begin(NODE_CLOCK_SET);
+    node_clock_set();
+    cost_end(NODE_CLOCK_SET, t0);
+    return 0;
+}
+
+struct __kernel_timex___ptop {
+    unsigned int modes;
+} __attribute__((preserve_access_index));
+
+#define ADJ_SETOFFSET 0x0100 // include/uapi/linux/timex.h
+
+SEC("kprobe/do_adjtimex")
+int BPF_KPROBE(handle_node_clock_adjust, struct __kernel_timex___ptop *txc)
+{
+    __u64 t0 = cost_begin(NODE_CLOCK_SET);
+    if (BPF_CORE_READ(txc, modes) & ADJ_SETOFFSET)
+        node_clock_set();
+    cost_end(NODE_CLOCK_SET, t0);
     return 0;
 }

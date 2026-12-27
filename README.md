@@ -629,7 +629,7 @@ simulates, as it does for any subsystem with no collector behind it, and the
 stream's probe set reports it `disabled`.
 - `signal.bpf.c` — `signal:signal_generate` → signals delivered, with sender
 - `proc.bpf.c` — `sched_process_{fork,exec,exit}` → exec-lineage subtree
-- `node.bpf.c` — node mode's hooks (`--node`, #214): every exec, TCP connect and accept, and credential change on the machine, each with its cgroup's id; and each cgroup's creation, so a container that has ended still has a name. Every failed exit, signal and OOM kill too, and failed connections counted by interval (#234); and what the machine itself did wrong: a disk's failed requests, ext4's errors, hung tasks, machine checks (#239). No target filter, and nothing on the path of a syscall, a packet or a context switch. Needs the kernel's BTF
+- `node.bpf.c` — node mode's hooks (`--node`, #214): every exec, TCP connect and accept, and credential change on the machine, each with its cgroup's id; and each cgroup's creation, so a container that has ended still has a name. Every failed exit, signal and OOM kill too, and failed connections counted by interval (#234); and what the machine itself did wrong: a disk's failed requests, ext4's errors, hung tasks, machine checks, and who sets the clock (#239). No target filter, and nothing on the path of a syscall, a packet or a context switch. Needs the kernel's BTF
 - `nodedns.bpf.c` — node mode's DNS (#237): `fentry`/`fexit` on the kernel's UDP send and receive, so a TCP packet and any other syscall cost nothing. A datagram that is not to or from port 53 stops at its port; of one that is, the header and the question are read. Needs the kernel's BTF and BPF trampolines (arm64: 6.4+)
 - `security.bpf.c` — PROT_EXEC `mmap`/`mprotect` + SELinux AVC denials
 - `tls.bpf.c` — libssl `SSL_write`/`SSL_read` (and `_ex`) uprobes → plaintext (opt-in `--tls`), or counts by data class and destination (`--tls-classify`, #216). Reads each call's socket endpoints through the kernel's BTF, and finds the socket of an SSL whose fd it never saw set on `raw_syscalls/sys_enter` (#297)
@@ -1290,15 +1290,17 @@ arm64 kernels before 6.4 cannot run it, and the probe says so.
 **What the machine itself did wrong** (#239) is in the same answer, whichever pods
 it was asked for: requests a disk failed or did not answer in time, errors a
 filesystem found in itself, one that became read-only, tasks the kernel reports
-as hung, CPU lockups, RCU stalls, machine checks (x86). Each has the device, the
-CPU or the blocked process, and a 0 only where this kernel looks for that class.
+as hung, CPU lockups, RCU stalls, machine checks (x86), steps of the wall clock
+with who made them, network interfaces that went down or up. Each has the device,
+the CPU or the process, and a 0 only where this kernel looks for that class.
 Some are told by the kernel's log (`/dev/kmsg`): ptop reads it, never sends a line
 of it, and counts as `UNCLASSIFIED` the errors it does not know.
 
 **Triggers keep the evidence of what comes and goes** (#235). A client arms a
 condition on one pod or cgroup with `Arm`, for up to 14 days: a process that
 ends badly (`exit`), a signal, an OOM kill, a connect that fails, a connection
-that is reset, a DNS query that fails. When it happens ptop:
+that is reset, a DNS query that fails. `node_event` is armed on the node, for one
+class of the machine's own trouble. When it happens ptop:
 
 - keeps the window around it, which the ring would otherwise overwrite: the
   workload's events from a minute before to ten seconds after, by default;

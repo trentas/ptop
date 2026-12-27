@@ -227,6 +227,9 @@ func testRecorder(t *testing.T, opts Options) (*Recorder, *fake) {
 	if opts.openLog == nil {
 		opts.openLog = (&fakeLog{}).open
 	}
+	if opts.links == nil {
+		opts.links = (&fakeLinks{}).open
+	}
 	if opts.mounts == nil {
 		opts.mounts = func() ([]byte, error) { return nil, nil }
 	}

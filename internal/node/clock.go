@@ -25,9 +25,17 @@ type clock struct {
 	base    time.Time // the machine's boot, on the own time
 	measure func() (boot time.Time, off time.Duration)
 
-	mu    sync.Mutex
-	eras  []era // in order; the first goes back for ever
-	erred time.Duration
+	mu      sync.Mutex
+	eras    []era // in order; the first goes back for ever
+	erred   time.Duration
+	checked time.Time // on the own time
+	steps   []step    // that nobody has taken
+}
+
+// step is one of the wall clock.
+type step struct {
+	since, at time.Time // between which it happened, on the own time
+	by        time.Duration
 }
 
 // era is a time in which the wall clock did not step.
@@ -41,7 +49,7 @@ type span struct{ from, to time.Time }
 
 func newClock(measure func() (time.Time, time.Duration)) *clock {
 	boot, off := measure()
-	return &clock{base: boot, measure: measure, eras: []era{{}}, erred: off}
+	return &clock{base: boot, measure: measure, eras: []era{{}}, erred: off, checked: boot.Add(sinceBoot())}
 }
 
 // now is the own time. It has no monotonic reading: time.Since and time.Until
@@ -54,18 +62,34 @@ func (c *clock) now() time.Time { return c.base.Add(sinceBoot()) }
 func (c *clock) check() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	since := c.checked
 	boot, off := c.measure()
 	if boot.IsZero() {
 		return
 	}
+	c.checked = c.now()
 	ahead := boot.Sub(c.base)
-	if moved := (ahead - c.eras[len(c.eras)-1].ahead).Abs(); moved <= max(off, c.erred)+time.Microsecond {
+	moved := ahead - c.eras[len(c.eras)-1].ahead
+	if moved.Abs() <= max(off, c.erred)+time.Microsecond {
 		return
 	}
-	c.eras, c.erred = append(c.eras, era{c.now(), ahead}), off
+	c.eras, c.erred = append(c.eras, era{c.checked, ahead}), off
+	if c.steps = append(c.steps, step{since, c.checked, moved}); len(c.steps) > maxSteps {
+		c.steps = c.steps[1:]
+	}
 	if len(c.eras) > maxSteps {
 		c.eras = append([]era{{ahead: c.eras[1].ahead}}, c.eras[2:]...) // others may be reading these
 	}
+}
+
+// takeSteps returns the steps up to a time, once.
+func (c *clock) takeSteps(to time.Time) (out []step) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for len(c.steps) > 0 && !c.steps[0].at.After(to) {
+		out, c.steps = append(out, c.steps[0]), c.steps[1:]
+	}
+	return out
 }
 
 func (c *clock) known() []era {

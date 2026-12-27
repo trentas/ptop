@@ -252,7 +252,8 @@ func (l *logLane) state() (why string, behind bool) {
 	return l.why, l.behind
 }
 
-// watchLog reads the log until the recorder ends.
+// watchLog reads the log, and what the network interfaces do, until the
+// recorder ends.
 func (r *Recorder) watchLog() {
 	t := time.NewTicker(logEvery)
 	defer t.Stop()
@@ -260,9 +261,11 @@ func (r *Recorder) watchLog() {
 		select {
 		case <-r.stop:
 			r.log.stop()
+			r.links.stop()
 			return
 		case <-t.C:
 			r.log.read(logBatch)
+			r.readLinks()
 		}
 	}
 }
