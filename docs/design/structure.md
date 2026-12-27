@@ -70,6 +70,7 @@ ptop/
 │   │   ├── tree.go                a command's tree the kernel follows: the members every program filters on, the launch (#226)
 │   │   ├── cpulist.go             /sys CPU-list parser (build-tag-free, #108)
 │   │   ├── goalloc.go             runtime.mallocgc uprobe loader + sampling rate
+│   │   ├── gobody.go              past a Go function's stack check, where one call is one hit
 │   │   ├── goalloc_spec.go        GoAllocDefaultSampleBytes (build-tag-free)
 │   │   ├── gopause.go             runtime stop/start-the-world uprobe loader (#175)
 │   │   ├── jvmpause.go            libjvm.so: safepoint symbols + every gc__begin/gc__end site; a lane attaches whole (#189)

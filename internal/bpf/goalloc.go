@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -92,6 +93,7 @@ type GoAllocTracer struct {
 	costMap     *ebpf.Map // probe_cost (#154)
 	sampleBytes uint64
 	uprobes     *uprobeLinker
+	pastCheck   bool // see PastStackCheck
 
 	// exe is the target executable as parsed to find mallocgc. Held, not
 	// used: while it is alive, pkg/symbol's image cache hands the same parse to
@@ -99,6 +101,10 @@ type GoAllocTracer struct {
 	// of them parsing a large Go binary's line table again (#137).
 	exe *symbol.Module
 }
+
+// PastStackCheck reports whether the probe is past mallocgc's stack check
+// (goBodyAt), where its trap costs otherwise than at an entry.
+func (t *GoAllocTracer) PastStackCheck() bool { return t != nil && t.pastCheck }
 
 // AttachMode is the path the uprobes took (#218): UprobeAttachMulti,
 // UprobeAttachPerf, or UprobeAttachMixed.
@@ -165,7 +171,7 @@ func OpenGoAllocTracer(pid int, sampleBytes uint64) (*GoAllocTracer, error) {
 	// another mount namespace (a container), and it cannot go stale the way a
 	// path can after an upgrade replaces the file on disk.
 	exePath := fmt.Sprintf("/proc/%d/exe", pid)
-	mallocOff, exe, err := goMallocFileOffset(exePath)
+	mallocOff, past, exe, err := goMallocFileOffset(exePath)
 	if err != nil {
 		return nil, targetReadError("locate "+goMallocSymbol+" in the target executable", err)
 	}
@@ -178,7 +184,7 @@ func OpenGoAllocTracer(pid int, sampleBytes uint64) (*GoAllocTracer, error) {
 	if err != nil {
 		return nil, kprobeLoadError("load goalloc collection", err)
 	}
-	t := &GoAllocTracer{coll: coll, exe: exe}
+	t := &GoAllocTracer{coll: coll, exe: exe, pastCheck: past}
 
 	targetMap := coll.Maps["goalloc_target_pid"]
 	if targetMap == nil {
@@ -252,36 +258,40 @@ func OpenGoAllocTracer(pid int, sampleBytes uint64) (*GoAllocTracer, error) {
 }
 
 // goMallocFileOffset locates runtime.mallocgc in the ELF image at path and
-// returns its offset within the file, which is the form a uprobe takes, along
-// with the parsed image (see GoAllocTracer.exe).
+// returns where in the file it is probed (goBodyAt), whether that is past its
+// stack check, and the parsed image
+// (see GoAllocTracer.exe).
 //
 // Returns ErrNotGo when the image has no Go line table.
-func goMallocFileOffset(path string) (uint64, *symbol.Module, error) {
+func goMallocFileOffset(path string) (uint64, bool, *symbol.Module, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, nil, fmt.Errorf("open %s: %w", path, err)
+		return 0, false, nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
 
 	mod, err := symbol.OpenModule(f, path)
 	if err != nil {
-		return 0, nil, fmt.Errorf("parse %s: %w", path, err)
+		return 0, false, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	if !mod.IsGo() {
-		return 0, nil, ErrNotGo
+		return 0, false, nil, ErrNotGo
 	}
 	vaddr, _, ok := mod.FuncStart(goMallocSymbol)
 	if !ok {
 		// A Go image whose line table does not name mallocgc is either far
 		// older than the register ABI this probe reads, or so heavily
 		// rewritten that guessing would be worse than declining.
-		return 0, nil, fmt.Errorf("%s not found in %s (unsupported Go build)", goMallocSymbol, path)
+		return 0, false, nil, fmt.Errorf("%s not found in %s (unsupported Go build)", goMallocSymbol, path)
 	}
-	off, ok := mod.FileOffset(vaddr)
-	if !ok {
-		return 0, nil, fmt.Errorf("%s at %#x is in no file-backed segment of %s", goMallocSymbol, vaddr, path)
+	off, once, err := goBodyAt(f, mod, goMallocSymbol, vaddr, runtime.GOARCH)
+	if err != nil {
+		return 0, false, nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return off, mod, nil
+	if !once {
+		fmt.Fprintf(os.Stderr, "[ptop] heap: how %s checks its stack is not recognised: an allocation can count more than once\n", goMallocSymbol)
+	}
+	return off, once, mod, nil
 }
 
 // Next blocks until the next allocation event arrives. Returns io.EOF when the

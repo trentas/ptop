@@ -167,13 +167,21 @@ reading of its own (`Resolver`). Pid mode.
   - `getaddrinfo` of the libc mapped into the target, at its return. glibc and
     musl lay `struct addrinfo` out alike. It reads the name and up to 48 nodes of
     the list. A longer list is said to be cut.
-  - Go's `net.(*sysDialer).dialSingle`, at its entry. It has the address it is
+  - Go's `net.(*sysDialer).dialSingle`, past its stack check (below). It has the address it is
     about to connect to and, in the dialer, the name it was asked for. A uretprobe
     on Go code is out (#154), so no lookup function would do.
 - **Where Go keeps the dialer's strings moves with `net.Dialer`,** whose size was
   read from ten toolchains, 1.17 to 1.27 (`goNetworkOffset`). A dialer whose
   network does not read as one is counted (`dials.unknown`), never guessed at. A
   Go that passed arguments on the stack is refused.
+- **A Go function can begin twice in one call.** It checks its stack first, and
+  when the stack has to grow, or the runtime wants the goroutine to stop, it
+  calls the runtime and jumps back to its own first instruction. A probe there
+  fired again: CI's arm64 counted 4 dials of 3. Under a debugger, with a
+  collector that never rests, 200 dials were about 1,600 hits at the entry and
+  200 on the instruction after the check. So the probe goes there
+  (`goBodyOffset`), where the arguments and the stack are still as they were. A
+  start that is not recognised is probed at the entry, and is a gap.
 - **`gethostbyname` is not read.** Nor is `getnameinfo`.
 - **An address asked for by its number is no lookup** and gives no name. A name
   never ends in a number, so `127.1` is an address too (`hostName`).
@@ -206,7 +214,8 @@ The selftest's `resolver` case gives a program a hosts file of its own in a moun
 namespace, and runs it three times: against glibc, against Alpine's musl, and as a
 Go program. It grades each connection's name and state, every name's calls and
 failures, the time in the calls against its own clock, a list of 60 addresses, a
-ring of one page with 64 lookups at once, a dialer looked for a word away
+ring of one page with 64 lookups at once, 5,000 Go dials while the garbage
+collector never rests, a dialer looked for a word away
 (`bpf.MislayGoDialerForSelftest`) and a static program.
 
 On the arm64 dev host (7.3), 14 of 14. Each rule undone fails its own check:
