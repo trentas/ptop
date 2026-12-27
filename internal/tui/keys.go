@@ -16,7 +16,7 @@ var fdFilters = append([]string{"all"}, fdTypeOrder...)
 // Priority order:
 //  1. Help overlay open: any key closes
 //  2. Input mode (filter) active: forwarding to inputBuf, with special Enter/Esc/Backspace
-//  3. Global commands (F1-F7, q, p, etc)
+//  3. Global commands (F1-F8, q, p, etc)
 func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 	key := msg.String()
 
@@ -77,6 +77,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		m.ActiveTab = TabFD
 	case "f7", "7":
 		m.ActiveTab = TabTimeline
+	case "f8", "8":
+		m.ActiveTab = TabDNS
 
 	case "tab", "right", "l":
 		m.ActiveTab = (m.ActiveTab + 1) % TabCount

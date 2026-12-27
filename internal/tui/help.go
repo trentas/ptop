@@ -117,8 +117,8 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 
 	lines := []string{
 		sectionTitle.Render("Navigation"),
-		row("F1-F7", "Switch tab"),
-		row("1-7", "Tab shortcut (alternative to F1-F7)"),
+		row("F1-F8", "Switch tab"),
+		row("1-8", "Tab shortcut (alternative to F1-F8)"),
 		row("Tab", "Next tab"),
 		row("Shift+Tab", "Previous tab"),
 		"",
@@ -184,11 +184,10 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// Where the asleep time went (#228), F4: eBPF-only.
 		statusRowProbe("offcpu", collector.SubsystemOffCPU, m.offCPUSource,
 			"needs eBPF (sched_switch classifier, BTF)"),
-		// The DNS queries and what became of each (#237): eBPF-only, no panel
-		// yet.
+		// The DNS queries and what became of each (#237), F8: eBPF-only.
 		statusRowProbe("dns", collector.SubsystemDNS, m.dnsSource,
 			"needs eBPF (raw_syscalls, BTF)"),
-		// The names asked of the resolver (#217): eBPF-only, no panel yet.
+		// The names asked of the resolver (#217), F8: eBPF-only.
 		statusRowProbe("resolver", collector.SubsystemResolver, m.resolverSource,
 			"needs eBPF (uprobes on libc and Go's dialer)"),
 		// A command's start (#243): the TUI watches a pid, which has none.

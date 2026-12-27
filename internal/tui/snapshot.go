@@ -71,6 +71,8 @@ type SnapshotData struct {
 	CaptureCost    *collector.CaptureCost         `json:"capture_cost,omitempty"`   // estimates (#154)
 	IOLost         *collector.IORingLost          `json:"io_lost,omitempty"`        // absent: nothing lost
 	LifecycleLost  *collector.LifecycleLost       `json:"lifecycle_lost,omitempty"` // absent: nothing lost, or no reading
+	DNS            *collector.DNS                 `json:"dns,omitempty"`            // cumulative (#237); absent: no reading
+	Resolver       *collector.Resolver            `json:"resolver,omitempty"`       // cumulative (#217); absent: no reading
 	NetConns       []collector.NetConn            `json:"network_connections"`
 	NetErrors      []collector.NetError           `json:"network_errors"`
 	MemStats       collector.MemStats             `json:"memory"`
@@ -136,6 +138,8 @@ func buildSnapshot(m Model) Snapshot {
 			OffCPU:         m.OffCPU,
 			Waits:          m.Waits,
 			Host:           lastOf(m.HostTrail),
+			DNS:            lastOf(m.DNSTrail),
+			Resolver:       m.Resolver,
 			CaptureCost:    nonZero(m.Cost.last, m.Cost.last.Timestamp.IsZero()),
 			IOLost:         nonZero(m.IOLost, m.IOLost == collector.IORingLost{}),
 			LifecycleLost:  nonZero(m.LifecycleLost, m.LifecycleLost.RingLost+m.LifecycleLost.Untracked == 0),

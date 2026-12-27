@@ -175,7 +175,7 @@ ptop/
 │   │   └── gen.go                 → syscall_names_gen.go and errno_names_gen.go (`make syscalls`)
 │   └── tui/                       Bubbletea + Lipgloss
 │       ├── model.go               root model: state + msg routing
-│       ├── keys.go                keybindings F1-F7, q, p, /, s, e
+│       ├── keys.go                keybindings F1-F8, q, p, /, s, e
 │       ├── styles.go              palette + Lipgloss styles
 │       ├── sparkline.go           braille sparkline component
 │       ├── format.go              human-readable formatters (bytes, ns, ...)
@@ -183,7 +183,7 @@ ptop/
 │       ├── printable.go           the target's text, made safe for the terminal
 │       ├── panels.go              reusable inner panel renderers
 │       ├── header.go              top bar (badges + uptime + clock)
-│       ├── tabbar.go              F1-F7 tab bar
+│       ├── tabbar.go              F1-F8 tab bar
 │       ├── statusbar.go           footer with keybindings
 │       ├── help.go                ? overlay (collector source visibility)
 │       ├── nosource.go            a panel with no source says why; simulation is demo-only (#149)
@@ -200,6 +200,7 @@ ptop/
 │       ├── offcpu_window.go       F4's asleep time over the last readings, by reason and site (#325)
 │       ├── view_io.go             F5
 │       ├── view_fd.go             F6
+│       ├── view_dns.go            F8: DNS queries by outcome, failed names, resolver calls (#331)
 │       ├── view_timeline.go       F7
 │       └── *_test.go              dump test, model test, snapshot test
 ├── pkg/                           public API surface (importable externally)
