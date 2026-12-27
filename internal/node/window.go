@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +37,8 @@ type window struct {
 	undecided []*pb.NodeOwner // of names that did not exist, and may be steps of a walk
 	missing   map[bpf.NodeHook]string
 	budget    *pb.NodeBudget
+	hung      detector
+	hostSince map[bpf.NodeHook]time.Time
 }
 
 // answering marks an answer in progress, whose cost is the client's.
@@ -80,6 +83,8 @@ func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span,
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rest := r.takeCounted(ended, open, true)
+	r.hung.read(v.asked)
+	v.hung, v.hostSince = r.hung, maps.Clone(r.hostSince)
 	for class, g := range r.rings {
 		g.expire(v.asked)
 		v.since[class] = g.since
@@ -190,25 +195,26 @@ const (
 	unknown        = pb.NodeCountAbsence_NODE_COUNT_ABSENCE_UNKNOWN_WORKLOAD
 	wasSampled     = pb.NodeCountAbsence_NODE_COUNT_ABSENCE_SAMPLED
 	undecided      = pb.NodeCountAbsence_NODE_COUNT_ABSENCE_UNDECIDED
+
+	disabledInKernel = pb.NodeCountAbsence_NODE_COUNT_ABSENCE_DISABLED_IN_KERNEL
 )
 
 // status says whether the whole window of a kind was recorded, and if not why.
 func (v *window) status(i kindInfo) (pb.NodeCountAbsence, string) {
-	if i.rec == 0 {
+	if i.host {
+		return v.hostWhole()
+	}
+	if !i.made() {
 		return notImplemented, "this ptop does not record it"
 	}
-	since, on := v.since[i.class]
-	if !on {
+	if _, on := v.since[i.class]; !on {
 		return disabled, "its class is not in --events"
 	}
 	if why, gone := v.missing[i.hook]; gone {
 		return unsupported, why
 	}
-	if v.from.Before(since) {
-		return notCovered, "the ring goes back to " + v.clock.wall(since).UTC().Format(time.RFC3339)
-	}
-	if v.to.After(v.asked) {
-		return notCovered, "the window ends in the future"
+	if why, detail := v.held(i.class); why != whole {
+		return why, detail
 	}
 	for _, s := range v.sheds {
 		if slices.Contains(s.unit.kinds, i.kind) {
@@ -222,16 +228,31 @@ func (v *window) status(i kindInfo) (pb.NodeCountAbsence, string) {
 				sampled = true
 				continue
 			}
-			if l.skipped {
-				return wasLost, "the kernel skipped runs of its program, which may have missed some"
-			}
-			return wasLost, "the kernel had no room for some records"
+			return lossAbsence(l)
 		}
 	}
 	if sampled {
 		return wasSampled, fmt.Sprintf("the machine made more than %d DNS queries a second, and a part of them was followed", bpf.NodeDNSLimit)
 	}
 	return whole, ""
+}
+
+// held says whether a class's ring has all of the window.
+func (v *window) held(c pb.NodeEventClass) (pb.NodeCountAbsence, string) {
+	if since := v.since[c]; v.from.Before(since) {
+		return notCovered, "the ring goes back to " + v.clock.wall(since).UTC().Format(time.RFC3339)
+	}
+	if v.to.After(v.asked) {
+		return notCovered, "the window ends in the future"
+	}
+	return whole, ""
+}
+
+func lossAbsence(l loss) (pb.NodeCountAbsence, string) {
+	if l.skipped {
+		return wasLost, "the kernel skipped runs of its program, which may have missed some"
+	}
+	return wasLost, "the kernel had no room for some records"
 }
 
 // wireLosses are the losses that touch the window, one for each kind. With
@@ -248,6 +269,7 @@ func (v *window) wireLosses(class *pb.NodeEventClass) (out []*pb.NodeLoss) {
 			}
 			out = append(out, &pb.NodeLoss{
 				After: timestamppb.New(l.after), Before: timestamppb.New(l.before), Kind: k, Records: l.n, SkippedRuns: l.skipped, Sampled: l.sampled,
+				HostClass: l.wireHost(k),
 			})
 		}
 	}

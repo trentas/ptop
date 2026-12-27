@@ -53,11 +53,13 @@ enum NodeEventKind {
   NODE_EVENT_KIND_SOCK_ERROR = 11;
   // A DNS query over UDP to port 53 that failed. Counted by interval.
   NODE_EVENT_KIND_DNS_FAILURE = 14;
+  // The machine's own trouble: a disk, a filesystem, a processor (#239). Those
+  // of its disks and filesystems are counted by interval.
+  NODE_EVENT_KIND_NODE_EVENT = 15;
   // Kinds of the class that no ptop records yet. A summary lists them, so that
   // their absence is not read as nothing.
   NODE_EVENT_KIND_SYSCALL_ERROR = 12;
   NODE_EVENT_KIND_ACCEPT_OVERFLOW = 13;
-  NODE_EVENT_KIND_NODE_EVENT = 15;
   NODE_EVENT_KIND_CONFIG_REPLACED = 16;
 }
 
@@ -73,6 +75,8 @@ enum NodeAttribution {
   // A Kubernetes pod's. pod_uid is set; the name is, when the kubelet's log
   // directory named it.
   NODE_ATTRIBUTION_POD = 4;
+  // The machine's: no workload can be named for it.
+  NODE_ATTRIBUTION_NODE = 5;
 }
 
 // NodeOwner is whose an event is, by the cgroup it ran in.
@@ -117,6 +121,7 @@ message NodeEvent {
     NodeOomKill oom_kill = 10;
     NodeConnectionFailure connection_failure = 11;
     NodeDnsFailure dns_failure = 13;
+    NodeHostEvent host_event = 14; // NODE_EVENT_KIND_NODE_EVENT
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -149,6 +154,49 @@ message NodeDnsFailure {
   // As asked, in lower case. An address asked for in reverse is masked.
   string name = 6;
   bool name_omitted = 7; // there was no room for one more name
+}
+
+// NodeHostEventClass is what went wrong on the machine itself (#239).
+enum NodeHostEventClass {
+  NODE_HOST_EVENT_CLASS_UNSPECIFIED = 0;
+  // A disk failed a request. The kernel's own retries are not told apart. From
+  // Linux 5.18.
+  NODE_HOST_EVENT_CLASS_BLOCK_IO_ERROR = 1; // device, operation, errno
+  // A filesystem found an error in itself. ext4 alone.
+  NODE_HOST_EVENT_CLASS_FS_ERROR = 2; // device, filesystem
+  // A task stayed blocked for longer than the kernel's hung-task detector
+  // allows (kernel.hung_task_timeout_secs). It is told again at every check
+  // that finds it so: a count is of reports, not of tasks.
+  NODE_HOST_EVENT_CLASS_HUNG_TASK = 3; // thread, tid; the event's process and owner
+  // The processor reported a machine check. x86 alone.
+  NODE_HOST_EVENT_CLASS_MACHINE_CHECK = 4; // cpu, bank, corrected
+
+  // No ptop records these yet.
+  NODE_HOST_EVENT_CLASS_FS_READONLY = 5;
+  NODE_HOST_EVENT_CLASS_SOFT_LOCKUP = 6;
+  NODE_HOST_EVENT_CLASS_HARD_LOCKUP = 7;
+  NODE_HOST_EVENT_CLASS_RCU_STALL = 8;
+  NODE_HOST_EVENT_CLASS_STORAGE_TIMEOUT = 9;
+  NODE_HOST_EVENT_CLASS_CLOCK_STEP = 10;
+  NODE_HOST_EVENT_CLASS_LINK_DOWN = 11;
+  NODE_HOST_EVENT_CLASS_LINK_UP = 12;
+  // A line of the kernel's log at error level or worse that is none of these.
+  NODE_HOST_EVENT_CLASS_UNCLASSIFIED = 13;
+}
+
+// NodeHostEvent is one of them, or several that share every field. Each class
+// says which fields it has.
+message NodeHostEvent {
+  NodeHostEventClass class = 1;
+  string device = 2; // "nvme0n1"; "major:minor" for one that has no name any more
+  string filesystem = 3; // "ext4"
+  string operation = 4; // "read", "write", "discard", "flush" or "other"
+  string errno = 5; // "EIO"
+  string thread = 6; // the blocked thread's name
+  uint32 tid = 7; // 0 in a summary
+  optional uint32 cpu = 8;
+  optional uint32 bank = 9; // which of the CPU's units reported it
+  optional bool corrected = 10; // false: it could not be
 }
 
 // NodeExit is a process's end.
@@ -282,7 +330,8 @@ message DumpHeader {
   // The window is whole for the kinds asked for: it begins no earlier than
   // covered_from, does not end in the future, none of them was lost, left out
   // or shed in it, and none is undecided. A probe that is PARTIAL can still have missed an event; probe
-  // says which.
+  // says which. Of the machine's own events, it speaks for the classes that this
+  // kernel tells: a summary lists them.
   bool complete = 4;
   uint64 events = 5; // that follow
   // Events in the window, of the kinds asked for, whose owner is unresolved.
@@ -347,6 +396,8 @@ message NodeLoss {
   // DNS queries not followed: the machine made more than ptop follows. The
   // counts of the failures are estimates.
   bool sampled = 6;
+  // Of NODE_EVENT_KIND_NODE_EVENT: the class, where it is known.
+  NodeHostEventClass host_class = 7;
 }
 
 // NodeRing is the ring's bounds and what it holds.
@@ -393,6 +444,9 @@ enum NodeCountAbsence {
   // Names that did not exist may yet be steps of a search list's walk. Asked
   // again 10 seconds later, it is told.
   NODE_COUNT_ABSENCE_UNDECIDED = 11;
+  // The kernel can tell them, and is configured not to: its hung-task detector
+  // is off, or was for a part of the window.
+  NODE_COUNT_ABSENCE_DISABLED_IN_KERNEL = 12;
 }
 
 // SummarizeResponse is a window's counts. It holds no path, argument or address:
@@ -402,13 +456,42 @@ message SummarizeResponse {
   google.protobuf.Timestamp to = 2;
   repeated NodeClassCoverage coverage = 3;
   // Every kind of the classes asked for, and whether the whole window of it was
-  // recorded. Where it was, a kind with no count in a workload is a 0.
+  // recorded. Where it was, a kind with no count in a workload is a 0. The
+  // machine's own events are no workload's, and are in host_events alone.
   repeated NodeKindStatus kinds = 4;
   repeated NodeWorkload workloads = 5;
   uint64 omitted_workloads = 6; // past the first 1,000, by events
   ProbeInfo probe = 7;
   PtopBuild ptop = 8;
   NodeBudget budget = 9;
+  // The machine's own events, one for every class: whichever workloads were
+  // asked for, they ran on it. Absent when the failure class was not asked for.
+  repeated NodeHostEventCount host_events = 10;
+}
+
+// NodeHostEventCount is a window's events of one class of the machine's own.
+// Its fields are NodeKindCount's.
+message NodeHostEventCount {
+  NodeHostEventClass class = 1;
+  optional uint64 count = 2; // a 0 is a measurement
+  NodeCountAbsence absence = 3;
+  string detail = 4; // of the absence, or of what the count covers
+  optional uint64 at_least = 5;
+  optional uint64 at_most = 6;
+  google.protobuf.Timestamp first = 7;
+  google.protobuf.Timestamp last = 8;
+  repeated NodeHostEventRow rows = 9; // the most first
+  uint64 omitted_rows = 10; // past the first 64
+}
+
+// NodeHostEventRow is a class's events that share every field below.
+message NodeHostEventRow {
+  uint64 count = 1; // at least: with those counted across the window's edges, at_most
+  optional uint64 at_most = 2;
+  google.protobuf.Timestamp first = 3;
+  google.protobuf.Timestamp last = 4;
+  NodeHostEvent event = 5;
+  NodeOwner owner = 6; // of a hung task: the pod's, or the container's or cgroup's
 }
 
 message NodeClassCoverage {

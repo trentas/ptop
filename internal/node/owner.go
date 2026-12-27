@@ -30,6 +30,8 @@ type owners struct {
 	// A path that names no container then says nothing.
 	v1 bool
 
+	devices *devices // names of the machine's own (#239)
+
 	byID    map[uint64]*cgroup
 	missing map[uint64]bool // walked for, and not there: gone before the walk
 	walked  int             // cgroups the last walk found
@@ -71,7 +73,7 @@ func PodLogsForSelftest(dir string) func() {
 // ptop's own mounts are the container's. The strings are what will stay
 // unresolved, and why.
 func newOwners() (*owners, []string) {
-	o := &owners{pods: "/var/log/pods", byID: map[uint64]*cgroup{}, missing: map[uint64]bool{}, now: time.Now}
+	o := &owners{pods: "/var/log/pods", devices: newDevices(), byID: map[uint64]*cgroup{}, missing: map[uint64]bool{}, now: time.Now}
 	var why string
 	for _, proc := range []string{"/proc/1", "/proc/self"} {
 		data, err := os.ReadFile(proc + "/mountinfo")

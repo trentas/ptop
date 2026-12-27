@@ -13,6 +13,9 @@
   ],
   "events": [
     "avc/selinux_audited",
+    "block/block_rq_error",
+    "ext4/ext4_error",
+    "mce/mce_record",
     "oom/mark_victim",
     "raw_syscalls/sys_enter",
     "raw_syscalls/sys_exit",
@@ -27,6 +30,7 @@
     "sock/sock_recv_length",
     "sock/sock_send_length",
     "tp_btf/cgroup_mkdir",
+    "tp_btf/sched_process_hang",
     "tp_btf/signal_generate",
     "tp_btf/tcp_retransmit_skb",
     "tp_btf/tcp_retransmit_synack",

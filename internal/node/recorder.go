@@ -58,6 +58,7 @@ type source interface {
 	Attach(bpf.NodeHook) error
 	Detach(bpf.NodeHook)
 	Attached(bpf.NodeHook) bool
+	AttachLate() []bpf.NodeHook
 	WatchFailures(on bool)
 	Cost() (bpf.NodeCost, error)
 	MapBytes() uint64
@@ -81,6 +82,7 @@ type Options struct {
 
 	self    func() (cpu time.Duration, rss uint64, ok bool) // tests: ptop's own cost
 	measure func() (boot time.Time, off time.Duration)      // tests: the wall clock
+	hung    func() (seconds int, built bool)                // tests: the hung-task detector's timeout
 }
 
 // Recorder records until Close, and serves dumps meanwhile.
@@ -113,6 +115,11 @@ type Recorder struct {
 	dumps    int    // being sent
 	dumped   bool   // one was, since the last reading
 	records  uint64 // read since the start
+
+	// The machine's own events (#239).
+	hung      detector
+	hostSince map[bpf.NodeHook]time.Time // of the hooks attached after the start
+	devicesAt time.Time                  // when the devices' names were read; watchLosses' alone
 
 	// Triggers (#235). armMu is before mu: arming and disarming, whole.
 	armMu        sync.Mutex
@@ -166,7 +173,8 @@ type loss struct {
 	mkdir   bool
 	n       uint64
 	skipped bool
-	sampled bool // left out, to keep the pace
+	sampled bool                  // left out, to keep the pace
+	host    pb.NodeHostEventClass // of the machine's own events: which, if known
 }
 
 // touches reports whether the loss can leave k short. A cgroup's creation is
@@ -221,6 +229,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.measure == nil {
 		opts.measure = measureBoot
 	}
+	if opts.hung == nil {
+		opts.hung = hungTaskTimeout
+	}
 	clk := newClock(opts.measure)
 	now := clk.now()
 	r := &Recorder{
@@ -234,7 +245,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 		lost:     map[bpf.NodeKind]uint64{},
 		skipped:  map[bpf.NodeHook]uint64{},
 		lostRead: now, started: now, news: make(chan struct{}),
+		hung: detector{timeout: opts.hung}, hostSince: map[bpf.NodeHook]time.Time{}, devicesAt: now,
 	}
+	r.hung.read(now)
 	r.dns = newDNSLane(src)
 	if opts.Watch.Core {
 		r.rings[core] = &ring{maxBytes: opts.RingBytes, maxAge: opts.RingAge, since: now}
@@ -378,6 +391,7 @@ func (r *Recorder) watchLosses() {
 		case <-t.C:
 			r.clock.check()
 			now := r.clock.now()
+			r.watchHost(now)
 			r.readLosses()
 			r.aggMu.Lock()
 			r.mu.Lock()
@@ -419,13 +433,15 @@ func (r *Recorder) readLosses() {
 	}
 	for k, n := range lost {
 		if gained := n - r.lost[k]; gained > 0 {
-			add(loss{n: gained, mkdir: k == bpf.NodeMkdir, kinds: kindsWhere(func(i kindInfo) bool { return i.rec == k })})
+			h, _ := hostOfKind(k)
+			add(loss{n: gained, mkdir: k == bpf.NodeMkdir, kinds: kindsWhere(func(i kindInfo) bool { return i.of(k) }), host: h.class})
 		}
 		r.lost[k] = n
 	}
 	for h, n := range skipped {
 		if gained := n - r.skipped[h]; gained > 0 {
-			add(loss{n: gained, mkdir: h == bpf.NodeHookMkdir, kinds: kindsOfHooks(h), skipped: true})
+			c, _ := hostOfHook(h)
+			add(loss{n: gained, mkdir: h == bpf.NodeHookMkdir, kinds: kindsOfHooks(h), skipped: true, host: c.class})
 		}
 		r.skipped[h] = n
 	}
@@ -443,6 +459,9 @@ func (r *Recorder) readLosses() {
 		b.after = a.after
 		if a.mkdir != b.mkdir || !slices.Equal(a.kinds, b.kinds) {
 			b.kinds, b.mkdir = nil, false
+		}
+		if a.host != b.host {
+			b.host = 0
 		}
 		b.skipped, b.sampled = a.skipped && b.skipped, a.sampled && b.sampled
 		b.n += a.n
@@ -516,7 +535,7 @@ func (r *Recorder) header(v *window, req *pb.DumpRequest) (*pb.DumpHeader, []eve
 		Losses: v.wireLosses(nil), Sheds: v.wireSheds(nil), Probe: v.probe(r.probe), Budget: v.budget,
 	}
 	for _, i := range kinds {
-		if i.rec == 0 || !wantsKind(req, i.kind) {
+		if !i.made() || !wantsKind(req, i.kind) {
 			continue
 		}
 		if why, _ := v.status(i); why != whole {
@@ -618,7 +637,7 @@ func CheckRequest(req *pb.DumpRequest) error {
 	for _, k := range req.Kinds {
 		if i, ok := kindOf(k); !ok {
 			return fmt.Errorf("unknown event kind %d", int32(k))
-		} else if i.rec == 0 {
+		} else if !i.made() {
 			return fmt.Errorf("this ptop records no %s", k)
 		}
 	}

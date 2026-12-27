@@ -84,7 +84,8 @@ type shedUnit struct {
 // core, and in it the DNS lane first: it runs on every UDP datagram of the
 // machine. Within the core, the first costs the most, by its rate, and says the
 // least of each event. A cgroup's creation is never shed: it fires once a
-// container, and names everything else.
+// container, and names everything else. Nor are the machine's own events: a
+// failure makes them, and a machine in trouble is when they are wanted.
 var shedOrder = []shedUnit{
 	{name: "DNS", hooks: []bpf.NodeHook{bpf.NodeHookDNS}},
 	{name: "failures", hooks: []bpf.NodeHook{bpf.NodeHookExit, bpf.NodeHookSignal, bpf.NodeHookOOM, bpf.NodeHookTCPFailures}},
@@ -117,7 +118,7 @@ func (b Budget) Describe(ringBytes int, ringAge time.Duration) string {
 	for i, u := range shedOrder {
 		fmt.Fprintf(&s, "  %d. %s\n", i+1, u.name)
 	}
-	fmt.Fprintf(&s, "  never: the creation of cgroups, which names the rest\n")
+	fmt.Fprintf(&s, "  never: the creation of cgroups, which names the rest, and the machine's own events, which only a failure makes\n")
 	fmt.Fprintf(&s, "over %d times it for %v: everything but execs, at once\n", hardTimes, hardReadings*b.Every)
 	fmt.Fprintf(&s, "each comes back once the excess is paid for, after %v at least; shed again soon, it waits twice as long, up to %v\n",
 		b.Cooldown, maxBackoff*b.Cooldown)

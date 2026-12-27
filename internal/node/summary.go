@@ -268,6 +268,12 @@ func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb
 		out.Coverage = append(out.Coverage, cov)
 	}
 
+	if wants(failures) {
+		out.HostEvents = v.countHost(events)
+	}
+	// They are no workload's. One with a hung task has nothing else to show.
+	events = slices.DeleteFunc(events, func(ev *pb.NodeEvent) bool { return ev.Kind == nodeEvent })
+
 	all := r.named(req, events)
 	if len(all) > 0 {
 		for _, ev := range events {
@@ -327,7 +333,7 @@ func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb
 		out.Workloads = append(out.Workloads, &pb.NodeWorkload{Owner: w.owner})
 	}
 	for _, i := range kinds {
-		if !wants(i.class) {
+		if !wants(i.class) || i.host {
 			continue
 		}
 		why, detail := v.status(i)

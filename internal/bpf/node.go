@@ -61,17 +61,24 @@ type NodeTracer struct {
 type nodeHook struct {
 	hook                        NodeHook
 	prog, group, event, without string
+	// host is a hook of the machine's own events (#239). A kernel can be
+	// without its event, which is then no gap in the probe: the class says it.
+	host bool
 }
 
 // nodeHooks are the programs, and what is missing without each.
 var nodeHooks = []nodeHook{
-	{NodeHookExec, "handle_node_exec", "sched", "sched_process_exec", "no exec is seen"},
-	{NodeHookTCP, "handle_node_tcp", "sock", "inet_sock_set_state", "no connection is seen"},
-	{NodeHookCred, "handle_node_cred", "", "", "no credential change is seen"},
-	{NodeHookMkdir, "handle_node_mkdir", "", "", "a container that ends before its first event is read stays unresolved"},
-	{NodeHookExit, "handle_node_exit", "sched", "sched_process_exit", "no exit is seen"},
-	{NodeHookSignal, "handle_node_signal", "", "", "no signal is seen, and an OOM kill's victim can stay unresolved"},
-	{NodeHookOOM, "handle_node_oom", "oom", "mark_victim", "no OOM kill is seen"},
+	{NodeHookExec, "handle_node_exec", "sched", "sched_process_exec", "no exec is seen", false},
+	{NodeHookTCP, "handle_node_tcp", "sock", "inet_sock_set_state", "no connection is seen", false},
+	{NodeHookCred, "handle_node_cred", "", "", "no credential change is seen", false},
+	{NodeHookMkdir, "handle_node_mkdir", "", "", "a container that ends before its first event is read stays unresolved", false},
+	{NodeHookExit, "handle_node_exit", "sched", "sched_process_exit", "no exit is seen", false},
+	{NodeHookSignal, "handle_node_signal", "", "", "no signal is seen, and an OOM kill's victim can stay unresolved", false},
+	{NodeHookOOM, "handle_node_oom", "oom", "mark_victim", "no OOM kill is seen", false},
+	{NodeHookBlockError, "handle_node_block_error", "block", "block_rq_error", "no disk's error is seen", true},
+	{NodeHookFSError, "handle_node_fs_error", "ext4", "ext4_error", "no filesystem's error is seen", true},
+	{NodeHookHungTask, "handle_node_hung_task", "", "", "no hung task is seen", true},
+	{NodeHookMachineCheck, "handle_node_machine_check", "mce", "mce_record", "no machine check is seen", true},
 }
 
 // wanted reports whether opts asks for a hook. NodeHookTCP's program is
@@ -117,7 +124,8 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 		return nil, fmt.Errorf("node mode reads tasks, files and sockets through the kernel's BTF: %w", err)
 	}
 	t := &NodeTracer{opts: opts, links: map[NodeHook]link.Link{}, on: map[NodeHook]bool{}, missing: map[NodeHook]string{}, refused: map[NodeHook]string{}}
-	gap := func(h nodeHook, what, why string) {
+	// absent: the kernel has no such event.
+	gap := func(h nodeHook, what, why string, absent bool) {
 		for _, k := range h.hooks() {
 			t.refused[k] = fmt.Sprintf("%s not attached (%s)", what, why)
 		}
@@ -128,19 +136,30 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 		for _, k := range wanted {
 			t.missing[k] = fmt.Sprintf("%s not attached (%s)", what, why)
 		}
+		if h.host && absent {
+			return
+		}
 		t.Gaps = append(t.Gaps, fmt.Sprintf("%s not attached (%s): %s", what, why, h.without))
 	}
 	for _, h := range nodeHooks {
 		if why, ok := refused[h.prog]; ok {
 			delete(spec.Programs, h.prog)
-			gap(h, h.group+"/"+h.event, why)
+			gap(h, h.group+"/"+h.event, why, false)
+		}
+		if prog := spec.Programs[h.prog]; prog != nil && h.host {
+			// Its record is another kernel's, or another architecture's.
+			if why := checkNodeRecord(prog, view); why != "" {
+				delete(spec.Programs, h.prog)
+				_, err := readTracepointFormat(h.group, h.event)
+				gap(h, h.group+"/"+h.event, why, errors.Is(err, os.ErrNotExist))
+			}
 		}
 	}
 	for i, ap := range points {
 		if v := view.check(ap); v.Refused != "" {
 			delete(spec.Programs, ap.Program)
 			points[i].Program = ""
-			gap(nodeHookOf(ap.Program), v.Point(), v.Refused)
+			gap(nodeHookOf(ap.Program), v.Point(), v.Refused, v.Refused == noSuchEvent)
 		}
 	}
 	ring := spec.Maps["node_events"]
@@ -181,7 +200,7 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			err = errors.Join(err, t.Attach(hook))
 		}
 		if err != nil {
-			gap(h, h.point(), err.Error())
+			gap(h, h.point(), err.Error(), errors.Is(err, os.ErrNotExist))
 			continue
 		}
 		if h.hook != NodeHookMkdir {
@@ -210,6 +229,39 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 	}
 	t.rb.SetDeadline(time.Now().Add(nodePoll))
 	return t, nil
+}
+
+// checkNodeRecord says why the kernel's BTF does not have the record a program
+// reads through it. The load of the whole object would fail on it.
+func checkNodeRecord(prog *ebpf.ProgramSpec, view kernelView) string {
+	c, ok := checkTracepointProgram(prog, readTracepointFormat)
+	if !ok || !c.Relocated {
+		return ""
+	}
+	return checkRelocated(c.ctx, view.btf)
+}
+
+// AttachLate attaches ext4's hook once ext4 is loaded, which its first mount
+// does where it is a module. It returns the hooks it attached.
+func (t *NodeTracer) AttachLate() []NodeHook {
+	const hook = NodeHookFSError
+	t.mu.Lock()
+	late := t.missing[hook] != "" && t.opts.wanted(hook) && t.coll.Programs[hookEntry(hook).prog] != nil
+	t.mu.Unlock()
+	if !late || t.Attach(hook) != nil {
+		return nil
+	}
+	t.mu.Lock()
+	t.missing = maps.Clone(t.missing)
+	delete(t.missing, hook)
+	delete(t.refused, hook)
+	wanted := t.opts.wanted(hook)
+	t.mu.Unlock()
+	if !wanted { // the class went off meanwhile
+		t.Detach(hook)
+		return nil
+	}
+	return []NodeHook{hook}
 }
 
 // openDNS loads the DNS lane and, when the failures are wanted, attaches it.
@@ -374,7 +426,9 @@ func (t *NodeTracer) WatchFailures(on bool) {
 			t.Detach(k)
 			return
 		}
+		t.mu.Lock()
 		why := t.refused[k]
+		t.mu.Unlock()
 		if why == "" {
 			if err := t.Attach(k); err != nil {
 				why = fmt.Sprintf("%s not attached (%v)", point, err)

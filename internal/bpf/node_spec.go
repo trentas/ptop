@@ -30,10 +30,17 @@ const (
 	NodeReset          NodeKind = 10
 	NodeSockError      NodeKind = 11
 
-	// NodeDNSFailure is made in ptop, from the DNS lane's messages (#237).
-	NodeDNSFailure NodeKind = 12
+	// The machine's own (#239). A hung task is a record, and the others are
+	// counted.
+	NodeBlockError   NodeKind = 12
+	NodeFSError      NodeKind = 13
+	NodeHungTask     NodeKind = 14
+	NodeMachineCheck NodeKind = 15
 
-	nodeKinds = 12 // node.bpf.c's
+	nodeKinds = 16 // node.bpf.c's
+
+	// NodeDNSFailure is made in ptop, from the DNS lane's messages (#237).
+	NodeDNSFailure NodeKind = 16
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -63,6 +70,14 @@ func (k NodeKind) String() string {
 		return "reset"
 	case NodeSockError:
 		return "sock_error"
+	case NodeBlockError:
+		return "block_error"
+	case NodeFSError:
+		return "fs_error"
+	case NodeHungTask:
+		return "hung_task"
+	case NodeMachineCheck:
+		return "machine_check"
 	case NodeDNSFailure:
 		return "dns_failure"
 	}
@@ -128,6 +143,10 @@ type NodeRecord struct {
 	// OOM: PID is the victim, and VictimKnown says CgroupID is its.
 	VictimKnown bool
 	Memory      *NodeMemory // nil before 6.9
+
+	// Hung task: PID is its process, and these the thread that is blocked.
+	TID        uint32
+	ThreadComm string
 }
 
 // NodeSignalInfo is a signal, and the task that was running when it was
@@ -160,7 +179,23 @@ type NodeAggregate struct {
 	Peer      netip.AddrPort // the port only in the handshake
 
 	DNS NodeDNSCount
+
+	Host NodeHostCount
 }
+
+// NodeHostCount is what an aggregate of the machine's own events shares.
+type NodeHostCount struct {
+	Device NodeDevice // block and filesystem errors
+	Op     byte       // block errors: blktrace's letter; Errno is set too
+
+	CPU, Bank   uint32 // machine checks
+	Uncorrected bool
+}
+
+// NodeDevice is a block device's number, as the kernel holds it.
+type NodeDevice uint32
+
+func (d NodeDevice) String() string { return fmt.Sprintf("%d:%d", uint32(d)>>20, uint32(d)&(1<<20-1)) }
 
 // nodeAggKey and nodeAggVal mirror struct agg_key and struct agg_val.
 type nodeAggKey struct {
@@ -182,6 +217,12 @@ func (k nodeAggKey) aggregate(v nodeAggVal, every time.Duration) NodeAggregate {
 	case NodeConnectFailure, NodeReset, NodeSockError:
 		a.Errno, a.Handshake = int32(k.A), k.B == 1
 		a.Peer = netip.AddrPortFrom(nodeAddr(k.Family, k.Peer[:]), uint16(k.Port))
+	case NodeBlockError:
+		a.Host.Device, a.Errno, a.Host.Op = NodeDevice(k.A), int32(k.B), byte(k.C)
+	case NodeFSError:
+		a.Host.Device = NodeDevice(k.A)
+	case NodeMachineCheck:
+		a.Host.CPU, a.Host.Bank, a.Host.Uncorrected = k.A, k.B, k.C == 1
 	}
 	return a
 }
@@ -258,6 +299,8 @@ func parseNodeRecord(b []byte) (NodeRecord, error) {
 				PageTablesKB: uint64(u32(96)), ScoreAdj: int32(u32(100)),
 			}
 		}
+	case NodeHungTask:
+		r.TID, r.ThreadComm, r.ParentComm = u32(96), r.ParentComm, ""
 	}
 	return r, nil
 }
@@ -282,6 +325,11 @@ const (
 	NodeHookTCPFailures
 	// NodeHookDNS is four programs in an object of their own (#237).
 	NodeHookDNS
+	// The machine's own events (#239).
+	NodeHookBlockError
+	NodeHookFSError
+	NodeHookHungTask
+	NodeHookMachineCheck
 )
 
 // NodeCost is what the programs have cost since the attach: every run

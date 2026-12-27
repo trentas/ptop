@@ -23,6 +23,10 @@ var eventKinds = map[bpf.NodeKind]pb.NodeEventKind{
 	bpf.NodeReset:          pb.NodeEventKind_NODE_EVENT_KIND_RESET,
 	bpf.NodeSockError:      pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR,
 	bpf.NodeDNSFailure:     pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE,
+	bpf.NodeBlockError:     nodeEvent,
+	bpf.NodeFSError:        nodeEvent,
+	bpf.NodeHungTask:       nodeEvent,
+	bpf.NodeMachineCheck:   nodeEvent,
 }
 
 // event puts a record on the wire's terms, but for its times, which are clk's
@@ -94,6 +98,8 @@ func event(rec bpf.NodeRecord, own *owners, clk *clock) *pb.NodeEvent {
 			o.LimitOwner = own.oomKill(rec.CgroupID, rec.Boot, o.Kill)
 		}
 		ev.Detail = &pb.NodeEvent_OomKill{OomKill: o}
+	case bpf.NodeHungTask:
+		ev.Detail = &pb.NodeEvent_HostEvent{HostEvent: &pb.NodeHostEvent{Class: hungTask, Thread: utf8(rec.ThreadComm), Tid: rec.TID}}
 	}
 	return ev
 }
@@ -107,6 +113,11 @@ func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Ti
 		Counted: &pb.NodeCounted{
 			IntervalStart: at(a.Interval), IntervalNs: uint64(every), Count: a.Count, First: at(a.First), Last: at(a.Last),
 		},
+	}
+	if c, ok := hostOfKind(a.Kind); ok {
+		ev.Owner = machine
+		ev.Detail = &pb.NodeEvent_HostEvent{HostEvent: hostCounted(a, c, own.devices)}
+		return ev
 	}
 	switch a.Kind {
 	case bpf.NodeExit:

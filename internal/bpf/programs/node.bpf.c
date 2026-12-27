@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 // Node mode: what every process on the machine executed, connected to,
 // accepted, and changed its credentials to (the security core, #214), and what
-// failed: exits, signals, OOM kills, connections (the failure class, #234).
+// failed: exits, signals, OOM kills, connections (the failure class, #234), and
+// the machine's own disks, filesystems and processors (#239).
 //
 // No target filter: every task is the target, and each record carries the
 // cgroup id that says whose it is. So each hook is one that fires rarely:
@@ -15,6 +16,10 @@
 //   sched_process_exit      one a thread's end; the process's last is kept
 //   signal_generate         one a signal; a closed set of them is kept
 //   mark_victim             one an OOM kill
+//   block_rq_error          one a request a disk failed
+//   ext4_error              one an error ext4 found in a filesystem
+//   sched_process_hang      one a task the hung-task detector reports
+//   mce_record              one a machine check
 //
 // A failure that can repeat fast is not a record: it is counted in a hash, by
 // interval, and ptop reads the counts.
@@ -42,7 +47,12 @@ char LICENSE[] SEC("license") = "GPL";
 #define NODE_CONNECT_FAILURE 9
 #define NODE_RESET           10
 #define NODE_SOCK_ERROR      11
-#define NODE_KINDS           12
+// The machine's own (#239).
+#define NODE_BLOCK_ERROR     12
+#define NODE_FS_ERROR        13
+#define NODE_HUNG_TASK       14
+#define NODE_MACHINE_CHECK   15
+#define NODE_KINDS           16
 
 #define NODE_F_TTY        (1u << 0) // the process has a controlling terminal
 #define NODE_F_UNLINKED   (1u << 1) // the executed file has no name left (memfd, deleted)
@@ -163,7 +173,8 @@ struct node_event {
     // exec: pid in its namespace, the namespace's level; cred: uid, euid
     // before, after; net: family, sport, dport; exit: wait()'s status, pid in
     // its namespace, the namespace's level; signal: number, si_code, result,
-    // the sender's pid (pcomm is its name); oom: page tables KiB, score adj
+    // the sender's pid (pcomm is its name); oom: page tables KiB, score adj;
+    // hung task: the thread's id (pcomm is its name)
     __u32 w[4];
     __u8  saddr[16];
     __u8  daddr[16];
@@ -194,9 +205,15 @@ struct agg_key {
     __u64 slot; // CLOCK_BOOTTIME / agg_interval_ns
     __u64 cgroup_id;
     __u32 kind;
-    __u32 a;    // exit: 0; signal: number; connections: errno
-    __u32 b;    // signal: si_code; connections: 1 in the handshake
-    __u32 c;    // signal: result
+    // exit: 0; signal: number; connections: errno; block and filesystem errors:
+    // the device's number; machine checks: the CPU
+    __u32 a;
+    // signal: si_code; connections: 1 in the handshake; block errors: errno;
+    // machine checks: the bank
+    __u32 b;
+    // signal: result; block errors: the operation's letter; machine checks: 1
+    // for one that was not corrected
+    __u32 c;
     __u32 family; // of the peer; 0: none
     __u32 port;   // the peer's, in the handshake: later it may be a client's own
     __u8  peer[16];
@@ -789,5 +806,112 @@ int handle_node_oom(struct mark_victim_args *ctx)
     __u64 t0 = cost_begin(NODE_OOM);
     node_oom(ctx);
     cost_end(NODE_OOM, t0);
+    return 0;
+}
+
+// ── The machine's own (#239) ────────────────────────────────────────────────
+//
+// Each of these runs where something has already gone wrong, and none on the
+// way of an I/O that works: block_rq_complete, all there is before 5.18, runs
+// on every one. A disk's error is told in softirq, whatever was running, so it
+// has no owner.
+
+// block_rq_error's record is its class's. rwbs moved
+// when ioprio came, between 6.6 and 6.12.
+struct trace_event_raw_block_rq_completion___ptop {
+    __u32 dev;
+    int   error;
+    char  rwbs[8];
+} __attribute__((preserve_access_index));
+
+static __always_inline int node_block_error(struct trace_event_raw_block_rq_completion___ptop *ctx)
+{
+    struct agg_key k = { .kind = NODE_BLOCK_ERROR };
+    k.a = ctx->dev;
+    k.b = -ctx->error;
+    // The operation's letter. A flush asked for before it comes first, and is
+    // the same one as a flush's own.
+    char op = ctx->rwbs[0], next = ctx->rwbs[1];
+    if (op == 'F' && (next == 'W' || next == 'R' || next == 'D' || next == 'N'))
+        op = next;
+    k.c = op;
+    count(&k);
+    return 0;
+}
+
+SEC("tracepoint/block/block_rq_error")
+int handle_node_block_error(struct trace_event_raw_block_rq_completion___ptop *ctx)
+{
+    __u64 t0 = cost_begin(NODE_BLOCK_ERROR);
+    node_block_error(ctx);
+    cost_end(NODE_BLOCK_ERROR, t0);
+    return 0;
+}
+
+struct ext4_error_args {
+    unsigned long long _pad;
+    unsigned int dev;
+};
+
+SEC("tracepoint/ext4/ext4_error")
+int handle_node_fs_error(struct ext4_error_args *ctx)
+{
+    __u64 t0 = cost_begin(NODE_FS_ERROR);
+    struct agg_key k = { .kind = NODE_FS_ERROR };
+    k.a = ctx->dev;
+    count(&k);
+    cost_end(NODE_FS_ERROR, t0);
+    return 0;
+}
+
+// The detector's own thread is the current task, and the one it found is the
+// argument. It is reported again at every check it is still blocked at.
+static __always_inline int node_hung_task(const struct task_struct___ptop *task)
+{
+    struct node_event *e = bpf_ringbuf_reserve(&node_events, NODE_FIXED, 0);
+    if (!e) {
+        lost(NODE_HUNG_TASK);
+        return 0;
+    }
+    begin(e, NODE_HUNG_TASK);
+    e->cgroup_id = task_cgroup_id(task);
+    e->pid  = BPF_CORE_READ(task, tgid);
+    e->ppid = BPF_CORE_READ(task, real_parent, tgid);
+    e->uid  = BPF_CORE_READ(task, cred, uid.val);
+    BPF_CORE_READ_STR_INTO(&e->comm, task, group_leader, comm);
+    BPF_CORE_READ_STR_INTO(&e->pcomm, task, comm);
+    e->w[0] = BPF_CORE_READ(task, pid);
+    submit(e);
+    return 0;
+}
+
+SEC("tp_btf/sched_process_hang")
+int BPF_PROG(handle_node_hung_task, struct task_struct___ptop *task)
+{
+    __u64 t0 = cost_begin(NODE_HUNG_TASK);
+    node_hung_task(task);
+    cost_end(NODE_HUNG_TASK, t0);
+    return 0;
+}
+
+// x86's alone. Its fields have moved with every one it gained.
+struct trace_event_raw_mce_record___ptop {
+    __u64 status;
+    __u32 cpu;
+    __u8  bank;
+} __attribute__((preserve_access_index));
+
+#define MCI_STATUS_UC (1ULL << 61) // arch/x86/include/asm/mce.h
+
+SEC("tracepoint/mce/mce_record")
+int handle_node_machine_check(struct trace_event_raw_mce_record___ptop *ctx)
+{
+    __u64 t0 = cost_begin(NODE_MACHINE_CHECK);
+    struct agg_key k = { .kind = NODE_MACHINE_CHECK };
+    k.a = ctx->cpu;
+    k.b = ctx->bank;
+    k.c = !!(ctx->status & MCI_STATUS_UC);
+    count(&k);
+    cost_end(NODE_MACHINE_CHECK, t0);
     return 0;
 }

@@ -225,7 +225,7 @@ func checkNodeFail(g *grader, _ int) {
 			unwatched++
 		}
 	}
-	g.check(axis, "the kinds this ptop does not record are listed, with no count", unwatched == 4, "4", strconv.Itoa(unwatched))
+	g.check(axis, "the kinds this ptop does not record are listed, with no count", unwatched == 3, "3", strconv.Itoa(unwatched))
 
 	// What stands in the way of a count takes it away.
 	before := sum(&pb.SummarizeRequest{From: timestamppb.New(from.Add(-time.Hour)), To: window.To, PodUids: []string{pod.uid}})
