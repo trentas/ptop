@@ -176,13 +176,14 @@ func checkNodeHost(g *grader, _ int) {
 	}
 	defer bad.Close()
 
-	// The one with an ext4.
+	// The one with an ext4. Its blocks are no smaller than the loop device's: the
+	// default of a small disk is 1024 in some mke2fs.conf, which does not mount.
 	image := filepath.Join(dir, "ext4")
 	if err := errors.Join(os.WriteFile(image, nil, 0o600), os.Truncate(image, 32<<20)); err != nil {
 		broken("the ext4's disk", err)
 		return
 	}
-	if out, err := exec.Command("mkfs.ext4", "-q", "-F", image).CombinedOutput(); err != nil {
+	if out, err := exec.Command("mkfs.ext4", "-q", "-F", "-b", "4096", image).CombinedOutput(); err != nil {
 		broken("mkfs.ext4", fmt.Errorf("%w: %s", err, out))
 		return
 	}

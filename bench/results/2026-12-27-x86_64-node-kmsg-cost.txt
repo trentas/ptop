@@ -1,0 +1,35 @@
+What a storm in the kernel's log costs node mode (#239)
+=======================================================
+
+Host
+----
+arch          x86_64, 11th Gen Intel Core i7-11800H, 16 threads, in desktop use
+kernel        7.3.10 (Arch Linux)
+ptop          feat/235-throttled at a8c5814, eBPF build (-tags=ebpf), --node
+load          a program that writes debug lines to /dev/kmsg at a rate, for 5s,
+              with and without ptop. "ptop % core" is of one CPU.
+command       sudo bench/nodeload/kmsg.sh bin/ptop
+
+ lines/s arm       lines writer ns/line  ptop % core
+       0 node          0              -        0.66%
+       1 none          5        4026404             
+       1 node          5        3739586        0.85%
+     100 none        500          49260             
+     100 node        500          47318        0.84%
+    1000 none       5000           9315             
+    1000 node       5000           9237        2.38%
+   10000 none      49997           1921             
+   10000 node      50000           1885        2.68%
+     max none    5442952            916             
+     max node    5725097            870        6.37%
+
+Reading
+-------
+- ptop reads 2,000 lines a second at most, so its cost does not follow the rate:
+  1.1 million lines a second are 6.4% of a CPU, 10,000 are 2.7%.
+- The writer pays no more with ptop than without: the differences are 1 to 7%,
+  all in ptop's favour, which is noise. At 1 line a second its figure is of the
+  program's own loop.
+- One run of each, with other programs running: no spread is known. What the
+  lines over the bound become (LOST, of the log's classes) is not measured here.
+- systemd-journald read the same log, and stored what it could.

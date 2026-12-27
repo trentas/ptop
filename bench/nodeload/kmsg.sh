@@ -1,13 +1,22 @@
 #!/bin/bash
 # What a storm in the kernel's log costs node mode (#239). As root:
 #
-#   sudo bench/nodeload/kmsg.sh <ptop>
+#   sudo bench/nodeload/kmsg.sh <ptop> [--fill-journal]
+#
+# IT PUSHES OLD LOGS OUT. It writes some 11 million lines: the kernel's log keeps
+# only the last of them, and a systemd-journald that runs stores what it can,
+# which rotates every older system entry out of a journal of 100 MB. So it wants
+# --fill-journal where journald runs. Use a machine whose logs nobody needs.
 #
 # ptop is a -tags=ebpf build. Lines are written to /dev/kmsg at a rate, with
 # and without a ptop --node: ptop's CPU, and what a line costs its writer.
 # kernel.printk_devkmsg is "on" meanwhile: a program's lines are limited
 # otherwise. The lines are at debug level, and reach no console.
 set -eu
+if pidof systemd-journald >/dev/null && [ "${2:-}" != --fill-journal ]; then
+	echo "systemd-journald runs here: this would push the system's older logs out of its journal. --fill-journal to do it" >&2
+	exit 1
+fi
 PTOP=$(realpath "$1") D=$(mktemp -d)
 WAS=$(cat /proc/sys/kernel/printk_devkmsg)
 trap 'echo "$WAS" >/proc/sys/kernel/printk_devkmsg 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true; rm -rf "$D"' EXIT
