@@ -35,7 +35,11 @@ func renderNetworkView(m Model, w, h int) string {
 	leftW := w * 2 / 3
 	rightW := w - leftW
 
-	leftHs := splitFlex([]float64{0.45, 1.0, 0.7, 1.3}, h)
+	shares := []float64{0.45, 1.0, 0.7, 1.3}
+	if m.showPeers { // the trend is per connection, and the peers' round trips are in their table
+		shares = []float64{0.45, 1.9, 0.7, 0.4}
+	}
+	leftHs := splitFlex(shares, h)
 
 	// Throughput first: the table below says who the target is talking to and
 	// how much each connection has moved IN TOTAL, which is a different
@@ -65,7 +69,16 @@ func renderNetworkView(m Model, w, h int) string {
 		}
 		return renderNetMini(m.NetConns, leftW-2, h, true)
 	})
-	conns := Panel("Active Connections", connBody, leftW, leftHs[1])
+	conns := Panel("Active Connections · c peers", connBody, leftW, leftHs[1])
+	if m.showPeers {
+		title := "Peers"
+		if _, _, d, ok := m.PeerTrail.span(); ok {
+			title += " in " + fmtSpan(d) + ", medians"
+		}
+		conns = Panel(title+" · c connections", withNote(m.peersLostNote(), leftW-2, leftHs[1]-3, func(h int) string {
+			return renderPeers(m, leftW-2, h)
+		}), leftW, leftHs[1])
+	}
 
 	anomalies := Panel("Anomalies",
 		renderNetAnomalies(m, leftW-2, leftHs[2]-3),

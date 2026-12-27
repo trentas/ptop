@@ -83,6 +83,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 	case "shift+tab", "left", "h":
 		m.ActiveTab = (m.ActiveTab - 1 + TabCount) % TabCount
 
+	case "c", "C":
+		if m.ActiveTab == TabNetwork {
+			m.showPeers = !m.showPeers
+		}
+
 	case "?":
 		m.showHelp = true
 		return m, nil

@@ -193,6 +193,7 @@ ptop/
 │       ├── syscall_failures.go    F2's failed calls: order by verdict, what is not counted or not shown (#326)
 │       ├── view_network.go        F3
 │       ├── view_threads.go        F4
+│       ├── peers.go               F3's table by peer, and the accepts by port (#328)
 │       ├── cost.go                what the probes cost the target, and what they lost (#334)
 │       ├── held.go                F1's lines on what held the target back: throttling, run queue, steal, pace, runtime pauses (#329, #330)
 │       ├── blocked.go             F4's threads blocked right now: deadlocks, queues, owners, connections (#324)
