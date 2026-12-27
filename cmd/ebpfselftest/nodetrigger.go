@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -343,6 +344,102 @@ func checkNodeTrigger(g *grader, _ int) {
 	g.check(axis, "the list has all of them, and the one that is spent", len(l.Triggers) == 9 && exhausted == "code:2 ", "9, code:2", fmt.Sprintf("%d, %s", len(l.Triggers), exhausted))
 
 	checkTriggerLimits(g, axis, pod, run, tell)
+	checkTriggerThrottled(g, axis)
+}
+
+// checkTriggerThrottled: a pod held to a fifth of a CPU that wants a whole one
+// is throttled in every period, and one that sleeps under the same quota in none.
+func checkTriggerThrottled(g *grader, axis string) {
+	broken := func(what string, err error) { g.broken(axis, what, err) }
+	if ctrl, err := os.ReadFile("/sys/fs/cgroup/cgroup.subtree_control"); err != nil || !hasField(string(ctrl), "cpu") {
+		g.skip(axis, "a pod throttled at its CPU limit", "the cpu controller is not handed to /sys/fs/cgroup's children")
+		return
+	}
+	base := fmt.Sprintf("/sys/fs/cgroup/ptop-selftest-throttled-%d", os.Getpid())
+	busy := nodePod{base: base, uid: fmt.Sprintf("%08x-0235-4d19-9b43-c8e2f05d71aa", os.Getpid()), cid: strings.Repeat("0235b001", 8)}
+	idle := nodePod{base: base, uid: fmt.Sprintf("%08x-0235-4d19-9b43-c8e2f05d71bb", os.Getpid()), cid: strings.Repeat("0235b002", 8)}
+	free := nodePod{base: base, uid: fmt.Sprintf("%08x-0235-4d19-9b43-c8e2f05d71cc", os.Getpid()), cid: strings.Repeat("0235b003", 8)}
+	defer removeCgroups(busy.dir(), busy.slice(), idle.dir(), idle.slice(), free.dir(), free.slice(), base)
+	for _, p := range []nodePod{busy, idle, free} {
+		if err := p.mkdir(); err != nil {
+			broken("the pods' cgroups", err)
+			return
+		}
+	}
+	for _, d := range []string{base, busy.slice(), idle.slice(), free.slice()} {
+		if err := os.WriteFile(filepath.Join(d, "cgroup.subtree_control"), []byte("+cpu"), 0); err != nil {
+			broken("the cpu controller of the pods", err)
+			return
+		}
+	}
+	for _, p := range []nodePod{busy, idle} {
+		if err := os.WriteFile(filepath.Join(p.dir(), "cpu.max"), []byte(saturationQuota), 0); err != nil {
+			broken("a CPU limit", err)
+			return
+		}
+		what := "burn"
+		if p == idle {
+			what = "napper"
+		}
+		cg, err := os.Open(p.dir())
+		if err != nil {
+			broken("a pod", err)
+			return
+		}
+		cmd := peerCmd(what)
+		cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cg.Fd())}
+		err = cmd.Start()
+		_ = cg.Close()
+		if err != nil {
+			broken("a pod's program", err)
+			return
+		}
+		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	}
+	rec, err := node.Start(node.Options{Budget: noBudget, Watch: bpf.NodeOptions{Core: true}})
+	if err != nil {
+		broken("start a recorder", err)
+		return
+	}
+	defer rec.Close()
+	arm := func(p nodePod) (uint64, error) {
+		return rec.Arm(&pb.ArmRequest{Trigger: &pb.NodeTrigger{
+			Kind: pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED, Scope: &pb.NodeTrigger_PodUid{PodUid: p.uid}, ThrottledPercent: 80,
+			TtlSeconds: 600, MaxFires: 1, PostSeconds: proto.Uint32(0),
+		}})
+	}
+	_, err = arm(free)
+	var no *node.Refusal
+	g.check(axis, "a throttled trigger on a pod with no CPU limit is refused", errors.As(err, &no) && no.Reason == "INVALID_PARAMETER", "INVALID_PARAMETER", fmt.Sprint(err))
+	want, err := arm(busy)
+	if err == nil {
+		_, err = arm(idle)
+	}
+	if err != nil {
+		broken("arm on a throttled pod", err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	var fires []*pb.NodeTriggerFire
+	_ = rec.WatchFires(ctx, 0, func(f *pb.NodeTriggerFire) error {
+		if f.Ready {
+			fires = append(fires, f)
+		}
+		return nil
+	})
+	if len(fires) == 0 {
+		g.check(axis, "a pod that burns at its CPU limit is throttled", false, "1 fire", "none in 8s")
+		return
+	}
+	f := fires[0]
+	t := f.Event.GetThrottled()
+	share := 100 * float64(t.GetThrottledPeriods()) / float64(max(t.GetPeriods(), 1))
+	perPeriod := time.Duration(t.GetThrottledNs() / max(t.GetPeriods(), 1))
+	g.check(axis, "a pod that burns at its CPU limit is throttled, in its container's cgroup",
+		f.TriggerId == want && f.Event.Owner.GetContainerId() == busy.cid && t.GetPeriods() >= 20 && share >= 80 && within(float64(perPeriod), float64(80*time.Millisecond), 0.25),
+		"20 periods or more, 80% of them or more, about 80ms of each", fmt.Sprintf("%d periods, %.0f%%, %v of each", t.GetPeriods(), share, perPeriod))
+	g.check(axis, "one that sleeps under the same limit is not", len(fires) == 1, "1 fire", strconv.Itoa(len(fires)))
 }
 
 // checkTriggerLimits: a class lent to a trigger and taken back, a TTL, and a

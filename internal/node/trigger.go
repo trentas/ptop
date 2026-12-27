@@ -52,6 +52,7 @@ var supportedTriggers = []pb.NodeTriggerKind{
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED,
 }
 
 func unsupportedTriggers() (out []pb.NodeTriggerKind) {
@@ -93,6 +94,7 @@ type armed struct {
 	owner       *pb.NodeOwner
 	mine        func(*pb.NodeOwner) bool
 	cond        func(*pb.NodeEvent) bool
+	quota       map[uint64][]bandwidth // of a throttled one, by cgroup; armMu guards it
 }
 
 func (a *armed) exhausted() bool { return a.fires >= a.t.MaxFires }
@@ -230,6 +232,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED:  {"reset_phase"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE:     {"dns_failure"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT:      {"host_class"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED:       {"throttled_percent"},
 	}[t.Kind]
 	exitSignal := t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT && t.ExitCause == pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL
 	for _, p := range []struct {
@@ -242,6 +245,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		{"reset_phase", t.ResetPhase != 0, pb.NodeResetPhase_name[int32(t.ResetPhase)] != ""},
 		{"dns_failure", t.DnsFailure != 0, pb.NodeDnsFailureKind_name[int32(t.DnsFailure)] != ""},
 		{"host_class", t.HostClass != 0, pb.NodeHostEventClass_name[int32(t.HostClass)] != ""},
+		{"throttled_percent", t.ThrottledPercent != 0, t.ThrottledPercent <= 100},
 	} {
 		wanted := slices.Contains(takes, p.name)
 		switch {
@@ -299,6 +303,8 @@ func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeE
 		outcome := strings.ToLower(strings.TrimPrefix(t.DnsFailure.String(), "NODE_DNS_FAILURE_KIND_"))
 		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE},
 			func(ev *pb.NodeEvent) bool { return any || ev.GetDnsFailure().GetOutcome() == outcome }
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED:
+		return nil, nil // no event: watchThrottled measures it
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT:
 		return []pb.NodeEventKind{nodeEvent}, func(ev *pb.NodeEvent) bool { return ev.GetHostEvent().GetClass() == t.HostClass }
 	}
@@ -330,11 +336,16 @@ func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
 	if n >= r.opts.MaxTriggers {
 		return 0, refuse("TOO_MANY_TRIGGERS", "%d are armed, the most this ptop takes", n)
 	}
-	if off {
+	if off && len(a.kinds) > 0 {
 		if !t.EnableCollectors {
 			return 0, refuse("COLLECTOR_OFF", "%s needs the %s class, which --events leaves out", triggerName(t.Kind), ClassFailure)
 		}
 		if no := r.watchFailures(); no != nil {
+			return 0, no
+		}
+	}
+	if t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED {
+		if no := r.checkThrottled(a); no != nil {
 			return 0, no
 		}
 	}
