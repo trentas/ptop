@@ -127,9 +127,13 @@ func TestNetAnomaliesHonestSource(t *testing.T) {
 			t.Errorf("source %q with no error probe = %q, an all-clear nobody measured", m.netSource, got)
 		}
 	}
+	hint := "eBPF"
+	if netErrorsUnavailable {
+		hint = "macOS" // no probe to turn on
+	}
 	mock := Model{usingMockNet: true}
-	if got := renderNetAnomalies(mock, 40, 5); !strings.Contains(got, "eBPF") {
-		t.Errorf("mock source = %q, want eBPF hint", got)
+	if got := renderNetAnomalies(mock, 40, 5); !strings.Contains(got, hint) {
+		t.Errorf("mock source = %q, want the hint of %s", got, hint)
 	}
 }
 

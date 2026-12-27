@@ -270,7 +270,7 @@ func TestThreadsViewFits(t *testing.T) {
 			}
 			for _, want := range []string{"deadlock:", "thread-00"} {
 				if !strings.Contains(out, want) {
-					t.Errorf("%dx%d: no %q", w, h, want)
+					t.Fatalf("%dx%d: no %q:\n%s", w, h, want, out)
 				}
 			}
 		}
