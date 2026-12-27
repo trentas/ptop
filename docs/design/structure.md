@@ -142,6 +142,7 @@ ptop/
 │   │   ├── kernellog.go           the kernel's log, read from /dev/kmsg and counted by class; its time and its losses (#239)
 │   │   ├── logtable.go            the texts of the log ptop knows, by class, with their source files
 │   │   ├── links.go               the machine's network interfaces, down and up, from a routing socket (links_linux.go)
+│   │   ├── sender.go              what a signal's sender is to who got it, and the runtimes' names (#353)
 │   │   ├── mounts.go              which filesystems became read-only, from the mount table
 │   │   ├── budget.go              the budget, the order kinds are shed in, the governor that decides: no clock, no I/O (#220)
 │   │   ├── govern.go              what node mode costs, read every second; hooks detached and put back; the sheds on a dump (#220)

@@ -242,6 +242,21 @@ message NodeSignal {
   uint32 sender_pid = 6;
   string sender_comm = 7;
   NodeOwner sender_owner = 8;
+  NodeSenderClass sender_class = 9;
+}
+
+// NodeSenderClass is what a process that sent a signal is to the one that got it
+// (#353).
+enum NodeSenderClass {
+  // The sender is no process, or whose it is is not known.
+  NODE_SENDER_CLASS_UNSPECIFIED = 0;
+  // A container runtime: outside any container, with a command name of a table
+  // whose version the answer has. Who asked the runtime to is not known: a
+  // failed probe, an eviction and a deletion look the same.
+  NODE_SENDER_CLASS_RUNTIME = 1;
+  NODE_SENDER_CLASS_SAME_POD = 2; // or container, outside Kubernetes
+  NODE_SENDER_CLASS_OTHER_WORKLOAD = 3; // another pod, or container
+  NODE_SENDER_CLASS_HOST = 4; // any other process of the machine
 }
 
 // NodeOomKill is a kill by the kernel's OOM killer. The event's owner is the
@@ -373,6 +388,7 @@ message DumpHeader {
   // Names that did not exist, in the window, and may yet be steps of a search
   // list's walk: they are not among the events. Of the owners asked for.
   uint64 undecided = 14;
+  uint32 runtime_names_version = 15; // of the table NODE_SENDER_CLASS_RUNTIME goes by
 }
 
 enum NodeShedReason {
@@ -490,6 +506,7 @@ message SummarizeResponse {
   // The machine's own events, one for every class: whichever workloads were
   // asked for, they ran on it. Absent when the failure class was not asked for.
   repeated NodeHostEventCount host_events = 10;
+  uint32 runtime_names_version = 11; // of the table NODE_SENDER_CLASS_RUNTIME goes by
 }
 
 // NodeHostEventCount is a window's events of one class of the machine's own.
@@ -591,6 +608,7 @@ message NodeSignalFields {
   NodeAttribution sender_attribution = 6;
   // For PROCESS: the sender is in the same pod, or the same cgroup.
   bool sender_same_workload = 7;
+  NodeSenderClass sender_class = 8;
 }
 
 message NodeOomFields {

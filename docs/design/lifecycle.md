@@ -21,8 +21,9 @@ whichever task's allocation had run out. The target-mode half of #241:
   timer, async I/O, a POLL band) that task did not send it, so the class is
   `kernel` and the event names nobody. A fault code is `self`, and so is a
   signal from the target's own process. Anything else is `process`, with the
-  sender's cgroup id. Splitting `process` into runtime, same pod, another
-  workload and host needs node mode (#214).
+  sender's cgroup id. Node mode, which knows every process's owner, says what
+  the sender is to the receiver (#353, `node.md`). Target mode does not guess it
+  from a path.
 - **The grace window** is noted in the kernel. `proc.bpf.c` hooks
   `signal_generate` too: the first SIGTERM to a tracked process, and whether a
   SIGKILL followed. A SIGTERM sent to one thread is not noted.

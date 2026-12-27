@@ -145,7 +145,7 @@ func failureRow(ev *pb.NodeEvent) *pb.NodeFailureRow {
 		}}
 	case *pb.NodeEvent_Signal:
 		s := d.Signal
-		f := &pb.NodeSignalFields{Signal: s.Signal, Code: s.Code, Result: s.Result, Sender: s.Sender, SenderComm: s.SenderComm}
+		f := &pb.NodeSignalFields{Signal: s.Signal, Code: s.Code, Result: s.Result, Sender: s.Sender, SenderComm: s.SenderComm, SenderClass: s.SenderClass}
 		if o := s.SenderOwner; o != nil {
 			f.SenderAttribution = o.Attribution
 			f.SenderSameWorkload = o.PodUid != "" && o.PodUid == ev.Owner.PodUid || o.CgroupId != 0 && o.CgroupId == ev.Owner.CgroupId
@@ -255,7 +255,7 @@ func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb
 
 	out := &pb.SummarizeResponse{
 		From: timestamppb.New(v.from), To: timestamppb.New(v.to),
-		Probe: v.probe(r.probe), Ptop: r.opts.Build, Budget: v.budget,
+		Probe: v.probe(r.probe), Ptop: r.opts.Build, Budget: v.budget, RuntimeNamesVersion: runtimeNamesVersion,
 	}
 	for _, c := range []pb.NodeEventClass{core, failures} {
 		if !wants(c) {
