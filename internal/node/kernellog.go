@@ -121,12 +121,12 @@ func (l *logLane) stop() {
 	clear(l.ro)
 }
 
-// read takes up to most lines.
-func (l *logLane) read(most int) {
+// read takes up to most lines, and reports whether there was any.
+func (l *logLane) read(most int) (any bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.file == nil {
-		return
+		return false
 	}
 	missing := l.hooked()
 	attached := func(h bpf.NodeHook) bool { _, gone := missing[h]; return !gone }
@@ -141,8 +141,9 @@ func (l *logLane) read(most int) {
 			continue
 		case err != nil: // EAGAIN
 			l.behind, l.now, l.empty, l.apart = false, asked, raw, asked-raw
-			return
+			return any
 		}
+		any = true
 		line, ok := parseLogLine(string(l.buf[:n]))
 		if !ok {
 			continue
@@ -163,6 +164,7 @@ func (l *logLane) read(most int) {
 		}
 	}
 	l.behind = true
+	return any
 }
 
 // time is when a line was written, on the raw clock. It was after the log was
@@ -254,17 +256,49 @@ func (l *logLane) state() (why string, behind bool) {
 	return l.why, l.behind
 }
 
-// watchLog reads the log until the recorder ends.
+// polled is a file that can be waited for.
+type polled interface{ fd() int }
+
+func fdOf(f any) int {
+	if p, ok := f.(polled); ok {
+		return p.fd()
+	}
+	return -1
+}
+
+func (k kmsg) fd() int { return int(k) }
+
+func (l *logLane) fd() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return fdOf(l.file)
+}
+
+// watchLog reads the log until the recorder ends. It wakes for a line, so that
+// the first of them is timed when it was written, and then lets them gather: a
+// storm wakes it once each logEvery.
 func (r *Recorder) watchLog() {
-	t := time.NewTicker(logEvery)
-	defer t.Stop()
-	for {
+	defer r.log.stop()
+	for due := time.Now(); ; {
+		wait, fd := time.Until(due), -1
+		if wait <= 0 {
+			wait, fd = logEvery, r.log.fd()
+		}
+		if fd >= 0 {
+			waitRead(wait, fd)
+		} else {
+			select {
+			case <-r.stop:
+			case <-time.After(wait):
+			}
+		}
 		select {
 		case <-r.stop:
-			r.log.stop()
 			return
-		case <-t.C:
-			r.log.read(logBatch)
+		default:
+		}
+		if now := time.Now(); !now.Before(due) && r.log.read(logBatch) {
+			due = now.Add(logEvery)
 		}
 	}
 }

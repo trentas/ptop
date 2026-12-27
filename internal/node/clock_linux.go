@@ -18,6 +18,16 @@ func sinceBoot() time.Duration {
 	return time.Duration(ts.Nano())
 }
 
+// waitRead waits until a file has something to read, for so long at most. A
+// negative number is no file.
+func waitRead(most time.Duration, fds ...int) {
+	var ps []unix.PollFd
+	for _, fd := range fds {
+		ps = append(ps, unix.PollFd{Fd: int32(fd), Events: unix.POLLIN})
+	}
+	_, _ = unix.Poll(ps, int(most.Milliseconds())+1)
+}
+
 // sinceBootRaw is CLOCK_MONOTONIC_RAW: the hardware's own pace, as the kernel's
 // log has, where NTP hurries and slows sinceBoot. It stops in a suspend.
 func sinceBootRaw() time.Duration {

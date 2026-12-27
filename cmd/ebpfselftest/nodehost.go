@@ -36,6 +36,7 @@ const (
 	hostBlockErrors = 7
 	hostFSErrors    = 4
 	hostHungFor     = 4500 * time.Millisecond
+	hostWakes       = 100 * time.Millisecond
 
 	hungTimeout  = "hung_task_timeout_secs"
 	hungInterval = "hung_task_check_interval_secs"
@@ -296,6 +297,8 @@ func checkNodeLog(g *grader, axis, badName, goodName, mnt string, rec *node.Reco
 		secret       = "ptop-selftest-secret"
 	)
 	broken := func(what string, err error) { g.broken(axis, what, err) }
+	// now is a time by which the recorder has woken for what was planted.
+	now := func() time.Time { time.Sleep(hostWakes); return time.Now() }
 	log, err := os.OpenFile("/dev/kmsg", os.O_RDWR|unix.O_NONBLOCK, 0)
 	if err != nil {
 		broken("the kernel's log", err)
@@ -317,7 +320,7 @@ func checkNodeLog(g *grader, axis, badName, goodName, mnt string, rec *node.Reco
 		broken("write to the kernel's log", err)
 		return
 	}
-	s := summary(from, time.Now())
+	s := summary(from, now())
 	if s == nil {
 		return
 	}
@@ -342,7 +345,7 @@ func checkNodeLog(g *grader, axis, badName, goodName, mnt string, rec *node.Reco
 		broken("write to the kernel's log", err)
 		return
 	}
-	if s = summary(disks, time.Now()); s == nil {
+	if s = summary(disks, now()); s == nil {
 		return
 	}
 	n = hostCount(s, unclassified)
