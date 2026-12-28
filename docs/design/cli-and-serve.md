@@ -31,7 +31,7 @@ ptop --pid <PID> --for 30s --probes cpu,syscalls,io --top 20   only those probes
 ptop --report out.json -- make test   run a command under observation, everything it starts included; exit as it did (#226)
 ptop --report out.json --startup-window 60s -- ./server   follow its start for 60s at most (default 2m, #243)
 ptop --node --serve unix:///run/ptop.sock   record every process on the machine in memory; send a window when a client asks (#214)
-ptop --node ... --events security-core --node-ring-bytes N --node-ring-age 15m   its event class (the one there is) and its bounds
+ptop --node ... --events security-core,failure --node-ring-bytes N --node-ring-age 15m   its event classes and its bounds; syscall-errors is the one off by default (#242)
 ptop --node ... --node-max-cpu 5 --node-max-memory 160   its budget: % of one core, and MiB (#220)
 ptop --node ... --node-max-triggers 16   how many triggers clients may arm at once; 0: none (#235)
 ptop --node --dry-run       print the budget, how it is measured and what is shed first, and exit

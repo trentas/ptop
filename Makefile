@@ -85,6 +85,7 @@ BPF_OBJ_DIR := internal/bpf/programs/obj/$(GOARCH)
 BPF_SRCS := \
 	internal/bpf/programs/node.bpf.c \
 	internal/bpf/programs/nodedns.bpf.c \
+	internal/bpf/programs/nodesyscall.bpf.c \
 	internal/bpf/programs/syscalls.bpf.c \
 	internal/bpf/programs/gopause.bpf.c \
 	internal/bpf/programs/jvmpause.bpf.c \

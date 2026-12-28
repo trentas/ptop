@@ -37,6 +37,7 @@ func ShrinkNodeRingForSelftest() func() {
 type NodeOptions struct {
 	Core     bool // execs, connections, credential changes
 	Failures bool // exits, signals, OOM kills, failed connections (#234)
+	Syscalls bool // syscalls that failed (#242)
 	// AggInterval is how long failures are counted together. 0: 10s.
 	AggInterval time.Duration
 }
@@ -56,6 +57,7 @@ type NodeTracer struct {
 	missing map[NodeHook]string // the hooks that did not attach, and why
 	refused map[NodeHook]string // the hooks this kernel does not take, wanted or not
 	dns     *nodeDNS            // nil when this kernel does not take it
+	sys     *nodeSyscalls       // nil until it is wanted
 }
 
 type nodeHook struct {
@@ -92,6 +94,8 @@ func (o NodeOptions) wanted(h NodeHook) bool {
 		return true
 	case NodeHookExec, NodeHookTCP, NodeHookCred:
 		return o.Core
+	case NodeHookSyscalls:
+		return o.Syscalls
 	}
 	return o.Failures
 }
@@ -228,6 +232,13 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 	if t.openDNS(view) {
 		attached++
 	}
+	if opts.Syscalls {
+		if t.WatchSyscalls(true); t.missing[NodeHookSyscalls] == "" {
+			attached++
+		} else {
+			t.Gaps = append(t.Gaps, t.missing[NodeHookSyscalls]+": no failed syscall is seen")
+		}
+	}
 	if attached == 0 {
 		gaps := t.Gaps
 		t.Close()
@@ -352,7 +363,7 @@ func hookEntry(hook NodeHook) nodeHook {
 func (t *NodeTracer) Attach(hook NodeHook) error {
 	var h nodeHook
 	var prog *ebpf.Program
-	if hook != NodeHookDNS {
+	if hook != NodeHookDNS && hook != NodeHookSyscalls {
 		h = hookEntry(hook)
 		if prog = t.coll.Programs[h.prog]; prog == nil {
 			return errors.New(h.prog + " was not loaded")
@@ -368,6 +379,16 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 	}
 	if hook == NodeHookDNS {
 		return t.attachDNS()
+	}
+	if hook == NodeHookSyscalls {
+		if t.sys == nil {
+			return errors.New("the failed syscalls' program was not loaded")
+		}
+		l, err := t.sys.attach()
+		if err == nil {
+			t.links[hook], t.on[hook] = l, true
+		}
+		return err
 	}
 	if tcpHooks[hook] != 0 {
 		if _, err := t.setTCP(hook, true); err != nil {
@@ -459,9 +480,58 @@ func (t *NodeTracer) WatchFailures(on bool) {
 	watch(NodeHookDNS, "DNS")
 }
 
+// WatchSyscalls turns the count of failed syscalls on or off while the tracer
+// runs (#242). It is loaded the first time, and stays. What does not attach is
+// in Missing.
+func (t *NodeTracer) WatchSyscalls(on bool) {
+	const hook = NodeHookSyscalls
+	t.mu.Lock()
+	t.opts.Syscalls = on
+	t.missing = maps.Clone(t.missing)
+	delete(t.missing, hook)
+	loaded := t.sys != nil
+	t.mu.Unlock()
+	if !on {
+		t.Detach(hook)
+		return
+	}
+	var err error
+	if !loaded {
+		var s *nodeSyscalls
+		if s, err = openNodeSyscalls(t.opts.AggInterval); err == nil {
+			t.mu.Lock()
+			t.sys = s
+			t.mu.Unlock()
+		}
+	}
+	if err == nil {
+		err = t.Attach(hook)
+	}
+	if err != nil {
+		t.mu.Lock()
+		t.missing[hook] = fmt.Sprintf("raw_syscalls/sys_exit not attached (%v)", err)
+		t.mu.Unlock()
+	}
+}
+
+// syscalls is the count of failed syscalls, nil until it is wanted.
+func (t *NodeTracer) syscalls() *nodeSyscalls {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.sys
+}
+
+// SyscallArgs reports whether a failed call's arguments are read, and so whether
+// what it was made on is known: from Linux 5.15.
+func (t *NodeTracer) SyscallArgs() bool {
+	s := t.syscalls()
+	return s != nil && s.args
+}
+
 // Aggregates reads the failures counted, by interval. done takes the intervals
-// that ended before it (their rows are removed); the others are read and stay.
-func (t *NodeTracer) Aggregates(done time.Duration) (ended, open []NodeAggregate, err error) {
+// that ended before it (their rows are removed); the others are read and stay. The
+// failed syscalls' open ones are read when calls asks for them.
+func (t *NodeTracer) Aggregates(done time.Duration, calls bool) (ended, open []NodeAggregate, err error) {
 	m := t.coll.Maps["node_agg"]
 	last := uint64(max(done, 0) / t.opts.AggInterval) // the first interval not ended by then
 	var k nodeAggKey
@@ -487,7 +557,8 @@ func (t *NodeTracer) Aggregates(done time.Duration) (ended, open []NodeAggregate
 			ended[i] = gone[i].aggregate(v, t.opts.AggInterval)
 		}
 	}
-	return ended, open, err
+	done1, open1, err1 := t.syscalls().aggregates(last, t.opts.AggInterval, calls)
+	return append(ended, done1...), append(open, open1...), errors.Join(err, err1)
 }
 
 // AggInterval is how long failures are counted together.
@@ -517,6 +588,9 @@ func (t *NodeTracer) Skipped() map[NodeHook]uint64 {
 	if n := t.dns.skipped(); n > 0 && opts.wanted(NodeHookDNS) {
 		out[NodeHookDNS] = n
 	}
+	if n := t.syscalls().skipped(); n > 0 && opts.wanted(NodeHookSyscalls) {
+		out[NodeHookSyscalls] = n
+	}
 	return out
 }
 
@@ -532,13 +606,27 @@ func (t *NodeTracer) Cost() (NodeCost, error) {
 			progs = append(progs, cpus)
 		}
 	}
-	return sumNodeCost(progs), nil
+	cost := sumNodeCost(progs)
+	if s := t.syscalls(); s != nil {
+		cpus := make([]nodeProgCost, ebpf.MustPossibleCPU())
+		if err := s.coll.Maps["node_cost"].Lookup(uint32(0), &cpus); err != nil {
+			return NodeCost{}, err
+		}
+		c := sumNodeCost([][]nodeProgCost{cpus})
+		cost.Runs += c.Runs
+		cost.Ns += c.Ns + float64(c.Runs)*nodeSyscallTripNs
+	}
+	return cost, nil
 }
 
 // MapBytes is the kernel memory the maps are charged.
 func (t *NodeTracer) MapBytes() uint64 {
 	var n uint64
-	for _, coll := range t.collections() {
+	colls := t.collections()
+	if s := t.syscalls(); s != nil {
+		colls = append(colls, s.coll)
+	}
+	for _, coll := range colls {
 		for _, m := range coll.Maps {
 			if info, err := m.Info(); err == nil {
 				if b, ok := info.Memlock(); ok {
@@ -629,6 +717,9 @@ func (t *NodeTracer) Lost() map[NodeKind]uint64 {
 	if n := t.dns.counts().Lost; n > 0 {
 		out[NodeDNSFailure] = n
 	}
+	if n := t.syscalls().lost(); n > 0 {
+		out[NodeSyscallError] = n
+	}
 	return out
 }
 
@@ -646,6 +737,7 @@ func (t *NodeTracer) Close() error {
 	t.links = nil
 	t.mu.Unlock()
 	t.dns.close()
+	t.syscalls().close()
 	if t.coll != nil {
 		t.coll.Close()
 	}

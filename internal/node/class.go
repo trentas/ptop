@@ -13,13 +13,15 @@ import (
 const (
 	ClassSecurityCore = "security-core"
 	ClassFailure      = "failure"
+	ClassSyscalls     = "syscall-errors"
 )
 
-// DefaultClasses is what --events is when it is not given.
+// DefaultClasses is what --events is when it is not given. ClassSyscalls costs
+// every syscall of the machine something, and is asked for.
 const DefaultClasses = ClassSecurityCore + "," + ClassFailure
 
 // KnownClasses lists the classes --events takes.
-func KnownClasses() string { return ClassSecurityCore + ", " + ClassFailure }
+func KnownClasses() string { return ClassSecurityCore + ", " + ClassFailure + ", " + ClassSyscalls }
 
 // ParseClasses reads an --events list, and refuses one that names anything
 // else, or nothing.
@@ -31,6 +33,8 @@ func ParseClasses(spec string) (bpf.NodeOptions, error) {
 			out.Core = true
 		case ClassFailure:
 			out.Failures = true
+		case ClassSyscalls:
+			out.Syscalls = true
 		default:
 			return out, fmt.Errorf("unknown event class %q (known: %s)", c, KnownClasses())
 		}
@@ -41,7 +45,24 @@ func ParseClasses(spec string) (bpf.NodeOptions, error) {
 const (
 	core     = pb.NodeEventClass_NODE_EVENT_CLASS_SECURITY_CORE
 	failures = pb.NodeEventClass_NODE_EVENT_CLASS_FAILURE
+	syscalls = pb.NodeEventClass_NODE_EVENT_CLASS_SYSCALL_ERROR
 )
+
+// classNames are --events'.
+var classNames = map[pb.NodeEventClass]string{core: ClassSecurityCore, failures: ClassFailure, syscalls: ClassSyscalls}
+
+// allClasses in the order an answer has them.
+var allClasses = []pb.NodeEventClass{core, failures, syscalls}
+
+// classesOf are the classes of the kinds that ok takes.
+func classesOf(ok func(pb.NodeEventKind) bool) (out []pb.NodeEventClass) {
+	for _, i := range kinds {
+		if ok(i.kind) && !slices.Contains(out, i.class) {
+			out = append(out, i.class)
+		}
+	}
+	return out
+}
 
 // kindInfo is one kind of event: its class, and the hook and the record it
 // comes from. One with no record is a kind no ptop makes yet.
@@ -83,10 +104,10 @@ var kinds = []kindInfo{
 	{pb.NodeEventKind_NODE_EVENT_KIND_RESET, failures, bpf.NodeHookTCPFailures, bpf.NodeReset, false},
 	{pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR, failures, bpf.NodeHookTCPFailures, bpf.NodeSockError, false},
 	{pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE, failures, bpf.NodeHookDNS, bpf.NodeDNSFailure, false},
-	{kind: pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR, class: failures},
 	{kind: pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT_OVERFLOW, class: failures},
 	{kind: nodeEvent, class: failures, host: true},
 	{pb.NodeEventKind_NODE_EVENT_KIND_CONFIG_REPLACED, failures, bpf.NodeHookConfig, bpf.NodeConfigReplaced, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR, syscalls, bpf.NodeHookSyscalls, bpf.NodeSyscallError, false},
 }
 
 func kindOf(k pb.NodeEventKind) (kindInfo, bool) {

@@ -61,6 +61,8 @@ ptop/
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216); the socket of an SSL whose fd was never seen set, from the syscalls inside its calls (#297)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
 │   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214); exits, signals, OOM kills, replaced volumes (#245), and failed connections counted by interval (#234)
+│   │   │   ├── nodesyscall.bpf.c  node mode's failed syscalls: raw_syscalls/sys_exit alone, the arguments from the saved registers (#242)
+│   │   │   ├── syscallerr.bpf.h   which calls act on an fd, and which returns are failures: syscalls and nodesyscall (#242)
 │   │   │   ├── nodedns.bpf.c      node mode's DNS: fentry/fexit on the four UDP functions; the port is the filter; sampled past 1,000 queries a second (#237)
 │   │   │   ├── nodecost.bpf.h     node mode's programs count their runs and time one in 64 (#220)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
@@ -126,6 +128,8 @@ ptop/
 │   │   ├── node_spec.go           its record, parsed (build-tag-free)
 │   │   ├── nodedns.go             its DNS lane: a collection, a ring and a reader of its own (#237)
 │   │   ├── nodedns_spec.go        its record, the limit, the counts' key (build-tag-free)
+│   │   ├── nodesyscall.go         its failed syscalls: a collection loaded once it is wanted, read in one batch (#242)
+│   │   ├── nodesyscall_spec.go    the counts' key (build-tag-free)
 │   │   ├── runtime.go             what another process's programs have run for: a capture's cost (#235)
 │   │   └── *_stub.go              stubs for non-Linux / no-ebpf builds
 │   ├── oom/                       whose limit an OOM kill enforced, from memory.events.local; global only on evidence: the lifecycle collector's and node mode's (#241, #265, #234)
@@ -137,6 +141,7 @@ ptop/
 │   │   ├── clock.go               the recorder's own time, which a step of the wall clock does not move, and the wall clock's on the wire (#239)
 │   │   ├── recorder.go            the read loop, the counted failures filed, the losses placed in time, a window's dump
 │   │   ├── dns.go                 the DNS queries that failed, counted by interval as the kernel counts connections (#237)
+│   │   ├── syscalls.go            the syscalls that failed: judged, cut to 16 kinds a workload, and their trigger (#242)
 │   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)
 │   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)
 │   │   ├── host.go                what the machine itself did wrong, by class: coverage, counts, devices' names (#239)
@@ -306,6 +311,7 @@ ptop/
 │       ├── syscall_names_gen.go   generated from internal/syscalltbl — do not edit
 │       ├── errno_names_gen.go     errno → name, generated from internal/syscalltbl — do not edit
 │       ├── tls_names_gen.go       cipher suites, groups, signature schemes, alerts, generated from internal/tlsparams — do not edit
+│       ├── syscall_node.go        the same of node mode's counts, which know less of a call (#242, build-tag-free)
 │       ├── syscall_errors.go      failed calls: family, class, table of expected errors (#242, build-tag-free)
 │       ├── pathclass.go           a failed path call's class: system directories, kubelet volumes, the trie's prefixes (#242, build-tag-free)
 │       └── *_test.go, *_stub.go

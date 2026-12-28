@@ -211,7 +211,7 @@ func TestNamesPastTheRoomAreCountedWithoutThem(t *testing.T) {
 
 func TestADNSShedReachesPastItsEnds(t *testing.T) {
 	r, _, _ := dnsRecorder(t)
-	unit := shedOrder[0]
+	unit := shedOrder[1]
 	if unit.name != "DNS" {
 		t.Fatalf("%s goes first", unit.name)
 	}

@@ -29,6 +29,7 @@ const MinRingBytes = 64 << 10
 const (
 	DefaultRingBytes        = 64 << 20
 	DefaultFailureRingBytes = 16 << 20
+	DefaultSyscallRingBytes = 8 << 20
 	DefaultRingAge          = 15 * time.Minute
 
 	// countedSettle is how long after an interval its counts are taken: a run
@@ -53,13 +54,15 @@ type source interface {
 	Lost() map[bpf.NodeKind]uint64
 	Skipped() map[bpf.NodeHook]uint64
 	Missing() map[bpf.NodeHook]string
-	Aggregates(done time.Duration) (ended, open []bpf.NodeAggregate, err error)
+	Aggregates(done time.Duration, calls bool) (ended, open []bpf.NodeAggregate, err error)
 	AggInterval() time.Duration
 	Attach(bpf.NodeHook) error
 	Detach(bpf.NodeHook)
 	Attached(bpf.NodeHook) bool
 	AttachLate() []bpf.NodeHook
 	WatchFailures(on bool)
+	WatchSyscalls(on bool)
+	SyscallArgs() bool
 	Cost() (bpf.NodeCost, error)
 	MapBytes() uint64
 	Close() error
@@ -67,9 +70,10 @@ type source interface {
 
 // Options bound the rings, and say what is recorded. Zero is the default.
 type Options struct {
-	Watch            bpf.NodeOptions // neither class: both
+	Watch            bpf.NodeOptions // no class: the default ones
 	RingBytes        int             // the security core's
 	FailureRingBytes int
+	SyscallRingBytes int // the failed syscalls'
 	RingAge          time.Duration
 	Budget           Budget
 	// MaxTriggers is how many may be armed at once. 0: DefaultMaxTriggers;
@@ -138,9 +142,9 @@ type Recorder struct {
 	lastTrigger  uint64
 	fires        []*fire
 	lastFire     uint64
-	news         chan struct{} // closed as a fire happens, or is ready
-	borrowed     bool          // the failure class is on for a trigger alone
-	reunit       bool          // what can be shed has changed
+	news         chan struct{}              // closed as a fire happens, or is ready
+	borrowed     map[pb.NodeEventClass]bool // on for a trigger alone
+	reunit       bool                       // what can be shed has changed
 	room         room
 	capturing    *capture
 	captured     captured // by the captures that have ended
@@ -175,6 +179,11 @@ func (o Options) TotalRingBytes() (n int) {
 	if o.Watch.Failures {
 		n += o.FailureRingBytes
 	}
+	if o.Watch.Syscalls {
+		if n += o.SyscallRingBytes; o.SyscallRingBytes == 0 {
+			n += DefaultSyscallRingBytes
+		}
+	}
 	return n
 }
 
@@ -200,7 +209,7 @@ func (l loss) touches(k pb.NodeEventKind) bool {
 
 // Start attaches the probe and begins recording.
 func Start(opts Options) (*Recorder, error) {
-	if !opts.Watch.Core && !opts.Watch.Failures {
+	if !opts.Watch.Core && !opts.Watch.Failures && !opts.Watch.Syscalls {
 		opts.Watch.Core, opts.Watch.Failures = true, true
 	}
 	tr, err := bpf.OpenNodeTracer(opts.Watch)
@@ -219,7 +228,7 @@ func Start(opts Options) (*Recorder, error) {
 // start runs a recorder over src. missed is what the probe may not see, and
 // makes it partial; unresolved is what it sees and cannot attribute.
 func start(src source, own *owners, missed, unresolved []string, opts Options) *Recorder {
-	if !opts.Watch.Core && !opts.Watch.Failures {
+	if !opts.Watch.Core && !opts.Watch.Failures && !opts.Watch.Syscalls {
 		opts.Watch.Core, opts.Watch.Failures = true, true
 	}
 	if opts.RingBytes <= 0 {
@@ -227,6 +236,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	}
 	if opts.FailureRingBytes <= 0 {
 		opts.FailureRingBytes = DefaultFailureRingBytes
+	}
+	if opts.SyscallRingBytes <= 0 {
+		opts.SyscallRingBytes = DefaultSyscallRingBytes
 	}
 	if opts.RingAge <= 0 {
 		opts.RingAge = DefaultRingAge
@@ -268,7 +280,7 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 			Detail: strings.Join(append(append([]string{}, missed...), unresolved...), "; "),
 		},
 		flushed: make(chan struct{}, 1), done: make(chan struct{}), stop: make(chan struct{}),
-		rings:    map[pb.NodeEventClass]*ring{},
+		rings: map[pb.NodeEventClass]*ring{}, borrowed: map[pb.NodeEventClass]bool{},
 		lost:     map[bpf.NodeKind]uint64{},
 		skipped:  map[bpf.NodeHook]uint64{},
 		lostRead: now, started: now, news: make(chan struct{}),
@@ -283,7 +295,7 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 		r.rings[core] = &ring{maxBytes: opts.RingBytes, maxAge: opts.RingAge, since: now}
 	}
 	if opts.Watch.Failures {
-		r.rings[failures] = r.failureRing(now)
+		r.rings[failures] = r.countedRing(failures, now)
 		r.mounts.refresh()
 		for _, why := range []string{r.log.start(), r.links.start()} {
 			if why != "" {
@@ -291,6 +303,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 				r.probe.Detail = strings.TrimSuffix(why+"; "+r.probe.Detail, "; ")
 			}
 		}
+	}
+	if opts.Watch.Syscalls {
+		r.rings[syscalls] = r.countedRing(syscalls, now)
 	}
 	if len(missed) > 0 {
 		r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
@@ -306,10 +321,15 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	return r
 }
 
-func (r *Recorder) failureRing(since time.Time) *ring {
+// countedRing is a ring of a class whose failures are counted by interval.
+func (r *Recorder) countedRing(class pb.NodeEventClass, since time.Time) *ring {
+	size := r.opts.FailureRingBytes
+	if class == syscalls {
+		size = r.opts.SyscallRingBytes
+	}
 	// Counted failures are filed by their last one, once their interval is
 	// over.
-	return &ring{maxBytes: r.opts.FailureRingBytes, maxAge: r.opts.RingAge, since: since,
+	return &ring{maxBytes: size, maxAge: r.opts.RingAge, since: since,
 		disorder: 2*r.src.AggInterval() + 2*countedSettle + collector.DNSHeldMost}
 }
 
@@ -367,36 +387,45 @@ func (r *Recorder) read() {
 // takeCounted files the counted failures of the intervals that have ended, and
 // returns those of the ones that have not, if they are wanted. Either can fire
 // a trigger. The caller holds aggMu and mu.
-func (r *Recorder) takeCounted(ended, open []bpf.NodeAggregate, wanted bool) (rest []event1) {
-	if r.rings[failures] == nil {
+func (r *Recorder) takeCounted(ended, open []bpf.NodeAggregate, wanted bool) (rest []openEvent) {
+	if !r.counts() {
 		return nil
 	}
 	boot, every := r.clock.base, r.src.AggInterval()
-	take := func(a bpf.NodeAggregate, to func(*pb.NodeEvent, time.Time, []byte)) {
-		if a.Count == 0 {
-			return
-		}
-		ev, last := counted(a, every, r.owners, boot), boot.Add(a.Last)
-		if msg, err := proto.Marshal(ev); err == nil {
-			to(ev, last, msg)
-			r.match(ev, last, newest(a))
-		}
-	}
-	// In the order a trigger remembers them by: past one told later, one told
-	// before it reads as having fired.
-	for _, rows := range [][]bpf.NodeAggregate{ended, open} {
-		slices.SortFunc(rows, func(a, b bpf.NodeAggregate) int { return cmp.Compare(newest(a), newest(b)) })
-	}
-	for _, a := range ended {
-		take(a, r.file)
-	}
-	for _, a := range open {
-		if wanted || r.waiting(boot.Add(a.Last), newest(a)) {
-			take(a, func(_ *pb.NodeEvent, at time.Time, msg []byte) { rest = append(rest, event1{at, msg}) })
+	for n, rows := range [][]bpf.NodeAggregate{ended, open} {
+		all := cutSyscalls(rows)
+		// In the order a trigger remembers them by: past one told later, one told
+		// before it reads as having fired.
+		slices.SortFunc(all, func(a, b countedRow) int { return cmp.Compare(newest(a.NodeAggregate), newest(b.NodeAggregate)) })
+		for _, a := range all {
+			last, isOpen := boot.Add(a.Last), n == 1
+			waiting := r.waiting(last, newest(a.NodeAggregate))
+			if a.Count == 0 || (isOpen && !wanted || a.cut) && !waiting {
+				continue
+			}
+			ev := counted(a.NodeAggregate, every, r.owners, boot)
+			msg, err := proto.Marshal(ev)
+			if err != nil {
+				continue
+			}
+			switch i, _ := kindOf(ev.Kind); {
+			case a.cut:
+			case isOpen:
+				rest = append(rest, openEvent{event1{last, msg}, i.class})
+			default:
+				r.file(ev, last, msg)
+			}
+			if a.SyscallOmitted == 0 { // its kinds are matched one by one
+				r.match(ev, last, newest(a.NodeAggregate))
+			}
 		}
 	}
 	return rest
 }
+
+// counts reports whether a class with counted failures is recorded. The caller
+// holds mu.
+func (r *Recorder) counts() bool { return r.rings[failures] != nil || r.rings[syscalls] != nil }
 
 // newest tells the last failure of a row from the ones that have fired: when it
 // was, or for one that took a while to tell, when it was told.
@@ -409,13 +438,17 @@ func newest(a bpf.NodeAggregate) time.Duration {
 
 // readCounted reads the counts, the kernel's and the DNS lane's. An error leaves
 // rows for next time. Of the DNS lane, the intervals that have not ended are
-// thousands of rows, and are read when somebody wants them.
-func (r *Recorder) readCounted(wanted bool) (ended, open []bpf.NodeAggregate) {
-	if r.rings[failures] == nil {
+// thousands of rows, and are read when somebody wants them; and so are the failed
+// syscalls'.
+func (r *Recorder) readCounted(wanted, calls bool) (ended, open []bpf.NodeAggregate) {
+	r.mu.Lock()
+	counts := r.counts()
+	r.mu.Unlock()
+	if !counts {
 		return nil, nil
 	}
 	done := sinceBoot() - countedSettle
-	ended, open, err := r.src.Aggregates(done)
+	ended, open, err := r.src.Aggregates(done, calls)
 	if err != nil {
 		r.aggErr.Do(func() { fmt.Fprintf(os.Stderr, "[ptop] node: reading the counted failures: %v\n", err) })
 	}
@@ -441,8 +474,9 @@ func (r *Recorder) watchLosses() {
 			r.aggMu.Lock()
 			r.mu.Lock()
 			watched := len(r.armed) > 0
+			calls := slices.ContainsFunc(r.armed, func(a *armed) bool { return a.class() == syscalls })
 			r.mu.Unlock()
-			ended, open := r.readCounted(watched)
+			ended, open := r.readCounted(watched, calls)
 			r.mu.Lock()
 			r.takeCounted(ended, open, false)
 			r.aggMu.Unlock()
@@ -570,9 +604,8 @@ func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.
 		}
 		return r.sendDump(h, events, send)
 	}
-	fail := slices.ContainsFunc(req.Kinds, func(k pb.NodeEventKind) bool { i, _ := kindOf(k); return i.class == failures })
-	sec := len(req.Kinds) == 0 || slices.ContainsFunc(req.Kinds, func(k pb.NodeEventKind) bool { i, _ := kindOf(k); return i.class == core })
-	v, err := r.window(ctx, r.asked(req.From, req.To), sec, fail, nil)
+	of := classesOf(func(k pb.NodeEventKind) bool { return wantsKind(req, k) })
+	v, err := r.window(ctx, r.asked(req.From, req.To), of, nil)
 	if err != nil {
 		return err
 	}
@@ -585,16 +618,12 @@ func (r *Recorder) Dump(ctx context.Context, req *pb.DumpRequest, send func(*pb.
 
 // header is what a dump of v says it covers, and the events it sends.
 func (r *Recorder) header(v *window, req *pb.DumpRequest) (*pb.DumpHeader, []event1, error) {
-	var sec, fail bool
-	for _, i := range kinds {
-		if wantsKind(req, i.kind) {
-			sec, fail = sec || i.class == core, fail || i.class == failures
-		}
-	}
+	of := classesOf(func(k pb.NodeEventKind) bool { return wantsKind(req, k) })
 	h := &pb.DumpHeader{
-		From: timestamppb.New(v.from), To: timestamppb.New(v.to), CoveredFrom: timestamppb.New(v.covered(sec, fail)),
+		From: timestamppb.New(v.from), To: timestamppb.New(v.to), CoveredFrom: timestamppb.New(v.covered(of)),
 		Complete: true, Ptop: r.opts.Build, Ring: v.rings[core], FailureRing: v.rings[failures],
 		Losses: v.wireLosses(nil), Sheds: v.wireSheds(nil), Probe: v.probe(r.probe), Budget: v.budget, RuntimeNamesVersion: runtimeNamesVersion,
+		SyscallErrors: v.syscalls,
 	}
 	for _, i := range kinds {
 		if !i.made() || !wantsKind(req, i.kind) {

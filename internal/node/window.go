@@ -21,6 +21,12 @@ type event1 struct {
 	msg []byte
 }
 
+// openEvent is one of an interval that has not ended: it is in no ring yet.
+type openEvent struct {
+	event1
+	class pb.NodeEventClass
+}
+
 // window is what the rings hold of a time, and all that says how whole it is.
 // It is taken at one instant.
 type window struct {
@@ -43,6 +49,7 @@ type window struct {
 	logBehind bool   // it was not read to its end
 	linkWhy   string // the network interfaces are not followed
 	hostSince map[bpf.NodeHook]time.Time
+	syscalls  *pb.NodeSyscallErrors // nil: the class is off
 }
 
 // answering marks an answer in progress, whose cost is the client's.
@@ -67,7 +74,8 @@ func (r *Recorder) asked(from, to *timestamppb.Timestamp) func(now time.Time) []
 // for of the classes asked for. No start: as far back as both cover. With
 // taken, the events stay where they are: it is called at the instant the window
 // is taken, with the counts of the intervals that have not ended.
-func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span, sec, fail bool, taken func(open []event1)) (*window, error) {
+func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span, of []pb.NodeEventClass, taken func(open []openEvent)) (*window, error) {
+	fail, calls := slices.Contains(of, failures), slices.Contains(of, syscalls)
 	r.clock.check()
 	r.readLinks()
 	r.log.read(logFlush) // before the time of asking: a line is no older than its reading
@@ -86,8 +94,8 @@ func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span,
 	r.aggMu.Lock()
 	defer r.aggMu.Unlock()
 	var ended, open []bpf.NodeAggregate
-	if fail {
-		ended, open = r.readCounted(true)
+	if fail || calls {
+		ended, open = r.readCounted(true, calls)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -104,7 +112,7 @@ func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span,
 	}
 	v.spans = spans(v.asked)
 	if v.spans[0].from.IsZero() {
-		since := v.covered(sec, fail)
+		since := v.covered(of)
 		for len(v.spans) > 1 && v.spans[0].to.Before(since) {
 			v.spans = v.spans[1:]
 		}
@@ -131,18 +139,23 @@ func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span,
 		v.undecided = r.undecided(v)
 	}
 	v.budget = r.budget()
+	v.syscalls = r.syscallErrors(v)
 	if taken != nil {
 		taken(rest)
 		return v, nil
 	}
-	if g := r.rings[core]; sec && g != nil {
+	if g := r.rings[core]; slices.Contains(of, core) && g != nil {
 		for at, msg := range g.between(v.from, v.to) {
 			if v.in(at) {
 				v.events = append(v.events, event1{at, msg})
 			}
 		}
 	}
-	if g := r.rings[failures]; fail && g != nil {
+	for _, class := range []pb.NodeEventClass{failures, syscalls} {
+		g := r.rings[class]
+		if g == nil || !slices.Contains(of, class) {
+			continue
+		}
 		// A counted failure is filed by its last one, and its first may be in
 		// the window alone: holds says, once it is read.
 		for at, msg := range g.between(v.from, v.to.Add(g.disorder)) {
@@ -150,17 +163,23 @@ func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span,
 				v.events = append(v.events, event1{at, msg})
 			}
 		}
-		v.events = append(v.events, rest...)
+	}
+	if fail || calls {
+		for _, e := range rest {
+			if fail && calls || slices.Contains(of, e.class) {
+				v.events = append(v.events, e.event1)
+			}
+		}
 		slices.SortStableFunc(v.events, func(a, b event1) int { return a.at.Compare(b.at) })
 	}
 	return v, nil
 }
 
 // covered is since when every class asked for, of those recorded, is held.
-func (v *window) covered(sec, fail bool) time.Time {
+func (v *window) covered(of []pb.NodeEventClass) time.Time {
 	var t time.Time
 	for class, since := range v.since {
-		if (class == core && sec || class == failures && fail) && since.After(t) {
+		if slices.Contains(of, class) && since.After(t) {
 			t = since
 		}
 	}

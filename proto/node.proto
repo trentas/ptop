@@ -19,6 +19,9 @@ enum NodeEventClass {
   NODE_EVENT_CLASS_UNSPECIFIED = 0;
   NODE_EVENT_CLASS_SECURITY_CORE = 1; // execs, connections, credential changes
   NODE_EVENT_CLASS_FAILURE = 2; // what failed (#234)
+  // The syscalls that failed (#242). Off unless --events names it, or a trigger
+  // needs it: every syscall of the machine pays for it.
+  NODE_EVENT_CLASS_SYSCALL_ERROR = 3;
 }
 
 // NodeEventKind is what a NodeEvent is.
@@ -65,9 +68,11 @@ enum NodeEventKind {
   // payload is none, and the volumes of CSI drivers and of the downward API are
   // not told.
   NODE_EVENT_KIND_CONFIG_REPLACED = 16;
-  // Kinds of the class that no ptop records yet. A summary lists them, so that
-  // their absence is not read as nothing.
+  // The one kind of the syscall-error class: syscalls that returned an errno, at
+  // their final result. Counted by interval, the expected ones too.
   NODE_EVENT_KIND_SYSCALL_ERROR = 12;
+  // Of the failure class, and no ptop records it yet. A summary lists it, so that
+  // its absence is not read as nothing.
   NODE_EVENT_KIND_ACCEPT_OVERFLOW = 13;
 }
 
@@ -133,6 +138,7 @@ message NodeEvent {
     NodeThrottled throttled = 15;
     NodeBlockedWait blocked_wait = 16;
     NodeConfigReplaced config_replaced = 17;
+    NodeSyscallError syscall_error = 18;
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -148,6 +154,26 @@ message NodeCounted {
   google.protobuf.Timestamp last = 5;
   // Set when only a part of them was followed: how many count stands for.
   optional uint64 estimated = 6;
+}
+
+// NodeSyscallError is one kind of failed call in one cgroup.
+message NodeSyscallError {
+  // Its count and times are not set: NodeEvent.counted has them. A path's class
+  // is always "unclassified". A 32-bit program's call is "compat_<number>",
+  // whose name is of a table ptop does not have, and is not judged.
+  SyscallErrorStat call = 1;
+  // Above 0, these are the calls of that many kinds together, past the 16 kept
+  // of a cgroup's interval, the unexpected first. call has only their verdict.
+  uint64 omitted_kinds = 2;
+}
+
+// NodeSyscallErrors says how failed syscalls were judged and classed.
+message NodeSyscallErrors {
+  uint32 expected_table_version = 1; // SyscallSnapshot's
+  repeated string classified_families = 2;
+  // The families whose calls are not classed here: a path's directory is of each
+  // container's own mounts, and an fd's class needs Linux 5.15.
+  repeated string unclassified_families = 3;
 }
 
 // NodeDnsFailure is DNS queries over UDP to port 53 that failed, at whoever
@@ -400,6 +426,7 @@ message DumpHeader {
   // list's walk: they are not among the events. Of the owners asked for.
   uint64 undecided = 14;
   uint32 runtime_names_version = 15; // of the table NODE_SENDER_CLASS_RUNTIME goes by
+  NodeSyscallErrors syscall_errors = 16; // absent: the class is off
 }
 
 enum NodeShedReason {
@@ -518,6 +545,7 @@ message SummarizeResponse {
   // asked for, they ran on it. Absent when the failure class was not asked for.
   repeated NodeHostEventCount host_events = 10;
   uint32 runtime_names_version = 11; // of the table NODE_SENDER_CLASS_RUNTIME goes by
+  NodeSyscallErrors syscall_errors = 12; // absent: the class is off, or was not asked for
 }
 
 // NodeHostEventCount is a window's events of one class of the machine's own.
@@ -578,7 +606,8 @@ message NodeKindCount {
   optional uint64 at_most = 5;
   google.protobuf.Timestamp first = 6;
   google.protobuf.Timestamp last = 7;
-  // The same events by their fields, the most first. Failure kinds only.
+  // The same events by their fields, the most first; of SYSCALL_ERROR the
+  // unexpected first, then the undetermined. Failure kinds only.
   repeated NodeFailureRow rows = 8;
   uint64 omitted_rows = 9; // past the first 64
   optional uint64 estimated = 10; // with SAMPLED
@@ -597,6 +626,8 @@ message NodeFailureRow {
     NodeOomFields oom_kill = 8;
     NodeConnectionFields connection = 9;
     NodeDnsFields dns = 10;
+    // With no syscall: the calls past the kinds kept, by verdict.
+    SyscallErrorStat syscall_error = 12;
   }
   optional uint64 estimated = 11; // when only a part was followed
 }
@@ -707,8 +738,10 @@ enum NodeTriggerKind {
   // A thread or a connection of the scope has waited for blocked_seconds. One
   // wait fires once, however long it goes on. Linux 6.1 or later.
   NODE_TRIGGER_KIND_BLOCKED_WAIT = 9; // blocked_wait, blocked_seconds
+  // A syscall failed so, and the table of expected errors does not expect it.
+  // enable_collectors turns the class on for as long as such a trigger is armed.
+  NODE_TRIGGER_KIND_SYSCALL_ERROR = 6; // syscall_errno, syscall_family
   // No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
-  NODE_TRIGGER_KIND_SYSCALL_ERROR = 6;
   NODE_TRIGGER_KIND_ACCEPT_OVERFLOW = 7;
   NODE_TRIGGER_KIND_LATENCY_ABOVE = 10;
   NODE_TRIGGER_KIND_PACKET_DROP = 11;
@@ -747,6 +780,17 @@ enum NodeResetPhase {
   NODE_RESET_PHASE_ESTABLISHED = 2; // idle before it or not
   // Refused, UNSUPPORTED: node mode does not time a connection's silence.
   NODE_RESET_PHASE_AFTER_IDLE = 3;
+}
+
+// NodeSyscallFamily is SyscallErrorStat.family.
+enum NodeSyscallFamily {
+  NODE_SYSCALL_FAMILY_UNSPECIFIED = 0;
+  NODE_SYSCALL_FAMILY_ANY = 1;
+  NODE_SYSCALL_FAMILY_FD = 2;
+  NODE_SYSCALL_FAMILY_PATH = 3;
+  NODE_SYSCALL_FAMILY_PROCESS = 4;
+  NODE_SYSCALL_FAMILY_MEMORY = 5;
+  NODE_SYSCALL_FAMILY_OTHER = 6;
 }
 
 // NodeTrigger is a condition, whose it has to be, and what is kept when it
@@ -788,6 +832,8 @@ message NodeTrigger {
   uint32 throttled_percent = 18; // 1 to 100
   NodeBlockedWaitKind blocked_wait = 19;
   uint32 blocked_seconds = 20; // 1 to 3600
+  string syscall_errno = 21; // "EACCES"
+  NodeSyscallFamily syscall_family = 22;
 }
 
 // NodeTriggerCapture asks for a capture as the trigger fires: of the process,

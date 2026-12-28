@@ -33,7 +33,7 @@ func CheckSummary(req *pb.SummarizeRequest) error {
 		return fmt.Errorf("%d workloads named, over the most, %d", n, maxWorkloads)
 	}
 	for _, c := range req.Classes {
-		if c != core && c != failures {
+		if !slices.Contains(allClasses, c) {
 			return fmt.Errorf("unknown event class %d", int32(c))
 		}
 	}
@@ -115,7 +115,9 @@ func (w *workload) add(ev *pb.NodeEvent, v *window) {
 	}
 	before := k.hi
 	k.tally.add(ev, v)
-	w.events += k.hi - before
+	if ev.GetSyscallError().GetCall().GetVerdict() != pb.ErrorExpectation_ERROR_EXPECTATION_EXPECTED {
+		w.events += k.hi - before // an expected failure is a healthy program's
+	}
 	row := failureRow(ev)
 	if row == nil {
 		return
@@ -164,6 +166,8 @@ func failureRow(ev *pb.NodeEvent) *pb.NodeFailureRow {
 	case *pb.NodeEvent_DnsFailure:
 		f := d.DnsFailure
 		row.Fields = &pb.NodeFailureRow_Dns{Dns: &pb.NodeDnsFields{Outcome: f.Outcome, Rcode: f.Rcode, Errno: f.Errno, QueryType: f.QueryType}}
+	case *pb.NodeEvent_SyscallError:
+		row.Fields = &pb.NodeFailureRow_SyscallError{SyscallError: d.SyscallError.Call}
 	default:
 		return nil
 	}
@@ -238,7 +242,8 @@ func (r *Recorder) named(req *pb.SummarizeRequest, events []*pb.NodeEvent) (out 
 func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb.SummarizeResponse, error) {
 	defer r.answering()()
 	wants := func(c pb.NodeEventClass) bool { return len(req.Classes) == 0 || slices.Contains(req.Classes, c) }
-	v, err := r.window(ctx, r.asked(req.From, req.To), wants(core), wants(failures), nil)
+	of := slices.DeleteFunc(slices.Clone(allClasses), func(c pb.NodeEventClass) bool { return !wants(c) })
+	v, err := r.window(ctx, r.asked(req.From, req.To), of, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -257,10 +262,7 @@ func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb
 		From: timestamppb.New(v.from), To: timestamppb.New(v.to),
 		Probe: v.probe(r.probe), Ptop: r.opts.Build, Budget: v.budget, RuntimeNamesVersion: runtimeNamesVersion,
 	}
-	for _, c := range []pb.NodeEventClass{core, failures} {
-		if !wants(c) {
-			continue
-		}
+	for _, c := range of {
 		cov := &pb.NodeClassCoverage{Class: c, Ring: v.rings[c], Sheds: v.wireSheds(&c), Losses: v.wireLosses(&c)}
 		if since, on := v.since[c]; on {
 			cov.CoveredFrom = timestamppb.New(since)
@@ -268,6 +270,9 @@ func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb
 		out.Coverage = append(out.Coverage, cov)
 	}
 
+	if wants(syscalls) {
+		out.SyscallErrors = v.syscalls
+	}
 	if wants(failures) {
 		out.HostEvents = v.countHost(events)
 	}
@@ -385,7 +390,7 @@ func (w *workload) count(kind pb.NodeEventKind, why pb.NodeCountAbsence) *pb.Nod
 		rows = append(rows, r)
 	}
 	slices.SortFunc(rows, func(a, b *rowTally) int {
-		return cmp.Or(cmp.Compare(b.hi, a.hi), a.first.Compare(b.first), cmp.Compare(a.row.String(), b.row.String()))
+		return cmp.Or(cmp.Compare(verdictRank(a.row.GetSyscallError().GetVerdict()), verdictRank(b.row.GetSyscallError().GetVerdict())), cmp.Compare(b.hi, a.hi), a.first.Compare(b.first), cmp.Compare(a.row.String(), b.row.String()))
 	})
 	if len(rows) > maxRows {
 		out.OmittedRows = uint64(len(rows) - maxRows)

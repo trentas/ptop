@@ -1257,6 +1257,13 @@ names a pod and a minute, and what ran there is still held.
 The last five are the failure class (#234), in a ring of its own.
 `--events security-core` leaves it off.
 
+**Failed syscalls** (#242) are a class of their own, and off unless
+`--events security-core,failure,syscall-errors` asks for them: every syscall of the
+machine then costs 25ns more, 0.25% of a core at 100,000 a second. They are counted
+by call, errno and what the call was made on, and each says whether it is a failure
+healthy programs have too. A path is never read, so whether a missing file matters
+is not said there: `ptop --pid` says it.
+
 Each event says whose it is: a pod (namespace, name and uid), a container, or
 the host, from the cgroup it ran in. Where that cannot be told it says
 `UNRESOLVED`, never a guess, and the dump's header counts those.
@@ -1304,8 +1311,10 @@ of it, and counts as `UNCLASSIFIED` the errors it does not know.
 **Triggers keep the evidence of what comes and goes** (#235). A client arms a
 condition on one pod or cgroup with `Arm`, for up to 14 days: a process that
 ends badly (`exit`), a signal, an OOM kill, a connect that fails, a connection
-that is reset, a DNS query that fails. `node_event` is armed on the node, for one
-class of the machine's own trouble. `throttled` fires when a workload's CPU limit
+that is reset, a DNS query that fails, a syscall that fails with one errno
+(`syscall_error`, which can turn its class on for as long as it is armed).
+`node_event` is armed on the node, for one class of the machine's own trouble.
+`throttled` fires when a workload's CPU limit
 was hit in so many percent of the periods of the last 10 seconds. `blocked_wait`
 fires when a thread has waited so many seconds for a lock, a disk or a peer, or a
 request has had no reply for as long; idle pools, polls and servers between

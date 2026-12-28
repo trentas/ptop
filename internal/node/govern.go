@@ -81,6 +81,7 @@ func (r *Recorder) govern() {
 		if r.reunit && g.level == 0 {
 			units, hard = r.shedUnits()
 			g.units, g.hard, r.reunit = len(units), hard, false
+			maps = r.src.MapBytes() // a class that came on may have loaded its own
 		}
 		was := g.level
 		level, why := g.observe(now.at, u.programs+u.ptop+u.capture, dt)
