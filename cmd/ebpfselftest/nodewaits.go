@@ -42,6 +42,8 @@ const (
 	nodeWaitSecs    = 3
 	// A look a second, one to begin with, and the time each takes.
 	nodeWaitLate = 2500 * time.Millisecond
+	// The most the looks may be apart here.
+	nodeWaitApart = 10 * time.Second
 	// What the idle pod has that may be a hang: a futex with no libc function on
 	// its stack, and a read of a datagram socket.
 	nodeWaitUntold = 2
@@ -100,10 +102,12 @@ func checkNodeWaits(g *grader, _ int) {
 		args           []string
 		kind           pb.NodeBlockedWaitKind
 		threads, conns uint32
-		thread         string
-		pod            nodePod
-		run            *runningPod
-		id             uint64
+		// Threads that a look finds too, past the one nodeWaitSecs after the arming.
+		later  uint32
+		thread string
+		pod    nodePod
+		run    *runningPod
+		id     uint64
 	}
 	const (
 		lock = pb.NodeBlockedWaitKind_NODE_BLOCKED_WAIT_KIND_LOCK
@@ -115,7 +119,7 @@ func checkNodeWaits(g *grader, _ int) {
 		{name: "a thread reading the rest of a reply", args: []string{"rest", strconv.Itoa(half.port())}, kind: sock, threads: 1, thread: "reader"},
 		// Its connection fires, and its thread is seconds later to have waited as
 		// long: they are one wait.
-		{name: "a thread reading a reply that does not come", args: []string{"read", port}, kind: sock, conns: 1},
+		{name: "a thread reading a reply that does not come", args: []string{"read", port}, kind: sock, conns: 1, later: 1},
 		{name: "a request with no reply, and every thread in epoll", args: []string{"pending", port}, kind: sock, conns: 1},
 		{name: "an idle program", args: []string{"idle"}},
 	}
@@ -182,13 +186,21 @@ func checkNodeWaits(g *grader, _ int) {
 		})
 	}()
 	fires := map[uint64][]*pb.NodeTriggerFire{}
-	collect := func(until time.Time) {
-		for {
+	// The looks are a second apart, or a hundred times what the last one took: on a
+	// slow machine a fire is that much later, and the trigger says so.
+	apart := time.Second
+	late := func() time.Duration { return nodeWaitLate + apart - time.Second }
+	collect := func(from time.Time, d time.Duration) {
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for time.Since(from) < d+late() {
 			select {
 			case f := <-sent:
 				fires[f.TriggerId] = append(fires[f.TriggerId], f)
-			case <-time.After(time.Until(until)):
-				return
+			case <-tick.C:
+				for _, t := range rec.ListTriggers().Triggers {
+					apart = min(max(apart, time.Duration(t.GetWaitScan().GetIntervalNs())), nodeWaitApart)
+				}
 			}
 		}
 	}
@@ -201,7 +213,11 @@ func checkNodeWaits(g *grader, _ int) {
 		return strings.Join(out, ", ")
 	}
 	want := func(p *plant) string {
-		return fmt.Sprintf("%s %dt %dc", strings.TrimPrefix(p.kind.String(), "NODE_BLOCKED_WAIT_KIND_"), p.threads, p.conns)
+		n := p.threads
+		if fs := fires[p.id]; len(fs) > 0 && fs[0].FiredAt.AsTime().Sub(armed) > nodeWaitSecs*time.Second+500*time.Millisecond {
+			n += p.later
+		}
+		return fmt.Sprintf("%s %dt %dc", strings.TrimPrefix(p.kind.String(), "NODE_BLOCKED_WAIT_KIND_"), n, p.conns)
 	}
 	look := func(id uint64) *pb.NodeWaitScan {
 		all := rec.ListTriggers().Triggers
@@ -215,7 +231,7 @@ func checkNodeWaits(g *grader, _ int) {
 		return fmt.Sprintf("%d undetermined of %d threads of %d processes, %d unread", l.GetUndetermined(), l.GetThreads(), l.GetProcesses(), l.GetUnreadProcesses())
 	}
 	// Twice what a fire takes: a wait must not fire again.
-	collect(armed.Add(2*nodeWaitSecs*time.Second + nodeWaitLate))
+	collect(armed, 2*nodeWaitSecs*time.Second)
 	for _, p := range plants {
 		if p == idle {
 			continue
@@ -233,8 +249,8 @@ func checkNodeWaits(g *grader, _ int) {
 		if p.conns > 0 {
 			most = time.Hour
 		}
-		g.check(axis, "  timed no longer than the trigger has been armed, and told within a look or two", waited >= least && waited <= most && after < least+nodeWaitLate,
-			fmt.Sprintf("%v or more, within %v", least, least+nodeWaitLate), fmt.Sprintf("%v, after %v", waited, after))
+		g.check(axis, "  timed no longer than the trigger has been armed, and told within a look or two", waited >= least && waited <= most && after < least+late(),
+			fmt.Sprintf("%v or more, within %v", least, least+late()), fmt.Sprintf("%v, after %v", waited, after))
 		pr := ev.GetProcess()
 		g.check(axis, "  with its process, thread and pod", pr.GetPid() == uint32(p.run.cmd.Process.Pid) && pr.GetComm() == "nodewaits" &&
 			pr.GetParentPid() == uint32(os.Getpid()) && (p.thread == "" || w.GetThread() == p.thread) && ev.Owner.GetPodUid() == p.pod.uid && ev.Owner.GetContainerId() == p.pod.cid,
@@ -255,7 +271,7 @@ func checkNodeWaits(g *grader, _ int) {
 		broken("the lock's second round", fmt.Errorf("%q %v", s, err))
 		return
 	}
-	collect(time.Now().Add(nodeWaitSecs*time.Second + nodeWaitLate))
+	collect(time.Now(), nodeWaitSecs*time.Second)
 	g.check(axis, "a new wait fires again", len(fires[p.id]) == 2, "2 fires", fmt.Sprintf("%d: %s", len(fires[p.id]), say(fires[p.id])))
 
 	restore := bpf.UnscopedWaitsForSelftest()
