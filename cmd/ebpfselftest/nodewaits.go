@@ -187,9 +187,10 @@ func checkNodeWaits(g *grader, _ int) {
 	}()
 	fires := map[uint64][]*pb.NodeTriggerFire{}
 	// The looks are a second apart, or a hundred times what the last one took: on a
-	// slow machine a fire is that much later, and the trigger says so.
+	// slow machine a fire is that much later, and the trigger says so. Twice: one
+	// look finds the wait, and one past its time tells it.
 	apart := time.Second
-	late := func() time.Duration { return nodeWaitLate + apart - time.Second }
+	late := func() time.Duration { return nodeWaitLate + 2*(apart-time.Second) }
 	collect := func(from time.Time, d time.Duration) {
 		tick := time.NewTicker(100 * time.Millisecond)
 		defer tick.Stop()
