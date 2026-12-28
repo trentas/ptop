@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -56,6 +57,7 @@ type source interface {
 	Missing() map[bpf.NodeHook]string
 	Aggregates(done time.Duration, calls bool) (ended, open []bpf.NodeAggregate, err error)
 	AggInterval() time.Duration
+	SetMachineAddrs(netns uint32, addrs []netip.Addr) error
 	Attach(bpf.NodeHook) error
 	Detach(bpf.NodeHook)
 	Attached(bpf.NodeHook) bool
@@ -92,6 +94,7 @@ type Options struct {
 	links   func() (linkSocket, error)  // tests: the machine's network interfaces
 	mounts  func() ([]byte, error)      // tests: the machine's mount table
 	waits   func() (waitScanner, error) // tests: the waits of a workload's threads
+	addrs   addrReader                  // tests: the machine's addresses
 }
 
 // Recorder records until Close, and serves dumps meanwhile.
@@ -154,6 +157,8 @@ type Recorder struct {
 	// Of the blocked_wait triggers. armMu guards them.
 	scanner     waitScanner // nil: none is armed
 	blockedNext time.Time
+	addrsAt     time.Time // the machine's addresses were read
+	addrsErr    sync.Once
 	blockedGap  time.Duration // what the last look asks for, before the next
 }
 
@@ -268,6 +273,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.mounts == nil {
 		opts.mounts = machineMounts
 	}
+	if opts.addrs == nil {
+		opts.addrs = machineAddrs
+	}
 	if opts.waits == nil {
 		opts.waits = openWaitScanner
 	}
@@ -297,6 +305,7 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.Watch.Failures {
 		r.rings[failures] = r.countedRing(failures, now)
 		r.mounts.refresh()
+		r.watchAddrs(now)
 		for _, why := range []string{r.log.start(), r.links.start()} {
 			if why != "" {
 				missed = append(missed[:len(missed):len(missed)], why)
@@ -452,6 +461,8 @@ func (r *Recorder) readCounted(wanted, calls bool) (ended, open []bpf.NodeAggreg
 	if err != nil {
 		r.aggErr.Do(func() { fmt.Fprintf(os.Stderr, "[ptop] node: reading the counted failures: %v\n", err) })
 	}
+	r.placeNoListener(ended)
+	r.placeNoListener(open)
 	dnsEnded, dnsOpen := r.dns.aggregates(done, wanted)
 	logEnded, logOpen := r.log.aggregates(done)
 	ended, open = append(append(ended, dnsEnded...), logEnded...), append(append(open, dnsOpen...), logOpen...)
@@ -470,6 +481,7 @@ func (r *Recorder) watchLosses() {
 			now := r.clock.now()
 			r.watchHost(now)
 			r.fileSteps(now.Add(-stepSettle))
+			r.watchAddrs(now)
 			r.readLosses()
 			r.aggMu.Lock()
 			r.mu.Lock()

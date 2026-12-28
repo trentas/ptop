@@ -30,6 +30,7 @@ var eventKinds = map[bpf.NodeKind]pb.NodeEventKind{
 	bpf.NodeConfigReplaced: pb.NodeEventKind_NODE_EVENT_KIND_CONFIG_REPLACED,
 	bpf.NodeAcceptOverflow: pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT_OVERFLOW,
 	bpf.NodeHandshakeLate:  pb.NodeEventKind_NODE_EVENT_KIND_HANDSHAKE_LATE,
+	bpf.NodeNoListener:     pb.NodeEventKind_NODE_EVENT_KIND_NO_LISTENER,
 	bpf.NodeSyscallError:   pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR,
 }
 
@@ -137,8 +138,8 @@ func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Ti
 		ev.Detail = &pb.NodeEvent_Exit{Exit: &pb.NodeExit{Status: exitStatus(0)}}
 	case bpf.NodeSignal:
 		ev.Detail = &pb.NodeEvent_Signal{Signal: signal(a.Signal, a.Signal.SenderPID)} // raised on itself
-	case bpf.NodeAcceptOverflow, bpf.NodeHandshakeLate:
-		ev.Detail = &pb.NodeEvent_Inbound{Inbound: &pb.NodeInbound{LocalPort: uint32(a.Listener.Port), ClientAnswered: a.Listener.Answered}}
+	case bpf.NodeAcceptOverflow, bpf.NodeHandshakeLate, bpf.NodeNoListener:
+		ev.Detail = &pb.NodeEvent_Inbound{Inbound: &pb.NodeInbound{LocalPort: uint32(a.Listener.Port), ClientAnswered: a.Listener.Answered, Client: pb.NodeClient(a.Listener.Client)}}
 	case bpf.NodeSyscallError:
 		ev.Detail = &pb.NodeEvent_SyscallError{SyscallError: syscallError(a)}
 	case bpf.NodeDNSFailure:

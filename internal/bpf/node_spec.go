@@ -53,8 +53,9 @@ const (
 	// What a listener never got to accept (#236), only ever counted.
 	NodeAcceptOverflow NodeKind = 21
 	NodeHandshakeLate  NodeKind = 22
+	NodeNoListener     NodeKind = 23
 
-	nodeKinds = 23 // node.bpf.c's
+	nodeKinds = 24 // node.bpf.c's
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -106,6 +107,8 @@ func (k NodeKind) String() string {
 		return "accept_overflow"
 	case NodeHandshakeLate:
 		return "handshake_late"
+	case NodeNoListener:
+		return "no_listener"
 	}
 	return fmt.Sprintf("kind_%d", uint32(k))
 }
@@ -248,11 +251,26 @@ type NodeDevice uint32
 
 func (d NodeDevice) String() string { return fmt.Sprintf("%d:%d", uint32(d)>>20, uint32(d)&(1<<20-1)) }
 
-// NodeListenerCount is of a NodeAcceptOverflow or a NodeHandshakeLate.
+// NodeListenerCount is of a NodeAcceptOverflow, a NodeHandshakeLate or a
+// NodeNoListener.
 type NodeListenerCount struct {
 	Port     uint16
 	Answered bool // the client had answered the SYN-ACK: it takes itself for connected
+	// Of a NodeNoListener alone, which has no cgroup: the inode of the network
+	// namespace, and where the client is. Its Port is 0 where the ports had no room.
+	Netns  uint32
+	Client NodeClient
 }
+
+// NodeClient is where a client is. Mirrors FROM_* in node.bpf.c.
+type NodeClient uint32
+
+const (
+	NodeClientUnknown NodeClient = iota
+	NodeClientNode               // one of the machine's own addresses
+	NodeClientItself             // the same network namespace
+	NodeClientOther
+)
 
 // nodeAggKey and nodeAggVal mirror struct agg_key and struct agg_val.
 type nodeAggKey struct {
@@ -276,6 +294,8 @@ func (k nodeAggKey) aggregate(v nodeAggVal, every time.Duration) NodeAggregate {
 		a.Peer = netip.AddrPortFrom(nodeAddr(k.Family, k.Peer[:]), uint16(k.Port))
 	case NodeAcceptOverflow, NodeHandshakeLate:
 		a.Listener = NodeListenerCount{Port: uint16(k.Port), Answered: k.B == 1}
+	case NodeNoListener:
+		a.Listener = NodeListenerCount{Port: uint16(k.Port), Netns: k.A, Client: NodeClient(k.B)}
 	case NodeBlockError:
 		a.Host.Device, a.Errno, a.Host.Op = NodeDevice(k.A), int32(k.B), byte(k.C)
 	case NodeFSError:
@@ -407,6 +427,8 @@ const (
 	// NodeHookOverflow is three programs: every SYN, and every handshake's end.
 	NodeHookOverflow
 	NodeHookSynack
+	// NodeHookNoListener is two programs, for IPv4 and IPv6.
+	NodeHookNoListener
 )
 
 // NodeCost is what the programs have cost since the attach: every run

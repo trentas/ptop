@@ -204,9 +204,9 @@ connection's life it came.
     later orderly close read as `error` or `unreachable`.
   - Two threads reading one socket at once can count an answered send
     twice.
-  - Left for later: a third party's connect to a port the target does not
-    listen on. Accept-queue overflows and the handshakes that are late are node
-    mode's (`accept_overflow`, `handshake_late` in `node.md`).
+  - Node mode's alone (`node.md`): a connect to a port nobody listens on
+    (`no_listener`), accept-queue overflows (`accept_overflow`) and the
+    handshakes that are late (`handshake_late`).
 
 The selftest's `connfail` case plants each failure against a peer in another
 process, and grades it against the target's own sockets and clock:

@@ -80,6 +80,10 @@ enum NodeEventKind {
   // kernel sent it again. Each attempt is counted once, at the first repeat; it may
   // still have been completed later. Behind syncookies there is no attempt to see.
   NODE_EVENT_KIND_HANDSHAKE_LATE = 19;
+  // A connect to a port nobody listens on, which the kernel refused with a reset.
+  // The owner is the pod whose network namespace it was made to, and no container
+  // of it is named.
+  NODE_EVENT_KIND_NO_LISTENER = 20;
 }
 
 // NodeAttribution is how much is known of whose an event is.
@@ -166,12 +170,25 @@ message NodeCounted {
 // NodeInbound is a client that did not get to be accepted. No client's address is
 // kept: a flood has one each.
 message NodeInbound {
-  uint32 local_port = 1; // the listener's
+  // The port connected to. 0 is of NO_LISTENER: a scan had filled the table of the
+  // interval's ports.
+  uint32 local_port = 1;
   // The client had answered the SYN-ACK, and takes itself for connected. Of a late
   // handshake: the accept queue was full, or the listener waits for the client's
   // first bytes (TCP_DEFER_ACCEPT). Not set: a SYN dropped, or a client that has not
   // answered.
   bool client_answered = 2;
+  NodeClient client = 3; // of NO_LISTENER alone
+}
+
+// NodeClient is where a client is, by its address.
+enum NodeClient {
+  NODE_CLIENT_UNSPECIFIED = 0; // not known
+  // One of the machine's own addresses, where the kubelet's probes come from. A
+  // connection the machine masquerades has it too, wherever it began.
+  NODE_CLIENT_NODE = 1;
+  NODE_CLIENT_ITSELF = 2; // the workload's own network namespace
+  NODE_CLIENT_OTHER = 3; // anywhere else, other pods of the machine included
 }
 
 // NodeSyscallError is one kind of failed call in one cgroup.
@@ -529,7 +546,8 @@ enum NodeCountAbsence {
   // Failures counted together lie across an edge of the window: how many are
   // inside is between at_least and at_most.
   NODE_COUNT_ABSENCE_INTERVAL_CUT = 7;
-  // Events of the kind whose owner is unresolved may be this workload's.
+  // Events of the kind whose owner is unresolved may be this workload's; or of a
+  // container, events that are known to be its pod's, and not of which container.
   NODE_COUNT_ABSENCE_UNRESOLVED = 8;
   // No cgroup of this pod, or of this id, is known.
   NODE_COUNT_ABSENCE_UNKNOWN_WORKLOAD = 9;

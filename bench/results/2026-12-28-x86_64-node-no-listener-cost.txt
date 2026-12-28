@@ -1,0 +1,56 @@
+What counting the connects to a port nobody listens on costs in node mode (#236)
+2026-12-28, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5
+   sudo NODE_FLAGS='--node-max-cpu 1000 --node-max-memory 1024' bench/nodeload/run.sh ptop probecost refused
+
+The load is the worst case: connects to a closed port of loopback, one after the
+other, 400,000 times a round. handle_node_refused runs on each reset the kernel
+sends for want of a socket, and on nothing else: a machine whose connections work
+pays nothing. Two builds, one after the other with nothing else running: with the
+hooks, and the commit before them.
+
+with the hooks
+load         arm     cpu ns/op     ops/s  ptop % core   ptop RSS
+refused  r1  none         2669    284932                        
+refused  r1  node         3105    240574        37.4%     84 MiB
+refused  r2  node         3039    245392        38.2%     84 MiB
+refused  r2  none         2651    286840                        
+refused  r3  none         2649    287160                        
+refused  r3  node         3130    237962        40.2%     86 MiB
+refused  r4  node         3047    245423        37.7%     84 MiB
+refused  r4  none         2643    287653                        
+refused  r5  none         2642    287748                        
+refused  r5  node         3155    236717        38.3%     86 MiB
+program              type             runs/s    ns/run   % of a core
+handle_node_tcp      TracePoint       278589       139        3.863%
+handle_node_refused  Kprobe           139267       132        1.845%
+handle_node_signal   Tracing             202        85        0.002%
+handle_node_exit     TracePoint            4       773        0.000%
+handle_node_exec     TracePoint            2       906        0.000%
+handle_node_cred     Kprobe                2       385        0.000%
+
+before them
+load         arm     cpu ns/op     ops/s  ptop % core   ptop RSS
+refused  r1  none         2645    287326                        
+refused  r1  node         3073    252803        39.3%     86 MiB
+refused  r2  node         3146    246983        41.9%     86 MiB
+refused  r2  none         2646    286969                        
+refused  r3  none         2637    288227                        
+refused  r3  node         3207    241706        43.1%     86 MiB
+refused  r4  node         3154    245837        43.3%     84 MiB
+refused  r4  none         2641    288007                        
+refused  r5  none         2636    288649                        
+refused  r5  node         3185    243429        42.0%     86 MiB
+program              type             runs/s    ns/run   % of a core
+handle_node_tcp      TracePoint       272590       134        3.642%
+handle_node_signal   Tracing             198        77        0.002%
+handle_node_exit     TracePoint            4       845        0.000%
+handle_node_exec     TracePoint            2       927        0.000%
+handle_node_cred     Kprobe                2       456        0.000%
+
+means                  cpu ns a connect: none   node          ops/s under node
+  with the hooks                         2651   3095  +444ns  241,214
+  before them                            2641   3153  +512ns  246,151
+
+The CPU time does not resolve what the hooks add, and by it they would cost less than
+nothing. The rate is 2% lower with them, 83ns a connect. The kernel's own count of the
+program is 132ns, without the kprobe's own entry.

@@ -63,7 +63,8 @@ char LICENSE[] SEC("license") = "GPL";
 // 18 to 20 are ptop's own (node_spec.go).
 #define NODE_ACCEPT_OVERFLOW 21
 #define NODE_HANDSHAKE_LATE  22
-#define NODE_KINDS           23
+#define NODE_NO_LISTENER     23
+#define NODE_KINDS           24
 
 #define NODE_F_TTY        (1u << 0) // the process has a controlling terminal
 #define NODE_F_UNLINKED   (1u << 1) // the executed file has no name left (memfd, deleted)
@@ -220,7 +221,8 @@ struct agg_key {
     // the device's number; machine checks: the CPU
     __u32 a;
     // signal: si_code; connections: 1 in the handshake; block errors: errno;
-    // machine checks: the bank; a listener's: 1 once the client had answered
+    // machine checks: the bank; a listener's: 1 once the client had answered;
+    // no listener: where the client is, and a: the network namespace
     __u32 b;
     // signal: result; block errors: the operation's letter; machine checks: 1
     // for one that was not corrected
@@ -259,25 +261,30 @@ static __always_inline void lost(__u32 kind)
 
 // count adds a failure to its interval's row. A row is created at zero and then
 // added to, so two CPUs that make it at once lose nothing (#251).
-static __always_inline void count(struct agg_key *k)
+static __always_inline int count_in(void *rows, struct agg_key *k)
 {
     __u64 now = bpf_ktime_get_boot_ns();
     k->slot = now / agg_interval_ns;
-    struct agg_val *v = bpf_map_lookup_elem(&node_agg, k);
+    struct agg_val *v = bpf_map_lookup_elem(rows, k);
     if (!v) {
         struct agg_val zero = { .first = now, .last = now };
-        bpf_map_update_elem(&node_agg, k, &zero, BPF_NOEXIST);
-        v = bpf_map_lookup_elem(&node_agg, k);
-        if (!v) {
-            lost(k->kind);
-            return;
-        }
+        bpf_map_update_elem(rows, k, &zero, BPF_NOEXIST);
+        v = bpf_map_lookup_elem(rows, k);
+        if (!v)
+            return 0;
     }
     __sync_fetch_and_add(&v->count, 1);
     if (now < v->first)
         v->first = now;
     if (now > v->last)
         v->last = now;
+    return 1;
+}
+
+static __always_inline void count(struct agg_key *k)
+{
+    if (!count_in(&node_agg, k))
+        lost(k->kind);
 }
 
 // A record wakes ptop's reader only past wake_bytes of the ring, at most once a
@@ -597,6 +604,110 @@ int handle_node_synack(struct node_synack_args *ctx)
     if (BPF_CORE_READ(req, num_retrans) == 0)
         inbound(NODE_HANDSHAKE_LATE, ctx->skaddr, BPF_CORE_READ_BITFIELD_PROBED(ireq, acked));
     cost_end(NODE_HANDSHAKE_LATE, t0);
+    return 0;
+}
+
+// A connect to a port nobody listens on has no socket, and so no cgroup: only the
+// network namespace it was made to, which ptop finds the pod of. The ports have a
+// table of their own, that a scan can fill without a loss to any other count: one
+// that has no room there is counted with port 0.
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 4096);
+    __type(key, struct agg_key);
+    __type(value, struct agg_val);
+} node_ports SEC(".maps");
+
+// The machine's own addresses, an IPv4 one mapped into IPv6, without loopback's.
+struct addr { __u8 b[16]; };
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 16384);
+    __uint(map_flags, BPF_F_NO_PREALLOC);
+    __type(key, struct addr);
+    __type(value, __u8);
+} node_addrs SEC(".maps");
+volatile __u32 addrs_known;   // node_addrs has all of them
+volatile __u32 machine_netns; // the inode
+
+#define FROM_UNKNOWN 0
+#define FROM_NODE    1
+#define FROM_ITSELF  2
+#define FROM_OTHER   3
+
+struct net___node { struct { unsigned int inum; } ns; } __attribute__((preserve_access_index));
+struct possible_net_t___node { struct net___node *net; } __attribute__((preserve_access_index));
+struct net_device___node { struct possible_net_t___node nd_net; } __attribute__((preserve_access_index));
+struct sk_buff___in {
+    struct net_device___node *dev;
+    unsigned char *head;
+    __u16 transport_header;
+    __u16 network_header;
+} __attribute__((preserve_access_index));
+
+static __always_inline __u32 client_of(const struct addr *from, const struct addr *to, __u32 netns)
+{
+    const __u32 *f = (const void *)from, *t = (const void *)to;
+    int v4 = !f[0] && !f[1] && f[2] == bpf_htonl(0xffff);
+    int own = v4 ? from->b[12] == 127 : !f[0] && !f[1] && !f[2] && f[3] == bpf_htonl(1);
+    if (own || (f[0] == t[0] && f[1] == t[1] && f[2] == t[2] && f[3] == t[3]))
+        return machine_netns && netns == machine_netns ? FROM_NODE : FROM_ITSELF;
+    if (bpf_map_lookup_elem(&node_addrs, from))
+        return FROM_NODE;
+    return addrs_known ? FROM_OTHER : FROM_UNKNOWN;
+}
+
+// tcp_v4_send_reset and tcp_v6_send_reset answer what no socket takes. The
+// tracepoint in them says nothing of one without a socket before 6.10. Of those, a
+// SYN is a connect: the rest are pieces of connections that are gone.
+static __always_inline int refused(const void *sk, const struct sk_buff___in *skb, int v6)
+{
+    if (sk)
+        return 0;
+    unsigned char *head = BPF_CORE_READ(skb, head);
+    unsigned char tcp[14];
+    if (bpf_probe_read_kernel(tcp, sizeof(tcp), head + BPF_CORE_READ(skb, transport_header)) ||
+        (tcp[13] & 0x16) != 0x02) // SYN, without RST or ACK
+        return 0;
+    struct addr ends[2] = {}; // from, to
+    unsigned char *ip = head + BPF_CORE_READ(skb, network_header);
+    if (v6) {
+        if (bpf_probe_read_kernel(ends, sizeof(ends), ip + 8))
+            return 0;
+    } else {
+        __u32 v4[2];
+        if (bpf_probe_read_kernel(v4, sizeof(v4), ip + 12))
+            return 0;
+        *(__u32 *)&ends[0].b[8] = *(__u32 *)&ends[1].b[8] = bpf_htonl(0xffff);
+        *(__u32 *)&ends[0].b[12] = v4[0];
+        *(__u32 *)&ends[1].b[12] = v4[1];
+    }
+    struct agg_key k = {.kind = NODE_NO_LISTENER};
+    k.a = BPF_CORE_READ(skb, dev, nd_net.net, ns.inum);
+    k.b = client_of(&ends[0], &ends[1], k.a);
+    k.port = (__u32)tcp[2] << 8 | tcp[3];
+    if (!count_in(&node_ports, &k)) {
+        k.port = 0;
+        count(&k);
+    }
+    return 0;
+}
+
+SEC("kprobe/tcp_v4_send_reset")
+int BPF_KPROBE(handle_node_refused, const void *sk, const struct sk_buff___in *skb)
+{
+    __u64 t0 = cost_begin(NODE_NO_LISTENER);
+    refused(sk, skb, 0);
+    cost_end(NODE_NO_LISTENER, t0);
+    return 0;
+}
+
+SEC("kprobe/tcp_v6_send_reset")
+int BPF_KPROBE(handle_node_refused6, const void *sk, const struct sk_buff___in *skb)
+{
+    __u64 t0 = cost_begin(NODE_NO_LISTENER);
+    refused(sk, skb, 1);
+    cost_end(NODE_NO_LISTENER, t0);
     return 0;
 }
 

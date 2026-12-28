@@ -1254,8 +1254,9 @@ names a pod and a minute, and what ran there is still held.
 | every TCP connection refused, timed out, reset, unreachable or given up | counted by 10s intervals, with the address |
 | every DNS query that failed, over UDP | counted by 10s intervals: what became of it, its type, the name and the resolver |
 | every connection a full accept queue dropped, and every handshake with a listener not over in a second | counted by 10s intervals: the listener's port, and whether the client had answered; never the client's address |
+| every connection refused because nobody listens on the port | counted by 10s intervals: the pod, the port, and whether the client was the pod itself, the machine (a kubelet probe) or elsewhere |
 
-The last six are the failure class (#234), in a ring of its own.
+The last seven are the failure class (#234), in a ring of its own.
 `--events security-core` leaves it off.
 
 **Failed syscalls** (#242) are a class of their own, and off unless
