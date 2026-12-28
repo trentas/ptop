@@ -84,6 +84,16 @@ var nodeHooks = []nodeHook{
 	{NodeHookClockSet, "handle_node_clock_set", "", "", "who sets the clock is not always known", false},
 	{NodeHookClockAdjust, "handle_node_clock_adjust", "", "", "who sets the clock is not always known", false},
 	{NodeHookConfig, "handle_node_config", "", "", "no replacement of a ConfigMap or a Secret is seen", false},
+	{NodeHookOverflow, "handle_node_syn", "", "", "no accept queue is seen to overflow", false},
+	{NodeHookSynack, "handle_node_synack", "tcp", "tcp_retransmit_synack", "no handshake is seen to stop halfway", false},
+}
+
+// progs are h's programs: one, but for NodeHookOverflow, which has all or none.
+func (h nodeHook) progs() []string {
+	if h.hook == NodeHookOverflow {
+		return []string{h.prog, "handle_node_ack", "handle_node_ack6"}
+	}
+	return []string{h.prog}
 }
 
 // wanted reports whether opts asks for a hook. NodeHookTCP's program is
@@ -109,7 +119,7 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 	}
 	var optional []string
 	for _, h := range nodeHooks {
-		optional = append(optional, h.prog)
+		optional = append(optional, h.progs()...)
 	}
 	spec, refused, err := loadCollectionSpec(nodeBPFObj, "node", optional...)
 	if err != nil {
@@ -117,8 +127,10 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 	}
 	var points []attachPoint
 	for _, h := range nodeHooks {
-		if ap, ok := attachPointFor(h.prog); ok {
-			points = append(points, ap)
+		for _, name := range h.progs() {
+			if ap, ok := attachPointFor(name); ok {
+				points = append(points, ap)
+			}
 		}
 	}
 	symbols := slices.Clone(points)
@@ -167,6 +179,13 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			delete(spec.Programs, ap.Program)
 			points[i].Program = ""
 			gap(nodeHookOf(ap.Program), v.Point(), v.Refused, v.Refused == noSuchEvent)
+		}
+	}
+	for _, h := range nodeHooks {
+		if slices.ContainsFunc(h.progs(), func(name string) bool { return spec.Programs[name] == nil }) {
+			for _, name := range h.progs() {
+				delete(spec.Programs, name)
+			}
 		}
 	}
 	ring := spec.Maps["node_events"]
@@ -220,9 +239,11 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			what = "who set the clock"
 		case NodeHookConfig:
 			what = "replaced volumes"
+		case NodeHookOverflow:
+			what = "full accept queues"
 		}
 		for _, ap := range points {
-			if ap.Program == h.prog && ap.Kind == AttachKindKprobe {
+			if slices.Contains(h.progs(), ap.Program) && ap.Kind == AttachKindKprobe {
 				for _, g := range view.check(ap).Gaps {
 					t.Gaps = append(t.Gaps, what+", at a kprobe on "+ap.Name+": "+g)
 				}
@@ -405,7 +426,18 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 	case !isPoint:
 		l, err = link.Tracepoint(h.group, h.event, prog, nil)
 	case ap.Kind == AttachKindKprobe:
-		l, err = link.Kprobe(ap.Name, prog, nil)
+		var all links
+		for _, name := range h.progs() {
+			ap, _ := attachPointFor(name)
+			one, err1 := link.Kprobe(ap.Name, t.coll.Programs[name], nil)
+			if err1 != nil {
+				_ = all.Close()
+				err = fmt.Errorf("kprobe %s: %w", ap.Name, err1)
+				break
+			}
+			all.all = append(all.all, one)
+		}
+		l = &all
 	default:
 		l, err = link.AttachTracing(link.TracingOptions{Program: prog})
 	}
@@ -573,15 +605,17 @@ func (t *NodeTracer) Skipped() map[NodeHook]uint64 {
 	opts := t.opts
 	t.mu.Unlock()
 	for _, h := range nodeHooks {
-		p := t.coll.Programs[h.prog]
-		if p == nil {
-			continue
-		}
-		if s, err := p.Stats(); err == nil && s.RecursionMisses > 0 {
-			for _, k := range h.hooks() {
-				if opts.wanted(k) {
-					out[k] = s.RecursionMisses
+		var skipped uint64
+		for _, name := range h.progs() {
+			if p := t.coll.Programs[name]; p != nil {
+				if s, err := p.Stats(); err == nil {
+					skipped += s.RecursionMisses
 				}
+			}
+		}
+		for _, k := range h.hooks() {
+			if skipped > 0 && opts.wanted(k) {
+				out[k] = skipped
 			}
 		}
 	}
@@ -647,7 +681,7 @@ func (t *NodeTracer) collections() []*ebpf.Collection {
 
 func nodeHookOf(prog string) nodeHook {
 	for _, h := range nodeHooks {
-		if h.prog == prog {
+		if slices.Contains(h.progs(), prog) {
 			return h
 		}
 	}

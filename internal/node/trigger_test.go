@@ -20,11 +20,12 @@ import (
 )
 
 const (
-	tExit    = pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT
-	tSignal  = pb.NodeTriggerKind_NODE_TRIGGER_KIND_SIGNAL_RECEIVED
-	tOOM     = pb.NodeTriggerKind_NODE_TRIGGER_KIND_OOM_KILL
-	tConnect = pb.NodeTriggerKind_NODE_TRIGGER_KIND_CONNECT_FAILURE
-	tReset   = pb.NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED
+	tExit     = pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT
+	tSignal   = pb.NodeTriggerKind_NODE_TRIGGER_KIND_SIGNAL_RECEIVED
+	tOOM      = pb.NodeTriggerKind_NODE_TRIGGER_KIND_OOM_KILL
+	tConnect  = pb.NodeTriggerKind_NODE_TRIGGER_KIND_CONNECT_FAILURE
+	tReset    = pb.NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED
+	tOverflow = pb.NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW
 )
 
 // podTrigger is a trigger on plantPod's pod, whose window ends at once.
@@ -116,6 +117,9 @@ func TestCheckTriggerRefusals(t *testing.T) {
 		{"UNSUPPORTED", func(t *pb.NodeTrigger) {
 			t.Kind, t.ExitCause, t.ResetPhase = tReset, 0, pb.NodeResetPhase_NODE_RESET_PHASE_AFTER_IDLE
 		}},
+		{"", func(t *pb.NodeTrigger) { t.Kind, t.ExitCause = tOverflow, 0 }}, // any port
+		{"INVALID_PARAMETER", func(t *pb.NodeTrigger) { t.Kind, t.ExitCause, t.ListenPort = tOverflow, 0, 65536 }},
+		{"UNEXPECTED_PARAMETER", func(t *pb.NodeTrigger) { t.ListenPort = 80 }},
 		{"MISSING_SCOPE", func(t *pb.NodeTrigger) { t.Scope = nil }},
 		{"MISSING_SCOPE", func(t *pb.NodeTrigger) { t.Scope = &pb.NodeTrigger_CgroupId{} }},
 		{"MISSING_TTL", func(t *pb.NodeTrigger) { t.TtlSeconds = 0 }},
@@ -179,17 +183,19 @@ func TestEachConditionFiresOnItsOwnEvent(t *testing.T) {
 		{"any connect", podTrigger(tConnect, connect(pb.NodeConnectFailureKind_NODE_CONNECT_FAILURE_KIND_ANY))},
 		{"reset", podTrigger(tReset, func(t *pb.NodeTrigger) { t.ResetPhase = pb.NodeResetPhase_NODE_RESET_PHASE_ESTABLISHED })},
 		{"reset SYN", podTrigger(tReset, func(t *pb.NodeTrigger) { t.ResetPhase = pb.NodeResetPhase_NODE_RESET_PHASE_HANDSHAKE })},
+		{"overflow", podTrigger(tOverflow, nil)},
+		{"overflow of 80", podTrigger(tOverflow, func(t *pb.NodeTrigger) { t.ListenPort = 80 })},
 	} {
 		c.t.MaxFires = 100
 		names[arm(t, r, c.t)] = c.name
 	}
 	oomExit := exitOf(9, 9)
 	oomExit.OOMKilled = true
-	count := func(kind bpf.NodeKind, cgroup uint64, errno int32) func() {
+	count := func(kind bpf.NodeKind, cgroup uint64, n int32) func() {
 		return func() {
 			now := sinceBoot()
 			a := failed(kind, cgroup, 3, now, now)
-			a.Errno, a.Handshake = errno, kind == bpf.NodeConnectFailure
+			a.Errno, a.Handshake, a.Listener.Port = n, kind == bpf.NodeConnectFailure, uint16(n)
 			f.mu.Lock()
 			f.aggs = append(f.aggs, a)
 			f.mu.Unlock()
@@ -222,6 +228,10 @@ func TestEachConditionFiresOnItsOwnEvent(t *testing.T) {
 		{"timed out", count(bpf.NodeConnectFailure, 9, 110), "any connect, timeout"},
 		{"a SYN reset", count(bpf.NodeConnectFailure, 9, 104), "any connect, reset SYN"},
 		{"a reset", count(bpf.NodeReset, 9, 104), "reset"},
+		{"a full queue", count(bpf.NodeAcceptOverflow, 9, 80), "overflow, overflow of 80"},
+		{"another port's", count(bpf.NodeAcceptOverflow, 9, 81), "overflow"},
+		{"another workload's", count(bpf.NodeAcceptOverflow, 10, 80), ""},
+		{"a late handshake", count(bpf.NodeHandshakeLate, 9, 80), ""},
 	} {
 		c.do()
 		dump(t, r, &pb.DumpRequest{}) // everything sent has been read

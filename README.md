@@ -1253,8 +1253,9 @@ names a pod and a minute, and what ran there is still held.
 | every OOM kill | whose limit was reached, the limit, and the victim's memory |
 | every TCP connection refused, timed out, reset, unreachable or given up | counted by 10s intervals, with the address |
 | every DNS query that failed, over UDP | counted by 10s intervals: what became of it, its type, the name and the resolver |
+| every connection a full accept queue dropped, and every handshake with a listener not over in a second | counted by 10s intervals: the listener's port, and whether the client had answered; never the client's address |
 
-The last five are the failure class (#234), in a ring of its own.
+The last six are the failure class (#234), in a ring of its own.
 `--events security-core` leaves it off.
 
 **Failed syscalls** (#242) are a class of their own, and off unless
@@ -1311,7 +1312,8 @@ of it, and counts as `UNCLASSIFIED` the errors it does not know.
 **Triggers keep the evidence of what comes and goes** (#235). A client arms a
 condition on one pod or cgroup with `Arm`, for up to 14 days: a process that
 ends badly (`exit`), a signal, an OOM kill, a connect that fails, a connection
-that is reset, a DNS query that fails, a syscall that fails with one errno
+that is reset, a DNS query that fails, a listener whose accept queue is full
+(`accept_overflow`), a syscall that fails with one errno
 (`syscall_error`, which can turn its class on for as long as it is armed).
 `node_event` is armed on the node, for one class of the machine's own trouble.
 `throttled` fires when a workload's CPU limit
@@ -1338,7 +1340,7 @@ the rings smaller.
 
 Sixteen armed triggers add under 1µs of ptop's CPU to each failure
 ([raw data](bench/results/2026-12-24-aarch64-node-triggers-cost.txt)). The other
-conditions of #235 (failed syscalls, latency and more) are
+conditions of #235 (latency and more) are
 refused as unsupported until node mode records what they need. Triggers live in
 memory: after a restart, arm them again.
 

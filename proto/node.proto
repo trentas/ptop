@@ -71,9 +71,15 @@ enum NodeEventKind {
   // The one kind of the syscall-error class: syscalls that returned an errno, at
   // their final result. Counted by interval, the expected ones too.
   NODE_EVENT_KIND_SYSCALL_ERROR = 12;
-  // Of the failure class, and no ptop records it yet. A summary lists it, so that
-  // its absence is not read as nothing.
+  // What a listener never got to accept (#236), counted by interval, of the failure
+  // class. A listener's accept queue was full, and the kernel dropped a client's
+  // SYN, or the ACK that would have made the connection. The client tries again,
+  // so one can be counted more than once.
   NODE_EVENT_KIND_ACCEPT_OVERFLOW = 13;
+  // A handshake with a listener was not over a second after the SYN-ACK, and the
+  // kernel sent it again. Each attempt is counted once, at the first repeat; it may
+  // still have been completed later. Behind syncookies there is no attempt to see.
+  NODE_EVENT_KIND_HANDSHAKE_LATE = 19;
 }
 
 // NodeAttribution is how much is known of whose an event is.
@@ -139,6 +145,7 @@ message NodeEvent {
     NodeBlockedWait blocked_wait = 16;
     NodeConfigReplaced config_replaced = 17;
     NodeSyscallError syscall_error = 18;
+    NodeInbound inbound = 19;
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -154,6 +161,17 @@ message NodeCounted {
   google.protobuf.Timestamp last = 5;
   // Set when only a part of them was followed: how many count stands for.
   optional uint64 estimated = 6;
+}
+
+// NodeInbound is a client that did not get to be accepted. No client's address is
+// kept: a flood has one each.
+message NodeInbound {
+  uint32 local_port = 1; // the listener's
+  // The client had answered the SYN-ACK, and takes itself for connected. Of a late
+  // handshake: the accept queue was full, or the listener waits for the client's
+  // first bytes (TCP_DEFER_ACCEPT). Not set: a SYN dropped, or a client that has not
+  // answered.
+  bool client_answered = 2;
 }
 
 // NodeSyscallError is one kind of failed call in one cgroup.
@@ -628,6 +646,7 @@ message NodeFailureRow {
     NodeDnsFields dns = 10;
     // With no syscall: the calls past the kinds kept, by verdict.
     SyscallErrorStat syscall_error = 12;
+    NodeInbound inbound = 13;
   }
   optional uint64 estimated = 11; // when only a part was followed
 }
@@ -741,8 +760,9 @@ enum NodeTriggerKind {
   // A syscall failed so, and the table of expected errors does not expect it.
   // enable_collectors turns the class on for as long as such a trigger is armed.
   NODE_TRIGGER_KIND_SYSCALL_ERROR = 6; // syscall_errno, syscall_family
+  // An accept queue of the scope was full.
+  NODE_TRIGGER_KIND_ACCEPT_OVERFLOW = 7; // listen_port, or any
   // No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
-  NODE_TRIGGER_KIND_ACCEPT_OVERFLOW = 7;
   NODE_TRIGGER_KIND_LATENCY_ABOVE = 10;
   NODE_TRIGGER_KIND_PACKET_DROP = 11;
   NODE_TRIGGER_KIND_LIMIT_NEAR = 12;
@@ -834,6 +854,7 @@ message NodeTrigger {
   uint32 blocked_seconds = 20; // 1 to 3600
   string syscall_errno = 21; // "EACCES"
   NodeSyscallFamily syscall_family = 22;
+  uint32 listen_port = 23; // 0: any
 }
 
 // NodeTriggerCapture asks for a capture as the trigger fires: of the process,

@@ -91,7 +91,7 @@ var shedOrder = []shedUnit{
 	{name: "syscall errors", hooks: []bpf.NodeHook{bpf.NodeHookSyscalls}},
 	{name: "DNS", hooks: []bpf.NodeHook{bpf.NodeHookDNS}},
 	{name: "replaced volumes", hooks: []bpf.NodeHook{bpf.NodeHookConfig}},
-	{name: "failures", hooks: []bpf.NodeHook{bpf.NodeHookExit, bpf.NodeHookSignal, bpf.NodeHookOOM, bpf.NodeHookTCPFailures}},
+	{name: "failures", hooks: []bpf.NodeHook{bpf.NodeHookExit, bpf.NodeHookSignal, bpf.NodeHookOOM, bpf.NodeHookTCPFailures, bpf.NodeHookOverflow, bpf.NodeHookSynack}},
 	{name: "connections", hooks: []bpf.NodeHook{bpf.NodeHookTCP}},
 	{name: "credential changes", hooks: []bpf.NodeHook{bpf.NodeHookCred}},
 	{name: "execs", hooks: []bpf.NodeHook{bpf.NodeHookExec}},
