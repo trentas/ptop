@@ -1,0 +1,41 @@
+What seeing the kubelet replace a volume costs in node mode (#245)
+2026-12-28, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5
+   sudo bench/nodeload/run.sh ptop probecost rename
+
+The hook is a kprobe on d_move, which every rename of the machine calls. The load
+renames a file on a tmpfs back and forth, three million times a round, by names
+that are not the kubelet's: that is what every rename pays. The other hooks of
+node mode are on too, and none is on a rename's way.
+
+run 1
+load      arm     cpu ns/op     ops/s  ptop % core   ptop RSS
+rename r1  none          876   1114405
+rename r1  node         1044    936372         0.2%     40 MiB
+rename r2  node          983    993387         0.3%     54 MiB
+rename r2  none          926   1055270
+rename r3  none          889   1096476
+rename r3  node          992    983015         0.3%     50 MiB
+rename r4  node          964   1011742         0.2%     41 MiB
+rename r4  none          885   1100579
+rename r5  none          888   1097274
+rename r5  node          957   1018611         0.2%     38 MiB
+
+run 2
+load      arm     cpu ns/op     ops/s  ptop % core   ptop RSS
+rename r1  none          896   1086202
+rename r1  node         1035    942843         0.3%     40 MiB
+rename r2  node          972   1002466         0.3%     52 MiB
+rename r2  none          933   1047098
+rename r3  none          896   1090441
+rename r3  node          963   1013091         0.2%     50 MiB
+rename r4  node          939   1039189         0.3%     41 MiB
+rename r4  none          887   1095559
+rename r5  none          900   1085706
+rename r5  node          942   1031071         0.3%     42 MiB
+
+means, cpu ns a rename    none   node
+  run 1                    893    988   +95ns
+  run 2                    902    970   +68ns
+
+So about 80ns a rename: 10,000 of them a second are 0.1% of a core. At a million a
+second the program runs for 27ns of it, by the kernel's count.

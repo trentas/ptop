@@ -60,11 +60,15 @@ enum NodeEventKind {
   // in no ring, dump or summary.
   NODE_EVENT_KIND_THROTTLED = 17;
   NODE_EVENT_KIND_BLOCKED_WAIT = 18; // as THROTTLED
+  // The kubelet put a new payload in a pod's ConfigMap, Secret or projected
+  // volume (#245). It writes one only when the content changed. A volume's first
+  // payload is none, and the volumes of CSI drivers and of the downward API are
+  // not told.
+  NODE_EVENT_KIND_CONFIG_REPLACED = 16;
   // Kinds of the class that no ptop records yet. A summary lists them, so that
   // their absence is not read as nothing.
   NODE_EVENT_KIND_SYSCALL_ERROR = 12;
   NODE_EVENT_KIND_ACCEPT_OVERFLOW = 13;
-  NODE_EVENT_KIND_CONFIG_REPLACED = 16;
 }
 
 // NodeAttribution is how much is known of whose an event is.
@@ -128,6 +132,7 @@ message NodeEvent {
     NodeHostEvent host_event = 14; // NODE_EVENT_KIND_NODE_EVENT
     NodeThrottled throttled = 15;
     NodeBlockedWait blocked_wait = 16;
+    NodeConfigReplaced config_replaced = 17;
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -671,6 +676,17 @@ message NodeBlockedWait {
   uint32 threads = 3;
   uint32 connections = 4; // of SOCKET: requests with no reply
   string thread = 5; // the longest one's name; empty when it is a connection
+}
+
+// NodeConfigReplaced is a volume with a new payload. The event's owner is the
+// pod, with no container and no cgroup, and its process is the kubelet. No file
+// of the volume is opened or read.
+//
+// With the owner unresolved, volume is empty and kind unspecified: the kubelet's
+// mount table could not be read, and it may be another program's directory.
+message NodeConfigReplaced {
+  string volume = 1; // its name in the pod spec
+  ConfigKind kind = 2;
 }
 
 // NodeTriggerKind is a condition a trigger waits for (#235).

@@ -86,7 +86,7 @@ var kinds = []kindInfo{
 	{kind: pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR, class: failures},
 	{kind: pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT_OVERFLOW, class: failures},
 	{kind: nodeEvent, class: failures, host: true},
-	{kind: pb.NodeEventKind_NODE_EVENT_KIND_CONFIG_REPLACED, class: failures},
+	{pb.NodeEventKind_NODE_EVENT_KIND_CONFIG_REPLACED, failures, bpf.NodeHookConfig, bpf.NodeConfigReplaced, false},
 }
 
 func kindOf(k pb.NodeEventKind) (kindInfo, bool) {

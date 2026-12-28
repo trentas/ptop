@@ -213,8 +213,8 @@ says so, in pid mode, every second, from the io probe.
   first, with `total_files` and `omitted_opens`. In pid mode a reading
   goes out with no volume too, which is a measurement. The report keeps
   the last reading (`config_reads`), retracted with io's eBPF lane.
-- Node mode (`config_replaced` on the failure ring) waits for #214 and
-  #234.
+- Node mode sees the swap itself, at its instant (`config_replaced`,
+  `node.md`).
 
 The selftest's `configread` case needs no Kubernetes. Under a scratch
 kubelet root it writes a ConfigMap on the disk and a Secret on a tmpfs

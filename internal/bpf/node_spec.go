@@ -40,12 +40,15 @@ const (
 	// NodeClockSet is a process about to set the clock.
 	NodeClockSet NodeKind = 16
 
-	nodeKinds = 17 // node.bpf.c's
+	// NodeConfigReplaced is a new payload in a volume of the kubelet's (#245).
+	NodeConfigReplaced NodeKind = 17
+
+	nodeKinds = 18 // node.bpf.c's
 
 	// NodeDNSFailure is made in ptop, from the DNS lane's messages (#237).
-	NodeDNSFailure NodeKind = 17
+	NodeDNSFailure NodeKind = 18
 	// NodeLogLine too, from the kernel's log (#239).
-	NodeLogLine NodeKind = 18
+	NodeLogLine NodeKind = 19
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -85,6 +88,8 @@ func (k NodeKind) String() string {
 		return "machine_check"
 	case NodeClockSet:
 		return "clock_set"
+	case NodeConfigReplaced:
+		return "config_replaced"
 	case NodeDNSFailure:
 		return "dns_failure"
 	case NodeLogLine:
@@ -105,6 +110,8 @@ const (
 	nodeFixedSize = 152 // up to the path
 	nodeFixedPath = nodeFixedSize
 	nodePathLen   = 512
+
+	nodeConfigName = 64 // a directory's slot in the path
 )
 
 // NodeRecord is one record, decoded.
@@ -119,7 +126,9 @@ type NodeRecord struct {
 	PID, PPID, UID   uint32
 	Comm, ParentComm string
 
-	// Path is an exec's file, or a mkdir's cgroup.
+	// Path is an exec's file, a mkdir's cgroup, or the directory of a replaced
+	// volume within its filesystem: "/" for one that is its filesystem's root,
+	// and the last five names of a longer one.
 	Path    string
 	PathCut bool
 
@@ -156,6 +165,9 @@ type NodeRecord struct {
 	// Hung task: PID is its process, and these the thread that is blocked.
 	TID        uint32
 	ThreadComm string
+
+	// Config replaced: PID is who replaced it.
+	Device NodeDevice
 }
 
 // NodeSignalInfo is a signal, and the task that was running when it was
@@ -321,6 +333,14 @@ func parseNodeRecord(b []byte) (NodeRecord, error) {
 		}
 	case NodeHungTask:
 		r.TID, r.ThreadComm, r.ParentComm = u32(96), r.ParentComm, ""
+	case NodeConfigReplaced:
+		r.Device, r.Path = NodeDevice(u64(64)), ""
+		for i := 0; i+nodeConfigName <= n; i += nodeConfigName { // the nearest first
+			r.Path = "/" + cstr(b[nodeFixedPath+i:nodeFixedPath+i+nodeConfigName]) + r.Path
+		}
+		if r.Path == "" {
+			r.Path = "/"
+		}
 	}
 	return r, nil
 }
@@ -352,6 +372,8 @@ const (
 	NodeHookMachineCheck
 	NodeHookClockSet
 	NodeHookClockAdjust
+	// NodeHookConfig is on every rename of the machine (#245).
+	NodeHookConfig
 )
 
 // NodeCost is what the programs have cost since the attach: every run

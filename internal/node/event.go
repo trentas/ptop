@@ -27,10 +27,12 @@ var eventKinds = map[bpf.NodeKind]pb.NodeEventKind{
 	bpf.NodeFSError:        nodeEvent,
 	bpf.NodeHungTask:       nodeEvent,
 	bpf.NodeMachineCheck:   nodeEvent,
+	bpf.NodeConfigReplaced: pb.NodeEventKind_NODE_EVENT_KIND_CONFIG_REPLACED,
 }
 
 // event puts a record on the wire's terms, but for its times, which are clk's
-// own until it is sent. Nil for a kind this build does not know.
+// own until it is sent. Nil for a kind this build does not know, and for a
+// rename that only looks like the kubelet's.
 func event(rec bpf.NodeRecord, own *owners, clk *clock) *pb.NodeEvent {
 	boot := clk.base
 	kind, ok := eventKinds[rec.Kind]
@@ -94,6 +96,12 @@ func event(rec bpf.NodeRecord, own *owners, clk *clock) *pb.NodeEvent {
 			o.LimitOwner = own.oomKill(rec.CgroupID, rec.Boot, o.Kill)
 		}
 		ev.Detail = &pb.NodeEvent_OomKill{OomKill: o}
+	case bpf.NodeConfigReplaced:
+		c, pod := own.volume(rec, owner)
+		if c == nil {
+			return nil
+		}
+		ev.Owner, ev.Detail = pod, &pb.NodeEvent_ConfigReplaced{ConfigReplaced: c}
 	case bpf.NodeHungTask:
 		ev.Detail = &pb.NodeEvent_HostEvent{HostEvent: &pb.NodeHostEvent{Class: hungTask, Thread: utf8(rec.ThreadComm), Tid: rec.TID}}
 	}
