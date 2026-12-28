@@ -267,8 +267,7 @@ func (l *logLane) state() (why string, behind bool) {
 	return l.why, l.behind
 }
 
-// polled is a file that can be waited for: by Go's own poller. With a poll(2) of
-// its own instead, the notice of a clock that was set came late at times.
+// polled is a file that can be waited for, by Go's own poller.
 type polled struct {
 	f *os.File
 	c syscall.RawConn
