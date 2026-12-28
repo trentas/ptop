@@ -170,9 +170,12 @@ func checkNodeWaits(g *grader, _ int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sent := make(chan *pb.NodeTriggerFire, 100)
+	seen := map[uint64]bool{} // the watcher's
 	go func() {
 		_ = rec.WatchFires(ctx, 0, func(f *pb.NodeTriggerFire) error {
-			if !f.Ready { // as it happens
+			// Sent as it happens and again once ready, or once if that is at once.
+			if !seen[f.FireId] {
+				seen[f.FireId] = true
 				sent <- f
 			}
 			return nil
@@ -200,6 +203,17 @@ func checkNodeWaits(g *grader, _ int) {
 	want := func(p *plant) string {
 		return fmt.Sprintf("%s %dt %dc", strings.TrimPrefix(p.kind.String(), "NODE_BLOCKED_WAIT_KIND_"), p.threads, p.conns)
 	}
+	look := func(id uint64) *pb.NodeWaitScan {
+		all := rec.ListTriggers().Triggers
+		i := slices.IndexFunc(all, func(s *pb.NodeTriggerStatus) bool { return s.TriggerId == id })
+		if i < 0 {
+			return nil
+		}
+		return all[i].WaitScan
+	}
+	sayLook := func(l *pb.NodeWaitScan) string {
+		return fmt.Sprintf("%d undetermined of %d threads of %d processes, %d unread", l.GetUndetermined(), l.GetThreads(), l.GetProcesses(), l.GetUnreadProcesses())
+	}
 	// Twice what a fire takes: a wait must not fire again.
 	collect(armed.Add(2*nodeWaitSecs*time.Second + nodeWaitLate))
 	for _, p := range plants {
@@ -207,7 +221,7 @@ func checkNodeWaits(g *grader, _ int) {
 			continue
 		}
 		fs := fires[p.id]
-		g.check(axis, p.name+" fires once, for its own kind", len(fs) > 0 && say(fs) == want(p), want(p), say(fs))
+		g.check(axis, p.name+" fires once, for its own kind", len(fs) > 0 && say(fs) == want(p), want(p), say(fs)+"; the last look: "+sayLook(look(p.id)))
 		if len(fs) == 0 {
 			continue
 		}
@@ -227,13 +241,9 @@ func checkNodeWaits(g *grader, _ int) {
 			fmt.Sprintf("%d %q", p.run.cmd.Process.Pid, p.thread), fmt.Sprintf("%d %q in %s", pr.GetPid(), w.GetThread(), ev.Owner.GetCgroupPath()))
 	}
 	g.check(axis, "a pool, a poll, a sleep, an accept, a server's next request and a lock tried each second fire nothing", len(fires[idle.id]) == 0, "none", say(fires[idle.id]))
-	l := rec.ListTriggers()
-	var look *pb.NodeWaitScan
-	if i := slices.IndexFunc(l.Triggers, func(s *pb.NodeTriggerStatus) bool { return s.TriggerId == idle.id }); i >= 0 {
-		look = l.Triggers[i].WaitScan
-	}
-	g.check(axis, "what cannot be told there is said to be so", look.GetUndetermined() == nodeWaitUntold && look.GetProcesses() == 1 && look.GetUnreadProcesses() == 0,
-		fmt.Sprintf("%d undetermined of 1 process", nodeWaitUntold), fmt.Sprintf("%d of %d, %d unread", look.GetUndetermined(), look.GetProcesses(), look.GetUnreadProcesses()))
+	last := look(idle.id)
+	g.check(axis, "what cannot be told there is said to be so", last.GetUndetermined() == nodeWaitUntold && last.GetProcesses() == 1 && last.GetUnreadProcesses() == 0,
+		fmt.Sprintf("%d undetermined of 1 process", nodeWaitUntold), sayLook(last))
 
 	// The lock goes round, and is waited for anew.
 	p := plants[0]
@@ -250,7 +260,7 @@ func checkNodeWaits(g *grader, _ int) {
 
 	restore := bpf.UnscopedWaitsForSelftest()
 	defer restore()
-	for _, s := range l.Triggers {
+	for _, s := range rec.ListTriggers().Triggers {
 		rec.Disarm(s.TriggerId)
 	}
 	err = arm(p, lock)
