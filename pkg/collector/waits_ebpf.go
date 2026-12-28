@@ -3,17 +3,12 @@
 package collector
 
 import (
-	"encoding/binary"
 	"fmt"
 	"os"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/trentas/ptop/internal/bpf"
 	"github.com/trentas/ptop/pkg/symbol"
@@ -45,36 +40,16 @@ type WaitsEBPFCollector struct {
 	threads   *bpf.ThreadsTracer
 	tracer    *bpf.WaitsTracer
 	syms      *symbol.Debuginfod
-	sym       *symbol.Symbolizer
-	pid       int
 	listCap   int
 	threshold uint64
 	table     []string
 	keys      *taskKeys
-	mem       *os.File
-	memErr    string
 	clock     jiffyClock
+	waitsMemory
 
 	ch   chan interface{}
 	stop chan struct{}
 	done chan struct{}
-
-	// stacks holds each thread's last walked stack, by the registers it was
-	// walked from: one entry a thread, so a thread that waits somewhere new
-	// replaces its entry rather than adding one.
-	mu     sync.Mutex
-	stacks map[uint32]waitsStack
-}
-
-// waitsStackKey is one wait: a thread's registers while it sleeps.
-type waitsStackKey struct {
-	pc, sp, fp, lr uint64
-	nr             int32
-}
-
-type waitsStack struct {
-	key    waitsStackKey
-	frames []WaitFrame
 }
 
 func newWaitsEBPFCollector(share *threadsShare, syms *symbol.Debuginfod) *WaitsEBPFCollector {
@@ -87,7 +62,6 @@ func newWaitsEBPFCollector(share *threadsShare, syms *symbol.Debuginfod) *WaitsE
 		ch:        make(chan interface{}, 4),
 		stop:      make(chan struct{}),
 		done:      make(chan struct{}),
-		stacks:    map[uint32]waitsStack{},
 	}
 }
 
@@ -125,7 +99,7 @@ func (c *WaitsEBPFCollector) Start(pid int) error {
 		c.share.release()
 		return fmt.Errorf("waits eBPF: %w", err)
 	}
-	c.threads, c.tracer, c.pid = t, it, pid
+	c.threads, c.tracer = t, it
 	c.keys = newTaskKeys(pid)
 	// The baseline a kernel tick's length is measured from, by the first
 	// snapshot a second later.
@@ -135,16 +109,12 @@ func (c *WaitsEBPFCollector) Start(pid int) error {
 	if e := it.SocketsError(); e != "" {
 		fmt.Fprintf(os.Stderr, "waits: no socket list for pid %d: %s\n", pid, e)
 	}
-	if f, err := os.Open(fmt.Sprintf("/proc/%d/mem", pid)); err == nil {
-		c.mem = f
-	} else {
-		c.memErr = err.Error()
-		fmt.Fprintf(os.Stderr, "waits: stacks and lock owners unavailable for pid %d: %v\n", pid, err)
+	c.open(pid, symbol.WithDebuginfod(c.syms))
+	if c.memErr != "" {
+		fmt.Fprintf(os.Stderr, "waits: stacks and lock owners unavailable for pid %d: %s\n", pid, c.memErr)
 	}
-	if sym, err := symbol.NewSymbolizer(pid, symbol.WithDebuginfod(c.syms)); err == nil {
-		c.sym = sym
-	} else {
-		fmt.Fprintf(os.Stderr, "waits: symbolization unavailable for pid %d: %v\n", pid, err)
+	if c.symErr != nil {
+		fmt.Fprintf(os.Stderr, "waits: symbolization unavailable for pid %d: %v\n", pid, c.symErr)
 	}
 	go c.loop()
 	return nil
@@ -163,12 +133,7 @@ func (c *WaitsEBPFCollector) Stop() {
 	<-c.done
 	c.tracer.Close()
 	c.share.release()
-	if c.mem != nil {
-		c.mem.Close()
-	}
-	if c.sym != nil {
-		_ = c.sym.Close()
-	}
+	c.close()
 }
 
 func (c *WaitsEBPFCollector) Subscribe() <-chan interface{} { return c.ch }
@@ -236,13 +201,7 @@ func (c *WaitsEBPFCollector) read() (Waits, error) {
 	for _, t := range tasks {
 		live[t.TID] = true
 	}
-	c.mu.Lock()
-	for tid := range c.stacks {
-		if !live[tid] {
-			delete(c.stacks, tid)
-		}
-	}
-	c.mu.Unlock()
+	c.keep(live)
 
 	w := buildWaits(tasks, waitsEnv{
 		threshold: c.threshold,
@@ -293,102 +252,4 @@ func (c *WaitsEBPFCollector) outerTIDs() map[uint32]int {
 	}
 	c.keys.forget(alive)
 	return out
-}
-
-// stack walks a sleeping thread's frame pointers through the target's memory
-// and symbolizes each frame, once per wait.
-func (c *WaitsEBPFCollector) stack(t bpf.WaitsTask) []WaitFrame {
-	key := waitsStackKey{pc: t.PC, sp: t.SP, fp: t.FP, lr: t.LR, nr: t.Nr}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if s, ok := c.stacks[t.TID]; ok && s.key == key {
-		return s.frames
-	}
-	read := func(uint64) (uint64, uint64, bool) { return 0, 0, false }
-	if c.mem != nil {
-		read = func(fp uint64) (uint64, uint64, bool) {
-			var b [16]byte
-			if n, err := c.mem.ReadAt(b[:], int64(fp)); err != nil || n != 16 {
-				return 0, 0, false
-			}
-			return binary.NativeEndian.Uint64(b[:8]), binary.NativeEndian.Uint64(b[8:]), true
-		}
-	}
-	addrs := unwindFrames(t.PC, t.FP, c.returnAddress(t), read, waitsStackDepth)
-	frames := make([]WaitFrame, 0, len(addrs))
-	for i, a := range addrs {
-		f := WaitFrame{Addr: a}
-		if c.sym != nil {
-			s := c.sym.Symbolize(a)
-			f.Func, f.File, f.Line, f.Module, f.Offset, f.BuildID = s.Func, s.File, s.Line, s.Module, s.Offset, s.BuildID
-		}
-		// arm64's link register holds the caller only in a function that
-		// has called nothing yet; otherwise it points into the function
-		// itself, which the pc already names.
-		if i == 1 && t.LR != 0 && a == t.LR && f.Func != "" && f.Func == frames[0].Func && f.Module == frames[0].Module {
-			continue
-		}
-		frames = append(frames, f)
-	}
-	c.stacks[t.TID] = waitsStack{key: key, frames: frames}
-	return frames
-}
-
-// dwarfSP is the stack pointer's DWARF register number, by architecture.
-var dwarfSP = map[string]int{"amd64": 7, "arm64": 31}[runtime.GOARCH]
-
-// returnAddress is where the thread's innermost function returns to, which a
-// frame-pointer walk cannot give when that function keeps no frame. arm64
-// has it in the link register. x86 has it on the stack, where the function's
-// .eh_frame says (CFAAt): glibc's __lll_lock_wait keeps no frame on x86-64,
-// and without this its caller, pthread_mutex_lock, is not on the stack.
-// 0 when neither says.
-func (c *WaitsEBPFCollector) returnAddress(t bpf.WaitsTask) uint64 {
-	if t.LR != 0 || c.sym == nil || c.mem == nil {
-		return t.LR
-	}
-	cfa, ok := c.sym.CFAAt(t.PC)
-	if !ok || !cfa.RAKnown || cfa.Reg != dwarfSP {
-		return 0 // a frame-pointer-based CFA: the walk has it already
-	}
-	var b [8]byte
-	at := int64(t.SP) + cfa.Off + cfa.RAOff
-	if n, err := c.mem.ReadAt(b[:], at); err != nil || n != 8 {
-		return 0
-	}
-	return binary.NativeEndian.Uint64(b[:])
-}
-
-// readU32 reads one word of the target's memory.
-func (c *WaitsEBPFCollector) readU32(addr uint64) (uint32, bool) {
-	if c.mem == nil {
-		return 0, false
-	}
-	var b [4]byte
-	if n, err := c.mem.ReadAt(b[:], int64(addr)); err != nil || n != 4 {
-		return 0, false
-	}
-	return binary.NativeEndian.Uint32(b[:]), true
-}
-
-// fd classifies one of the target's fds by its link, and names a file's
-// device.
-func (c *WaitsEBPFCollector) fd(fd int) (uint32, string) {
-	p := fmt.Sprintf("/proc/%d/fd/%d", c.pid, fd)
-	link, err := os.Readlink(p)
-	if err != nil {
-		return 0, ""
-	}
-	var st syscall.Stat_t
-	mode := uint32(0)
-	statted := !strings.Contains(link, ":") && syscall.Stat(p, &st) == nil
-	if statted {
-		mode = st.Mode
-	}
-	cls := fdClassOfLink(link, mode)
-	dev := ""
-	if statted && cls == bpf.FdClassFile {
-		dev = fmt.Sprintf("%d:%d", unix.Major(st.Dev), unix.Minor(st.Dev))
-	}
-	return cls, dev
 }

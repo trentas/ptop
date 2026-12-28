@@ -53,6 +53,7 @@ var supportedTriggers = []pb.NodeTriggerKind{
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT,
 }
 
 func unsupportedTriggers() (out []pb.NodeTriggerKind) {
@@ -94,7 +95,9 @@ type armed struct {
 	owner       *pb.NodeOwner
 	mine        func(*pb.NodeOwner) bool
 	cond        func(*pb.NodeEvent) bool
-	quota       map[uint64][]bandwidth // of a throttled one, by cgroup; armMu guards it
+	quota       map[uint64][]bandwidth     // of a throttled one, by cgroup; armMu guards it
+	waiting     *collector.LongWaitTracker // of a blocked_wait one; armMu guards it
+	scan        *pb.NodeWaitScan           // its last look
 }
 
 func (a *armed) exhausted() bool { return a.fires >= a.t.MaxFires }
@@ -233,6 +236,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_DNS_FAILURE:     {"dns_failure"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT:      {"host_class"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED:       {"throttled_percent"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT:    {"blocked_wait", "blocked_seconds"},
 	}[t.Kind]
 	exitSignal := t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT && t.ExitCause == pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL
 	for _, p := range []struct {
@@ -246,6 +250,8 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		{"dns_failure", t.DnsFailure != 0, pb.NodeDnsFailureKind_name[int32(t.DnsFailure)] != ""},
 		{"host_class", t.HostClass != 0, pb.NodeHostEventClass_name[int32(t.HostClass)] != ""},
 		{"throttled_percent", t.ThrottledPercent != 0, t.ThrottledPercent <= 100},
+		{"blocked_wait", t.BlockedWait != 0, pb.NodeBlockedWaitKind_name[int32(t.BlockedWait)] != ""},
+		{"blocked_seconds", t.BlockedSeconds != 0, t.BlockedSeconds <= maxBlockedSecs},
 	} {
 		wanted := slices.Contains(takes, p.name)
 		switch {
@@ -256,7 +262,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		case p.set && !p.known && p.name == "signal":
 			return refuse("INVALID_PARAMETER", "signal %q is not recorded; those that are: %s", t.Signal, strings.Join(recordedSignals, ", "))
 		case p.set && !p.known:
-			return refuse("INVALID_PARAMETER", "unknown value of %s", p.name)
+			return refuse("INVALID_PARAMETER", "%s has no such value", p.name)
 		}
 	}
 	if t.ResetPhase == pb.NodeResetPhase_NODE_RESET_PHASE_AFTER_IDLE {
@@ -303,8 +309,8 @@ func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeE
 		outcome := strings.ToLower(strings.TrimPrefix(t.DnsFailure.String(), "NODE_DNS_FAILURE_KIND_"))
 		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE},
 			func(ev *pb.NodeEvent) bool { return any || ev.GetDnsFailure().GetOutcome() == outcome }
-	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED:
-		return nil, nil // no event: watchThrottled measures it
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED, pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT:
+		return nil, nil // no event: watchThrottled and watchBlocked measure them
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT:
 		return []pb.NodeEventKind{nodeEvent}, func(ev *pb.NodeEvent) bool { return ev.GetHostEvent().GetClass() == t.HostClass }
 	}
@@ -346,6 +352,11 @@ func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
 	}
 	if t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED {
 		if no := r.checkThrottled(a); no != nil {
+			return 0, no
+		}
+	}
+	if t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT {
+		if no := r.checkBlocked(a); no != nil {
 			return 0, no
 		}
 	}
@@ -435,6 +446,7 @@ func (r *Recorder) removeArmed(gone func(*armed) bool) bool {
 	r.mu.Unlock()
 	if removed {
 		r.unwatchFailures()
+		r.dropScanner()
 	}
 	return removed
 }
@@ -454,7 +466,7 @@ func (r *Recorder) ListTriggers() *pb.ListTriggersResponse {
 	for _, a := range r.armed {
 		s := &pb.NodeTriggerStatus{
 			TriggerId: a.id, Trigger: a.t, ArmedAt: timestamppb.New(a.at), ExpiresAt: timestamppb.New(a.expires),
-			Fires: a.fires, Exhausted: a.exhausted(),
+			Fires: a.fires, Exhausted: a.exhausted(), WaitScan: a.scan,
 		}
 		if why, detail := r.untold(a, missing); why != whole {
 			s.NotWatched, s.NotWatchedDetail = why, detail

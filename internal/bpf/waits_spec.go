@@ -1,5 +1,14 @@
 package bpf
 
+import "errors"
+
+// waitsSocketsMinKernel is what the socket list needs: a task_file iterator
+// linked to one process.
+const waitsSocketsMinKernel = "6.1"
+
+// ErrNoScopedIterator is a kernel that links no iterator to one process.
+var ErrNoScopedIterator = errors.New("this kernel takes no process to iterate (" + waitsSocketsMinKernel + "+)")
+
 // WaitsTask mirrors `struct waits_task` in programs/waits.bpf.c 1:1: one thread
 // of the target as the task iterator saw it (#244).
 type WaitsTask struct {
@@ -16,6 +25,9 @@ type WaitsTask struct {
 	// Jiffies is the kernel's tick count when the record was written: with
 	// the time ptop read it, what tells a jiffy's length (WaitsSock's stamps).
 	Jiffies uint64
+	// Switches is how often the thread was switched out. Asleep in two readings
+	// with the same count, it slept from one to the other.
+	Switches uint64
 }
 
 // WaitsFlagIOWait is set when the kernel accounts the thread's sleep as I/O

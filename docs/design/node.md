@@ -423,8 +423,8 @@ A client arms a condition on one pod or cgroup (`Arm`), and when it happens
 ptop keeps the window around it and may capture the process. It adds no hook:
 conditions are evaluated on the events node mode reads anyway.
 
-- **A closed set, and a refusal has a name.** Eight kinds are evaluated:
-  `node_event` and `throttled` (both below), `exit`,
+- **A closed set, and a refusal has a name.** Nine kinds are evaluated:
+  `node_event`, `throttled` and `blocked_wait` (all below), `exit`,
   `signal_received`, `oom_kill`, `connect_failure`, `reset_received`,
   `dns_failure`. The rest
   of the issue's table is in the enum and refused, `UNSUPPORTED`; `ListTriggers`
@@ -483,12 +483,49 @@ conditions are evaluated on the events node mode reads anyway.
   - A scope with no quota is refused, and so is a host whose containers are in
     cgroup v1. A quota set above the scope is not seen.
   - Its event is in no ring, dump or summary: between fires nobody measured.
+- **`blocked_wait` is looked for, once a second** (`blocked.go`,
+  `pkg/collector/waits_long.go`). A hang is what does not happen, so no event tells
+  it, and a hook on the scheduler is not node mode's to add. The iterators of
+  `waits` (#244) read the processes of the cgroups an armed trigger is on, and no
+  other.
+  - **How long.** The kernel keeps no time of a sleep's start. A thread asleep in
+    two looks with the same count of switches slept from one to the other. So a
+    wait is timed from the first look that saw it: a lower bound, and one older
+    than the trigger counts from when it was armed.
+  - A request with no reply is timed by the kernel's stamp, and can be older. One
+    not acknowledged yet is timed by the looks: the peer's last word may be from
+    long before it.
+  - **What is a hang.** `any` must not fire on an idle pod. So `lock` is a mutex,
+    an rwlock or a PI futex; `socket` is a blocked connect or write, a read of a TCP
+    connection the workload opened, or a request with no reply; `disk` is the
+    kernel's I/O wait. A condition, a poll, a sleep, an accept and a server's read
+    of its client's next request are none. The container's listeners are taken
+    together, since a worker's parent may hold the listener.
+  - **What cannot be told fires nothing and is counted** (`undetermined`): a futex
+    no libc function names (a parked Go thread, a static binary), a read of a
+    socket that is not TCP, `io_uring_enter`, which the kernel accounts as I/O wait
+    even when idle.
+  - **One wait fires once.** What a fire told is not new at the next look. A thread
+    reading the reply of a request that fired is that same wait. The looks go on
+    in the cool-down, since they time the next one.
+  - A stack is walked through libc's frames alone. The symbols of a large Go binary
+    would not fit the memory budget.
+  - A look that takes `d` is followed by the next 100 × `d` later at the soonest:
+    1% of a core at most. 256 processes a trigger; more is refused when it is
+    armed, and later counted as `unread_processes`. The status has the last look.
+  - It needs 6.1 (an iterator scoped to a process), cgroup v2 and the host's pid
+    namespace, and is refused without them.
 - **A class that is off is lent.** With `enable_collectors` the failure class is
   turned on for the trigger and off again once no trigger is left. Without it
   the trigger is refused, `COLLECTOR_OFF`.
 - **What it cannot say:**
   - An event whose cgroup is unresolved fires nothing.
   - What a capture's programs cost in its last second is not counted.
+  - `blocked_wait`: a subscriber, a long poll or an HTTP/2 client that spoke last
+    has the shape of a stuck request, and fires. Java's `synchronized` waits on a
+    condition and Go's mutexes park in the runtime: neither is `lock`. A libc whose stacks
+    name nothing (Alpine's x86_64 musl) has its lock waits undetermined. A wait that
+    ends and begins again between two looks is two.
 
 The selftest's `nodetrigger` case arms nine triggers and has a pod plant each
 condition. Each plant must fire what waits for it and no other. A flood then
@@ -498,6 +535,19 @@ otherwise.
 
 Then a pod that burns a CPU at a limit of 0.2 fires `throttled`, one that sleeps
 under the same limit does not, and one with no limit is refused.
+
+The `nodewaits` case arms `blocked_wait` for `any` on six pods. Threads behind a
+mutex, a thread reading the rest of a reply, one reading a reply that does not come,
+the same request with every thread in epoll, and a write to a disk that does not
+answer (a loop device over a file of a frozen ext4) each fire once, for their own
+kind. An idle pod with one of each innocent shape never does. Passed on 6.1, 6.12,
+7.3 and 7.4 (x86_64). Each rule undone fails it:
+- the switches not compared: a new wait is taken for the old one, and one is missed;
+- accepted connections not told: the idle server fires `socket`;
+- `accept` not told: the idle listener does;
+- an unnamed futex taken for a lock: the idle pod fires `lock`;
+- the thread and its request counted as two: one hang fires twice;
+- nothing remembered as told: it fires until its maximum.
 
 On the arm64 dev host (7.3), 22 of 22 (before `throttled`). Each rule undone fails its own check:
 - the workload ignored: the other pod's trigger fires on this one's exits;
@@ -512,7 +562,9 @@ On the arm64 dev host (7.3), 22 of 22 (before `throttled`). Each rule undone fai
 
 Sixteen armed triggers cost ptop 0.6µs a failed exit and 0.14µs a refused
 connect, and the target nothing
-(`bench/results/2026-12-24-aarch64-node-triggers-cost.txt`).
+(`bench/results/2026-12-24-aarch64-node-triggers-cost.txt`). `blocked_wait` costs
+0.1ms of ptop's CPU a look at a small process and 13ms at 256 of them, and the
+target no hook (`bench/results/2026-12-28-x86_64-node-blocked-wait-cost.txt`).
 
 ### DNS on a node (#237)
 

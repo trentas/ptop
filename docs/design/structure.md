@@ -144,6 +144,7 @@ ptop/
 │   │   ├── links.go               the machine's network interfaces, down and up, from a routing socket (links_linux.go)
 │   │   ├── sender.go              what a signal's sender is to who got it, and the runtimes' names (#353)
 │   │   ├── throttle.go            the throttled trigger: cpu.stat of the cgroups it is armed on
+│   │   ├── blocked.go             the blocked_wait trigger: a look a second at the processes it is armed on (#235)
 │   │   ├── mounts.go              which filesystems became read-only, from the mount table
 │   │   ├── budget.go              the budget, the order kinds are shed in, the governor that decides: no clock, no I/O (#220)
 │   │   ├── govern.go              what node mode costs, read every second; hooks detached and put back; the sheds on a dump (#220)
@@ -238,6 +239,9 @@ ptop/
 │       ├── offcpu_ebpf.go         OffCPU every second; threads asleep since before the attach, from /proc (#228)
 │       ├── waits.go               blocked threads: kind, owner, cycles, roots, the frame-pointer walk (build-tag-free, #244)
 │       ├── waits_ebpf.go          Waits every second; stacks and futex words through /proc/<pid>/mem (#244)
+│       ├── waits_memory_ebpf.go   a target's stacks, futex words and fds, by its pid; libc's frames alone for node mode (#244, #235)
+│       ├── waits_long.go          the long waits of a cgroup, timed from look to look; what is a hang and what an idle worker (build-tag-free, #235)
+│       ├── waits_long_ebpf.go     reads the processes for it; waits_long_ebpf_stub.go without eBPF
 │       ├── waits_sockets.go       the target's TCP sockets: who sent last, the tick measured, the pending list (build-tag-free, #244)
 │       ├── mem_proc.go            statm + RssAnon + faults, each named for what it is (#205)
 │       ├── mem_ebpf.go            mmap/munmap/brk counts from raw_syscalls
