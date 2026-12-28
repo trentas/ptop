@@ -100,15 +100,10 @@ func TestWhatALongWaitIs(t *testing.T) {
 		{"a disk", procOf(1, nil, nil, iowait("pread64")), "4:1t0c ?0"},
 		{"io_uring, which the kernel calls I/O wait", procOf(1, nil, nil, iowait("io_uring_enter")), "?1"},
 		{"a stopped thread", procOf(1, nil, nil, stopped), "?0"},
-		{"a request with no reply and no thread", procOf(1, nil, []bpf.WaitsSock{asked}, task(t, 1, "epoll_wait")), "2:0t1c ?0"},
+		{"a request with no reply and no thread", procOf(1, nil, []bpf.WaitsSock{asked}, task(t, 1, "epoll_pwait")), "2:0t1c ?0"},
 		{"one a thread waits for", procOf(1, nil, []bpf.WaitsSock{asked}, task(t, 1, "read", 4)), "2:1t1c ?0"},
-		{"a server that sent last", procOf(1, nil, []bpf.WaitsSock{listener, server}, task(t, 1, "epoll_wait")), "?0"},
+		{"a server that sent last", procOf(1, nil, []bpf.WaitsSock{listener, server}, task(t, 1, "epoll_pwait")), "?0"},
 	} {
-		if c.name == "a poll" || c.name == "a request with no reply and no thread" || c.name == "a server that sent last" {
-			if _, ok := syscallNumber("epoll_wait"); !ok { // arm64
-				c.p.tasks[0] = task(t, 1, "epoll_pwait")
-			}
-		}
 		w := newLongWorld(t, LongWaitAny)
 		w.at(0, c.p)
 		if got := longSay(w.at(6*time.Second, c.p)); got != c.want {
