@@ -163,6 +163,9 @@ type Recorder struct {
 	addrsAt     time.Time // the machine's addresses were read
 	addrsErr    sync.Once
 	blockedGap  time.Duration // what the last look asks for, before the next
+	// Of the limit_near ones, in the same way.
+	limitNext time.Time
+	limitGap  time.Duration
 }
 
 // shed is a time a unit was off. A zero to: it still is.
@@ -504,6 +507,7 @@ func (r *Recorder) watchLosses() {
 			r.dropExpired(now)
 			r.watchThrottled(now)
 			r.watchBlocked(now)
+			r.watchNear(now)
 			r.armMu.Unlock()
 		}
 	}

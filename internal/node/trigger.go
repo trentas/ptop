@@ -56,6 +56,7 @@ var supportedTriggers = []pb.NodeTriggerKind{
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR,
 }
 
 func unsupportedTriggers() (out []pb.NodeTriggerKind) {
@@ -100,6 +101,8 @@ type armed struct {
 	quota       map[uint64][]bandwidth     // of a throttled one, by cgroup; armMu guards it
 	waiting     *collector.LongWaitTracker // of a blocked_wait one; armMu guards it
 	scan        *pb.NodeWaitScan           // its last look
+	near        map[string]bool            // of a limit_near one: the ceilings a fire told of; armMu guards it
+	nearScan    *pb.NodeLimitScan          // its last look
 }
 
 func (a *armed) exhausted() bool { return a.fires >= a.t.MaxFires }
@@ -241,6 +244,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT:    {"blocked_wait", "blocked_seconds"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR:   {"syscall_errno", "syscall_family"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW: {"listen_port"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR:      {"limit", "limit_percent"},
 	}[t.Kind]
 	exitSignal := t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT && t.ExitCause == pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL
 	for _, p := range []struct {
@@ -259,6 +263,8 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		{"syscall_errno", t.SyscallErrno != "", collector.KnownErrno(t.SyscallErrno)},
 		{"syscall_family", t.SyscallFamily != 0, pb.NodeSyscallFamily_name[int32(t.SyscallFamily)] != ""},
 		{"listen_port", t.ListenPort != 0, t.ListenPort <= 65535},
+		{"limit", t.Limit != 0, slices.Contains(limitResources, t.Limit)},
+		{"limit_percent", t.LimitPercent != 0, t.LimitPercent <= 100},
 	} {
 		wanted := slices.Contains(takes, p.name)
 		switch {
@@ -323,8 +329,9 @@ func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeE
 			}
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR:
 		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR}, syscallFailed(t)
-	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED, pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT:
-		return nil, nil // no event: watchThrottled and watchBlocked measure them
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED, pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT,
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR:
+		return nil, nil // no event: watchThrottled, watchBlocked and watchNear measure them
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT:
 		return []pb.NodeEventKind{nodeEvent}, func(ev *pb.NodeEvent) bool { return ev.GetHostEvent().GetClass() == t.HostClass }
 	}
@@ -372,6 +379,11 @@ func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
 	}
 	if t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT {
 		if no := r.checkBlocked(a); no != nil {
+			return 0, no
+		}
+	}
+	if t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR {
+		if no := r.checkNear(a); no != nil {
 			return 0, no
 		}
 	}
@@ -481,7 +493,7 @@ func (r *Recorder) ListTriggers() *pb.ListTriggersResponse {
 	for _, a := range r.armed {
 		s := &pb.NodeTriggerStatus{
 			TriggerId: a.id, Trigger: a.t, ArmedAt: timestamppb.New(a.at), ExpiresAt: timestamppb.New(a.expires),
-			Fires: a.fires, Exhausted: a.exhausted(), WaitScan: a.scan,
+			Fires: a.fires, Exhausted: a.exhausted(), WaitScan: a.scan, LimitScan: a.nearScan,
 		}
 		if why, detail := r.untold(a, missing); why != whole {
 			s.NotWatched, s.NotWatchedDetail = why, detail

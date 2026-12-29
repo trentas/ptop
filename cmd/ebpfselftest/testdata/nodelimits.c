@@ -7,6 +7,8 @@
 // this side first. A soft limit on descriptors, and that many open. And children,
 // made before any of it, so that they have none. Of the last three, 0 is as many as
 // the kernel gives: the errno it stopped with is printed. "ready", then those.
+// A '+' on stdin then has it open descriptors to 5 short of the limit, and a '-'
+// close them again. Each is answered with "done".
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
@@ -121,7 +123,15 @@ int main(int argc, char **argv)
     printf("ready\n%d %d %d %d\n", held, no_port, no_fd, no_child);
     fflush(stdout);
     char c;
-    while (read(0, &c, 1) > 0)
-        ;
+    int first = last;
+    while (read(0, &c, 1) > 0) {
+        while (c == '+' && last + 1 < n[4] - 5)
+            if ((last = open("/dev/null", O_RDONLY)) < 0)
+                die("open");
+        while (c == '-' && last > first)
+            close(last--);
+        printf("done\n");
+        fflush(stdout);
+    }
     return 0;
 }

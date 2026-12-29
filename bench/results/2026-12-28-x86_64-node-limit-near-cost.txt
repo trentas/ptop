@@ -1,0 +1,36 @@
+What an armed limit_near trigger costs ptop in node mode (#231)
+2026-12-28, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5
+
+It attaches nothing, so the target pays nothing: the cost is ptop's own, once a look.
+One trigger at a time, on a cgroup with a limit of tasks and memory whose process has
+a network namespace and so many TCP connections, both ends of each. Five seconds for
+each resource: the process's CPU (user and system) less what it takes with nothing
+armed, by the looks in that time. The first look is the one as it is armed. The time
+apart is the last one's before that look: with 50,000 connections the second look for
+ports had not yet been put off by the first. conntrack was not loaded, and a trigger
+on it is refused.
+
+## 1000 connections in the workload, 100 more namespaces, 1000 more processes
+nothing armed: 2.75ms a second
+ports          4 looks, the next 1.9s apart  cpu  17.09ms a look
+accept_queue   6 looks, the next 1.0s apart  cpu  11.05ms a look
+neighbours     6 looks, the next 1.2s apart  cpu  12.20ms a look
+process_fds    6 looks, the next 1.0s apart  cpu   1.25ms a look
+node_files     6 looks, the next 1.0s apart  cpu   3.78ms a look
+cgroup_pids    6 looks, the next 1.0s apart  cpu   0.74ms a look
+node_threads   6 looks, the next 1.0s apart  cpu   8.19ms a look
+cgroup_memory  6 looks, the next 1.0s apart  cpu   0.79ms a look
+peak memory 45756 kB
+
+## 50000 connections in the workload, 100 more namespaces, 1000 more processes
+nothing armed: 2.23ms a second
+ports          2 looks, the next 1.0s apart  cpu  35.66ms a look
+accept_queue   5 looks, the next 1.2s apart  cpu  13.27ms a look
+neighbours     6 looks, the next 1.2s apart  cpu  13.16ms a look
+process_fds    6 looks, the next 1.0s apart  cpu   1.33ms a look
+node_files     6 looks, the next 1.0s apart  cpu   5.17ms a look
+cgroup_pids    6 looks, the next 1.0s apart  cpu   0.87ms a look
+node_threads   6 looks, the next 1.0s apart  cpu   6.77ms a look
+cgroup_memory  6 looks, the next 1.0s apart  cpu   1.29ms a look
+peak memory 47832 kB
+

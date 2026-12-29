@@ -264,27 +264,33 @@ func (r *Recorder) wantedLimits(req *pb.ReadLimitsRequest) (*wanted, error) {
 	if len(named) == 0 {
 		return nil, nil
 	}
-	w := &wanted{netns: map[uint32]bool{}}
+	var matches []func(*pb.NodeOwner) bool
 	for _, n := range named {
 		if !n.known {
 			return nil, refuse("NOT_FOUND", "no cgroup of %s is on the node", cmp.Or(n.owner.PodUid, fmt.Sprint(n.owner.CgroupId)))
 		}
-		w.matches = append(w.matches, n.matches)
+		matches = append(matches, n.matches)
 	}
-	of, _ := r.owners.dirs(w.owns)
-	for _, o := range of {
-		w.paths = append(w.paths, o.CgroupPath)
+	return r.owners.wanted(matches), nil
+}
+
+// wanted finds what binds the workloads that matches name.
+func (o *owners) wanted(matches []func(*pb.NodeOwner) bool) *wanted {
+	w := &wanted{matches: matches, netns: map[uint32]bool{}}
+	of, _ := o.dirs(w.owns)
+	for _, c := range of {
+		w.paths = append(w.paths, c.CgroupPath)
 	}
-	procs, _ := r.owners.processes()
+	procs, _ := o.processes()
 	for _, p := range procs {
 		if !w.owns(p.owner) {
 			continue
 		}
-		if ino, _, err := r.owners.netnsOf(p.pid); err == nil {
+		if ino, _, err := o.netnsOf(p.pid); err == nil {
 			w.netns[ino] = true
 		}
 	}
-	return w, nil
+	return w
 }
 
 // answer sorts a reading's rows and cuts them.

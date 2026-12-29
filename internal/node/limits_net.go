@@ -78,6 +78,9 @@ func (l *limitReader) namespaces(of []pb.NodeLimitResource, w *wanted) map[pb.No
 		every("the cgroup hierarchy cannot be read, and the workloads' network namespaces are found by it")
 	}
 	neigh, tracks := out[neighbours], out[conntrack]
+	if neigh == nil && w != nil {
+		list = slices.DeleteFunc(list, func(n netnsAt) bool { return !w.in(n.ino) })
+	}
 	if neigh != nil && l.neighNetns == nil {
 		list = append(list, netnsAt{})
 	}
