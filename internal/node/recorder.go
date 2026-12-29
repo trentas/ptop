@@ -115,6 +115,9 @@ type Recorder struct {
 	closing sync.Once
 	aggErr  sync.Once
 
+	limitMu sync.Mutex // one reading of the limits at a time
+	limits  *limitReader
+
 	aggMu sync.Mutex // one reading of the counted failures at a time; before mu
 
 	mu       sync.Mutex
@@ -293,7 +296,7 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 		skipped:  map[bpf.NodeHook]uint64{},
 		lostRead: now, started: now, news: make(chan struct{}),
 		detectors: map[pb.NodeHostEventClass]detector{}, hostSince: map[bpf.NodeHook]time.Time{}, devicesAt: now,
-		mounts: mountTable{read: opts.mounts},
+		mounts: mountTable{read: opts.mounts}, limits: newLimitReader(own),
 	}
 	r.readDetectors(now)
 	r.dns = newDNSLane(src)

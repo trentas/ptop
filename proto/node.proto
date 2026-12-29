@@ -995,6 +995,123 @@ message NodeTriggerFire {
   CaptureReport report = 12;
 }
 
+// ReadLimitsRequest asks how near the kernel's ceilings the machine and its
+// workloads are now (#231).
+message ReadLimitsRequest {
+  repeated NodeLimitResource resources = 1; // empty: every one this ptop reads
+  // Whose. Both empty: everybody's. A workload that is named has its own rows, and
+  // those that bind it from above: the cgroups it is in, and the machine.
+  repeated string pod_uids = 2;
+  repeated uint64 cgroup_ids = 3; // each with the cgroups below it
+  uint32 top = 4; // rows of each resource, the nearest first. 0: 10. 100 at most.
+}
+
+// NodeLimitResource is something the kernel has a ceiling for.
+enum NodeLimitResource {
+  NODE_LIMIT_RESOURCE_UNSPECIFIED = 0;
+  // Connections tracked. Each network namespace has its own count, held to one
+  // maximum that is the machine's to set.
+  NODE_LIMIT_RESOURCE_CONNTRACK = 1; // counters: drop, early_drop, insert_failed
+  // The local ports of a network namespace that TCP connections from one source to
+  // one destination hold, of those the kernel picks from. local, remote, time_wait,
+  // consumers. A port held by a bind() alone is not counted.
+  NODE_LIMIT_RESOURCE_PORTS = 2;
+  // A TCP listener's connections waiting for accept(). The kernel queues one more
+  // than the backlog, and that is the ceiling. local
+  NODE_LIMIT_RESOURCE_ACCEPT_QUEUE = 3;
+  // The neighbour (ARP, NDP) entries that the kernel can throw away: the permanent
+  // ones and those a program manages are not held to the ceiling. The table is the
+  // machine's before Linux 7.4, and each network namespace's since: a row's scope
+  // says which. counters: table_fulls; consumers, of the machine's
+  NODE_LIMIT_RESOURCE_NEIGHBOURS = 4;
+  // A process's descriptors against its soft limit. process
+  NODE_LIMIT_RESOURCE_PROCESS_FDS = 5;
+  // The machine's open files. A process with CAP_SYS_ADMIN may go past the ceiling.
+  // consumers, in descriptors: two can be of one file.
+  NODE_LIMIT_RESOURCE_NODE_FILES = 6;
+  // The tasks of a cgroup and of those below it, against pids.max. counters: max
+  NODE_LIMIT_RESOURCE_CGROUP_PIDS = 7;
+  // The machine's threads, against the lower of kernel.threads-max and
+  // kernel.pid_max. consumers
+  NODE_LIMIT_RESOURCE_NODE_THREADS = 8;
+  // The memory of a cgroup and of those below it, against memory.max. A level near
+  // the ceiling is usual where files are read: reclaimable is what the kernel can
+  // take back first. counters: max, oom, oom_kill
+  NODE_LIMIT_RESOURCE_CGROUP_MEMORY = 9;
+}
+
+// NodeLimitScope is what a level is of, and its ceiling with it.
+enum NodeLimitScope {
+  NODE_LIMIT_SCOPE_UNSPECIFIED = 0;
+  NODE_LIMIT_SCOPE_NODE = 1;
+  NODE_LIMIT_SCOPE_NETWORK_NAMESPACE = 2;
+  NODE_LIMIT_SCOPE_CGROUP = 3;
+  NODE_LIMIT_SCOPE_PROCESS = 4;
+  NODE_LIMIT_SCOPE_SOCKET = 5;
+  // One source address, destination address and destination port in one network
+  // namespace.
+  NODE_LIMIT_SCOPE_DESTINATION = 6;
+}
+
+// ReadLimitsResponse is levels and ceilings, and predicts nothing: when a level
+// would reach its ceiling is for the reader of two of them to say. Like Dump, it
+// holds addresses.
+message ReadLimitsResponse {
+  repeated NodeLimitReading readings = 1; // one for each resource asked for
+  PtopBuild ptop = 2;
+}
+
+message NodeLimitReading {
+  NodeLimitResource resource = 1;
+  // When the reading began, and how long it took: its rows are not of one instant.
+  google.protobuf.Timestamp time = 2;
+  uint64 took_ns = 3;
+  // The nearest to its ceiling first, and those with no level or no ceiling last.
+  repeated NodeLimit rows = 4;
+  uint64 omitted_rows = 5; // past the ones asked for
+  uint64 unread_rows = 6; // that have unread, among rows and omitted_rows
+  // What was not looked at: no row speaks for it, and a level may be short of it.
+  // Empty: nothing that is known.
+  repeated string gaps = 7;
+  uint64 unlimited = 8; // cgroups with no ceiling of their own, which have no row
+}
+
+message NodeLimit {
+  NodeLimitScope scope = 1;
+  // Whose the level is: of a network namespace, the workload whose processes are
+  // in it.
+  NodeOwner owner = 2;
+  // Absent: it was not read. unread says why.
+  optional uint64 level = 3;
+  // How many there can be. Absent: it was not read, or there is none.
+  optional uint64 ceiling = 4;
+  string ceiling_from = 5; // "net.netfilter.nf_conntrack_max", "RLIMIT_NOFILE"
+  string unread = 6; // the errno: "EACCES", and what it was of
+  uint32 network_namespace = 7; // its inode, of what is in one
+  NodeProcess process = 8;
+  string local = 9; // ip:port of a listener; ip of a source
+  string remote = 10; // ip:port
+  // Of level: connections in TIME_WAIT, which are over. No workload is known for
+  // them, and with net.ipv4.tcp_tw_reuse the kernel can use their ports again.
+  optional uint64 time_wait = 11;
+  optional uint64 reclaimable_bytes = 12; // of level: the page cache
+  // What the kernel counted since the resource was made: the times it was at its
+  // ceiling among them.
+  repeated NodeLimitCounter counters = 13;
+  repeated NodeLimitConsumer consumers = 14; // the first 5, the most first
+  uint64 other_consumers = 15; // what those past them hold
+}
+
+message NodeLimitCounter {
+  string name = 1; // the kernel's
+  uint64 value = 2;
+}
+
+message NodeLimitConsumer {
+  NodeOwner owner = 1; // a pod, or a container or cgroup outside of one
+  uint64 count = 2;
+}
+
 // NodeRecorderService is what a node-mode server offers. It does not offer
 // EventStreamService: there is no target to subscribe to.
 service NodeRecorderService {
@@ -1003,6 +1120,9 @@ service NodeRecorderService {
   rpc Dump(DumpRequest) returns (stream DumpResponse);
   // Summarize counts a window's events by workload, kind and closed fields.
   rpc Summarize(SummarizeRequest) returns (SummarizeResponse);
+  // ReadLimits reads the kernel's ceilings, and the level against each. It reads
+  // them when it is called, and nothing between two calls.
+  rpc ReadLimits(ReadLimitsRequest) returns (ReadLimitsResponse);
   // Arm waits for a condition, and keeps the evidence when it happens (#235).
   rpc Arm(ArmRequest) returns (ArmResponse);
   rpc Disarm(DisarmRequest) returns (DisarmResponse);

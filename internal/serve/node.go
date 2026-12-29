@@ -115,3 +115,11 @@ func (s *nodeRecorderService) Summarize(ctx context.Context, req *pb.SummarizeRe
 	}
 	return s.rec.Summarize(ctx, req)
 }
+
+func (s *nodeRecorderService) ReadLimits(ctx context.Context, req *pb.ReadLimitsRequest) (*pb.ReadLimitsResponse, error) {
+	if err := node.CheckLimits(req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	out, err := s.rec.ReadLimits(ctx, req)
+	return out, refusal(err)
+}
