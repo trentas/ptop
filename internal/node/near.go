@@ -34,7 +34,7 @@ func nearness(l *pb.NodeLimit) (percent float64, ok bool) {
 
 // limitKey tells one ceiling from another, from look to look.
 func limitKey(l *pb.NodeLimit) string {
-	return fmt.Sprint(l.NetworkNamespace, " ", l.Local, " ", l.Remote, " ", l.CeilingFrom, " ", l.Owner.CgroupPath, " ", l.Process.GetPid())
+	return fmt.Sprint(l.NetworkNamespace, " ", l.Local, " ", l.Remote, " ", l.CeilingFrom, " ", l.Owner.CgroupPath, " ", l.Process.GetPid(), " ", l.UserNamespace, " ", l.GetUid())
 }
 
 // readNear reads the ceilings that bind a trigger's workload. The caller holds
@@ -46,6 +46,8 @@ func (r *Recorder) readNear(a *armed) *limitReading {
 		read = r.limits.namespaces
 	case processFDs, nodeFiles, nodeThreads:
 		read = r.limits.processes
+	case inotifyInstances, inotifyWatches:
+		read = r.limits.users
 	}
 	w := r.owners.wanted([]func(*pb.NodeOwner) bool{a.mine})
 	return read([]pb.NodeLimitResource{a.t.Limit}, w)[a.t.Limit]
@@ -58,7 +60,7 @@ func (r *Recorder) checkNear(a *armed) *Refusal {
 	defer r.limitMu.Unlock()
 	l := r.readNear(a)
 	known := slices.ContainsFunc(l.rows, func(row *pb.NodeLimit) bool { _, ok := nearness(row); return ok })
-	comes := a.t.Limit == ports || a.t.Limit == acceptQueue || a.t.Limit == processFDs // with what it does next
+	comes := slices.Contains([]pb.NodeLimitResource{ports, acceptQueue, processFDs, inotifyInstances, inotifyWatches}, a.t.Limit) // with what it does next
 	switch {
 	case known:
 	case len(l.gaps) > 0:

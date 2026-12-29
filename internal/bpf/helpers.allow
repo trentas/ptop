@@ -333,6 +333,8 @@ tlsverify.bpf.o bpf_ringbuf_output
 tlsverify.bpf.o bpf_ringbuf_reserve
 tlsverify.bpf.o bpf_ringbuf_submit
 
+inotify.bpf.o   bpf_probe_read_kernel
+inotify.bpf.o   bpf_seq_write
 waits.bpf.o     bpf_jiffies64
 waits.bpf.o     bpf_map_lookup_elem
 waits.bpf.o     bpf_probe_read_kernel

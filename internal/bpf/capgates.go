@@ -277,8 +277,9 @@ var ebpfCollectors = []struct {
 	// (#297); the probe runs without it (tracepointGaps).
 	{"tls", attachUprobe | attachTracepoint, false},
 	// Node mode (#214): no target, and no --disable name. A kprobe on
-	// commit_creds and tp_btf on cgroup_mkdir beside its tracepoints.
-	{NodeProbe, attachTracepoint | attachKprobe | attachRawTP, false},
+	// commit_creds and tp_btf on cgroup_mkdir beside its tracepoints. A task_file
+	// iterator reads the inotify counts when they are asked for (#231).
+	{NodeProbe, attachTracepoint | attachKprobe | attachRawTP | attachIter, false},
 }
 
 // tlsNoSocketGap is what the tls probe does not see without its tracepoint.

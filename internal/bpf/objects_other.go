@@ -36,3 +36,4 @@ var syscallsBPFObj []byte
 var threadsBPFObj []byte
 var tlsBPFObj []byte
 var waitsBPFObj []byte
+var inotifyBPFObj []byte

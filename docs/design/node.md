@@ -856,7 +856,7 @@ veth, and there the two origins that need one are skipped. Each rule undone fail
 
 At a ceiling the kernel refuses or drops, and the errno a program sees often names
 something else. `ReadLimits` gives the level and the ceiling of each, read when asked:
-no hook, no history, no prediction. The files are `limits.go` and `limits_net.go`. What
+no hook, no history, no prediction. The files are `limits*.go`. What
 each ceiling is held to was read in the kernel's source, 5.10 to 7.4:
 
 | Resource | Scope | What is easy to get wrong |
@@ -869,6 +869,7 @@ each ceiling is held to was read in the kernel's source, 5.10 to 7.4:
 | open files | the machine | The kernel's count is approximate, and `CAP_SYS_ADMIN` goes past the ceiling. |
 | tasks | cgroup, and those above it | `pids.events` `max` is of the cgroup that forked before 6.11 or so, and of the one at its limit since. |
 | threads | the machine | The lesser of `threads-max` and `pid_max`. |
+| inotify instances, watches | user of a user namespace | Every workload that runs as root in the machine's user namespace shares one count. The errnos name something else: `EMFILE`, `ENOSPC`. |
 | memory | cgroup | `reclaimable_bytes` is the page cache the kernel can drop. Shared memory is on the cache's books and is not in it. |
 
 - **A namespace is entered to be read**, on a thread that ends there (`enterNetns`).
@@ -886,8 +887,7 @@ each ceiling is held to was read in the kernel's source, 5.10 to 7.4:
   namespaces. The machine's ceilings stay: they bind it too.
 - **Unread is not 0.** A row whose level or ceiling could not be read says why
   (`unread`), and what was not reached is in `gaps`. A kernel with no `tcp_diag` has a gap.
-- **What it cannot say:** inotify watches and instances, whose count by user is in the
-  kernel alone; ports a socket narrowed for itself (`IP_LOCAL_PORT_RANGE`), those of
+- **What it cannot say:** ports a socket narrowed for itself (`IP_LOCAL_PORT_RANGE`), those of
   UDP and those taken by `bind()` with no connection; and what was reached and left
   between two readings, except by `counters` and by the events below.
 
@@ -953,6 +953,37 @@ undone fails it:
 - the side that answers looked at first: neither pod is told;
 - all of them taken as opened: 65 of 65, for 25;
 - the namespaces' addresses not read: neither pod is told.
+
+**inotify** (`limits_users.go`, `inotify.bpf.c`). The kernel shows its count by user
+nowhere, so an iterator reads it: it walks every task's descriptors when asked, and
+attaches to nothing that fires.
+
+- **The level is the kernel's count, and the consumers are what was found held.** Whose
+  an instance is comes from the cgroup of the process that has it. One that a fork left
+  in two processes is one instance, and the lowest thread id's.
+- **The user is who made the instance**, not who holds it now.
+- **A user namespace has ceilings of its own**, and the user that made it is charged in
+  the namespace above too. Each is a row. A new namespace begins with none, and is
+  counted in `unlimited`. Past 4 namespaces, one in the other, there is a gap.
+- **The counters changed size**, from an int in 5.10 to a long in 5.15, and the program
+  asks which. Read as a long on 5.10, the ceiling is 0 and the watches 3,523,708,038.
+- **The watches of each workload come from `fdinfo`**, a line for each: 1.8us a watch,
+  179ms with 100,000. The instances take under 1ms with 100,000 descriptors
+  ([raw data](../../bench/results/2026-12-29-x86_64-node-inotify-cost.txt)). A
+  `limit_near` trigger on watches pays it at each look, so with that many it looks
+  every 18 seconds or so.
+- **Not told:** a user with no instance open has no row, and the refusal itself is no
+  event of its own. `syscall-errors` has the errnos while it is on.
+
+The `nodeinotify` case has two pods that share a user, one of which goes on until
+`EMFILE`, and a third in a user namespace with ceilings of its own, which stops at
+`EMFILE` and at `ENOSPC`. A child of each has the same descriptors. It passes on 5.10,
+5.15, 6.1, 6.12, 7.3 and 7.4 (x86_64). Each rule undone fails it:
+- one instance in two processes counted twice: 250 of 128;
+- the namespaces above not looked at: the machine's root has no row;
+- the filter by pod let everything through: 3 rows for 1;
+- the users not told apart: no row for theirs;
+- the counters read as a long on 5.10.
 
 **The `limit_near` trigger** (`near.go`) fires when a ceiling is `limit_percent` full.
 

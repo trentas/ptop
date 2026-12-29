@@ -774,6 +774,12 @@ func (r *Recorder) Close() error {
 			r.scanner = nil
 		}
 		r.armMu.Unlock()
+		r.limitMu.Lock()
+		if r.limits.inotify != nil {
+			_ = r.limits.inotify.Close()
+			r.limits.inotify = nil
+		}
+		r.limitMu.Unlock()
 		r.mu.Lock() // no reading of the counters meanwhile
 		_ = r.src.Close()
 		r.mu.Unlock()

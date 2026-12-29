@@ -42,6 +42,7 @@ ptop/
 │   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150); charges each sleep to its class (#228)
 │   │   │   ├── offcpu.bpf.c       tail-called at a sleep: the syscall, the fd's class, iowait, the user stack (#228)
 │   │   │   ├── waits.bpf.c        task iterator: each target thread's state, syscall and stack-walk registers; task_file iterator: its TCP sockets (#244)
+│   │   │   ├── inotify.bpf.c      task_file iterator: who holds inotify instances, and the kernel's counts by user (#231)
 │   │   │   ├── memory.bpf.c       mmap/munmap/brk on raw_syscalls (#264); no kprobe left (#210)
 │   │   │   ├── heap.bpf.c         libc malloc/free uprobes → lifetime + leak
 │   │   │   ├── goalloc.bpf.c      runtime.mallocgc uprobe → Go alloc sites, byte-sampled (#108)
@@ -121,6 +122,7 @@ ptop/
 │   │   ├── offcpu_spec.go         the class layout and the readings (build-tag-free)
 │   │   ├── waits.go               the iterators, linked to the target (6.1+); before, the threads' walks the host's and there is no socket list (#244)
 │   │   ├── waits_spec.go          the record and the task states (build-tag-free)
+│   │   ├── inotify.go             the inotify iterator, run when it is read; inotify_types.go its record, inotify_stub.go without eBPF (#231)
 │   │   ├── futex.go               futex wait/wake loader + contention stacks
 │   │   ├── signal.go              signal_generate loader (#58)
 │   │   ├── proc.go                sched fork/exec/exit loader → exec lineage (#60)
@@ -157,6 +159,7 @@ ptop/
 │   │   ├── limits.go              the kernel's ceilings and the level against each, read when asked for (#231)
 │   │   ├── limits_net.go          the ones of a network namespace: conntrack, neighbours, ports, accept queues (limits_linux.go enters it)
 │   │   ├── limits_track.go        whose the connections in the machine's conntrack table are, by the address
+│   │   ├── limits_users.go        the ceilings users have: inotify instances and watches
 │   │   ├── near.go                the limit_near trigger: a look a second at most at the ceilings that bind a workload (#231)
 │   │   ├── budget.go              the budget, the order kinds are shed in, the governor that decides: no clock, no I/O (#220)
 │   │   ├── govern.go              what node mode costs, read every second; hooks detached and put back; the sheds on a dump (#220)
