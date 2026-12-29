@@ -264,7 +264,7 @@ func checkNetErrors(g *grader, pid int) {
 		g.broken("neterrors", "--caps checks the attach points", errors.New(pre.Err))
 	} else {
 		for _, v := range pre.Verdicts {
-			if v.Kind != bpf.AttachKindRawTP {
+			if v.Kind != bpf.AttachKindRawTP || v.Collector != "network" { // whose gaps attached reads
 				continue
 			}
 			g.check("neterrors", "--caps predicted whether "+v.Point()+" attaches (#210)",

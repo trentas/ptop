@@ -180,5 +180,12 @@ func (r *Recorder) watchNear(now time.Time) {
 		r.mu.Unlock()
 	}
 	r.limitGap = nearShare * time.Since(began)
+	r.mu.Lock()
+	for _, a := range due { // as watchBlocked
+		scan := proto.Clone(a.nearScan).(*pb.NodeLimitScan)
+		scan.IntervalNs = uint64(max(r.limitGap, nearEvery))
+		a.nearScan = scan
+	}
+	r.mu.Unlock()
 	r.limitNext = now.Add(r.limitGap - nearEvery/2) // as blockedNext
 }

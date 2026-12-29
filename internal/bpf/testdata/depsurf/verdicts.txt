@@ -26,7 +26,7 @@ tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
-tp_btf     writeback:writeback_dirty_folio node       used   refused: this kernel has no such event
+tp_btf     writeback:writeback_dirty_folio node       unused absent
 tp_btf     writeback:writeback_dirty_page node       used   whole
 tracepoint avc:selinux_audited         security   unused absent
 tracepoint block:block_rq_error        node       unused absent
@@ -116,7 +116,7 @@ tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
-tp_btf     writeback:writeback_dirty_folio node       used   refused: this kernel has no such event
+tp_btf     writeback:writeback_dirty_folio node       unused absent
 tp_btf     writeback:writeback_dirty_page node       used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint block:block_rq_error        node       unused absent
@@ -206,7 +206,7 @@ tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
-tp_btf     writeback:writeback_dirty_folio node       used   refused: this kernel has no such event
+tp_btf     writeback:writeback_dirty_folio node       unused absent
 tp_btf     writeback:writeback_dirty_page node       used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint block:block_rq_error        node       unused absent
@@ -296,7 +296,7 @@ tp_btf     signal:signal_generate      node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
-tp_btf     writeback:writeback_dirty_folio node       used   refused: this kernel has no such event
+tp_btf     writeback:writeback_dirty_folio node       unused absent
 tp_btf     writeback:writeback_dirty_page node       used   whole
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint block:block_rq_error        node       unused absent
@@ -387,7 +387,7 @@ tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tp_btf     writeback:writeback_dirty_folio node       used   whole
-tp_btf     writeback:writeback_dirty_page node       used   refused: this kernel has no such event
+tp_btf     writeback:writeback_dirty_page node       unused absent
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint block:block_rq_error        node       used   whole, relocated (CO-RE)
 tracepoint ext4:ext4_error             node       used   whole
@@ -477,7 +477,7 @@ tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tp_btf     writeback:writeback_dirty_folio node       used   whole
-tp_btf     writeback:writeback_dirty_page node       used   refused: this kernel has no such event
+tp_btf     writeback:writeback_dirty_page node       unused absent
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint block:block_rq_error        node       used   whole, relocated (CO-RE)
 tracepoint ext4:ext4_error             node       used   whole
@@ -567,7 +567,7 @@ tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tp_btf     writeback:writeback_dirty_folio node       used   whole
-tp_btf     writeback:writeback_dirty_page node       used   refused: this kernel has no such event
+tp_btf     writeback:writeback_dirty_page node       unused absent
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint block:block_rq_error        node       used   whole, relocated (CO-RE)
 tracepoint ext4:ext4_error             node       used   whole
@@ -657,7 +657,7 @@ tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
 tp_btf     writeback:writeback_dirty_folio node       used   whole
-tp_btf     writeback:writeback_dirty_page node       used   refused: this kernel has no such event
+tp_btf     writeback:writeback_dirty_page node       unused absent
 tracepoint avc:selinux_audited         security   used   whole
 tracepoint block:block_rq_error        node       used   whole, relocated (CO-RE)
 tracepoint ext4:ext4_error             node       used   whole

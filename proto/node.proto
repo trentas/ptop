@@ -1111,7 +1111,7 @@ message NodeLimitScan {
 // what it could not tell there.
 message NodeWaitScan {
   google.protobuf.Timestamp time = 1;
-  // From one look to the next. Over a second when a look is slow, so that they
+  // From this look to the next. Over a second when a look is slow, so that they
   // take 1% of a core at most.
   uint64 interval_ns = 2;
   uint32 processes = 3;

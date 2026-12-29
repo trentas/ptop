@@ -182,6 +182,9 @@ type attachPoint struct {
 	// Args are the arguments the program reads. Not the prototype: an argument
 	// the program never reads may change without harm.
 	Args []argWant
+	// Instead is the event that kernels without this one have, whose program does the
+	// same: a kernel has one of the two, and the other is no gap.
+	Instead string
 }
 
 // attachPoints is every kprobe, fentry, fexit and tp_btf program ptop attaches, with what it
@@ -258,9 +261,9 @@ var attachPoints = []attachPoint{
 	{Collector: "node", Kind: AttachKindFexit, Name: "alloc_fd", Program: "handle_node_fd_refused", Lane: nodeLaneName,
 		Args: []argWant{{Index: 0, Name: "start", Kind: argInt}, {Index: 1, Name: "end", Kind: argInt}, {Index: 2, Name: "flags", Kind: argInt}}},
 	// One or the other: the event was renamed in 5.18.
-	{Collector: "node", Kind: AttachKindRawTP, Group: "writeback", Name: "writeback_dirty_folio", Program: "handle_node_dirty_folio", Lane: nodeLaneName,
+	{Collector: "node", Kind: AttachKindRawTP, Group: "writeback", Name: "writeback_dirty_folio", Program: "handle_node_dirty_folio", Lane: nodeLaneName, Instead: "writeback_dirty_page",
 		Args: []argWant{{Index: 0, Name: "folio", Kind: argFolioPtr}, {Index: 1, Name: "mapping", Kind: argMappingPtr}}},
-	{Collector: "node", Kind: AttachKindRawTP, Group: "writeback", Name: "writeback_dirty_page", Program: "handle_node_dirty_page", Lane: nodeLaneBeforeFolios,
+	{Collector: "node", Kind: AttachKindRawTP, Group: "writeback", Name: "writeback_dirty_page", Program: "handle_node_dirty_page", Lane: nodeLaneName, Instead: "writeback_dirty_folio",
 		Args: []argWant{{Index: 0, Name: "page", Kind: argPagePtr}, {Index: 1, Name: "mapping", Kind: argMappingPtr}}},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udp_sendmsg", Program: "handle_node_dns_send", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udpv6_sendmsg", Program: "handle_node_dns_send6", Lane: nodeLaneName, Args: udpMessageArgs},
@@ -276,9 +279,6 @@ const netKprobeLaneName = "bytes, on kernels before 6.4"
 
 // nodeLaneName is when the node programs are used.
 const nodeLaneName = "--node"
-
-// nodeLaneBeforeFolios is when handle_node_dirty_page is.
-const nodeLaneBeforeFolios = "--node, on kernels before 5.18"
 
 // attachPointFor returns the table's row for a program.
 func attachPointFor(program string) (attachPoint, bool) {
@@ -690,7 +690,11 @@ func MeasureAttachPoints() *AttachOutlook {
 func (v kernelView) outlook(objs []tpObject, format func(group, event string) (map[string]tpField, error)) *AttachOutlook {
 	out := &AttachOutlook{NetKprobeLane: !v.hasEvents("sock_send_length", "sock_recv_length")}
 	for _, ap := range attachPoints {
-		out.Verdicts = append(out.Verdicts, v.check(ap))
+		verdict := v.check(ap)
+		if ap.Instead != "" && !v.hasEvents(ap.Name) && v.hasEvents(ap.Instead) {
+			verdict.Refused, verdict.Absent = "", true
+		}
+		out.Verdicts = append(out.Verdicts, verdict)
 	}
 	tps, errText := measureTracepoints(objs, v.btf, format)
 	out.TracepointsErr = errText

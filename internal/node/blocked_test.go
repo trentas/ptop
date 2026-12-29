@@ -179,6 +179,9 @@ func TestSlowLooksAreFurtherApart(t *testing.T) {
 	now, looks := r.clock.now(), slow.looks
 	for s := range 4 {
 		r.watchBlocked(now.Add(time.Duration(s) * time.Second))
+		if gap := time.Duration(r.armed[0].scan.IntervalNs); gap < 3*time.Second {
+			t.Errorf("%ds on, the next look is told to be %v after the last, want 3s or more", s, gap)
+		}
 	}
 	if got := slow.looks - looks; got > 2 {
 		t.Errorf("%d looks of 30ms in 4 seconds, want 1 or 2", got)

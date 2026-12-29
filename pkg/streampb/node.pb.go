@@ -6987,7 +6987,7 @@ func (x *NodeLimitScan) GetGaps() []string {
 type NodeWaitScan struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Time  *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
-	// From one look to the next. Over a second when a look is slow, so that they
+	// From this look to the next. Over a second when a look is slow, so that they
 	// take 1% of a core at most.
 	IntervalNs uint64 `protobuf:"varint,2,opt,name=interval_ns,json=intervalNs,proto3" json:"interval_ns,omitempty"`
 	Processes  uint32 `protobuf:"varint,3,opt,name=processes,proto3" json:"processes,omitempty"`
