@@ -143,7 +143,9 @@ an interval on the wire (`NodeShed`).
   events (#239).
 - **The hard stop:** three readings in a row over twice the budget take
   everything but the execs at once. If the execs are the cost, three more take
-  them too.
+  them too. A unit that goes meanwhile does not begin the three again: over six
+  times the budget the burst is gone in two readings, and units went one by one,
+  the connections last, for as long as a storm took (#231).
 - **What was recorded before a shed sheds nothing more (#339).** The hooks are
   off, but the ring still holds up to 4 MiB of the flood, and the reading after
   a shed spans the detach (~0.4s for the DNS lane). Charged to what was left on,
@@ -1005,6 +1007,15 @@ The `nodeinotify` case has two pods that share a user, one of which goes on unti
   read (`UNSUPPORTED_KERNEL`). A listener, a connection and a process may come later,
   so having none of those is no refusal.
 - A client's `ReadLimits` under way puts a look off. It never holds the recorder up.
+
+**Under a connection storm** (`bench/nodeload/storm.sh`: 180,000 connections a second
+from the workload, all of them tracked) with one such trigger on each of the 11 ceilings,
+ptop and its programs take 6.2% of a core in the first minute, the burst and the hard stop
+in it, and 3.5% over three. The budget is 5%. With none armed the first minute is 5.3%.
+Before, it was 10 to 12%: the hard stop did not come (above), and each connection
+was held against triggers that no event fires, which was 4 to 5% of a core with nothing shed. The kind is
+asked for first now, and the 11 take about 2%
+([raw data](../../bench/results/2026-12-29-x86_64-node-connection-storm.txt)).
 
 A look takes 1ms of ptop's CPU for a cgroup's ceilings or its descriptors, 4 to 8ms for
 the machine's files or threads, and 11 to 36ms for the ceilings of a network namespace,

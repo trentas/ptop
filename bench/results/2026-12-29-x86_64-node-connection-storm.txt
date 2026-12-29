@@ -1,0 +1,85 @@
+What the kernel's ceilings cost node mode under a connection storm (#231)
+2026-12-29, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5, nothing else on the host
+
+bench/nodeload/storm.sh. Two processes of one cgroup open and reset connections as fast
+as they can, and the machine tracks each. "armed" is limit_near triggers on that cgroup,
+one for each of the 11 ceilings, at 100%, so none fires. Counted from the storm's first
+connection: ptop's CPU (utime and stime of the process) and its programs' run time by
+the kernel's statistics, whose timing slows the programs a little.
+
+## before: main at 8ab9957
+### the default budget
+ 0 armed  60s  177608 connections/s,  28232 tracked  ptop  9.27%  programs  2.72%  total 11.99% of a core  peak RSS 127 MiB
+         not watching DNS: 63.1% of a core (programs 11.9%, ptop 51.2%), over the budget of 5%
+         not watching replaced volumes: 52.9% of a core (programs 12.2%, ptop 40.7%), over the budget of 5%
+         not watching refused descriptors: 53.6% of a core (programs 12.9%, ptop 40.6%), over the budget of 5%
+         not watching failures: 54.2% of a core (programs 12.2%, ptop 42.0%), over the budget of 5%
+         not watching connections: 53.2% of a core (programs 9.0%, ptop 44.2%), over the budget of 5%
+11 armed  60s  178861 connections/s,  28232 tracked  ptop  8.38%  programs  1.86%  total 10.25% of a core  peak RSS 126 MiB
+         11 triggers, the next look 1.0 to 1.0s after the last
+         not watching DNS: 62.8% of a core (programs 10.1%, ptop 52.7%), over the budget of 5%
+         not watching replaced volumes: 59.5% of a core (programs 13.0%, ptop 46.5%), over the budget of 5%
+         not watching refused descriptors: 58.9% of a core (programs 13.0%, ptop 45.9%), over the budget of 5%
+         not watching failures: 60.7% of a core (programs 12.9%, ptop 47.8%), over the budget of 5%
+         not watching connections: 57.3% of a core (programs 9.0%, ptop 48.3%), over the budget of 5%
+### a budget that sheds nothing
+ 0 armed   5s  150599 connections/s,  56464 tracked  ptop 44.91%  programs 13.87%  total 58.78% of a core  peak RSS 122 MiB
+11 armed   5s  147996 connections/s,  56464 tracked  ptop 49.89%  programs 13.76%  total 63.64% of a core  peak RSS 126 MiB
+         11 triggers, the next look 1.1 to 1.1s after the last
+11 armed   5s  150152 connections/s,  68506 tracked  ptop 49.50%  programs 13.80%  total 63.30% of a core  peak RSS 125 MiB
+         11 triggers, the next look 1.0 to 1.0s after the last
+ 0 armed   5s  151079 connections/s,  68447 tracked  ptop 44.12%  programs 13.69%  total 57.80% of a core  peak RSS 122 MiB
+ 0 armed   5s  147385 connections/s,  68425 tracked  ptop 45.09%  programs 13.79%  total 58.88% of a core  peak RSS 126 MiB
+11 armed   5s  147482 connections/s,  68465 tracked  ptop 48.89%  programs 13.73%  total 62.62% of a core  peak RSS 125 MiB
+         11 triggers, the next look 1.0 to 1.0s after the last
+
+## after: the hard stop is not put off by a unit that goes, and a trigger is asked for its kind first
+### the default budget
+ 0 armed  60s  180479 connections/s,  28232 tracked  ptop  4.18%  programs  1.12%  total  5.31% of a core  peak RSS 123 MiB
+         not watching DNS: 67.8% of a core (programs 12.0%, ptop 55.9%), over the budget of 5%
+         not watching replaced volumes: 55.7% of a core (programs 12.8%, ptop 42.9%), over the budget of 5%
+         not watching refused descriptors: 56.1% of a core (programs 12.3%, ptop 43.9%), over the budget of 5%
+         not watching failures: 56.1% of a core (programs 12.3%, ptop 43.9%), over the budget of 5%
+         not watching connections: 56.1% of a core (programs 12.3%, ptop 43.9%), over the budget of 5%
+         not watching credential changes: 56.1% of a core (programs 12.3%, ptop 43.9%), over the budget of 5%
+11 armed  60s  178266 connections/s,  28232 tracked  ptop  5.12%  programs  1.11%  total  6.22% of a core  peak RSS 124 MiB
+         11 triggers, the next look 1.0 to 1.0s after the last
+         not watching DNS: 67.7% of a core (programs 11.3%, ptop 56.4%), over the budget of 5%
+         not watching replaced volumes: 55.1% of a core (programs 12.4%, ptop 42.7%), over the budget of 5%
+         not watching refused descriptors: 56.9% of a core (programs 12.8%, ptop 44.2%), over the budget of 5%
+         not watching failures: 56.9% of a core (programs 12.8%, ptop 44.2%), over the budget of 5%
+         not watching connections: 56.9% of a core (programs 12.8%, ptop 44.2%), over the budget of 5%
+         not watching credential changes: 56.9% of a core (programs 12.8%, ptop 44.2%), over the budget of 5%
+### a budget that sheds nothing
+ 0 armed  10s  155873 connections/s,  40206 tracked  ptop 44.54%  programs 12.95%  total 57.49% of a core  peak RSS 125 MiB
+11 armed  10s  153122 connections/s,  40217 tracked  ptop 45.64%  programs 13.06%  total 58.70% of a core  peak RSS 126 MiB
+         11 triggers, the next look 1.2 to 1.2s after the last
+11 armed  10s  157157 connections/s,  40030 tracked  ptop 45.74%  programs 12.83%  total 58.57% of a core  peak RSS 125 MiB
+         11 triggers, the next look 1.0 to 1.0s after the last
+ 0 armed  10s  155234 connections/s,  40102 tracked  ptop 43.25%  programs 13.46%  total 56.71% of a core  peak RSS 128 MiB
+ 0 armed  10s  152925 connections/s,  40100 tracked  ptop 43.25%  programs 13.19%  total 56.44% of a core  peak RSS 123 MiB
+11 armed  10s  151570 connections/s,  40205 tracked  ptop 45.95%  programs 13.12%  total 59.07% of a core  peak RSS 126 MiB
+         11 triggers, the next look 1.3 to 1.3s after the last
+
+## after, three minutes
+11 armed 180s  183571 connections/s,  28232 tracked  ptop  2.99%  programs  0.46%  total  3.45% of a core  peak RSS 126 MiB
+         11 triggers, the next look 1.0 to 1.0s after the last
+         not watching DNS: 62.6% of a core (programs 9.8%, ptop 52.8%), over the budget of 5%
+         not watching replaced volumes: 57.6% of a core (programs 12.3%, ptop 45.3%), over the budget of 5%
+         not watching refused descriptors: 58.6% of a core (programs 13.4%, ptop 45.2%), over the budget of 5%
+         not watching failures: 58.6% of a core (programs 13.4%, ptop 45.2%), over the budget of 5%
+         not watching connections: 58.6% of a core (programs 13.4%, ptop 45.2%), over the budget of 5%
+         not watching credential changes: 58.6% of a core (programs 13.4%, ptop 45.2%), over the budget of 5%
+         watching credential changes again
+         watching connections again
+         not watching connections: 55.1% of a core (programs 8.9%, ptop 46.2%), over the budget of 5%
+         watching connections again
+         not watching connections: 55.4% of a core (programs 9.0%, ptop 46.4%), over the budget of 5%
+
+The first minute is over the 5%: ten seconds of the budget are let through as a burst,
+and what goes past it is owed. The connections come back once it is paid, meet the storm
+and go again: twice in the three minutes, whose average is within the budget.
+
+With nothing shed, the 11 triggers were 4 to 5% of a core before and are about 2% now.
+Their looks are held to 1%. The rest was every event asked of every trigger, whatever
+its kind.
