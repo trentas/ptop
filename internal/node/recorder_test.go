@@ -231,6 +231,10 @@ func testRecorder(t *testing.T, opts Options) (*Recorder, *fake) {
 	own, _ := testOwners(t)
 	own.now = time.Now
 	own.walk()
+	return recorderOf(t, own, opts)
+}
+
+func recorderOf(t *testing.T, own *owners, opts Options) (*Recorder, *fake) {
 	f := newFake()
 	opts.self = func() (time.Duration, uint64, bool) { return 0, 0, true }
 	if opts.openLog == nil {

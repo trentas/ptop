@@ -63,6 +63,7 @@ enum NodeEventKind {
   // in no ring, dump or summary.
   NODE_EVENT_KIND_THROTTLED = 17;
   NODE_EVENT_KIND_BLOCKED_WAIT = 18; // as THROTTLED
+  NODE_EVENT_KIND_LIMIT_NEAR = 21; // as THROTTLED
   // The kubelet put a new payload in a pod's ConfigMap, Secret or projected
   // volume (#245). It writes one only when the content changed. A volume's first
   // payload is none, and the volumes of CSI drivers and of the downward API are
@@ -150,6 +151,7 @@ message NodeEvent {
     NodeConfigReplaced config_replaced = 17;
     NodeSyscallError syscall_error = 18;
     NodeInbound inbound = 19;
+    NodeLimitNear limit_near = 20;
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -746,6 +748,17 @@ message NodeBlockedWait {
   string thread = 5; // the longest one's name; empty when it is a connection
 }
 
+// NodeLimitNear is a level that reached limit_percent of its ceiling. The event's
+// owner is the workload of the trigger, and limit.owner is whose the level is. Its
+// process is there for PROCESS_FDS alone.
+message NodeLimitNear {
+  NodeLimitResource resource = 1;
+  NodeLimit limit = 2; // the nearest, of those not told by a fire before
+  // Of the ceiling. Of CGROUP_MEMORY it is without reclaimable_bytes.
+  double percent = 3;
+  uint32 others = 4; // that were near at that look too, and not told before
+}
+
 // NodeConfigReplaced is a volume with a new payload. The event's owner is the
 // pod, with no container and no cgroup, and its process is the kubelet. No file
 // of the volume is opened or read.
@@ -780,10 +793,14 @@ enum NodeTriggerKind {
   NODE_TRIGGER_KIND_SYSCALL_ERROR = 6; // syscall_errno, syscall_family
   // An accept queue of the scope was full.
   NODE_TRIGGER_KIND_ACCEPT_OVERFLOW = 7; // listen_port, or any
+  // The level of a ceiling that binds the scope is limit_percent of it or more: its
+  // own ceilings, and those above it, the machine's too, as ReadLimits names them.
+  // One that is near as the trigger is armed fires at once. It fires again only
+  // after a look found it below. Refused, INVALID_PARAMETER, where there is none.
+  NODE_TRIGGER_KIND_LIMIT_NEAR = 12; // limit, limit_percent
   // No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
   NODE_TRIGGER_KIND_LATENCY_ABOVE = 10;
   NODE_TRIGGER_KIND_PACKET_DROP = 11;
-  NODE_TRIGGER_KIND_LIMIT_NEAR = 12;
 }
 
 enum NodeExitCause {
@@ -873,6 +890,8 @@ message NodeTrigger {
   string syscall_errno = 21; // "EACCES"
   NodeSyscallFamily syscall_family = 22;
   uint32 listen_port = 23; // 0: any
+  NodeLimitResource limit = 24;
+  uint32 limit_percent = 25; // 1 to 100
 }
 
 // NodeTriggerCapture asks for a capture as the trigger fires: of the process,
@@ -926,6 +945,18 @@ message NodeTriggerStatus {
   NodeCountAbsence not_watched = 7;
   string not_watched_detail = 8;
   NodeWaitScan wait_scan = 9; // of a BLOCKED_WAIT trigger
+  NodeLimitScan limit_scan = 10; // of a LIMIT_NEAR trigger
+}
+
+// NodeLimitScan is the last look a LIMIT_NEAR trigger took. A ceiling reached and
+// left between two looks fires nothing.
+message NodeLimitScan {
+  google.protobuf.Timestamp time = 1;
+  uint64 interval_ns = 2; // as NodeWaitScan's
+  NodeLimit nearest = 3; // absent: none had a level and a ceiling
+  uint32 near = 4; // at limit_percent or past it
+  uint32 unread = 5; // whose level or ceiling could not be read
+  repeated string gaps = 6; // as NodeLimitReading's
 }
 
 // NodeWaitScan is the last look a BLOCKED_WAIT trigger took at its scope, and
