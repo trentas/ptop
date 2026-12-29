@@ -489,7 +489,7 @@ func checkConntrack(g *grader, axis string, pods []*limitPod, read func() *pb.No
 		}
 		cost := counter(r, "drop") + counter(r, "early_drop")
 		g.check(axis, atMost, r.GetCeiling() == low && r.GetLevel() >= low*9/10 && r.GetLevel() <= low+1 && cost > 0,
-			fmt.Sprintf("about %d/%d, 1 dropped or more", low, low), fmt.Sprintf("%s, %d dropped or thrown out early", limitSay(r), cost))
+			fmt.Sprintf("about %d/%d, 1 dropped or more", low, low), fmt.Sprintf("%s, %d dropped or thrown out early, of the counters %v, gaps %q", limitSay(r), cost, r.Counters, l.Gaps))
 		return
 	}
 	g.check(axis, atMost, false, "a row", "none")

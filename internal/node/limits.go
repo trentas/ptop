@@ -82,6 +82,9 @@ type netView interface {
 	read(path string) ([]byte, error)
 	sockets(states uint32, each func(tcpSocket)) error
 	neighbours(family uint8, each func(neighbour)) error
+	// conntrack asks for the counters that /proc/net/stat/nf_conntrack has, one body
+	// for each CPU.
+	conntrack(each func([]byte)) error
 }
 
 // tcpSocket is one that inet_diag tells of.
