@@ -256,6 +256,19 @@ nodedns.bpf.o   bpf_ringbuf_query
 nodedns.bpf.o   bpf_ringbuf_reserve
 nodedns.bpf.o   bpf_ringbuf_submit
 
+nodesyscall.bpf.o bpf_get_current_cgroup_id
+nodesyscall.bpf.o bpf_get_current_pid_tgid
+nodesyscall.bpf.o bpf_get_current_task
+nodesyscall.bpf.o bpf_get_current_task_btf
+nodesyscall.bpf.o bpf_get_prandom_u32
+nodesyscall.bpf.o bpf_ktime_get_boot_ns
+nodesyscall.bpf.o bpf_ktime_get_ns
+nodesyscall.bpf.o bpf_map_delete_elem
+nodesyscall.bpf.o bpf_map_lookup_elem
+nodesyscall.bpf.o bpf_map_update_elem
+nodesyscall.bpf.o bpf_probe_read_kernel
+nodesyscall.bpf.o bpf_task_pt_regs
+
 offcpu.bpf.o    bpf_current_task_under_cgroup
 offcpu.bpf.o    bpf_get_current_pid_tgid
 offcpu.bpf.o    bpf_get_current_task

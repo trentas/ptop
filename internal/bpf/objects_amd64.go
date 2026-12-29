@@ -94,3 +94,6 @@ var nodeBPFObj []byte
 
 //go:embed programs/obj/amd64/nodedns.bpf.o
 var nodeDNSBPFObj []byte
+
+//go:embed programs/obj/amd64/nodesyscall.bpf.o
+var nodeSyscallBPFObj []byte

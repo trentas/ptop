@@ -6,6 +6,8 @@
 //   refused  a TCP connect to a port nobody listens on
 //   signal   a SIGTERM to a child that handles it
 //   rename   a file renamed, back and forth, in the working directory (#245)
+//   call     a syscall that does nothing, and works (#242)
+//   callfail a syscall on an fd that is not open
 //
 // It prints its own CPU time and the wall time per operation, children
 // included, and the operations a second.
@@ -20,6 +22,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -87,6 +90,7 @@ int main(int argc, char **argv)
 		fclose(fopen("a", "w"));
 	if (refused)
 		close(ls);
+	int calls = !strncmp(argv[1], "call", 4), bad = !strcmp(argv[1], "callfail");
 	double w = wall(), c = cpu(RUSAGE_SELF) + cpu(RUSAGE_CHILDREN);
 	for (long i = 0; i < n; i++) {
 		if (exec) {
@@ -95,6 +99,11 @@ int main(int argc, char **argv)
 			int st;
 			if (posix_spawn(&p, "/proc/self/exe", NULL, NULL, args, environ) || waitpid(p, &st, 0) != p || WEXITSTATUS(st) != fail)
 				die("spawn");
+			continue;
+		}
+		if (calls) {
+			if (((bad ? syscall(SYS_fchdir, -1) : syscall(SYS_getppid)) < 0) != bad)
+				die("a call");
 			continue;
 		}
 		if (moves) {

@@ -1,0 +1,105 @@
+What counting every failed syscall of a node costs (#242)
+2026-12-28, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5
+   sudo NODE_FLAGS="--node-max-cpu 1000 --node-max-memory 1024 [--events security-core,failure,syscall-errors]" \
+     bench/nodeload/run.sh ptop probecost call callfail
+
+The class is off by default. On, its hook is raw_syscalls/sys_exit: every syscall of
+the machine pays for it, and one that fails pays more. The load makes one call in a
+loop, twenty million a round: getppid, which works, and fchdir(-1), which fails. The
+budget is out of the way: ten million calls a second are far over the default one,
+which sheds the class.
+
+--events security-core,failure,syscall-errors
+load         arm     cpu ns/op     ops/s  ptop % core   ptop RSS
+call     r1  none           76  13166712
+call     r1  node          124   8074797         0.2%     40 MiB
+call     r2  node          100   9946727         0.2%     43 MiB
+call     r2  none           76  13143999
+call     r3  none           76  13172472
+call     r3  node          101   9861721         0.3%     45 MiB
+call     r4  node          101   9905229         0.3%     42 MiB
+call     r4  none           77  13050756
+call     r5  none           77  13043749
+call     r5  node          101   9856289         0.3%     46 MiB
+callfail r1  none           72  13784552
+callfail r1  node          158   6316298         0.3%     45 MiB
+callfail r2  node          137   7288408         0.3%     49 MiB
+callfail r2  none           72  13818423
+callfail r3  none           72  13785473
+callfail r3  node          137   7269726         0.4%     54 MiB
+callfail r4  node          135   7402089         0.3%     45 MiB
+callfail r4  none           72  13792487
+callfail r5  none           72  13819303
+callfail r5  node          139   7173994         0.3%     54 MiB
+
+programs, under call:
+program              type             runs/s    ns/run   % of a core
+handle_node_syscall  TracePoint      7569322        19       14.299%
+handle_node_exec     TracePoint            2      1152        0.000%
+handle_node_exit     TracePoint            4       675        0.000%
+handle_node_signal   Tracing               7       164        0.000%
+handle_node_cred     Kprobe                2       336        0.000%
+handle_node_tcp      TracePoint            0       898        0.000%
+
+programs, under callfail:
+program              type             runs/s    ns/run   % of a core
+handle_node_syscall  TracePoint      5949777        61       36.051%
+handle_node_signal   Tracing               2      2424        0.000%
+
+--events security-core,failure (the default)
+load         arm     cpu ns/op     ops/s  ptop % core   ptop RSS
+call     r1  none           76  13068530
+call     r1  node           76  13127728         0.2%     42 MiB
+call     r2  node           76  13180510         0.3%     43 MiB
+call     r2  none           76  13224850
+call     r3  none           76  13080909
+call     r3  node           78  12841362         0.3%     44 MiB
+call     r4  node           76  13143292         0.3%     42 MiB
+call     r4  none           76  13183487
+call     r5  none           76  13197076
+call     r5  node           76  13172459         0.2%     50 MiB
+callfail r1  none           72  13809002
+callfail r1  node           72  13804289         0.2%     44 MiB
+callfail r2  node           73  13763642         0.2%     45 MiB
+callfail r2  none           72  13780090
+callfail r3  none           72  13798951
+callfail r3  node           72  13819645         0.2%     47 MiB
+callfail r4  node           72  13788625         0.2%     44 MiB
+callfail r4  none           72  13794922
+callfail r5  none           72  13812310
+callfail r5  node           72  13778372         0.2%     50 MiB
+
+programs, under call:
+program              type             runs/s    ns/run   % of a core
+handle_node_exit     TracePoint            4       980        0.000%
+handle_node_exec     TracePoint            2      1098        0.000%
+handle_node_cred     Kprobe                2       402        0.000%
+handle_node_signal   Tracing               6       148        0.000%
+handle_node_tcp      TracePoint            0       371        0.000%
+
+programs, under callfail:
+program              type             runs/s    ns/run   % of a core
+handle_node_exit     TracePoint            4      1002        0.000%
+handle_node_exec     TracePoint            2      1187        0.000%
+handle_node_signal   Tracing               5       286        0.000%
+handle_node_cred     Kprobe                2       567        0.000%
+handle_node_tcp      TracePoint            0      1304        0.000%
+
+means, cpu ns a call     none   on    off    (r1 left out of "on": probecost has the
+  works                    76   101    76     kernel time every program there)
+  fails                    72   137    72
+
+So 25ns a call that works and 65 one that fails: 100,000 calls a second are 0.25% of a
+core. Off, nothing.
+
+Which hook, by a prototype of the same program (ns a call, one thread, 7.3 / 6.12):
+  none              80 / 81
+  tracepoint       104 / 108
+  raw_tracepoint    94 / 103
+  tp_btf            95 / 105
+With 8 busy threads on 4 CPUs of 7.3, in ten seconds the kernel skipped 2.0 million runs
+of the raw tracepoint and 2.5 million of tp_btf, and none of the tracepoint. On 6.12
+none of any.
+
+The budget's own estimate (its runs, at the mean of the timed ones, plus 8ns), over 30
+million calls: 24.5ns a call that works, 67 one that fails.

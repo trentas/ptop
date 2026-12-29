@@ -12,8 +12,8 @@ type NodeTracer struct{ Gaps []string }
 
 // NodeOptions is what a NodeTracer watches.
 type NodeOptions struct {
-	Core, Failures bool
-	AggInterval    time.Duration
+	Core, Failures, Syscalls bool
+	AggInterval              time.Duration
 }
 
 func OpenNodeTracer(NodeOptions) (*NodeTracer, error) {
@@ -28,13 +28,15 @@ func (*NodeTracer) Attach(NodeHook) error          { return nil }
 func (*NodeTracer) Detach(NodeHook)                {}
 func (*NodeTracer) AttachLate() []NodeHook         { return nil }
 func (*NodeTracer) WatchFailures(bool)             {}
+func (*NodeTracer) WatchSyscalls(bool)             {}
+func (*NodeTracer) SyscallArgs() bool              { return false }
 func (*NodeTracer) Attached(NodeHook) bool         { return false }
 func (*NodeTracer) Cost() (NodeCost, error)        { return NodeCost{}, nil }
 func (*NodeTracer) MapBytes() uint64               { return 0 }
 func (*NodeTracer) AggInterval() time.Duration     { return NodeAggInterval }
 func (*NodeTracer) Skipped() map[NodeHook]uint64   { return nil }
 func (*NodeTracer) Missing() map[NodeHook]string   { return nil }
-func (*NodeTracer) Aggregates(time.Duration) (ended, open []NodeAggregate, err error) {
+func (*NodeTracer) Aggregates(time.Duration, bool) (ended, open []NodeAggregate, err error) {
 	return nil, nil, nil
 }
 func (*NodeTracer) Close() error { return nil }

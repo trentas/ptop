@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/trentas/ptop/internal/bpf"
 	"github.com/trentas/ptop/internal/kernelmatrix"
 	"github.com/trentas/ptop/internal/node"
 	pb "github.com/trentas/ptop/pkg/streampb"
@@ -30,7 +31,8 @@ const nodeRow = "node"
 
 func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	row := kernelmatrix.Row{Collector: nodeRow, Event: kernelmatrix.EventNotRun}
-	rec, err := node.Start(node.Options{})
+	// Every class, the one that is off by default too: each has programs to load.
+	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true}})
 	if err != nil {
 		row.State, row.Detail = "failed", kernelmatrix.Normalize(err.Error())
 		return row, nil

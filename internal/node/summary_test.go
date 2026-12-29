@@ -112,7 +112,7 @@ func TestSummaryCountsByWorkload(t *testing.T) {
 		{2, kExit, "3"}, // the pod's own cgroup: what is below it
 		{3, kClean, "0"}, {3, kExec, "1"}, {3, kSignal, "1"}, {3, kOOM, "0"},
 		{3, kConnect, "40"}, {0, kConnect, "0"}, {3, kReset, "0"},
-		{3, kSyscall, "NOT_IMPLEMENTED"},
+		{3, kSyscall, "DISABLED"},
 	} {
 		if got := say(countOf(t, s.Workloads[c.w], c.kind)); got != c.want {
 			t.Errorf("workload %d, %v: %s, want %s", c.w, c.kind, got, c.want)

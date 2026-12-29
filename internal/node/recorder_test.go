@@ -58,6 +58,14 @@ func (f *fake) WatchFailures(on bool) {
 		}
 	}
 }
+func (f *fake) WatchSyscalls(on bool) {
+	if on {
+		_ = f.Attach(bpf.NodeHookSyscalls)
+	} else {
+		f.Detach(bpf.NodeHookSyscalls)
+	}
+}
+func (f *fake) SyscallArgs() bool { return true }
 func (f *fake) AttachLate() []bpf.NodeHook {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -98,7 +106,7 @@ func (f *fake) Missing() map[bpf.NodeHook]string {
 	return f.missing
 }
 func (f *fake) AggInterval() time.Duration { return aggEvery }
-func (f *fake) Aggregates(done time.Duration) (ended, open []bpf.NodeAggregate, err error) {
+func (f *fake) Aggregates(done time.Duration, _ bool) (ended, open []bpf.NodeAggregate, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, a := range f.aggs {
@@ -119,7 +127,7 @@ func (f *fake) load(pct float64) { f.mu.Lock(); f.cost = pct; f.mu.Unlock() }
 const flushMark = ^bpf.NodeKind(0)
 
 func newFake() *fake {
-	return &fake{recs: make(chan bpf.NodeRecord, 1000), dns: make(chan bpf.NodeDNSEvent, 10000), off: map[bpf.NodeHook]bool{}}
+	return &fake{recs: make(chan bpf.NodeRecord, 1000), dns: make(chan bpf.NodeDNSEvent, 10000), off: map[bpf.NodeHook]bool{bpf.NodeHookSyscalls: true}}
 }
 
 func (f *fake) Next() (bpf.NodeRecord, error) {

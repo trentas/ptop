@@ -136,7 +136,8 @@ an interval on the wire (`NodeShed`).
     average did not: a two-second burst a minute, half the budget on average,
     had the connections off half the time.
   - Shed again soon after, the cooldown doubles, up to 16 minutes.
-- **The order** (`shedOrder`): DNS (#237), the rest of the failure class
+- **The order** (`shedOrder`): failed syscalls, where they are on (#242), DNS (#237),
+  replaced volumes (#245), the rest of the failure class
   (#234), connections, credential changes, execs. A cgroup's creation is never
   shed: it fires once a container and names the rest. Nor are the machine's own
   events (#239).
@@ -456,10 +457,10 @@ A client arms a condition on one pod or cgroup (`Arm`), and when it happens
 ptop keeps the window around it and may capture the process. It adds no hook:
 conditions are evaluated on the events node mode reads anyway.
 
-- **A closed set, and a refusal has a name.** Nine kinds are evaluated:
+- **A closed set, and a refusal has a name.** Ten kinds are evaluated:
   `node_event`, `throttled` and `blocked_wait` (all below), `exit`,
   `signal_received`, `oom_kill`, `connect_failure`, `reset_received`,
-  `dns_failure`. The rest
+  `dns_failure`, `syscall_error`. The rest
   of the issue's table is in the enum and refused, `UNSUPPORTED`; `ListTriggers`
   lists both.
   - A refusal is a gRPC status with an `ErrorInfo` whose reason is one of
@@ -550,7 +551,8 @@ conditions are evaluated on the events node mode reads anyway.
     namespace, and is refused without them.
 - **A class that is off is lent.** With `enable_collectors` the failure class is
   turned on for the trigger and off again once no trigger is left. Without it
-  the trigger is refused, `COLLECTOR_OFF`.
+  the trigger is refused, `COLLECTOR_OFF`. The failed syscalls' class (#242) is lent
+  to its own triggers alone, since every syscall pays for it.
 - **What it cannot say:**
   - An event whose cgroup is unresolved fires nothing.
   - What a capture's programs cost in its last second is not counted.
@@ -674,3 +676,74 @@ On the arm64 dev host (7.3), 12 of 12. Each rule undone fails its own check:
 - a loss not counted: a count where there is none; not forgotten: 10 timeouts;
 - a sample taken for a loss: none of the names that did not exist;
 - undecided not said: 26 for 31.
+
+### The syscalls that failed, of every pod (#242)
+
+`errors` (`docs/design/syscalls.md`) says which calls of one process fail, and
+which failures are expected. Node mode asks the same of every cgroup, with the same
+table (`pkg/collector/syscall_node.go`). It knows less of a call, and says so.
+
+- **A class of its own, off by default:** `--events security-core,failure,syscall-errors`,
+  or a `syscall_error` trigger with `enable_collectors`, for as long as one is
+  armed. It is the one hook of node mode on the path of every syscall. Its ring is
+  its own too (8 MiB): its rows, with the failures', would shorten what those
+  cover.
+- **The exit alone is hooked** (`nodesyscall.bpf.c`). A call that worked ends at one
+  comparison. One that failed has its fd in the thread's saved registers
+  (`bpf_task_pt_regs`, from 5.15). Nothing is kept from the entry, which would cost
+  each call a map write.
+  - **A plain tracepoint, though it is the dearest.** `raw_tp` and `tp_btf` took 94
+    and 95ns a call against 104 (80 with none). From 7.2 their programs run preemptible, and a
+    thread preempted inside has the kernel skip the program for every other thread
+    on that CPU: with 8 busy threads on 4 CPUs, 2.0 and 2.5 million skipped runs on
+    7.3 in ten seconds. The tracepoint had none.
+  - A call the kernel re-runs after a signal is no failure, and one that returns
+    `EINTR` after its handler is one, by the rules of `restart.bpf.h`. The handler's
+    return (`rt_sigreturn`) is where the kernel says which.
+- **What it does not know, it does not judge.**
+  - A path's class is always `unclassified`. Which directories are a volume is each
+    container's own mount table, and the path would be a read of the target's
+    memory. So an `ENOENT` on a search is `undetermined`, never expected.
+  - Before 5.15 an fd's class is not known, nor whether it is non-blocking: an
+    `EAGAIN` there is `undetermined`.
+  - A 32-bit call's number is of another table: `compat_<number>`, `undetermined`.
+    A 64-bit x86 program makes one with `int 0x80`, so it is told by call and not by
+    process (`TS_COMPAT`, `TIF_32BIT` on arm64).
+  - `syscall_errors` in an answer has the table's version and which families are
+    classed.
+- **16 kinds of a cgroup's interval are kept** (`cutSyscalls`), the unexpected
+  first, then the undetermined, then by count. The rest are one row a verdict, with
+  their calls and how many kinds they were: the total is exact. Without it one
+  program that fails in a hundred ways a second would turn the ring over.
+  - A trigger is matched against each kind, those that are cut too.
+- **An expected failure ranks no workload.** A summary with none named lists the ones
+  with the most events first, and a server that polls fails all day as it should.
+- **A refused connect is here and in `connect_failure`:** `network_kind` marks what
+  is the network's too (#236), so that no one adds the two.
+- **`syscall_error` fires on anything but an expected failure** of its errno and
+  family. `undetermined` fires: the client named the errno.
+- **The kernel's table is read in one batch, and the open interval only when someone
+  asks.** Full (16,384 kinds), the failure is counted as lost, and the counts it
+  could be in have no number.
+- **It is the first to be shed.** What it costs is its runs at their timed mean plus
+  8ns each. The kernel's part around the program is a good share of a call this
+  short, and the program cannot time it.
+
+A call that works costs 25ns more with the class on, and one that fails 65: at 100,000
+calls a second, 0.25% of a core. Off, nothing
+(`bench/results/2026-12-28-x86_64-node-syscall-errors-cost.txt`).
+
+The `nodesyscalls` case runs the `errors` case's program in a pod: 80 failed calls
+of 8 kinds, the 6 reads that the kernel re-ran among them as none. A second pod
+fails in 21 ways, a third by `int 0x80`, and a fourth not at all. Passed on 5.10,
+6.12, 7.3 and 7.4 (x86_64). arm64's 32-bit calls are not graded: the case has no
+32-bit program there. Each rule undone fails its own check:
+- a stopped call counted as it stops: the re-run reads are failures;
+- the handler's return not read: the interrupted ones are missing;
+- a 32-bit call not told: `close` reads as `lstat`;
+- the fd's flags not read: a poll's `EAGAIN` is a timeout;
+- a full table not counted: 0 of the kinds lost;
+- cut by count alone: the expected `EAGAIN` takes the place of a finding;
+- the kinds cut not matched: the trigger on one fires nothing;
+- the verdict ignored: a trigger fires on a poll;
+- the class kept for any trigger: still on for an exit's.

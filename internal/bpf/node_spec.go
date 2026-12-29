@@ -49,6 +49,8 @@ const (
 	NodeDNSFailure NodeKind = 18
 	// NodeLogLine too, from the kernel's log (#239).
 	NodeLogLine NodeKind = 19
+	// NodeSyscallError is nodesyscall.bpf.c's (#242), and only ever counted.
+	NodeSyscallError NodeKind = 20
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -94,6 +96,8 @@ func (k NodeKind) String() string {
 		return "dns_failure"
 	case NodeLogLine:
 		return "log_line"
+	case NodeSyscallError:
+		return "syscall_error"
 	}
 	return fmt.Sprintf("kind_%d", uint32(k))
 }
@@ -195,11 +199,16 @@ type NodeAggregate struct {
 	First, Last time.Duration
 
 	Signal    NodeSignalInfo // number, code and result
-	Errno     int32          // connections: 0 for a connect given up
+	Errno     int32          // connections: 0 for a connect given up; syscalls
 	Handshake bool           // the connection never established
 	Peer      netip.AddrPort // the port only in the handshake
 
 	DNS NodeDNSCount
+
+	Syscall NodeSyscallCount
+	// SyscallOmitted, above 0, makes this row the calls of so many kinds
+	// together: ptop's, not the kernel's, and Syscall.Number is their verdict.
+	SyscallOmitted uint64
 
 	Host NodeHostCount
 	Log  NodeLogCount
@@ -374,11 +383,15 @@ const (
 	NodeHookClockAdjust
 	// NodeHookConfig is on every rename of the machine (#245).
 	NodeHookConfig
+	// NodeHookSyscalls is on every syscall of the machine (#242): a class of its
+	// own, and an object of its own.
+	NodeHookSyscalls
 )
 
 // NodeCost is what the programs have cost since the attach: every run
 // counted, and the time estimated from the runs that were timed. The
-// tracepoint's own machinery around a program is not in it.
+// tracepoint's own machinery around a program is not in it, but for the one on
+// every syscall, where it is most of the cost.
 type NodeCost struct {
 	Runs uint64
 	Ns   float64

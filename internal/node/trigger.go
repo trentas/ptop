@@ -54,6 +54,7 @@ var supportedTriggers = []pb.NodeTriggerKind{
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR,
 }
 
 func unsupportedTriggers() (out []pb.NodeTriggerKind) {
@@ -237,6 +238,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT:      {"host_class"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED:       {"throttled_percent"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT:    {"blocked_wait", "blocked_seconds"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR:   {"syscall_errno", "syscall_family"},
 	}[t.Kind]
 	exitSignal := t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT && t.ExitCause == pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL
 	for _, p := range []struct {
@@ -252,6 +254,8 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		{"throttled_percent", t.ThrottledPercent != 0, t.ThrottledPercent <= 100},
 		{"blocked_wait", t.BlockedWait != 0, pb.NodeBlockedWaitKind_name[int32(t.BlockedWait)] != ""},
 		{"blocked_seconds", t.BlockedSeconds != 0, t.BlockedSeconds <= maxBlockedSecs},
+		{"syscall_errno", t.SyscallErrno != "", collector.KnownErrno(t.SyscallErrno)},
+		{"syscall_family", t.SyscallFamily != 0, pb.NodeSyscallFamily_name[int32(t.SyscallFamily)] != ""},
 	} {
 		wanted := slices.Contains(takes, p.name)
 		switch {
@@ -309,6 +313,8 @@ func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeE
 		outcome := strings.ToLower(strings.TrimPrefix(t.DnsFailure.String(), "NODE_DNS_FAILURE_KIND_"))
 		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE},
 			func(ev *pb.NodeEvent) bool { return any || ev.GetDnsFailure().GetOutcome() == outcome }
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR:
+		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR}, syscallFailed(t)
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED, pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT:
 		return nil, nil // no event: watchThrottled and watchBlocked measure them
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT:
@@ -337,16 +343,17 @@ func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
 	defer r.armMu.Unlock()
 	r.dropExpired(r.clock.now())
 	r.mu.Lock()
-	n, off := len(r.armed), r.rings[failures] == nil
+	class := a.class()
+	n, off := len(r.armed), class != 0 && r.rings[class] == nil
 	r.mu.Unlock()
 	if n >= r.opts.MaxTriggers {
 		return 0, refuse("TOO_MANY_TRIGGERS", "%d are armed, the most this ptop takes", n)
 	}
-	if off && len(a.kinds) > 0 {
+	if off {
 		if !t.EnableCollectors {
-			return 0, refuse("COLLECTOR_OFF", "%s needs the %s class, which --events leaves out", triggerName(t.Kind), ClassFailure)
+			return 0, refuse("COLLECTOR_OFF", "%s needs the %s class, which --events leaves out", triggerName(t.Kind), classNames[class])
 		}
-		if no := r.watchFailures(); no != nil {
+		if no := r.lend(class); no != nil {
 			return 0, no
 		}
 	}
@@ -365,7 +372,7 @@ func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
 	why, detail := r.untold(a, missing)
 	r.mu.Unlock()
 	if why != whole {
-		r.unwatchFailures()
+		r.takeBack()
 		return 0, refuse("UNSUPPORTED_KERNEL", "%s", detail)
 	}
 	r.mu.Lock()
@@ -445,7 +452,7 @@ func (r *Recorder) removeArmed(gone func(*armed) bool) bool {
 	removed := len(r.armed) < n
 	r.mu.Unlock()
 	if removed {
-		r.unwatchFailures()
+		r.takeBack()
 		r.dropScanner()
 	}
 	return removed
@@ -483,12 +490,22 @@ func (r *Recorder) ListTriggers() *pb.ListTriggersResponse {
 	return outward(r.clock, out)
 }
 
-// watchFailures turns the failure class on for a trigger, and unwatchFailures
-// off again once none is left. The caller of both holds armMu.
-func (r *Recorder) watchFailures() *Refusal {
+// class is the one a trigger's condition needs, 0 for one that needs none.
+func (a *armed) class() pb.NodeEventClass {
+	if len(a.kinds) == 0 {
+		return 0
+	}
+	i, _ := kindOf(a.kinds[0])
+	return i.class
+}
+
+// lend turns a class on for a trigger, and takeBack off again once none is left
+// that keeps it. The caller of both holds armMu.
+func (r *Recorder) lend(class pb.NodeEventClass) *Refusal {
 	r.mu.Lock()
-	level, bytes := r.room.level, r.opts.FailureRingBytes
-	if g := r.rings[core]; g != nil {
+	level, added := r.room.level, r.countedRing(class, r.clock.now())
+	bytes := added.maxBytes
+	for _, g := range r.rings {
 		bytes += g.maxBytes
 	}
 	r.mu.Unlock()
@@ -496,29 +513,44 @@ func (r *Recorder) watchFailures() *Refusal {
 		return refuse("BUDGET", "node mode is over its CPU budget already, and has stopped watching some events")
 	}
 	if err := CheckMemory(bytes, r.opts.Budget.MaxMemoryBytes); err != nil {
-		return refuse("BUDGET", "with the %s class on, %v", ClassFailure, err)
+		return refuse("BUDGET", "with the %s class on, %v", classNames[class], err)
 	}
-	r.owners.watchOOM()
-	r.dns.clear()
-	_, _ = r.log.start(), r.links.start() // why not is in each answer
-	r.src.WatchFailures(true)
+	if class == syscalls {
+		r.src.WatchSyscalls(true)
+	} else {
+		r.owners.watchOOM()
+		r.dns.clear()
+		_, _ = r.log.start(), r.links.start() // why not is in each answer
+		r.src.WatchFailures(true)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.rings[failures] = r.failureRing(r.clock.now())
-	r.borrowed, r.reunit = true, true
+	added.since = r.clock.now()
+	r.rings[class] = added
+	r.borrowed[class], r.reunit = true, true
 	return nil
 }
 
-func (r *Recorder) unwatchFailures() {
+func (r *Recorder) takeBack() {
 	r.mu.Lock()
-	if !r.borrowed || len(r.armed) > 0 {
-		r.mu.Unlock()
-		return
+	var back []pb.NodeEventClass
+	for class := range r.borrowed {
+		// Every syscall pays for its class, so another's trigger does not keep it.
+		if class == syscalls && !slices.ContainsFunc(r.armed, func(a *armed) bool { return a.class() == class }) || len(r.armed) == 0 {
+			back = append(back, class)
+			delete(r.borrowed, class)
+			delete(r.rings, class)
+			r.reunit = true
+		}
 	}
-	r.borrowed, r.reunit = false, true
-	delete(r.rings, failures)
 	r.mu.Unlock()
-	r.src.WatchFailures(false)
-	r.log.stop()
-	r.links.stop()
+	for _, class := range back {
+		if class == syscalls {
+			r.src.WatchSyscalls(false)
+			continue
+		}
+		r.src.WatchFailures(false)
+		r.log.stop()
+		r.links.stop()
+	}
 }
