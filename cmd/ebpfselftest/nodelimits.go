@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -14,8 +15,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/trentas/ptop/internal/bpf"
 	"github.com/trentas/ptop/internal/node"
@@ -260,6 +264,7 @@ func checkNodeLimits(g *grader, _ int) {
 	}
 
 	checkMachineLimits(g, axis, all)
+	checkLimitNear(g, axis, rec, full, some, handed)
 	checkNeighbours(g, axis, pods, func() *pb.NodeLimitReading {
 		const n = pb.NodeLimitResource_NODE_LIMIT_RESOURCE_NEIGHBOURS
 		return read(&pb.ReadLimitsRequest{Resources: []pb.NodeLimitResource{n}})[n]
@@ -286,6 +291,124 @@ func checkNodeLimits(g *grader, _ int) {
 	want, _ := mine(&pb.ReadLimitsRequest{})
 	own, others := mine(&pb.ReadLimitsRequest{PodUids: []string{some.pod.uid}})
 	g.check(axis, "asked for one pod, its rows and nobody else's", own == want && own > 0 && others == 0, fmt.Sprintf("%d, 0", want), fmt.Sprintf("%d, %d", own, others))
+}
+
+// checkLimitNear arms triggers on the pod at its ceilings, which fire at once and
+// once, and on the one that is short of them, which fires as it comes near.
+func checkLimitNear(g *grader, axis string, rec *node.Recorder, full, some *limitPod, handed bool) {
+	arm := func(p *limitPod, of pb.NodeLimitResource, percent uint32) (uint64, error) {
+		return rec.Arm(&pb.ArmRequest{Trigger: &pb.NodeTrigger{
+			Kind: pb.NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR, Scope: &pb.NodeTrigger_PodUid{PodUid: p.pod.uid},
+			Limit: of, LimitPercent: percent, TtlSeconds: 600, CooldownSeconds: proto.Uint32(0), PostSeconds: proto.Uint32(0),
+		}})
+	}
+	var mu sync.Mutex
+	fires, seen := map[uint64][]string{}, map[uint64]bool{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_ = rec.WatchFires(ctx, 0, func(f *pb.NodeTriggerFire) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if n := f.Event.GetLimitNear(); !seen[f.FireId] { // sent as it happens, and once it is ready
+				seen[f.FireId] = true
+				who := ""
+				if f.Event.Owner.PodUid != full.pod.uid && f.Event.Owner.PodUid != some.pod.uid {
+					who = " of another"
+				}
+				if pr := f.Event.Process; pr != nil {
+					who += " " + pr.Comm
+				}
+				fires[f.TriggerId] = append(fires[f.TriggerId], limitSay(n.GetLimit())+who)
+			}
+			return nil
+		})
+	}()
+	said := func(id uint64) string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(fires[id], ", ")
+	}
+	scan := func(id uint64) *pb.NodeLimitScan {
+		for _, t := range rec.ListTriggers().Triggers {
+			if t.TriggerId == id {
+				return t.LimitScan
+			}
+		}
+		return nil
+	}
+	// looks waits for so many looks that began after now.
+	looks := func(id uint64, n int) {
+		last := time.Now()
+		for until := last.Add(30 * time.Second); n > 0 && time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+			if at := scan(id).GetTime().AsTime(); at.After(last) {
+				last = at
+				n--
+			}
+		}
+		time.Sleep(100 * time.Millisecond) // the watcher's
+	}
+	type expected struct {
+		name string
+		of   pb.NodeLimitResource
+		say  string
+		id   uint64
+	}
+	at := []*expected{{name: "descriptors", of: pb.NodeLimitResource_NODE_LIMIT_RESOURCE_PROCESS_FDS, say: "60/60 nodelimits"}}
+	if handed {
+		at = append(at, &expected{name: "tasks", of: pb.NodeLimitResource_NODE_LIMIT_RESOURCE_CGROUP_PIDS, say: "6/6"})
+	}
+	for _, e := range []*expected{
+		{name: "an accept queue", of: pb.NodeLimitResource_NODE_LIMIT_RESOURCE_ACCEPT_QUEUE, say: "5/5"},
+		{name: "ports", of: pb.NodeLimitResource_NODE_LIMIT_RESOURCE_PORTS, say: "10/10"},
+	} {
+		id, err := arm(full, e.of, 100)
+		var no *node.Refusal
+		if errors.As(err, &no) && no.Reason == "UNSUPPORTED_KERNEL" && strings.Contains(no.Detail, "tcp_diag") {
+			g.skip(axis, "a trigger on "+e.name, no.Detail)
+			continue
+		}
+		if err != nil {
+			g.broken(axis, "arm on "+e.name, err)
+			return
+		}
+		e.id = id
+		at = append(at, e)
+	}
+	for _, e := range at {
+		if e.id != 0 {
+			continue
+		}
+		var err error
+		if e.id, err = arm(full, e.of, 100); err != nil {
+			g.broken(axis, "arm on "+e.name, err)
+			return
+		}
+	}
+	moving, err := arm(some, pb.NodeLimitResource_NODE_LIMIT_RESOURCE_PROCESS_FDS, 90)
+	if err != nil {
+		g.broken(axis, "arm on the other pod", err)
+		return
+	}
+	looks(moving, 3)
+	for _, e := range at {
+		g.check(axis, "a limit_near trigger on "+e.name+" at the ceiling fires, and once in three looks", said(e.id) == e.say, e.say, said(e.id))
+	}
+	g.check(axis, "one on a pod short of it does not", said(moving) == "" && scan(moving).GetNearest().GetLevel() == 25, "nothing, 25/100 the nearest",
+		fmt.Sprintf("%q, %s the nearest", said(moving), limitSay(scan(moving).GetNearest())))
+	for _, s := range []struct{ do, name, want string }{
+		{"+", "  until it comes near", "95/100 nodelimits"},
+		{"-", "  nothing as it goes away", "95/100 nodelimits"},
+		{"+", "  and again as it is back", "95/100 nodelimits, 95/100 nodelimits"},
+	} {
+		_, err := io.WriteString(some.run.in, s.do)
+		if _, err1 := some.run.line(); err != nil || err1 != nil {
+			g.broken(axis, "move the level", errors.Join(err, err1))
+			return
+		}
+		looks(moving, 3)
+		g.check(axis, s.name, said(moving) == s.want, s.want, said(moving))
+	}
 }
 
 // limitSay is a row's level of its ceiling, and why one is missing.
