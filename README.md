@@ -1329,7 +1329,9 @@ that is reset, a DNS query that fails, a listener whose accept queue is full
 was hit in so many percent of the periods of the last 10 seconds. `blocked_wait`
 fires when a thread has waited so many seconds for a lock, a disk or a peer, or a
 request has had no reply for as long; idle pools, polls and servers between
-requests do not fire it (kernel 6.1 or later). When it happens ptop:
+requests do not fire it (kernel 6.1 or later). `limit_near` fires when a ceiling that
+binds the workload is so many percent full: any of those `ReadLimits` tells, its own
+or one above it. When it happens ptop:
 
 - keeps the window around it, which the ring would otherwise overwrite: the
   workload's events from a minute before to ten seconds after, by default;

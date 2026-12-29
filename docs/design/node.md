@@ -457,8 +457,8 @@ A client arms a condition on one pod or cgroup (`Arm`), and when it happens
 ptop keeps the window around it and may capture the process. It adds no hook:
 conditions are evaluated on the events node mode reads anyway.
 
-- **A closed set, and a refusal has a name.** Eleven kinds are evaluated:
-  `node_event`, `throttled` and `blocked_wait` (all below), `exit`,
+- **A closed set, and a refusal has a name.** Twelve kinds are evaluated:
+  `node_event`, `throttled`, `blocked_wait` and `limit_near` (all below), `exit`,
   `signal_received`, `oom_kill`, `connect_failure`, `reset_received`,
   `dns_failure`, `syscall_error`, `accept_overflow`. The rest
   of the issue's table is in the enum and refused, `UNSUPPORTED`; `ListTriggers`
@@ -913,3 +913,40 @@ undone fails it:
 - the filter by pod let everything through: 2 rows of others;
 - the hard limit for the soft one: 60 of 4,096;
 - one table assumed on 7.4: no row, and a gap.
+
+**The `limit_near` trigger** (`near.go`) fires when a ceiling is `limit_percent` full.
+
+- **Every ceiling that binds the workload counts**, the same set `ReadLimits` gives for
+  it: its own, those of the cgroups above, its namespaces' and the machine's. A pod is
+  refused a fork at any of them. The event is the workload's, so a capture is of it,
+  and `limit.owner` says whose the ceiling is.
+- **It looks, once a second at most.** A level that was up and down between two looks
+  fires nothing: `accept_overflow` is the one that catches a burst. The looks of all
+  such triggers take 1% of a core at most, as `blocked_wait`'s do, and the status has
+  the time between them.
+- **One time at a ceiling is one fire.** What was near as it fired is told, and is news
+  again only after a look found it below. `others` is how many were near with it.
+  One that is near as the trigger is armed fires at once: unlike a throttled period, it
+  is still so.
+- **Memory is without the page cache the kernel can drop.** A cgroup that reads files is
+  always near `memory.max` with it.
+- **Refused:** with no ceiling of the kind (`INVALID_PARAMETER`), or one that cannot be
+  read (`UNSUPPORTED_KERNEL`). A listener, a connection and a process may come later,
+  so having none of those is no refusal.
+- A client's `ReadLimits` under way puts a look off. It never holds the recorder up.
+
+A look takes 1ms of ptop's CPU for a cgroup's ceilings or its descriptors, 4 to 8ms for
+the machine's files or threads, and 11 to 36ms for the ceilings of a network namespace,
+on a machine with 1,100 processes, 102
+namespaces and up to 50,000 connections
+([raw data](../../bench/results/2026-12-28-x86_64-node-limit-near-cost.txt)).
+
+`nodelimits` arms it at 100% on the pod at its ceilings, where each fires once in three
+looks, and at 90% on the other, whose descriptors then go up, down and up again: two
+fires. Each rule undone fails it, the last two in the unit tests:
+- nothing remembered as told: a fire each look;
+- what was told never news again: the second time is missed;
+- the percentage not looked at: 25 of 100 fires;
+- the workload not looked at: the other pod's 60 of 60 fires;
+- the page cache left in: 950 of 1,000 fires with 800 of it cache;
+- the ceiling's owner put on the event: a capture would be of every pod.
