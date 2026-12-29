@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/binary"
 	"fmt"
+	"net/netip"
 	"os"
 	"runtime"
 	"syscall"
@@ -84,6 +85,23 @@ func (v linuxNetns) neighbours(family uint8, each func(neighbour)) error {
 func (v linuxNetns) conntrack(each func([]byte)) error {
 	const statsCPU = 1<<8 | 4 // NFNL_SUBSYS_CTNETLINK, IPCTNL_MSG_CT_GET_STATS_CPU
 	return v.dump(unix.NETLINK_NETFILTER, statsCPU, make([]byte, 4), each)
+}
+
+func (v linuxNetns) tracked(each func(flow)) error {
+	const get = 1<<8 | 1 // NFNL_SUBSYS_CTNETLINK, IPCTNL_MSG_CT_GET
+	return v.dump(unix.NETLINK_NETFILTER, get, make([]byte, 4), func(b []byte) {
+		if f, ok := parseFlow(b); ok {
+			each(f)
+		}
+	})
+}
+
+func (v linuxNetns) addresses(each func(netip.Addr)) error {
+	return v.dump(unix.NETLINK_ROUTE, unix.RTM_GETADDR, make([]byte, ifaMsg), func(b []byte) {
+		if a, ok := parseAddress(b); ok {
+			each(a)
+		}
+	})
 }
 
 // dump asks a netlink family for all that it has of one kind.

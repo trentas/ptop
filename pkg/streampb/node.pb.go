@@ -6865,8 +6865,11 @@ type NodeLimit struct {
 	ReclaimableBytes *uint64 `protobuf:"varint,12,opt,name=reclaimable_bytes,json=reclaimableBytes,proto3,oneof" json:"reclaimable_bytes,omitempty"` // of level: the page cache
 	// What the kernel counted since the resource was made: the times it was at its
 	// ceiling among them.
-	Counters       []*NodeLimitCounter  `protobuf:"bytes,13,rep,name=counters,proto3" json:"counters,omitempty"`
-	Consumers      []*NodeLimitConsumer `protobuf:"bytes,14,rep,name=consumers,proto3" json:"consumers,omitempty"`                                  // the first 5, the most first
+	Counters []*NodeLimitCounter `protobuf:"bytes,13,rep,name=counters,proto3" json:"counters,omitempty"`
+	// The first 5, the most first. Of CONNTRACK in the machine's network namespace,
+	// whose connections they are; a pod's own table is its owner's. Empty where the
+	// resource has none told, and where they could not be read: gaps says so.
+	Consumers      []*NodeLimitConsumer `protobuf:"bytes,14,rep,name=consumers,proto3" json:"consumers,omitempty"`
 	OtherConsumers uint64               `protobuf:"varint,15,opt,name=other_consumers,json=otherConsumers,proto3" json:"other_consumers,omitempty"` // what those past them hold
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -7060,9 +7063,16 @@ func (x *NodeLimitCounter) GetValue() uint64 {
 }
 
 type NodeLimitConsumer struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Owner         *NodeOwner             `protobuf:"bytes,1,opt,name=owner,proto3" json:"owner,omitempty"` // a pod, or a container or cgroup outside of one
-	Count         uint64                 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Owner *NodeOwner             `protobuf:"bytes,1,opt,name=owner,proto3" json:"owner,omitempty"` // a pod, or a container or cgroup outside of one
+	Count uint64                 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	// Of CONNTRACK, in the machine's network namespace: how many of count it opened. The
+	// others were opened to it, from off the machine.
+	Opened *uint64 `protobuf:"varint,3,opt,name=opened,proto3,oneof" json:"opened,omitempty"`
+	// Where the most of those went, "10.96.0.10:53/udp", and how many. Absent where there
+	// were too many destinations to count.
+	Remote        string `protobuf:"bytes,4,opt,name=remote,proto3" json:"remote,omitempty"`
+	RemoteCount   uint64 `protobuf:"varint,5,opt,name=remote_count,json=remoteCount,proto3" json:"remote_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7107,6 +7117,27 @@ func (x *NodeLimitConsumer) GetOwner() *NodeOwner {
 func (x *NodeLimitConsumer) GetCount() uint64 {
 	if x != nil {
 		return x.Count
+	}
+	return 0
+}
+
+func (x *NodeLimitConsumer) GetOpened() uint64 {
+	if x != nil && x.Opened != nil {
+		return *x.Opened
+	}
+	return 0
+}
+
+func (x *NodeLimitConsumer) GetRemote() string {
+	if x != nil {
+		return x.Remote
+	}
+	return ""
+}
+
+func (x *NodeLimitConsumer) GetRemoteCount() uint64 {
+	if x != nil {
+		return x.RemoteCount
 	}
 	return 0
 }
@@ -7656,10 +7687,14 @@ const file_node_proto_rawDesc = "" +
 	"\x12_reclaimable_bytes\"<\n" +
 	"\x10NodeLimitCounter\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x04R\x05value\"S\n" +
+	"\x05value\x18\x02 \x01(\x04R\x05value\"\xb6\x01\n" +
 	"\x11NodeLimitConsumer\x12(\n" +
 	"\x05owner\x18\x01 \x01(\v2\x12.ptop.v1.NodeOwnerR\x05owner\x12\x14\n" +
-	"\x05count\x18\x02 \x01(\x04R\x05count*\x98\x01\n" +
+	"\x05count\x18\x02 \x01(\x04R\x05count\x12\x1b\n" +
+	"\x06opened\x18\x03 \x01(\x04H\x00R\x06opened\x88\x01\x01\x12\x16\n" +
+	"\x06remote\x18\x04 \x01(\tR\x06remote\x12!\n" +
+	"\fremote_count\x18\x05 \x01(\x04R\vremoteCountB\t\n" +
+	"\a_opened*\x98\x01\n" +
 	"\x0eNodeEventClass\x12 \n" +
 	"\x1cNODE_EVENT_CLASS_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eNODE_EVENT_CLASS_SECURITY_CORE\x10\x01\x12\x1c\n" +
@@ -8194,6 +8229,7 @@ func file_node_proto_init() {
 		(*NodeTrigger_Node)(nil),
 	}
 	file_node_proto_msgTypes[61].OneofWrappers = []any{}
+	file_node_proto_msgTypes[63].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

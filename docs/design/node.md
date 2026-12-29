@@ -888,9 +888,8 @@ each ceiling is held to was read in the kernel's source, 5.10 to 7.4:
   (`unread`), and what was not reached is in `gaps`. A kernel with no `tcp_diag` has a gap.
 - **What it cannot say:** inotify watches and instances, whose count by user is in the
   kernel alone; ports a socket narrowed for itself (`IP_LOCAL_PORT_RANGE`), those of
-  UDP and those taken by `bind()` with no connection; which workload has each tracked
-  connection; and what was reached and left between two readings, except by `counters`
-  and by the events below.
+  UDP and those taken by `bind()` with no connection; and what was reached and left
+  between two readings, except by `counters` and by the events below.
 
 **Cost:** none until asked. With nothing on the machine 4ms, with 1,100 processes and
 101 namespaces 44ms, and with 50,000 connections too 78ms
@@ -914,6 +913,46 @@ undone fails it:
 - the filter by pod let everything through: 2 rows of others;
 - the hard limit for the soft one: 60 of 4,096;
 - one table assumed on 7.4: no row, and a gap.
+
+**Who has the connections the machine tracks** (`limits_track.go`). A pod's own table is
+the pod's. The machine's has everybody's: with most cluster networks each pod's traffic
+goes through it. The table has no cgroup, so `consumers` comes from the addresses:
+
+- **The side that opened it is looked at first**, by its address before any translation.
+  A masqueraded pod still has its own there. Then the side that answers, as the
+  translation left it: a client from off the machine, by a node port, to a pod. `opened`
+  tells the two apart.
+- **An address is a workload's if its network namespace has it**, by a dump of each
+  namespace's. Loopback and link-local ones are left out: every namespace has them. One
+  that two namespaces have is `UNRESOLVED`, and one the machine has too is the
+  machine's. So a connection between two pods is the one's that opened it.
+- **At an address of the machine's the socket says which**, for TCP: that is how a pod in
+  the machine's network namespace and a service are told. UDP sockets mostly have no
+  remote end to match, and a socket in TIME_WAIT has no cgroup: both read as the
+  machine's.
+- **`remote` is what was asked for**, a service's address and not the pod behind it, and
+  the busiest one alone. Past 65,536 destinations there is none.
+- **Not told:** a connection only passing through (`UNRESOLVED`), and one of a pod that
+  has ended, which stays in the table until it times out. A table that cannot be walked
+  leaves the level and a gap.
+- **An eBPF hook on the insert was not taken.** It would be paid by each new connection,
+  and would know nothing of those already there.
+
+It walks the table: 1.1us a connection, 126ms with 100,000
+([raw data](../../bench/results/2026-12-29-x86_64-node-conntrack-owner-cost.txt)). So a
+`limit_near` trigger's looks read the count alone, and its fire walks once.
+
+The `nodetracked` case has two pods behind the machine's namespace, one in it, and a
+namespace with no process for a host elsewhere, each with another number of connections,
+and a rule that translates a service's address. It needs nft, and skips on the pinned
+kernels, which have none. A client from elsewhere reaching a pod through the machine is
+in the unit test alone: it needs forwarding, which the case does not turn on. Each rule
+undone fails it:
+- the address that answered for the one asked for: `198.18.231.1:5353`;
+- the sockets not looked at: the third pod is not told, and the machine has its 65;
+- the side that answers looked at first: neither pod is told;
+- all of them taken as opened: 65 of 65, for 25;
+- the namespaces' addresses not read: neither pod is told.
 
 **The `limit_near` trigger** (`near.go`) fires when a ceiling is `limit_percent` full.
 
