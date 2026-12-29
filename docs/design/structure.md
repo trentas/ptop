@@ -153,6 +153,8 @@ ptop/
 │   │   ├── blocked.go             the blocked_wait trigger: a look a second at the processes it is armed on (#235)
 │   │   ├── mounts.go              which filesystems became read-only, from the mount table
 │   │   ├── netns.go               a network namespace → the pod or container that has it, and the machine's addresses (netns_linux.go, #236)
+│   │   ├── limits.go              the kernel's ceilings and the level against each, read when asked for (#231)
+│   │   ├── limits_net.go          the ones of a network namespace: conntrack, neighbours, ports, accept queues (limits_linux.go enters it)
 │   │   ├── budget.go              the budget, the order kinds are shed in, the governor that decides: no clock, no I/O (#220)
 │   │   ├── govern.go              what node mode costs, read every second; hooks detached and put back; the sheds on a dump (#220)
 │   │   ├── trigger.go             a trigger: what is refused and why, whose events it waits for, what fires it (#235)

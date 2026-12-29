@@ -1310,6 +1310,14 @@ the CPU or the process, and a 0 only where this kernel looks for that class.
 Some are told by the kernel's log (`/dev/kmsg`): ptop reads it, never sends a line
 of it, and counts as `UNCLASSIFIED` the errors it does not know.
 
+**How near the kernel's ceilings are** (#231) is `ReadLimits`, read when it is asked
+for: the level, the ceiling and the setting it comes from, and who holds the most of
+it. It covers connections tracked, ports to one destination, accept queues, the
+neighbour table, descriptors, open files, tasks, threads and memory. A ceiling of a
+network namespace, a cgroup or a process is told where it applies, not summed over
+the machine. A level that could not be read has a reason and no number. ptop says
+what the level is now, not when it will be reached. inotify watches are not covered yet.
+
 **Triggers keep the evidence of what comes and goes** (#235). A client arms a
 condition on one pod or cgroup with `Arm`, for up to 14 days: a process that
 ends badly (`exit`), a signal, an OOM kill, a connect that fails, a connection

@@ -851,3 +851,65 @@ veth, and there the two origins that need one are skipped. Each rule undone fail
 - no row with port 0: the scan reads `LOST`;
 - the owner always the machine: the pod's read 0;
 - the pod's count not held against its container: the container reads 0.
+
+### The kernel's ceilings, and the level against each (#231)
+
+At a ceiling the kernel refuses or drops, and the errno a program sees often names
+something else. `ReadLimits` gives the level and the ceiling of each, read when asked:
+no hook, no history, no prediction. The files are `limits.go` and `limits_net.go`. What
+each ceiling is held to was read in the kernel's source, 5.10 to 7.4:
+
+| Resource | Scope | What is easy to get wrong |
+|---|---|---|
+| connections tracked | network namespace | One `nf_conntrack_max`, and each namespace's count is compared with it alone. Their sum means nothing. 0 is no ceiling before 7.0. |
+| neighbours | the machine, to 7.3; each namespace from 7.4 | `gc_thresh3` is compared with the entries that can be thrown away: not permanent, learned by a control plane or validated by one. `ip neigh` lists more. |
+| ports | (source, destination, its port) in a namespace | `ip_local_port_range` without the reserved ones. One destination can be out of ports while the rest have them all. |
+| accept queue | listener | It is full past the backlog, so it holds one more. |
+| descriptors | process | The soft limit. |
+| open files | the machine | The kernel's count is approximate, and `CAP_SYS_ADMIN` goes past the ceiling. |
+| tasks | cgroup, and those above it | `pids.events` `max` is of the cgroup that forked before 6.11 or so, and of the one at its limit since. |
+| threads | the machine | The lesser of `threads-max` and `pid_max`. |
+| memory | cgroup | `reclaimable_bytes` is the page cache the kernel can drop. Shared memory is on the cache's books and is not in it. |
+
+- **A namespace is entered to be read**, on a thread that ends there (`enterNetns`).
+  `/proc/sys/net` follows the calling thread, and `/proc/net` the process's first one:
+  hence `/proc/thread-self/net`. The namespace's inode is compared after entering.
+- **Which kernel has a table of neighbours a namespace is measured:** a new namespace
+  is made, and it has a `net/stat/arp_cache` or not.
+- **Sockets come from `sock_diag`**, which has the cgroup of each. The kernel walks the
+  whole machine's table for each dump, whoever asks. So both families are asked for at
+  once (`TCPDIAG_GETSOCK`), and a namespace whose `sockstat` has no TCP socket is not
+  asked. Before that, 50,000 connections and 101 namespaces took 1.8s.
+- **A port in TIME_WAIT is held, and has no cgroup.** It is in the level and in
+  `time_wait`, and no consumer has it. `tcp_tw_reuse` may let the kernel use it again.
+- **Asked for a pod**, the answer has its rows, the cgroups above that bind it, and its
+  namespaces. The machine's ceilings stay: they bind it too.
+- **Unread is not 0.** A row whose level or ceiling could not be read says why
+  (`unread`), and what was not reached is in `gaps`. A kernel with no `tcp_diag` has a gap.
+- **What it cannot say:** inotify watches and instances, whose count by user is in the
+  kernel alone; ports a socket narrowed for itself (`IP_LOCAL_PORT_RANGE`), those of
+  UDP and those taken by `bind()` with no connection; which workload has each tracked
+  connection; and what was reached and left between two readings, except by `counters`.
+
+**Cost:** none until asked. With nothing on the machine 4ms, with 1,100 processes and
+101 namespaces 44ms, and with 50,000 connections too 78ms
+([raw data](../../bench/results/2026-12-28-x86_64-node-limits-cost.txt)). One reading
+runs at a time.
+
+The `nodelimits` case has two pods with a network namespace each. One goes on until the
+kernel says `EADDRNOTAVAIL`, `EMFILE` and `EAGAIN`, and the other stops short. The
+levels are graded against that. The connections tracked are filled to a maximum set low
+for the moment, when the machine has few. On 7.3 (x86_64) nothing is skipped. 5.10,
+5.15, 6.1, 6.12 and 7.4 pass in part: the pinned kernels have no `tcp_diag` and no
+conntrack rule, and the two oldest had no pids and memory controllers there. Each rule
+undone fails it:
+- the backlog without the one more: 5 of 4;
+- the reserved ports counted: 10 of 12, when there are none left;
+- the range not looked at: a listener's own port reads as one held;
+- the namespace not entered: the pods have no socket, neighbour or connection;
+- the entries that are exempt counted: 8 of 5;
+- TIME_WAIT taken for a connection: `time_wait` reads 0, and a second consumer has the 2;
+- shared memory told as reclaimable: 8 MiB of it;
+- the filter by pod let everything through: 2 rows of others;
+- the hard limit for the soft one: 60 of 4,096;
+- one table assumed on 7.4: no row, and a gap.

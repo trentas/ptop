@@ -1,0 +1,57 @@
+What reading the kernel's ceilings costs in node mode (#231)
+2026-12-28, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5
+
+ReadLimits attaches nothing. It costs when a client asks, and nothing between: a
+program that calls Recorder.ReadLimits nine times for each resource and for all of
+them, with no other load. The median, the least and the most of the wall clock, the
+median of the process's CPU (user and system), and the rows found. The connections
+are established ones, both ends in one network namespace, so there are two sockets
+to each. The other namespaces have a process each and no socket.
+
+## 0 connections in one namespace, 0 more namespaces, 0 more processes
+all of them    wall     3.58ms (2.91 to 19.43)  cpu     4.26ms  6 rows
+conntrack      wall     1.36ms (1.23 to 1.68)  cpu     1.42ms  0 rows
+ports          wall     2.04ms (1.68 to 2.42)  cpu     2.17ms  0 rows
+accept_queue   wall     1.29ms (1.14 to 1.58)  cpu     1.37ms  0 rows
+neighbours     wall     1.33ms (1.18 to 1.64)  cpu     1.38ms  2 rows
+process_fds    wall     0.45ms (0.43 to 0.58)  cpu     0.44ms  2 rows
+node_files     wall     0.41ms (0.40 to 0.53)  cpu     0.42ms  1 rows
+cgroup_pids    wall     0.01ms (0.01 to 0.03)  cpu     0.01ms  0 rows
+node_threads   wall     0.65ms (0.51 to 0.88)  cpu     0.67ms  1 rows
+cgroup_memory  wall     0.02ms (0.01 to 0.11)  cpu     0.02ms  0 rows
+peak memory 42164 kB
+
+## 1000 connections in one namespace, 100 more namespaces, 1000 more processes
+all of them    wall    44.15ms (38.85 to 72.66)  cpu    57.97ms  710 rows
+conntrack      wall     5.38ms (4.83 to 17.24)  cpu     7.32ms  0 rows
+ports          wall     8.04ms (7.80 to 10.39)  cpu    10.35ms  1 rows
+accept_queue   wall     6.13ms (5.74 to 7.38)  cpu     7.75ms  1 rows
+neighbours     wall     6.29ms (5.94 to 9.11)  cpu     8.28ms  2 rows
+process_fds    wall     2.92ms (2.22 to 4.38)  cpu     4.40ms  158 rows
+node_files     wall     0.84ms (0.67 to 1.19)  cpu     0.85ms  1 rows
+cgroup_pids    wall     0.01ms (0.01 to 0.03)  cpu     0.01ms  0 rows
+node_threads   wall     1.91ms (1.66 to 2.36)  cpu     2.12ms  1 rows
+cgroup_memory  wall     0.01ms (0.01 to 0.04)  cpu     0.02ms  0 rows
+peak memory 46876 kB
+
+## 50000 connections in one namespace, 100 more namespaces, 1000 more processes
+all of them    wall    78.18ms (75.74 to 119.78)  cpu    87.46ms  463 rows
+conntrack      wall    10.75ms (9.70 to 12.01)  cpu    13.39ms  0 rows
+ports          wall    62.94ms (62.06 to 65.66)  cpu    67.89ms  3 rows
+accept_queue   wall    12.15ms (11.85 to 13.92)  cpu    15.06ms  1 rows
+neighbours     wall    11.70ms (11.32 to 14.10)  cpu    14.23ms  2 rows
+process_fds    wall     6.37ms (5.76 to 7.74)  cpu     9.07ms  455 rows
+node_files     wall     1.43ms (1.09 to 1.74)  cpu     1.44ms  1 rows
+cgroup_pids    wall     0.03ms (0.02 to 0.09)  cpu     0.03ms  0 rows
+node_threads   wall     4.30ms (3.71 to 6.12)  cpu     5.66ms  1 rows
+cgroup_memory  wall     0.03ms (0.02 to 0.08)  cpu     0.03ms  0 rows
+peak memory 47260 kB
+
+The first one was taken before the change below, which does not touch it.
+
+The kernel walks the machine's whole table of sockets for every dump, whichever
+namespace asks. The first version asked every namespace, once for IPv4 and once for
+IPv6. With 50,000 connections and 101 namespaces that was, for ports:
+ports          wall  1833.64ms (1806.35 to 1867.94)  cpu  1844.50ms
+Now one dump has both families, and a namespace whose sockstat says it has no TCP
+socket is not asked. On a machine where all 101 have one the walks are 101 again.
