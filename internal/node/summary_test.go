@@ -14,14 +14,16 @@ import (
 )
 
 const (
-	kExec    = pb.NodeEventKind_NODE_EVENT_KIND_EXEC
-	kExit    = pb.NodeEventKind_NODE_EVENT_KIND_EXIT
-	kClean   = pb.NodeEventKind_NODE_EVENT_KIND_CLEAN_EXIT
-	kSignal  = pb.NodeEventKind_NODE_EVENT_KIND_SIGNAL
-	kOOM     = pb.NodeEventKind_NODE_EVENT_KIND_OOM_KILL
-	kConnect = pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE
-	kReset   = pb.NodeEventKind_NODE_EVENT_KIND_RESET
-	kSyscall = pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR
+	kExec     = pb.NodeEventKind_NODE_EVENT_KIND_EXEC
+	kExit     = pb.NodeEventKind_NODE_EVENT_KIND_EXIT
+	kClean    = pb.NodeEventKind_NODE_EVENT_KIND_CLEAN_EXIT
+	kSignal   = pb.NodeEventKind_NODE_EVENT_KIND_SIGNAL
+	kOOM      = pb.NodeEventKind_NODE_EVENT_KIND_OOM_KILL
+	kConnect  = pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE
+	kReset    = pb.NodeEventKind_NODE_EVENT_KIND_RESET
+	kSyscall  = pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR
+	kOverflow = pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT_OVERFLOW
+	kLate     = pb.NodeEventKind_NODE_EVENT_KIND_HANDSHAKE_LATE
 )
 
 func summarize(t *testing.T, r *Recorder, req *pb.SummarizeRequest) *pb.SummarizeResponse {
@@ -95,7 +97,9 @@ func TestSummaryCountsByWorkload(t *testing.T) {
 	f.recs <- kill
 	now := sinceBoot()
 	f.mu.Lock()
-	f.aggs = []bpf.NodeAggregate{failed(bpf.NodeConnectFailure, 9, 40, now, now+time.Microsecond)}
+	full := failed(bpf.NodeAcceptOverflow, 9, 7, now, now)
+	full.Listener = bpf.NodeListenerCount{Port: 8080, Answered: true}
+	f.aggs = []bpf.NodeAggregate{failed(bpf.NodeConnectFailure, 9, 40, now, now+time.Microsecond), full}
 	f.mu.Unlock()
 	time.Sleep(time.Millisecond)
 
@@ -112,6 +116,7 @@ func TestSummaryCountsByWorkload(t *testing.T) {
 		{2, kExit, "3"}, // the pod's own cgroup: what is below it
 		{3, kClean, "0"}, {3, kExec, "1"}, {3, kSignal, "1"}, {3, kOOM, "0"},
 		{3, kConnect, "40"}, {0, kConnect, "0"}, {3, kReset, "0"},
+		{3, kOverflow, "7"}, {0, kOverflow, "0"}, {3, kLate, "0"},
 		{3, kSyscall, "DISABLED"},
 	} {
 		if got := say(countOf(t, s.Workloads[c.w], c.kind)); got != c.want {
@@ -134,6 +139,9 @@ func TestSummaryCountsByWorkload(t *testing.T) {
 	}
 	if c := countOf(t, pod, kConnect).Rows[0].GetConnection(); c.Reason != "refused" || c.Errno != "ECONNREFUSED" || !c.Handshake {
 		t.Errorf("the connections: %v", c)
+	}
+	if in := countOf(t, pod, kOverflow).Rows[0].GetInbound(); in.LocalPort != 8080 || !in.ClientAnswered {
+		t.Errorf("the full queue: %v", in)
 	}
 	if len(countOf(t, pod, kExec).Rows) != 0 {
 		t.Error("an exec has a row")

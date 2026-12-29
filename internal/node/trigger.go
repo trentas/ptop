@@ -55,6 +55,7 @@ var supportedTriggers = []pb.NodeTriggerKind{
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW,
 }
 
 func unsupportedTriggers() (out []pb.NodeTriggerKind) {
@@ -239,6 +240,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED:       {"throttled_percent"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT:    {"blocked_wait", "blocked_seconds"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR:   {"syscall_errno", "syscall_family"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW: {"listen_port"},
 	}[t.Kind]
 	exitSignal := t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT && t.ExitCause == pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL
 	for _, p := range []struct {
@@ -256,10 +258,11 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		{"blocked_seconds", t.BlockedSeconds != 0, t.BlockedSeconds <= maxBlockedSecs},
 		{"syscall_errno", t.SyscallErrno != "", collector.KnownErrno(t.SyscallErrno)},
 		{"syscall_family", t.SyscallFamily != 0, pb.NodeSyscallFamily_name[int32(t.SyscallFamily)] != ""},
+		{"listen_port", t.ListenPort != 0, t.ListenPort <= 65535},
 	} {
 		wanted := slices.Contains(takes, p.name)
 		switch {
-		case wanted && !p.set:
+		case wanted && !p.set && p.name != "listen_port":
 			return refuse("MISSING_PARAMETER", "%s needs %s", name, p.name)
 		case p.set && !wanted && !(p.name == "signal" && exitSignal):
 			return refuse("UNEXPECTED_PARAMETER", "%s takes no %s", name, p.name)
@@ -313,6 +316,11 @@ func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeE
 		outcome := strings.ToLower(strings.TrimPrefix(t.DnsFailure.String(), "NODE_DNS_FAILURE_KIND_"))
 		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE},
 			func(ev *pb.NodeEvent) bool { return any || ev.GetDnsFailure().GetOutcome() == outcome }
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW:
+		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT_OVERFLOW},
+			func(ev *pb.NodeEvent) bool {
+				return t.ListenPort == 0 || ev.GetInbound().GetLocalPort() == t.ListenPort
+			}
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR:
 		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR}, syscallFailed(t)
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED, pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT:

@@ -166,6 +166,8 @@ func failureRow(ev *pb.NodeEvent) *pb.NodeFailureRow {
 	case *pb.NodeEvent_DnsFailure:
 		f := d.DnsFailure
 		row.Fields = &pb.NodeFailureRow_Dns{Dns: &pb.NodeDnsFields{Outcome: f.Outcome, Rcode: f.Rcode, Errno: f.Errno, QueryType: f.QueryType}}
+	case *pb.NodeEvent_Inbound:
+		row.Fields = &pb.NodeFailureRow_Inbound{Inbound: d.Inbound}
 	case *pb.NodeEvent_SyscallError:
 		row.Fields = &pb.NodeFailureRow_SyscallError{SyscallError: d.SyscallError.Call}
 	default:

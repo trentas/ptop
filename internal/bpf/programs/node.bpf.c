@@ -36,6 +36,7 @@
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
+#include <bpf/bpf_endian.h>
 #include "nodecost.bpf.h"
 
 char LICENSE[] SEC("license") = "GPL";
@@ -59,7 +60,10 @@ char LICENSE[] SEC("license") = "GPL";
 #define NODE_MACHINE_CHECK   15
 #define NODE_CLOCK_SET       16
 #define NODE_CONFIG_REPLACED 17
-#define NODE_KINDS           18
+// 18 to 20 are ptop's own (node_spec.go).
+#define NODE_ACCEPT_OVERFLOW 21
+#define NODE_HANDSHAKE_LATE  22
+#define NODE_KINDS           23
 
 #define NODE_F_TTY        (1u << 0) // the process has a controlling terminal
 #define NODE_F_UNLINKED   (1u << 1) // the executed file has no name left (memfd, deleted)
@@ -216,13 +220,14 @@ struct agg_key {
     // the device's number; machine checks: the CPU
     __u32 a;
     // signal: si_code; connections: 1 in the handshake; block errors: errno;
-    // machine checks: the bank
+    // machine checks: the bank; a listener's: 1 once the client had answered
     __u32 b;
     // signal: result; block errors: the operation's letter; machine checks: 1
     // for one that was not corrected
     __u32 c;
     __u32 family; // of the peer; 0: none
-    __u32 port;   // the peer's, in the handshake: later it may be a client's own
+    __u32 port;   // the peer's, in the handshake: later it may be a client's own.
+                  // A listener's own, whose peers have no row: a flood is one each
     __u8  peer[16];
 };
 struct agg_val {
@@ -511,6 +516,87 @@ int handle_node_tcp(struct sock_set_state_args *ctx)
     __u64 t0 = cost_begin(NODE_CONNECT);
     node_tcp(ctx);
     cost_end(NODE_CONNECT, t0);
+    return 0;
+}
+
+struct sock___listener {
+    __u32 sk_ack_backlog;
+    __u32 sk_max_ack_backlog;
+    struct { __u16 skc_num; } __sk_common;
+} __attribute__((preserve_access_index));
+struct request_sock___ptop { __u8 num_retrans; } __attribute__((preserve_access_index));
+struct inet_request_sock___ptop { __u16 acked : 1; } __attribute__((preserve_access_index));
+
+static __always_inline void inbound(__u32 kind, const void *listener, __u32 answered)
+{
+    const struct sock___listener *sk = listener;
+    struct agg_key k = {.kind = kind, .b = answered};
+    k.cgroup_id = sock_cgroup_id(listener);
+    k.port = BPF_CORE_READ(sk, __sk_common.skc_num);
+    count(&k);
+}
+
+// The kernel's own test (sk_acceptq_is_full), made again at the entry of the
+// functions that make it: each then drops the packet. An accept() between the two
+// makes one of them wrong.
+static __always_inline int overflow(const void *listener, __u32 answered)
+{
+    const struct sock___listener *sk = listener;
+    if (BPF_CORE_READ(sk, sk_ack_backlog) > BPF_CORE_READ(sk, sk_max_ack_backlog))
+        inbound(NODE_ACCEPT_OVERFLOW, listener, answered);
+    return 0;
+}
+
+// Every SYN to a listener, IPv4 and IPv6. In softirq: current is anybody.
+SEC("kprobe/tcp_conn_request")
+int BPF_KPROBE(handle_node_syn, const void *rsk_ops, const void *af_ops, const void *sk)
+{
+    __u64 t0 = cost_begin(NODE_ACCEPT_OVERFLOW);
+    overflow(sk, 0);
+    cost_end(NODE_ACCEPT_OVERFLOW, t0);
+    return 0;
+}
+
+// The handshake's last ACK, which makes the connection. An IPv4 client of an IPv6
+// listener goes through the second into the first, and is counted there.
+SEC("kprobe/tcp_v4_syn_recv_sock")
+int BPF_KPROBE(handle_node_ack, const void *sk)
+{
+    __u64 t0 = cost_begin(NODE_ACCEPT_OVERFLOW);
+    overflow(sk, 1);
+    cost_end(NODE_ACCEPT_OVERFLOW, t0);
+    return 0;
+}
+
+struct sk_buff___ptop { __u16 protocol; } __attribute__((preserve_access_index));
+
+SEC("kprobe/tcp_v6_syn_recv_sock")
+int BPF_KPROBE(handle_node_ack6, const void *sk, const struct sk_buff___ptop *skb)
+{
+    __u64 t0 = cost_begin(NODE_ACCEPT_OVERFLOW);
+    if (BPF_CORE_READ(skb, protocol) != bpf_htons(0x0800)) // ETH_P_IP
+        overflow(sk, 1);
+    cost_end(NODE_ACCEPT_OVERFLOW, t0);
+    return 0;
+}
+
+struct node_synack_args {
+    unsigned long long _pad;
+    const void *skaddr; // the listener
+    const void *req;
+};
+
+// A SYN-ACK repeated, a second after the first and then at twice the time. An
+// attempt is counted at its first repeat, whose request has none counted yet.
+SEC("tracepoint/tcp/tcp_retransmit_synack")
+int handle_node_synack(struct node_synack_args *ctx)
+{
+    __u64 t0 = cost_begin(NODE_HANDSHAKE_LATE);
+    const struct request_sock___ptop *req = ctx->req;
+    const struct inet_request_sock___ptop *ireq = ctx->req;
+    if (BPF_CORE_READ(req, num_retrans) == 0)
+        inbound(NODE_HANDSHAKE_LATE, ctx->skaddr, BPF_CORE_READ_BITFIELD_PROBED(ireq, acked));
+    cost_end(NODE_HANDSHAKE_LATE, t0);
     return 0;
 }
 

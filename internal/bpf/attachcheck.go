@@ -95,6 +95,8 @@ const (
 	argTimexPtr
 	// argCgroupPtr: a pointer to struct cgroup (#214).
 	argCgroupPtr
+	// argSkbPtr: a pointer to struct sk_buff (#236).
+	argSkbPtr
 	// argCharPtr: a kernel string.
 	argCharPtr
 	// argTaskPtr: a pointer to struct task_struct (#234).
@@ -114,6 +116,7 @@ var argStructs = map[argKind]string{
 	argCredPtr:    "cred",
 	argTimexPtr:   "__kernel_timex",
 	argCgroupPtr:  "cgroup",
+	argSkbPtr:     "sk_buff",
 	argTaskPtr:    "task_struct",
 	argSiginfoPtr: "kernel_siginfo",
 	argMsghdrPtr:  "msghdr",
@@ -218,6 +221,12 @@ var attachPoints = []attachPoint{
 		Args: []argWant{{Index: 0, Name: "txc", Kind: argTimexPtr}}},
 	{Collector: "node", Kind: AttachKindKprobe, Name: "d_move", Program: "handle_node_config", Lane: nodeLaneName,
 		Args: []argWant{{Index: 0, Name: "dentry", Kind: argDentryPtr}, {Index: 1, Name: "target", Kind: argDentryPtr}}},
+	{Collector: "node", Kind: AttachKindKprobe, Name: "tcp_conn_request", Program: "handle_node_syn", Lane: nodeLaneName,
+		Args: []argWant{{Index: 2, Name: "sk", Kind: argSockPtr}}},
+	{Collector: "node", Kind: AttachKindKprobe, Name: "tcp_v4_syn_recv_sock", Program: "handle_node_ack", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}}},
+	{Collector: "node", Kind: AttachKindKprobe, Name: "tcp_v6_syn_recv_sock", Program: "handle_node_ack6", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 1, Name: "skb", Kind: argSkbPtr}}},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udp_sendmsg", Program: "handle_node_dns_send", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udpv6_sendmsg", Program: "handle_node_dns_send6", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFexit, Name: "udp_recvmsg", Program: "handle_node_dns_recv", Lane: nodeLaneName, Args: udpMessageArgs},
@@ -522,7 +531,7 @@ func matches(t btf.Type, k argKind) bool {
 		}
 		c, ok := btf.UnderlyingType(ptr.Target).(*btf.Int)
 		return ok && c.Size == 1
-	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr, argDentryPtr:
+	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argSkbPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr, argDentryPtr:
 		want := argStructs[k]
 		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
 		if !ok {

@@ -457,10 +457,10 @@ A client arms a condition on one pod or cgroup (`Arm`), and when it happens
 ptop keeps the window around it and may capture the process. It adds no hook:
 conditions are evaluated on the events node mode reads anyway.
 
-- **A closed set, and a refusal has a name.** Ten kinds are evaluated:
+- **A closed set, and a refusal has a name.** Eleven kinds are evaluated:
   `node_event`, `throttled` and `blocked_wait` (all below), `exit`,
   `signal_received`, `oom_kill`, `connect_failure`, `reset_received`,
-  `dns_failure`, `syscall_error`. The rest
+  `dns_failure`, `syscall_error`, `accept_overflow`. The rest
   of the issue's table is in the enum and refused, `UNSUPPORTED`; `ListTriggers`
   lists both.
   - A refusal is a gRPC status with an `ErrorInfo` whose reason is one of
@@ -747,3 +747,58 @@ fails in 21 ways, a third by `int 0x80`, and a fourth not at all. Passed on 5.10
 - the kinds cut not matched: the trigger on one fires nothing;
 - the verdict ignored: a trigger fires on a poll;
 - the class kept for any trigger: still on for an exit's.
+
+### What a listener never got to accept (#236)
+
+A pod whose server is stuck, or slow to accept, refuses nobody: its clients time
+out, and no process of the pod sees a thing. Two kinds of the failure class say it,
+by listening port, and an `accept_overflow` trigger keeps the evidence.
+
+- **`accept_overflow`: the queue was full, and the kernel dropped a packet.** It does
+  so in two places. A SYN is dropped, and the client retries it: slow connects, then
+  timeouts. Or the last ACK is, and the client takes itself for connected
+  (`client_answered`): it sends its request, and hears nothing.
+  - The kernel only adds to `ListenOverflows`, of a whole network namespace. A drop
+    reason of its own came in 6.15. So its test (`sk_acceptq_is_full`) is made again
+    at the entry of the functions that make it: `tcp_conn_request`, for IPv4 and
+    IPv6, and `tcp_v4_syn_recv_sock` and `tcp_v6_syn_recv_sock`. An `accept()` between
+    the two tests can make one wrong.
+  - An IPv4 client of an IPv6 listener goes through both of the last, and is counted
+    in the first.
+  - It counts packets and not clients: each retry is one more.
+- **`handshake_late`: a second went by and the client had not completed.** The
+  tracepoint is `tcp:tcp_retransmit_synack`. An attempt is counted at the first
+  repeat, whose request has none counted, so once however long it lasts.
+  - It is late, not lost: one that completes after its second SYN-ACK counts too.
+    The kernel tells nobody when it gives an attempt up.
+  - `client_answered`, here: the ACK had come. The queue was full, or the listener
+    waits for the first bytes (`TCP_DEFER_ACCEPT`).
+- **The workload is the listener's cgroup.** All of it runs in softirq, where current
+  is anybody.
+- **No client's address is kept.** A SYN flood has one each, and would fill the
+  table that every counted failure shares.
+- **What it cannot say:**
+  - a SYN dropped for another reason: the queue of attempts full with syncookies
+    off, a firewall, no memory;
+  - an attempt behind a syncookie, which leaves nothing at the listener;
+  - a connect to a port nobody listens on, which has no socket to say whose it was
+    (still open in #236).
+
+**Cost:** the kernel counts 73ns a connection in the two programs that see one, its SYN
+and its last ACK, without the kprobes' own entry. A connection made, accepted and closed
+takes 4.8µs, and 5.5µs under node mode with or without these hooks: the difference is
+below what the load resolves
+([raw data](../../bench/results/2026-12-28-x86_64-node-inbound-cost.txt)). They are shed
+with the rest of the failure class.
+
+The `nodeinbound` case has a pod with listeners that accept nothing. Clients outside it
+fill two queues and then send 10 SYNs, IPv4 and IPv6. Ten more had connected before,
+with a filter on their sockets that drops the SYN-ACK. The filter off, they answer the
+next one, into a full queue. The total is graded against the kernel's
+`ListenOverflows`. Passed on 5.10, 5.15, 6.12, 7.3 and 7.4 (x86_64). Each rule undone fails it:
+- an IPv4 client counted in both functions: 36 of the kernel's 30;
+- the queue taken for full one connection early: 34;
+- every repeat counted: 24 late handshakes of 14;
+- `client_answered` not read: the deferred ones read as clients that are gone;
+- the cgroup of the current task: 0;
+- the trigger's port ignored: the one on the listener with room fires.

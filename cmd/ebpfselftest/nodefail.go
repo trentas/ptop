@@ -219,14 +219,6 @@ func checkNodeFail(g *grader, _ int) {
 		z := failCount(zeros, w.kind)
 		g.check(axis, "the pod that did nothing: "+name, failIs(s, z, 0), "0", failSay(z))
 	}
-	unwatched := 0
-	for _, k := range s.Kinds {
-		if k.Absence == pb.NodeCountAbsence_NODE_COUNT_ABSENCE_NOT_IMPLEMENTED && failCount(mine, k.Kind).Count == nil {
-			unwatched++
-		}
-	}
-	g.check(axis, "the kinds this ptop does not record are listed, with no count", unwatched == 1, "1", strconv.Itoa(unwatched))
-
 	// What stands in the way of a count takes it away.
 	before := sum(&pb.SummarizeRequest{From: timestamppb.New(from.Add(-time.Hour)), To: window.To, PodUids: []string{pod.uid}})
 	late := failCount(before.GetWorkloads()[0], pb.NodeEventKind_NODE_EVENT_KIND_OOM_KILL)

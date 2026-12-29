@@ -43,14 +43,18 @@ const (
 	// NodeConfigReplaced is a new payload in a volume of the kubelet's (#245).
 	NodeConfigReplaced NodeKind = 17
 
-	nodeKinds = 18 // node.bpf.c's
-
 	// NodeDNSFailure is made in ptop, from the DNS lane's messages (#237).
 	NodeDNSFailure NodeKind = 18
 	// NodeLogLine too, from the kernel's log (#239).
 	NodeLogLine NodeKind = 19
 	// NodeSyscallError is nodesyscall.bpf.c's (#242), and only ever counted.
 	NodeSyscallError NodeKind = 20
+
+	// What a listener never got to accept (#236), only ever counted.
+	NodeAcceptOverflow NodeKind = 21
+	NodeHandshakeLate  NodeKind = 22
+
+	nodeKinds = 23 // node.bpf.c's
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -98,6 +102,10 @@ func (k NodeKind) String() string {
 		return "log_line"
 	case NodeSyscallError:
 		return "syscall_error"
+	case NodeAcceptOverflow:
+		return "accept_overflow"
+	case NodeHandshakeLate:
+		return "handshake_late"
 	}
 	return fmt.Sprintf("kind_%d", uint32(k))
 }
@@ -205,6 +213,8 @@ type NodeAggregate struct {
 
 	DNS NodeDNSCount
 
+	Listener NodeListenerCount
+
 	Syscall NodeSyscallCount
 	// SyscallOmitted, above 0, makes this row the calls of so many kinds
 	// together: ptop's, not the kernel's, and Syscall.Number is their verdict.
@@ -238,6 +248,12 @@ type NodeDevice uint32
 
 func (d NodeDevice) String() string { return fmt.Sprintf("%d:%d", uint32(d)>>20, uint32(d)&(1<<20-1)) }
 
+// NodeListenerCount is of a NodeAcceptOverflow or a NodeHandshakeLate.
+type NodeListenerCount struct {
+	Port     uint16
+	Answered bool // the client had answered the SYN-ACK: it takes itself for connected
+}
+
 // nodeAggKey and nodeAggVal mirror struct agg_key and struct agg_val.
 type nodeAggKey struct {
 	Slot, CgroupID uint64
@@ -258,6 +274,8 @@ func (k nodeAggKey) aggregate(v nodeAggVal, every time.Duration) NodeAggregate {
 	case NodeConnectFailure, NodeReset, NodeSockError:
 		a.Errno, a.Handshake = int32(k.A), k.B == 1
 		a.Peer = netip.AddrPortFrom(nodeAddr(k.Family, k.Peer[:]), uint16(k.Port))
+	case NodeAcceptOverflow, NodeHandshakeLate:
+		a.Listener = NodeListenerCount{Port: uint16(k.Port), Answered: k.B == 1}
 	case NodeBlockError:
 		a.Host.Device, a.Errno, a.Host.Op = NodeDevice(k.A), int32(k.B), byte(k.C)
 	case NodeFSError:
@@ -386,6 +404,9 @@ const (
 	// NodeHookSyscalls is on every syscall of the machine (#242): a class of its
 	// own, and an object of its own.
 	NodeHookSyscalls
+	// NodeHookOverflow is three programs: every SYN, and every handshake's end.
+	NodeHookOverflow
+	NodeHookSynack
 )
 
 // NodeCost is what the programs have cost since the attach: every run
