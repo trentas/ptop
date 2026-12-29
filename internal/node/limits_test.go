@@ -31,6 +31,7 @@ type fakeNetns struct {
 	files map[string]string
 	socks []tcpSocket
 	neigh map[uint8][]neighbour
+	stats [][]byte
 	err   error // of the dumps
 }
 
@@ -46,6 +47,13 @@ func (n fakeNetns) sockets(states uint32, each func(tcpSocket)) error {
 		if states&(1<<s.state) != 0 {
 			each(s)
 		}
+	}
+	return n.err
+}
+
+func (n fakeNetns) conntrack(each func([]byte)) error {
+	for _, b := range n.stats {
+		each(b)
 	}
 	return n.err
 }
@@ -311,6 +319,30 @@ func TestConntrack(t *testing.T) {
 	want(t, "by namespace", rowsSaid(l), "network_namespace pod 90/100", "network_namespace node 50/100")
 	if c := l.Rows[0].Counters; len(c) != 3 || c[0].Name != "drop" || c[0].Value != 17 || c[2].Value != 1 {
 		t.Errorf("counters %v", c)
+	}
+	// A kernel without the file, asked by netlink; and one that does not answer.
+	other := func(err error, stats ...[]byte) *pb.NodeLimitReading {
+		n := view("90", "100")
+		delete(n.files, "thread-self/net/stat/nf_conntrack")
+		n.stats, n.err = stats, err
+		r, _ := limitNode(t, map[uint32]fakeNetns{1: {}, 2: n})
+		return readLimit(t, r, of(conntrack))
+	}
+	cpu := func(drop byte) []byte { // CTA_STATS_FOUND, _DROP and _EARLY_DROP
+		b := []byte{0, 0, 0, 0}
+		for typ, n := range map[uint16]byte{2: 99, 10: drop, 11: 1} {
+			b = binary.NativeEndian.AppendUint16(b, 8)
+			b = binary.NativeEndian.AppendUint16(b, typ)
+			b = append(b, 0, 0, 0, n)
+		}
+		return b
+	}
+	l = other(nil, cpu(3), cpu(4))
+	if c := l.Rows[0].Counters; len(l.Gaps) != 0 || len(c) != 2 || c[0].Value != 7 || c[1].Value != 2 {
+		t.Errorf("by netlink: %v", l)
+	}
+	if l = other(syscall.EINVAL); len(l.Rows[0].Counters) != 0 || len(l.Gaps) != 1 || !strings.HasPrefix(l.Gaps[0], "EINVAL: what the kernel counted") {
+		t.Errorf("counters nobody tells: %v", l)
 	}
 	r, _ = limitNode(t, map[uint32]fakeNetns{1: view("50", "0"), 2: view("50", "0")})
 	if l = readLimit(t, r, of(conntrack)); l.UnreadRows != 0 {

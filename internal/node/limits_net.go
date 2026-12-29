@@ -144,15 +144,38 @@ func readConntrack(n netnsAt, v netView, into *limitReading) {
 	if err == nil && most == 0 { // before 7.0 it could be, and was no ceiling
 		row.Ceiling = nil
 	}
-	if b, err := v.read("thread-self/net/stat/nf_conntrack"); err == nil {
-		sums := statSums(string(b))
-		for _, c := range []string{"drop", "early_drop", "insert_failed"} {
-			if n, ok := sums[c]; ok {
-				row.Counters = append(row.Counters, &pb.NodeLimitCounter{Name: c, Value: n})
-			}
+	var sums map[string]uint64
+	b, err = v.read("thread-self/net/stat/nf_conntrack")
+	if err == nil {
+		sums = statSums(string(b))
+	} else { // it is there with CONFIG_NF_CONNTRACK_PROCFS alone
+		sums = map[string]uint64{}
+		err = v.conntrack(func(b []byte) { addConntrackStats(b, sums) })
+	}
+	if err != nil {
+		into.gap("%s: what the kernel counted at the maximum, in some network namespaces", errnoOf(err))
+	}
+	for _, c := range []string{"drop", "early_drop", "insert_failed"} {
+		if n, ok := sums[c]; ok {
+			row.Counters = append(row.Counters, &pb.NodeLimitCounter{Name: c, Value: n})
 		}
 	}
 	into.rows = append(into.rows, row)
+}
+
+// addConntrackStats adds one CPU's counters, as ctnetlink has them: a struct
+// nfgenmsg and attributes, whose numbers are big-endian.
+func addConntrackStats(b []byte, to map[string]uint64) {
+	const genMsg = 4
+	if len(b) < genMsg {
+		return
+	}
+	attributes(b[genMsg:], func(typ uint16, v []byte) {
+		name := map[uint16]string{9: "insert_failed", 10: "drop", 11: "early_drop"}[typ] // CTA_STATS_*
+		if name != "" && len(v) >= 4 {
+			to[name] += uint64(binary.BigEndian.Uint32(v))
+		}
+	})
 }
 
 // statSums reads a file of /proc/net/stat: a line of names, and then the numbers of

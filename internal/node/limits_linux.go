@@ -81,6 +81,11 @@ func (v linuxNetns) neighbours(family uint8, each func(neighbour)) error {
 	})
 }
 
+func (v linuxNetns) conntrack(each func([]byte)) error {
+	const statsCPU = 1<<8 | 4 // NFNL_SUBSYS_CTNETLINK, IPCTNL_MSG_CT_GET_STATS_CPU
+	return v.dump(unix.NETLINK_NETFILTER, statsCPU, make([]byte, 4), each)
+}
+
 // dump asks a netlink family for all that it has of one kind.
 func (v linuxNetns) dump(proto int, typ uint16, req []byte, each func([]byte)) error {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, proto)

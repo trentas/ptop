@@ -861,7 +861,7 @@ each ceiling is held to was read in the kernel's source, 5.10 to 7.4:
 
 | Resource | Scope | What is easy to get wrong |
 |---|---|---|
-| connections tracked | network namespace | One `nf_conntrack_max`, and each namespace's count is compared with it alone. Their sum means nothing. 0 is no ceiling before 7.0. |
+| connections tracked | network namespace | One `nf_conntrack_max`, and each namespace's count is compared with it alone. Their sum means nothing. 0 is no ceiling before 7.0. `/proc/net/stat/nf_conntrack` is a build option (`CONFIG_NF_CONNTRACK_PROCFS`): without it the drops come from ctnetlink. |
 | neighbours | the machine, to 7.3; each namespace from 7.4 | `gc_thresh3` is compared with the entries that can be thrown away: not permanent, learned by a control plane or validated by one. `ip neigh` lists more. |
 | ports | (source, destination, its port) in a namespace | `ip_local_port_range` without the reserved ones. One destination can be out of ports while the rest have them all. |
 | accept queue | listener | It is full past the backlog, so it holds one more. |
