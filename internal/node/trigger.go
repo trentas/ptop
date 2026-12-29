@@ -113,8 +113,10 @@ func (a *armed) waits(at time.Time, last time.Duration) bool {
 	return !a.exhausted() && at.After(a.at) && !at.Before(a.next) && at.Before(a.expires) && (last == 0 || last > a.counted)
 }
 
+// matches asks for the kind first: every event of the machine is held against every
+// trigger, and most are of another kind.
 func (a *armed) matches(ev *pb.NodeEvent, at time.Time, last time.Duration) bool {
-	return a.waits(at, last) && slices.Contains(a.kinds, ev.Kind) && a.mine(ev.Owner) && a.cond(ev)
+	return slices.Contains(a.kinds, ev.Kind) && a.waits(at, last) && a.mine(ev.Owner) && a.cond(ev)
 }
 
 // unknownField names a field of m this ptop does not know. A client that sets

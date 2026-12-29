@@ -122,9 +122,28 @@ func TestALoadAboutTheHardStopGoesOneThenTheRest(t *testing.T) {
 		}
 		return 1
 	})
-	want := []move{{9, 1, soft}, {12, 2, hard}}
+	want := []move{{9, 1, soft}, {11, 2, hard}}
 	if !slices.Equal(moves, want) {
 		t.Errorf("%v, want %v", moves, want)
+	}
+}
+
+// A connection storm is nine times the budget, and spends the burst in two readings.
+// The hard stop still comes at the third: the unit that went first did not end it.
+func TestAStormMeetsTheHardStop(t *testing.T) {
+	g := newGovernor(Budget{MaxCPUPct: 5}.withDefaults(), 6, 5, time.Unix(0, 0))
+	moves, avg := drive(g, 60, func(_, level int) float64 {
+		if level < 5 {
+			return 47
+		}
+		return 1
+	})
+	// The connections come back once the excess is paid for, and meet it again.
+	if want := []move{{2, 1, soft}, {3, 5, hard}, {35, 4, 0}, {37, 5, soft}}; !slices.Equal(moves, want) {
+		t.Errorf("%v, want %v", moves, want)
+	}
+	if avg > 5 {
+		t.Errorf("%.1f%% over the minute, budget 5%%", avg)
 	}
 }
 

@@ -195,7 +195,9 @@ func (g *governor) observe(now time.Time, pct float64, dt time.Duration) (level 
 		g.shed(now, max(g.hard, g.level+1))
 		return g.level, pb.NodeShedReason_NODE_SHED_REASON_HARD_STOP
 	case g.debt > g.mark+burst && g.level < g.units:
+		over := g.over
 		g.shed(now, g.level+1)
+		g.over = over // or a load that spends the burst in two readings never meets the hard stop
 		return g.level, pb.NodeShedReason_NODE_SHED_REASON_BUDGET
 	case g.level > 0 && g.debt == 0 && now.Sub(g.changed) >= g.off && g.quiet():
 		g.move(now, g.level-1)
