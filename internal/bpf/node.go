@@ -47,6 +47,7 @@ type NodeOptions struct {
 // (#214) and what failed (#234), with no target.
 type NodeTracer struct {
 	coll  *ebpf.Collection
+	spec  *ebpf.CollectionSpec // coll's
 	opts  NodeOptions
 	mu    sync.Mutex // links and on: the budget detaches and attaches while Next reads
 	links map[NodeHook]link.Link
@@ -87,6 +88,9 @@ var nodeHooks = []nodeHook{
 	{NodeHookConfig, "handle_node_config", "", "", "no replacement of a ConfigMap or a Secret is seen", false},
 	{NodeHookOverflow, "handle_node_syn", "", "", "no accept queue is seen to overflow", false},
 	{NodeHookNoListener, "handle_node_refused", "", "", "no connect to a port nobody listens on is seen", false},
+	{NodeHookConntrackFull, "handle_node_conntrack_full", "", "", "no full conntrack table is seen", false},
+	{NodeHookForkRefused, "handle_node_fork_refused", "", "", "no fork refused at pids.max is seen", false},
+	{NodeHookFDRefused, "handle_node_fd_refused", "", "", "no descriptor refused is seen", false},
 	{NodeHookSynack, "handle_node_synack", "tcp", "tcp_retransmit_synack", "no handshake is seen to stop halfway", false},
 }
 
@@ -179,8 +183,14 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			}
 		}
 	}
+	later := map[string]string{} // by program: the module it waits for is not there
 	for i, ap := range points {
 		if v := view.check(ap); v.Refused != "" {
+			if ap.Module != "" && v.Refused == ap.Module+notLoaded {
+				later[ap.Program] = v.Refused
+				t.refused[nodeHookOf(ap.Program).hook] = v.Refused
+				continue
+			}
 			delete(spec.Programs, ap.Program)
 			points[i].Program = ""
 			gap(nodeHookOf(ap.Program), v.Point(), v.Refused, v.Refused == noSuchEvent)
@@ -215,7 +225,7 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 	if err != nil {
 		return nil, kprobeLoadError("load node collection", err)
 	}
-	t.coll = coll
+	t.coll, t.spec = coll, spec
 
 	attached := 0
 	for _, h := range nodeHooks {
@@ -224,6 +234,10 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 		}
 		hooks := slices.DeleteFunc(h.hooks(), func(h NodeHook) bool { return !opts.wanted(h) })
 		if len(hooks) == 0 {
+			continue
+		}
+		if why, ok := later[h.prog]; ok { // and until then there is none to miss
+			t.missing[h.hook] = why
 			continue
 		}
 		var err error
@@ -248,11 +262,17 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			what = "full accept queues"
 		case NodeHookNoListener:
 			what = "connects to a port nobody listens on"
+		case NodeHookConntrackFull:
+			what = "full conntrack tables"
+		case NodeHookForkRefused:
+			what = "forks refused at pids.max"
+		case NodeHookFDRefused:
+			what = "refused descriptors"
 		}
 		for _, ap := range points {
-			if slices.Contains(h.progs(), ap.Program) && ap.Kind == AttachKindKprobe {
+			if slices.Contains(h.progs(), ap.Program) && ap.Kind.atFunction() {
 				for _, g := range view.check(ap).Gaps {
-					t.Gaps = append(t.Gaps, what+", at a kprobe on "+ap.Name+": "+g)
+					t.Gaps = append(t.Gaps, what+", at a "+string(ap.Kind)+" on "+ap.Name+": "+g)
 				}
 			}
 		}
@@ -290,15 +310,54 @@ func checkNodeRecord(prog *ebpf.ProgramSpec, view kernelView) string {
 	return checkRelocated(c.ctx, view.btf)
 }
 
-// AttachLate attaches ext4's hook once ext4 is loaded, which its first mount
-// does where it is a module. It returns the hooks it attached.
-func (t *NodeTracer) AttachLate() []NodeHook {
-	const hook = NodeHookFSError
+// AttachLate attaches the hooks whose code was not in the kernel yet: ext4's, loaded
+// by its first mount where it is a module, and nf_conntrack's, by the first rule that
+// needs it. It returns the ones it attached.
+func (t *NodeTracer) AttachLate() (out []NodeHook) {
+	for _, hook := range []NodeHook{NodeHookFSError, NodeHookConntrackFull} {
+		if t.attachLate(hook) {
+			out = append(out, hook)
+		}
+	}
+	return out
+}
+
+func (t *NodeTracer) attachLate(hook NodeHook) bool {
+	prog := hookEntry(hook).prog
+	ap, _ := attachPointFor(prog)
 	t.mu.Lock()
-	late := t.missing[hook] != "" && t.opts.wanted(hook) && t.coll.Programs[hookEntry(hook).prog] != nil
+	late := t.missing[hook] != "" && t.opts.wanted(hook) && t.coll.Programs[prog] != nil &&
+		(ap.Module == "" || t.missing[hook] == ap.Module+notLoaded)
 	t.mu.Unlock()
-	if !late || t.Attach(hook) != nil {
-		return nil
+	if !late {
+		return false
+	}
+	if ap.Module != "" {
+		if _, err := os.Stat("/sys/module/" + ap.Module); err != nil {
+			return false
+		}
+		// Its types can be read now, once.
+		why := ""
+		if view, err := loadKernelView([]attachPoint{ap}); err != nil {
+			why = err.Error()
+		} else {
+			why = view.check(ap).Refused
+		}
+		if why == "" {
+			if err := t.Attach(hook); err != nil {
+				why = err.Error()
+			}
+		}
+		if why != "" {
+			t.mu.Lock()
+			t.missing = maps.Clone(t.missing)
+			t.missing[hook] = fmt.Sprintf("kprobe %s not attached (%s)", ap.Name, why)
+			t.refused[hook] = t.missing[hook]
+			t.mu.Unlock()
+			return false
+		}
+	} else if t.Attach(hook) != nil {
+		return false
 	}
 	t.mu.Lock()
 	t.missing = maps.Clone(t.missing)
@@ -308,9 +367,9 @@ func (t *NodeTracer) AttachLate() []NodeHook {
 	t.mu.Unlock()
 	if !wanted { // the class went off meanwhile
 		t.Detach(hook)
-		return nil
+		return false
 	}
-	return []NodeHook{hook}
+	return true
 }
 
 // openDNS loads the DNS lane and, when the failures are wanted, attaches it.
@@ -389,6 +448,8 @@ func hookEntry(hook NodeHook) nodeHook {
 
 // Attach puts a hook back that Detach took off. One that is on stays.
 func (t *NodeTracer) Attach(hook NodeHook) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	var h nodeHook
 	var prog *ebpf.Program
 	if hook != NodeHookDNS && hook != NodeHookSyscalls {
@@ -397,8 +458,6 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 			return errors.New(h.prog + " was not loaded")
 		}
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.links == nil {
 		return errors.New("node tracer closed")
 	}
@@ -446,7 +505,7 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 		}
 		l = &all
 	default:
-		l, err = link.AttachTracing(link.TracingOptions{Program: prog})
+		l, err = attachTracing(t.coll, t.spec, h.prog)
 	}
 	if err == nil {
 		t.links[h.hook], t.on[hook] = l, true
@@ -648,7 +707,6 @@ func (t *NodeTracer) Skipped() map[NodeHook]uint64 {
 	out := map[NodeHook]uint64{}
 	t.mu.Lock()
 	opts := t.opts
-	t.mu.Unlock()
 	for _, h := range nodeHooks {
 		var skipped uint64
 		for _, name := range h.progs() {
@@ -667,6 +725,7 @@ func (t *NodeTracer) Skipped() map[NodeHook]uint64 {
 	if n := t.dns.skipped(); n > 0 && opts.wanted(NodeHookDNS) {
 		out[NodeHookDNS] = n
 	}
+	t.mu.Unlock()
 	if n := t.syscalls().skipped(); n > 0 && opts.wanted(NodeHookSyscalls) {
 		out[NodeHookSyscalls] = n
 	}

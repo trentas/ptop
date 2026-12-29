@@ -268,15 +268,21 @@ func TestReadKallsyms(t *testing.T) {
 0000000000000000 t tcp_sendmsg.part.1	[some_module]
 0000000000000000 t tcp_sendmsg_locked
 0000000000000000 t tcp_reset.isra.3
+0000000000000000 t early_drop	[nf_conntrack]
+0000000000000000 t alloc_fd	[some_module]
 `
 	got, err := readKallsyms(strings.NewReader(listing), map[string]bool{
-		"tcp_sendmsg": true, "tcp_cleanup_rbuf": true, "tcp_reset": true, "tcp_retransmit_skb": true})
+		"tcp_sendmsg": true, "tcp_cleanup_rbuf": true, "tcp_reset": true, "tcp_retransmit_skb": true,
+		"early_drop": true, "alloc_fd": true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	check := func(name string, plain bool, clones ...string) {
 		t.Helper()
 		st := got[name]
+		if st == nil {
+			st = &symState{}
+		}
 		if st.plain != plain || strings.Join(st.clones, ",") != strings.Join(clones, ",") {
 			t.Errorf("%s: plain %v clones %v, want plain %v clones %v", name, st.plain, st.clones, plain, clones)
 		}
@@ -287,6 +293,42 @@ func TestReadKallsyms(t *testing.T) {
 	check("tcp_cleanup_rbuf", true, "tcp_cleanup_rbuf.constprop.0.isra.0", "tcp_cleanup_rbuf.isra.0")
 	check("tcp_reset", false, "tcp_reset.isra.3")
 	check("tcp_retransmit_skb", false)
+	// But for a point that is in a module, of that module.
+	check("early_drop", true)
+	check("alloc_fd", false)
+}
+
+// A point in a module waits for it, and is then checked as any other.
+func TestAttachCheckOfAModule(t *testing.T) {
+	ap := point(t, "handle_node_conntrack_full")
+	v := kernelView{btf: kernel73().spec(t), syms: syms("early_drop")}
+	if got := v.check(ap); got.Refused != "nf_conntrack is not loaded" || got.Refused != ap.Module+notLoaded {
+		t.Errorf("with no module: %q", got.Refused)
+	}
+	v.module = func(string) (*btf.Spec, error) { return nil, os.ErrPermission }
+	if got := v.check(ap); !strings.Contains(got.Refused, "could not be read from the BTF of nf_conntrack") {
+		t.Errorf("a module that cannot be read: %q", got.Refused)
+	}
+	net := btf.FuncParam{Name: "net", Type: ptr(&btf.Struct{Name: "net", Size: 8})}
+	for _, c := range []struct {
+		what   string
+		first  btf.FuncParam
+		refuse bool
+	}{
+		{"its prototype", net, false},
+		{"another", btf.FuncParam{Name: "hash", Type: tInt}, true},
+	} {
+		v.module = func(name string) (*btf.Spec, error) {
+			return (&fakeKernel{}).fn("early_drop", c.first, btf.FuncParam{Name: "hash", Type: tInt}).spec(t), nil
+		}
+		if got := v.check(ap); (got.Refused != "") != c.refuse {
+			t.Errorf("%s: %q", c.what, got.Refused)
+		}
+	}
+	// Built in, it is in the kernel's own.
+	if got := (kernelView{btf: (&fakeKernel{}).fn("early_drop", net).spec(t), syms: syms("early_drop")}).check(ap); got.Refused != "" {
+		t.Errorf("built in: %q", got.Refused)
+	}
 }
 
 func TestAttachOutlookCoverage(t *testing.T) {

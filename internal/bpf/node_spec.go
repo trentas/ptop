@@ -55,7 +55,13 @@ const (
 	NodeHandshakeLate  NodeKind = 22
 	NodeNoListener     NodeKind = 23
 
-	nodeKinds = 24 // node.bpf.c's
+	// What the kernel refused at a ceiling (#231), only ever counted.
+	NodePortsExhausted NodeKind = 24
+	NodeConntrackFull  NodeKind = 25
+	NodeForkRefused    NodeKind = 26
+	NodeFDRefused      NodeKind = 27
+
+	nodeKinds = 28 // node.bpf.c's
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -109,6 +115,14 @@ func (k NodeKind) String() string {
 		return "handshake_late"
 	case NodeNoListener:
 		return "no_listener"
+	case NodePortsExhausted:
+		return "ports_exhausted"
+	case NodeConntrackFull:
+		return "conntrack_full"
+	case NodeForkRefused:
+		return "fork_refused"
+	case NodeFDRefused:
+		return "fd_refused"
 	}
 	return fmt.Sprintf("kind_%d", uint32(k))
 }
@@ -218,6 +232,8 @@ type NodeAggregate struct {
 
 	Listener NodeListenerCount
 
+	Limit NodeLimitCount
+
 	Syscall NodeSyscallCount
 	// SyscallOmitted, above 0, makes this row the calls of so many kinds
 	// together: ptop's, not the kernel's, and Syscall.Number is their verdict.
@@ -262,6 +278,16 @@ type NodeListenerCount struct {
 	Client NodeClient
 }
 
+// NodeLimitCount is of what was refused at a ceiling. Of a NodePortsExhausted, the
+// aggregate's Peer is where to.
+type NodeLimitCount struct {
+	Netns uint32 // of a NodeConntrackFull, which has no cgroup
+	// Of a NodeForkRefused: the cgroup at its limit, the one that forked or one
+	// above. 0: not told.
+	CgroupID uint64
+	Comm     string // the process that was refused a fork or a descriptor
+}
+
 // NodeClient is where a client is. Mirrors FROM_* in node.bpf.c.
 type NodeClient uint32
 
@@ -296,6 +322,12 @@ func (k nodeAggKey) aggregate(v nodeAggVal, every time.Duration) NodeAggregate {
 		a.Listener = NodeListenerCount{Port: uint16(k.Port), Answered: k.B == 1}
 	case NodeNoListener:
 		a.Listener = NodeListenerCount{Port: uint16(k.Port), Netns: k.A, Client: NodeClient(k.B)}
+	case NodePortsExhausted:
+		a.Peer = netip.AddrPortFrom(nodeAddr(k.Family, k.Peer[:]), uint16(k.Port))
+	case NodeConntrackFull:
+		a.Limit.Netns = k.A
+	case NodeForkRefused, NodeFDRefused:
+		a.Limit = NodeLimitCount{CgroupID: uint64(k.B)<<32 | uint64(k.A), Comm: cstr(k.Peer[:])}
 	case NodeBlockError:
 		a.Host.Device, a.Errno, a.Host.Op = NodeDevice(k.A), int32(k.B), byte(k.C)
 	case NodeFSError:
@@ -429,6 +461,11 @@ const (
 	NodeHookSynack
 	// NodeHookNoListener is two programs, for IPv4 and IPv6.
 	NodeHookNoListener
+	// What is refused at a ceiling (#231). The ports have no hook of their own: they
+	// are NodeHookTCPFailures'.
+	NodeHookConntrackFull // in a module, which can be loaded later
+	NodeHookForkRefused   // on every fork
+	NodeHookFDRefused     // on every descriptor the machine gives
 )
 
 // NodeCost is what the programs have cost since the attach: every run

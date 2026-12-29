@@ -107,6 +107,10 @@ const (
 	argMsghdrPtr
 	// argDentryPtr: a pointer to struct dentry (#245).
 	argDentryPtr
+	// argNetPtr: a pointer to struct net (#231).
+	argNetPtr
+	// argCSSSetPtr: a pointer to struct css_set (#231).
+	argCSSSetPtr
 )
 
 // argStructs is the struct each pointer kind points to.
@@ -121,6 +125,9 @@ var argStructs = map[argKind]string{
 	argSiginfoPtr: "kernel_siginfo",
 	argMsghdrPtr:  "msghdr",
 	argDentryPtr:  "dentry",
+
+	argNetPtr:    "net",
+	argCSSSetPtr: "css_set",
 }
 
 func (k argKind) String() string {
@@ -155,6 +162,9 @@ type attachPoint struct {
 	Name      string // the function, or the event without its group
 	Group     string // an event's group ("tcp"); empty for a function
 	Program   string // the program in the object
+	// Module has the function where it is not built into the kernel. It can be loaded
+	// after ptop starts.
+	Module string
 	// Lane says when the point is used, for --caps: "" for always.
 	Lane string
 	// Required: the probe fails without this point, rather than running with a
@@ -231,6 +241,13 @@ var attachPoints = []attachPoint{
 		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 1, Name: "skb", Kind: argSkbPtr}}},
 	{Collector: "node", Kind: AttachKindKprobe, Name: "tcp_v6_send_reset", Program: "handle_node_refused6", Lane: nodeLaneName,
 		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 1, Name: "skb", Kind: argSkbPtr}}},
+	{Collector: "node", Kind: AttachKindKprobe, Name: "early_drop", Module: "nf_conntrack", Program: "handle_node_conntrack_full", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "net", Kind: argNetPtr}}},
+	{Collector: "node", Kind: AttachKindFexit, Name: "pids_can_fork", Program: "handle_node_fork_refused", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "task", Kind: argTaskPtr}, {Index: 1, Name: "cset", Kind: argCSSSetPtr}}},
+	// The program reads the return value past three arguments: 5.10's has two.
+	{Collector: "node", Kind: AttachKindFexit, Name: "alloc_fd", Program: "handle_node_fd_refused", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "start", Kind: argInt}, {Index: 1, Name: "end", Kind: argInt}, {Index: 2, Name: "flags", Kind: argInt}}},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udp_sendmsg", Program: "handle_node_dns_send", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udpv6_sendmsg", Program: "handle_node_dns_send6", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFexit, Name: "udp_recvmsg", Program: "handle_node_dns_recv", Lane: nodeLaneName, Args: udpMessageArgs},
@@ -310,6 +327,8 @@ type kernelView struct {
 	syms map[string]*symState
 	// symsErr is why kallsyms could not be read.
 	symsErr error
+	// module reads a loaded module's BTF. Nil: none is.
+	module func(name string) (*btf.Spec, error)
 }
 
 type symState struct {
@@ -336,8 +355,8 @@ func readKallsyms(r io.Reader, want map[string]bool) (map[string]*symState, erro
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
-		if len(f) != 3 { // a fourth field is [module]
-			continue
+		if len(f) != 3 && (len(f) != 4 || f[3] != "["+moduleOf(f[2])+"]") {
+			continue // a module's, and no point's
 		}
 		if f[1] != "t" && f[1] != "T" {
 			continue
@@ -364,6 +383,16 @@ func readKallsyms(r io.Reader, want map[string]bool) (map[string]*symState, erro
 	return out, nil
 }
 
+// moduleOf is the module that has a function some point is at, where it is one.
+func moduleOf(function string) string {
+	for _, ap := range attachPoints {
+		if ap.Kind.atFunction() && ap.Name == function {
+			return ap.Module
+		}
+	}
+	return ""
+}
+
 // kallsymsPath is read by the checks; a test points it elsewhere.
 var kallsymsPath = "/proc/kallsyms"
 
@@ -379,7 +408,7 @@ func loadKernelView(points []attachPoint) (kernelView, error) {
 	if err != nil {
 		return kernelView{}, fmt.Errorf("load the kernel's BTF: %w", err)
 	}
-	v := kernelView{btf: spec, cache: cache}
+	v := kernelView{btf: spec, cache: cache, module: cache.Module}
 	v.readSyms(points)
 	return v, nil
 }
@@ -481,6 +510,19 @@ func (v kernelView) prototype(ap attachPoint) ([]btf.FuncParam, string) {
 				}
 			}
 		}
+		if len(protos) == 0 && ap.Module != "" {
+			var fn *btf.Func
+			switch mod, err := v.moduleTypes(ap.Module); {
+			case errors.Is(err, os.ErrNotExist):
+				return nil, ap.Module + notLoaded
+			case err != nil:
+				return nil, fmt.Sprintf("its prototype could not be read from the BTF of %s: %v", ap.Module, err)
+			case mod.TypeByName(ap.Name, &fn) == nil:
+				if fp, ok := fn.Type.(*btf.FuncProto); ok {
+					protos = append(protos, fp)
+				}
+			}
+		}
 		switch {
 		case len(protos) == 0:
 			return nil, "no prototype in the kernel's BTF, so the arguments the program reads cannot be checked " +
@@ -510,6 +552,16 @@ func (v kernelView) prototype(ap attachPoint) ([]btf.FuncParam, string) {
 	return nil, "unknown attach kind " + string(ap.Kind)
 }
 
+// notLoaded is why a point in a module is refused before the module is there.
+const notLoaded = " is not loaded"
+
+func (v kernelView) moduleTypes(name string) (*btf.Spec, error) {
+	if v.module == nil {
+		return nil, os.ErrNotExist
+	}
+	return v.module(name)
+}
+
 // sameParams reports whether every prototype has the same parameter types:
 // one function compiled into several units is the same function.
 func sameParams(protos []*btf.FuncProto) bool {
@@ -535,7 +587,7 @@ func matches(t btf.Type, k argKind) bool {
 		}
 		c, ok := btf.UnderlyingType(ptr.Target).(*btf.Int)
 		return ok && c.Size == 1
-	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argSkbPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr, argDentryPtr:
+	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argSkbPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr, argDentryPtr, argNetPtr, argCSSSetPtr:
 		want := argStructs[k]
 		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
 		if !ok {

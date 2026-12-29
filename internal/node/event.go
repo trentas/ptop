@@ -31,6 +31,10 @@ var eventKinds = map[bpf.NodeKind]pb.NodeEventKind{
 	bpf.NodeAcceptOverflow: pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT_OVERFLOW,
 	bpf.NodeHandshakeLate:  pb.NodeEventKind_NODE_EVENT_KIND_HANDSHAKE_LATE,
 	bpf.NodeNoListener:     pb.NodeEventKind_NODE_EVENT_KIND_NO_LISTENER,
+	bpf.NodePortsExhausted: pb.NodeEventKind_NODE_EVENT_KIND_PORTS_EXHAUSTED,
+	bpf.NodeConntrackFull:  pb.NodeEventKind_NODE_EVENT_KIND_CONNTRACK_FULL,
+	bpf.NodeForkRefused:    pb.NodeEventKind_NODE_EVENT_KIND_FORK_REFUSED,
+	bpf.NodeFDRefused:      pb.NodeEventKind_NODE_EVENT_KIND_FD_REFUSED,
 	bpf.NodeSyscallError:   pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR,
 }
 
@@ -140,6 +144,8 @@ func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Ti
 		ev.Detail = &pb.NodeEvent_Signal{Signal: signal(a.Signal, a.Signal.SenderPID)} // raised on itself
 	case bpf.NodeAcceptOverflow, bpf.NodeHandshakeLate, bpf.NodeNoListener:
 		ev.Detail = &pb.NodeEvent_Inbound{Inbound: &pb.NodeInbound{LocalPort: uint32(a.Listener.Port), ClientAnswered: a.Listener.Answered, Client: pb.NodeClient(a.Listener.Client)}}
+	case bpf.NodePortsExhausted, bpf.NodeConntrackFull, bpf.NodeForkRefused, bpf.NodeFDRefused:
+		ev.Detail = &pb.NodeEvent_LimitReached{LimitReached: limitReached(a, own)}
 	case bpf.NodeSyscallError:
 		ev.Detail = &pb.NodeEvent_SyscallError{SyscallError: syscallError(a)}
 	case bpf.NodeDNSFailure:
@@ -157,6 +163,25 @@ func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Ti
 		}}
 	}
 	return ev
+}
+
+// limitReached is what the kernel refused at a ceiling (#231).
+func limitReached(a bpf.NodeAggregate, own *owners) *pb.NodeLimitReached {
+	l := &pb.NodeLimitReached{Comm: utf8(a.Limit.Comm), NetworkNamespace: a.Limit.Netns}
+	switch a.Kind {
+	case bpf.NodePortsExhausted:
+		l.Resource, l.Remote = ports, a.Peer.String()
+	case bpf.NodeConntrackFull:
+		l.Resource = conntrack
+	case bpf.NodeFDRefused:
+		l.Resource = processFDs
+	case bpf.NodeForkRefused:
+		l.Resource = cgroupPIDs
+		if a.Limit.CgroupID != 0 {
+			l.LimitOwner = own.of(a.Limit.CgroupID)
+		}
+	}
+	return l
 }
 
 func exitStatus(status int32) *pb.ExitStatus {

@@ -137,7 +137,7 @@ an interval on the wire (`NodeShed`).
     had the connections off half the time.
   - Shed again soon after, the cooldown doubles, up to 16 minutes.
 - **The order** (`shedOrder`): failed syscalls, where they are on (#242), DNS (#237),
-  replaced volumes (#245), the rest of the failure class
+  replaced volumes (#245), the refused descriptors (#231), the rest of the failure class
   (#234), connections, credential changes, execs. A cgroup's creation is never
   shed: it fires once a container and names the rest. Nor are the machine's own
   events (#239).
@@ -275,8 +275,8 @@ counts.
   - Whether the pod read it again is target mode's to say (`io.md`).
 - **Kinds nobody records yet are listed** (failed syscalls, accept overflows),
   so their absence is not read as nothing.
-- **It goes first** when the budget is spent (DNS, the replaced volumes, then the
-  rest of it), before the security core. Each unit
+- **It goes first** when the budget is spent (DNS, the replaced volumes, the
+  refused descriptors, then the rest of it), before the security core. Each unit
   shed has let a burst through, so a flood's first minute can read a point or two
   over the budget: 6.8% in 60s and 4.4% in 200s
   (`bench/results/2026-12-24-aarch64-node-failures.txt`).
@@ -889,7 +889,8 @@ each ceiling is held to was read in the kernel's source, 5.10 to 7.4:
 - **What it cannot say:** inotify watches and instances, whose count by user is in the
   kernel alone; ports a socket narrowed for itself (`IP_LOCAL_PORT_RANGE`), those of
   UDP and those taken by `bind()` with no connection; which workload has each tracked
-  connection; and what was reached and left between two readings, except by `counters`.
+  connection; and what was reached and left between two readings, except by `counters`
+  and by the events below.
 
 **Cost:** none until asked. With nothing on the machine 4ms, with 1,100 processes and
 101 namespaces 44ms, and with 50,000 connections too 78ms
@@ -950,3 +951,73 @@ fires. Each rule undone fails it, the last two in the unit tests:
 - the workload not looked at: the other pod's 60 of 60 fires;
 - the page cache left in: 950 of 1,000 fires with 800 of it cache;
 - the ceiling's owner put on the event: a capture would be of every pod.
+
+### What the kernel refused at a ceiling (#231)
+
+A level says how near a ceiling is. These events say it was reached, and what it cost,
+with nobody having asked before. All are of the failure class, on by default, and
+counted by interval. A full accept queue is `accept_overflow`, above.
+
+| Kind | Hook | Whose, and what it says |
+|---|---|---|
+| `ports_exhausted` | `sock:inet_sock_set_state`, already there | the socket's cgroup; the destination |
+| `conntrack_full` | kprobe on `early_drop`, in `nf_conntrack` | the pod whose network namespace it is |
+| `fork_refused` | fexit on `pids_can_fork` | the child's cgroup, the process's name, and the cgroup whose `pids.max` it was |
+| `fd_refused` | fexit on `alloc_fd` | the cgroup and the process's name |
+
+- **A connect with no port left goes from `SYN_SENT` to `CLOSE` with no local port.** The
+  kernel moves the socket first and looks for a port after. It leaves no errno in the
+  socket, and until this the failure was counted as a connection its owner had
+  `abandoned`. One bound to a port beforehand has it, and still reads `abandoned`.
+- **`early_drop` runs only past `nf_conntrack_max`.** It throws out a connection that had
+  no reply, or else the packet is dropped. The event says the table was full, and
+  `ReadLimits` has the kernel's counter of each.
+  - `nf_conntrack` can be loaded after ptop starts, by the first rule that needs it. The
+    hook goes on within a second of that. Until then the kind is
+    `UNSUPPORTED_KERNEL: nf_conntrack is not loaded`, and a window that began before
+    the hook is `NOT_COVERED`.
+- **The refused fork is read from the controller's own return.** Two other ways are wrong
+  or say less:
+  - `cgroup_file_notify` on `pids.events` runs only for a refusal, and looks free. A timer
+    of the kernel's repeats it when two come within 10ms, over whatever process is
+    running then: on 6.12 a fifth refusal of four was read so.
+  - `pids.events` is the forking cgroup's before 6.11 and the limiting one's since.
+- **Whose limit it was** is the lowest cgroup at its `pids.max`, from the child's up, read
+  as the refusal returns. Where a task ended in between there may be none, and none is
+  told. It looks 16 levels up.
+- **The child's cgroup, not the caller's:** a container's runtime starts a process in the
+  pod's cgroup with `clone3()`, and the refusal is the pod's.
+- **The name is the process's**, and not the thread's that asked.
+- **The descriptors have a unit of their own in the budget.** `alloc_fd` has no path of its
+  own for a refusal, so the hook runs for every descriptor given on the machine. It is
+  shed before the other failures.
+- **Not told:** a fork refused by `RLIMIT_NPROC`, `threads-max` or `pid_max`; a file
+  refused by `fs.file-max`, for which the kernel has no cheap point and which systemd
+  sets out of reach; a full neighbour table; a `dup2()` past the limit, which is `EBADF`.
+  An arm64 kernel with no trampolines (before 6.4 or so) and one built without the pids
+  controller say that they miss the last two rows.
+
+**Cost:** 12ns for each descriptor given on the machine, 190 to 202ns for a `dup()` and its
+`close()`: at 100,000 a second, 0.1% of a core. A program started costs no more than the
+runs differ by. The other two run only as a ceiling is reached
+([raw data](../../bench/results/2026-12-28-x86_64-node-limit-reached-cost.txt)).
+
+The `nodereached` case has two pods that are refused a planted number of times, by the
+errno each got: connects to an IPv4 and an IPv6 destination, descriptors by four calls,
+forks at the container's limit and at the pod's, and starts in a full pod from outside.
+`memory.max` is reached too, and connects are given up on: neither may be counted.
+`nodelimits` fills a conntrack table, and the events have to equal the kernel's counters.
+On 7.3 (x86_64) nothing is skipped. 6.1, 6.12 and 7.4 pass with no conntrack rule to
+use, and 5.10 and 5.15 had no pids controller either. Each rule undone fails it:
+- a connect with no port left not told apart: 0 of 10, and 10 connections `abandoned`;
+- the port not looked at: 5 connects given up on read as out of ports;
+- the caller's cgroup for the child's: 4 of 7;
+- only the child's own limit looked at: the pod's is not told;
+- the thread's name for the process's: `a thread`;
+- any errno of `alloc_fd` taken: 119 of 11;
+- the namespace's owner not looked up: `UNRESOLVED`;
+- the module not waited for: `UNSUPPORTED_KERNEL`.
+
+A kernel that attaches a fexit program once (`kernel-compat.md`) could not have these back
+after a shed. `nodebudget` on 5.10 is what tells: with no copy loaded, the refused
+descriptors and all that comes back after them stay off.

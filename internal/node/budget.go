@@ -83,7 +83,8 @@ type shedUnit struct {
 // shedOrder is the order they go in. The failed syscalls' program, where it is on,
 // runs on every syscall. The failure class goes before the security core, and in it
 // the DNS lane first: it runs on every UDP datagram of the machine. The replaced
-// volumes' runs on every rename. Within the core, the first costs the most, by its
+// volumes' runs on every rename, and the refused descriptors' on every one given.
+// Within the core, the first costs the most, by its
 // rate, and says the least of each event. A cgroup's creation is never shed: it fires once a
 // container, and names everything else. Nor are the machine's own events: a
 // failure makes them, and a machine in trouble is when they are wanted.
@@ -91,7 +92,9 @@ var shedOrder = []shedUnit{
 	{name: "syscall errors", hooks: []bpf.NodeHook{bpf.NodeHookSyscalls}},
 	{name: "DNS", hooks: []bpf.NodeHook{bpf.NodeHookDNS}},
 	{name: "replaced volumes", hooks: []bpf.NodeHook{bpf.NodeHookConfig}},
-	{name: "failures", hooks: []bpf.NodeHook{bpf.NodeHookExit, bpf.NodeHookSignal, bpf.NodeHookOOM, bpf.NodeHookTCPFailures, bpf.NodeHookOverflow, bpf.NodeHookSynack, bpf.NodeHookNoListener}},
+	{name: "refused descriptors", hooks: []bpf.NodeHook{bpf.NodeHookFDRefused}},
+	{name: "failures", hooks: []bpf.NodeHook{bpf.NodeHookExit, bpf.NodeHookSignal, bpf.NodeHookOOM, bpf.NodeHookTCPFailures, bpf.NodeHookOverflow, bpf.NodeHookSynack, bpf.NodeHookNoListener,
+		bpf.NodeHookConntrackFull, bpf.NodeHookForkRefused}},
 	{name: "connections", hooks: []bpf.NodeHook{bpf.NodeHookTCP}},
 	{name: "credential changes", hooks: []bpf.NodeHook{bpf.NodeHookCred}},
 	{name: "execs", hooks: []bpf.NodeHook{bpf.NodeHookExec}},

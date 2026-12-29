@@ -241,6 +241,9 @@ func (v *window) status(i kindInfo) (pb.NodeCountAbsence, string) {
 	if why, gone := v.missing[i.hook]; gone {
 		return unsupported, why
 	}
+	if since := v.hostSince[i.hook]; v.from.Before(since) {
+		return notCovered, "it has been watched since " + v.clock.wall(since).UTC().Format(time.RFC3339)
+	}
 	if why, detail := v.held(i.class); why != whole {
 		return why, detail
 	}

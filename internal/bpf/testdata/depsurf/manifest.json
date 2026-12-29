@@ -38,10 +38,13 @@
     "tp_btf/tcp_send_reset"
   ],
   "functions": [
+    "alloc_fd",
     "commit_creds",
     "d_move",
     "do_adjtimex",
     "do_settimeofday64",
+    "early_drop",
+    "pids_can_fork",
     "tcp_cleanup_rbuf",
     "tcp_conn_request",
     "tcp_sendmsg",

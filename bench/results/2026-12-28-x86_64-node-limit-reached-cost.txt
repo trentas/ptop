@@ -1,0 +1,28 @@
+What the refusals at a ceiling cost in node mode (#231)
+2026-12-28, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5
+
+Two of the hooks run where nothing is refused: handle_node_fd_refused on every descriptor
+given, and handle_node_fork_refused on every fork and new thread. The loads are the worst
+case of each, from bench/nodeload: a dup() and a close() of it (fd), and a program started
+(exec). Three arms: no ptop, ptop of the commit before these hooks, and ptop with them,
+as `ptop --node --node-max-cpu 1000 --node-max-memory 1024`. Six rounds of the three, in an
+order that turns, and in each six runs of 500,000 fd and 300 exec, on one CPU, with
+nothing else running on the host. The CPU time of an operation, in ns, of the 36 runs.
+
+load  arm              min      q1  median      q3
+fd    none              185     187     189     190
+fd    before            185     189     190     193
+fd    with the hooks    198     201     202     204
+exec  none           159427  162587  165690  170960
+exec  before         161797  165917  169150  172247
+exec  with the hooks 160603  164767  167047  170660
+
+The programs by the kernel's statistics (bench/probecost), the fd load for the first and
+the exec load for the second. Its timing is in the ns/run, so the difference above is
+the better figure for a descriptor.
+program                   type        runs/s    ns/run   % of a core
+handle_node_fd_refused    Tracing    4239447        21        8.807%
+handle_node_fork_refused  Tracing       3711        47        0.017%
+
+The other two cost nothing until a ceiling is reached: ports_exhausted is a branch in a
+program that was there, and early_drop runs for a full conntrack table alone.

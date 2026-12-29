@@ -64,7 +64,12 @@ char LICENSE[] SEC("license") = "GPL";
 #define NODE_ACCEPT_OVERFLOW 21
 #define NODE_HANDSHAKE_LATE  22
 #define NODE_NO_LISTENER     23
-#define NODE_KINDS           24
+// What the kernel refused at a ceiling (#231), only ever counted.
+#define NODE_PORTS_EXHAUSTED 24
+#define NODE_CONNTRACK_FULL  25
+#define NODE_FORK_REFUSED    26
+#define NODE_FD_REFUSED      27
+#define NODE_KINDS           28
 
 #define NODE_F_TTY        (1u << 0) // the process has a controlling terminal
 #define NODE_F_UNLINKED   (1u << 1) // the executed file has no name left (memfd, deleted)
@@ -82,6 +87,8 @@ char LICENSE[] SEC("license") = "GPL";
 #define TCP_SYN_RECV    3
 #define TCP_CLOSE       7
 
+#define EAGAIN     11
+#define EMFILE     24
 #define EPIPE      32
 #define ECONNRESET 104
 
@@ -222,7 +229,8 @@ struct agg_key {
     __u32 a;
     // signal: si_code; connections: 1 in the handshake; block errors: errno;
     // machine checks: the bank; a listener's: 1 once the client had answered;
-    // no listener: where the client is, and a: the network namespace
+    // no listener: where the client is, and a: the network namespace, as of a full
+    // conntrack table; a refused fork: a and b are the cgroup at its limit
     __u32 b;
     // signal: result; block errors: the operation's letter; machine checks: 1
     // for one that was not corrected
@@ -230,7 +238,7 @@ struct agg_key {
     __u32 family; // of the peer; 0: none
     __u32 port;   // the peer's, in the handshake: later it may be a client's own.
                   // A listener's own, whose peers have no row: a flood is one each
-    __u8  peer[16];
+    __u8  peer[16];       // of a refused fork or descriptor: the process's name
 };
 struct agg_val {
     __u64 count;
@@ -456,6 +464,12 @@ static __always_inline int tcp_failure(struct sock_set_state_args *ctx)
 {
     struct agg_key k = {};
     const struct sock___err *sk = ctx->skaddr; // outside the macro, which would relocate ctx too
+    // connect() moves the socket to SYN_SENT and only then looks for a local port.
+    // With none it goes back, and the kernel leaves no errno in it (#231).
+    if (ctx->oldstate == TCP_SYN_SENT && !ctx->sport) {
+        k.kind = NODE_PORTS_EXHAUSTED;
+        goto counted;
+    }
     k.a = BPF_CORE_READ(sk, sk_err);
     k.b = ctx->oldstate == TCP_SYN_SENT || ctx->oldstate == TCP_SYN_RECV;
     if (ctx->oldstate == TCP_SYN_SENT)
@@ -466,9 +480,10 @@ static __always_inline int tcp_failure(struct sock_set_state_args *ctx)
         k.kind = NODE_RESET;
     else
         k.kind = NODE_SOCK_ERROR;
+counted:
     k.cgroup_id = sock_cgroup_id(ctx->skaddr);
     k.family = ctx->family;
-    if (k.b)
+    if (k.b || k.kind == NODE_PORTS_EXHAUSTED)
         k.port = ctx->dport;
     if (ctx->family == AF_INET)
         __builtin_memcpy(k.peer, ctx->daddr, 4);
@@ -708,6 +723,97 @@ int BPF_KPROBE(handle_node_refused6, const void *sk, const struct sk_buff___in *
     __u64 t0 = cost_begin(NODE_NO_LISTENER);
     refused(sk, skb, 1);
     cost_end(NODE_NO_LISTENER, t0);
+    return 0;
+}
+
+struct net___ptop { struct { __u32 inum; } ns; } __attribute__((preserve_access_index));
+
+// early_drop runs only for a new connection past nf_conntrack_max. It throws out one
+// that had no reply, or else the packet is dropped: the table was full either way.
+SEC("kprobe/early_drop")
+int BPF_KPROBE(handle_node_conntrack_full, const struct net___ptop *net)
+{
+    __u64 t0 = cost_begin(NODE_CONNTRACK_FULL);
+    struct agg_key k = {.kind = NODE_CONNTRACK_FULL};
+    k.a = BPF_CORE_READ(net, ns.inum);
+    count(&k);
+    cost_end(NODE_CONNTRACK_FULL, t0);
+    return 0;
+}
+
+static __always_inline void refused_to_current(struct agg_key *k)
+{
+    struct task_struct___ptop *task = (void *)bpf_get_current_task();
+    BPF_CORE_READ_INTO(&k->peer, task, group_leader, comm); // a thread's own is one of many
+    count(k);
+}
+
+struct cgroup_subsys_state___ptop {
+    struct cgroup___ptop *cgroup;
+    struct cgroup_subsys_state___ptop *parent;
+} __attribute__((preserve_access_index));
+struct pids_cgroup___ptop {
+    struct cgroup_subsys_state___ptop css;
+    struct { long long counter; } counter, limit;
+} __attribute__((preserve_access_index));
+struct css_set___subsys { struct cgroup_subsys_state___ptop *subsys[1]; } __attribute__((preserve_access_index));
+enum cgroup_subsys_id___ptop { pids_cgrp_id___ptop };
+
+#define PIDS_LEVELS 16
+
+// The pids controller's word on every fork and new thread. The cgroup is the child's:
+// clone3() can start it in another. The kernel's own hint, a notification of pids.events,
+// is no use here: a timer can repeat it, over whoever is running then.
+static __always_inline void fork_refused(const struct css_set___ptop *set)
+{
+    struct agg_key k = {.kind = NODE_FORK_REFUSED};
+    if (!set) { // 5.15 and before, for a child that stays
+        const struct task_struct___ptop *task = (void *)bpf_get_current_task();
+        set = BPF_CORE_READ(task, cgroups);
+    }
+    k.cgroup_id = BPF_CORE_READ(set, dfl_cgrp, kn, id);
+    __u64 id = bpf_core_enum_value(enum cgroup_subsys_id___ptop, pids_cgrp_id___ptop);
+    const struct cgroup_subsys_state___ptop *css = 0;
+    bpf_probe_read_kernel(&css, sizeof(css), (void *)set + bpf_core_field_offset(struct css_set___subsys, subsys) + id * sizeof(css));
+    // Whose limit it was: the lowest that is at its own, as the kernel looked. By now a
+    // task of it can have ended, and then nobody's is told.
+    for (int i = 0; i < PIDS_LEVELS && css; i++) {
+        const struct cgroup_subsys_state___ptop *parent = BPF_CORE_READ(css, parent);
+        if (!parent) // the root has no limit
+            break;
+        const struct pids_cgroup___ptop *pids = (void *)css - bpf_core_field_offset(struct pids_cgroup___ptop, css);
+        if (BPF_CORE_READ(pids, counter.counter) >= BPF_CORE_READ(pids, limit.counter)) {
+            __u64 at = BPF_CORE_READ(css, cgroup, kn, id);
+            k.a = at;
+            k.b = at >> 32;
+            break;
+        }
+        css = parent;
+    }
+    refused_to_current(&k);
+}
+
+SEC("fexit/pids_can_fork")
+int BPF_PROG(handle_node_fork_refused, void *task, const struct css_set___ptop *cset, int ret)
+{
+    __u64 t0 = cost_begin(NODE_FORK_REFUSED);
+    if (ret == -EAGAIN)
+        fork_refused(cset);
+    cost_end(NODE_FORK_REFUSED, t0);
+    return 0;
+}
+
+// alloc_fd gives every descriptor there is. It has no path of its own for a refusal,
+// so this one runs for those it gives too.
+SEC("fexit/alloc_fd")
+int BPF_PROG(handle_node_fd_refused, unsigned int start, unsigned int end, unsigned int flags, int ret)
+{
+    __u64 t0 = cost_begin(NODE_FD_REFUSED);
+    if (ret == -EMFILE) {
+        struct agg_key k = {.kind = NODE_FD_REFUSED, .cgroup_id = bpf_get_current_cgroup_id()};
+        refused_to_current(&k);
+    }
+    cost_end(NODE_FD_REFUSED, t0);
     return 0;
 }
 

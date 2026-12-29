@@ -85,6 +85,21 @@ enum NodeEventKind {
   // The owner is the pod whose network namespace it was made to, and no container
   // of it is named.
   NODE_EVENT_KIND_NO_LISTENER = 20;
+  // What the kernel refused at a ceiling (#231), of the failure class, counted by
+  // interval. ReadLimits has the levels. An accept queue's is ACCEPT_OVERFLOW.
+  //
+  // A connect() with no local port left to its destination: EADDRNOTAVAIL. It is no
+  // CONNECT_FAILURE: nothing was sent.
+  NODE_EVENT_KIND_PORTS_EXHAUSTED = 22;
+  // A new connection when nf_conntrack_max were tracked in its network namespace. The
+  // kernel threw out one that had no reply yet, or dropped the packet. The owner is
+  // the pod whose namespace it is, as NO_LISTENER's.
+  NODE_EVENT_KIND_CONNTRACK_FULL = 23;
+  // A fork or a new thread refused by pids.max, of the cgroup or of one above it. One
+  // that RLIMIT_NPROC or kernel.threads-max refused is not told.
+  NODE_EVENT_KIND_FORK_REFUSED = 24;
+  // A new descriptor refused by RLIMIT_NOFILE: EMFILE.
+  NODE_EVENT_KIND_FD_REFUSED = 25;
 }
 
 // NodeAttribution is how much is known of whose an event is.
@@ -152,6 +167,7 @@ message NodeEvent {
     NodeSyscallError syscall_error = 18;
     NodeInbound inbound = 19;
     NodeLimitNear limit_near = 20;
+    NodeLimitReached limit_reached = 21;
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -667,8 +683,15 @@ message NodeFailureRow {
     // With no syscall: the calls past the kinds kept, by verdict.
     SyscallErrorStat syscall_error = 12;
     NodeInbound inbound = 13;
+    NodeLimitFields limit_reached = 14;
   }
   optional uint64 estimated = 11; // when only a part was followed
+}
+
+message NodeLimitFields {
+  NodeLimitResource resource = 1;
+  string comm = 2; // NodeLimitReached's
+  NodeAttribution limit_attribution = 3; // of its limit_owner
 }
 
 message NodeExitFields {
@@ -757,6 +780,18 @@ message NodeLimitNear {
   // Of the ceiling. Of CGROUP_MEMORY it is without reclaimable_bytes.
   double percent = 3;
   uint32 others = 4; // that were near at that look too, and not told before
+}
+
+// NodeLimitReached is what the kernel refused at a ceiling, by one process's name or
+// to one destination.
+message NodeLimitReached {
+  NodeLimitResource resource = 1;
+  string comm = 2; // of CGROUP_PIDS and PROCESS_FDS: the process's
+  string remote = 3; // of PORTS: ip:port
+  uint32 network_namespace = 4; // of CONNTRACK: its inode
+  // Of CGROUP_PIDS: whose pids.max it was, the event's owner or a cgroup above.
+  // Absent: none was at its limit any more as ptop looked.
+  NodeOwner limit_owner = 5;
 }
 
 // NodeConfigReplaced is a volume with a new payload. The event's owner is the
