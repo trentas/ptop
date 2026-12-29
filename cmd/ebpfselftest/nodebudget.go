@@ -219,13 +219,26 @@ func nodeBudgetRound(g *grader) (inTheWay string) {
 		}
 		reasons[s.Reason]++
 	}
-	want := []string{"DNS_FAILURE", "CONFIG_REPLACED", "EXIT", "CLEAN_EXIT", "SIGNAL", "OOM_KILL", "CONNECT_FAILURE", "RESET", "SOCK_ERROR", "ACCEPT_OVERFLOW", "HANDSHAKE_LATE", "NO_LISTENER", "CONNECT", "ACCEPT", "CRED_CHANGE"}
+	want := []string{"DNS_FAILURE", "CONFIG_REPLACED", "FD_REFUSED", "EXIT", "CLEAN_EXIT", "SIGNAL", "OOM_KILL", "CONNECT_FAILURE", "RESET", "SOCK_ERROR", "ACCEPT_OVERFLOW", "HANDSHAKE_LATE", "NO_LISTENER", "PORTS_EXHAUSTED", "CONNTRACK_FULL", "FORK_REFUSED", "CONNECT", "ACCEPT", "CRED_CHANGE"}
+	units := []string{"DNS", "replaced volumes", "refused descriptors", "failures", "connections", "credential changes"}
+	// Nothing is shed of what this kernel does not have: conntrack until it is loaded, or
+	// the pids controller.
+	if _, err := os.Stat("/sys/module/nf_conntrack"); err != nil {
+		want = slices.DeleteFunc(want, func(k string) bool { return k == "CONNTRACK_FULL" })
+	}
+	if strings.Contains(rec.Probe().Detail, "pids_can_fork not attached") {
+		want = slices.DeleteFunc(want, func(k string) bool { return k == "FORK_REFUSED" })
+	}
+	if strings.Contains(rec.Probe().Detail, "alloc_fd not attached") {
+		want = slices.DeleteFunc(want, func(k string) bool { return k == "FD_REFUSED" })
+		units = slices.Delete(units, 2, 3)
+	}
 	g.check(axis, "a flood over twice the budget sheds everything but the execs, at once",
 		slices.Equal(kinds, want) && reasons[pb.NodeShedReason_NODE_SHED_REASON_HARD_STOP] == len(h.Sheds),
 		fmt.Sprintf("%v, by the hard stop", want), fmt.Sprintf("%v, %v", kinds, reasons))
 	g.check(axis, "a window that overlaps it says so", !h.Complete && h.Probe.State == pb.ProbeState_PROBE_STATE_PARTIAL &&
-		strings.Contains(h.Probe.Detail, "DNS, replaced volumes, failures, connections, credential changes"),
-		"incomplete, partial, naming the five", fmt.Sprintf("complete %v, %v: %s", h.Complete, h.Probe.State, h.Probe.Detail))
+		strings.Contains(h.Probe.Detail, strings.Join(units, ", ")),
+		"incomplete, partial, naming "+strings.Join(units, ", "), fmt.Sprintf("complete %v, %v: %s", h.Complete, h.Probe.State, h.Probe.Detail))
 	planted, other := 0, 0
 	for _, e := range events {
 		switch {
@@ -245,8 +258,8 @@ func nodeBudgetRound(g *grader) (inTheWay string) {
 	back := func() bool {
 		return len(sheds(time.Now())) == 0
 	}
-	if !waitUntil(30*time.Second, back) {
-		g.check(axis, "the flood over, all are watched again", false, "every shed ended", fmt.Sprintf("%v after 30s", sheds(started)))
+	if !waitUntil(time.Minute, back) {
+		g.check(axis, "the flood over, all are watched again", false, "every shed ended", fmt.Sprintf("%v after a minute", sheds(started)))
 		return
 	}
 	s := sheds(started)
@@ -254,8 +267,8 @@ func nodeBudgetRound(g *grader) (inTheWay string) {
 	for _, x := range s {
 		least = min(least, x.To.AsTime().Sub(x.From.AsTime()))
 	}
-	g.check(axis, "the flood over, all are watched again, no sooner than the cooldown", len(s) == 5 && least >= nodeBudgetOff-nodeBudgetEvery,
-		fmt.Sprintf("5 sheds, each of %v or more, less a reading", nodeBudgetOff), fmt.Sprintf("%d sheds, the shortest %v", len(s), least.Round(time.Millisecond)))
+	g.check(axis, "the flood over, all are watched again, no sooner than the cooldown", len(s) == len(units) && least >= nodeBudgetOff-nodeBudgetEvery,
+		fmt.Sprintf("%d sheds, each of %v or more, less a reading", len(units), nodeBudgetOff), fmt.Sprintf("%d sheds, the shortest %v", len(s), least.Round(time.Millisecond)))
 	from = time.Now()
 	const connects = 50
 	for range connects {

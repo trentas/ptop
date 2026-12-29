@@ -273,7 +273,7 @@ func gradeNodeWindow(g *grader, p nodePod, dir, peer, port string, pid int, h *p
 	g.check(axis, "the header counts them, and says the window is whole",
 		h.Complete && h.Events == uint64(len(events)) && len(h.Losses) == 0,
 		fmt.Sprintf("complete, %d events", len(events)), fmt.Sprintf("complete %v, %d events, losses %v", h.Complete, h.Events, h.Losses))
-	partial := h.Probe.State == pb.ProbeState_PROBE_STATE_PARTIAL && strings.HasPrefix(h.Probe.Detail, "credential changes")
+	partial := h.Probe.State == pb.ProbeState_PROBE_STATE_PARTIAL && strings.Contains(h.Probe.Detail, "credential changes")
 	g.check(axis, "the probe says the one hook it cannot vouch for", partial, "partial: credential changes…", h.Probe.State.String()+": "+h.Probe.Detail)
 }
 

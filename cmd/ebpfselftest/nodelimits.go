@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/trentas/ptop/internal/bpf"
 	"github.com/trentas/ptop/internal/node"
@@ -142,7 +143,7 @@ func checkNodeLimits(g *grader, _ int) {
 		return
 	}
 
-	rec, err := node.Start(node.Options{Budget: noBudget, Watch: bpf.NodeOptions{Core: true}})
+	rec, err := node.Start(node.Options{Budget: noBudget, Watch: bpf.NodeOptions{Core: true, Failures: true, AggInterval: failEvery}})
 	if err != nil {
 		broken("start the recorder", err)
 		return
@@ -269,7 +270,7 @@ func checkNodeLimits(g *grader, _ int) {
 		const n = pb.NodeLimitResource_NODE_LIMIT_RESOURCE_NEIGHBOURS
 		return read(&pb.ReadLimitsRequest{Resources: []pb.NodeLimitResource{n}})[n]
 	})
-	checkConntrack(g, axis, pods, func() *pb.NodeLimitReading {
+	checkConntrack(g, axis, rec, pods, func() *pb.NodeLimitReading {
 		const c = pb.NodeLimitResource_NODE_LIMIT_RESOURCE_CONNTRACK
 		return read(&pb.ReadLimitsRequest{Resources: []pb.NodeLimitResource{c}})[c]
 	}, func(l *pb.NodeLimitReading) string { return both(l, nothing) })
@@ -540,7 +541,7 @@ func checkNeighbours(g *grader, axis string, pods []*limitPod, read func() *pb.N
 
 // checkConntrack has each pod's namespace track so many flows, and then fills one
 // to the maximum, set low for as long as that takes.
-func checkConntrack(g *grader, axis string, pods []*limitPod, read func() *pb.NodeLimitReading, say func(*pb.NodeLimitReading) string) {
+func checkConntrack(g *grader, axis string, rec *node.Recorder, pods []*limitPod, read func() *pb.NodeLimitReading, say func(*pb.NodeLimitReading) string) {
 	const what = "connections tracked, by network namespace"
 	for _, p := range pods {
 		_, err := p.in("nft", "add table ip ptop; add chain ip ptop out { type filter hook output priority 0; }; add rule ip ptop out ct state new accept")
@@ -590,6 +591,26 @@ func checkConntrack(g *grader, axis string, pods []*limitPod, read func() *pb.No
 	for _, r := range l.GetRows() {
 		busiest = max(busiest, r.GetLevel())
 	}
+	// The hook waits for the module the rule above loaded.
+	full := func(from time.Time, uids ...string) (*pb.SummarizeResponse, []*pb.NodeKindCount) {
+		s, err := rec.Summarize(context.Background(), &pb.SummarizeRequest{From: timestamppb.New(from), To: timestamppb.New(time.Now()), PodUids: uids})
+		if err != nil || len(s.Workloads) != len(uids) {
+			return nil, []*pb.NodeKindCount{{}, {}}
+		}
+		var out []*pb.NodeKindCount
+		for _, w := range s.Workloads {
+			out = append(out, failCount(w, pb.NodeEventKind_NODE_EVENT_KIND_CONNTRACK_FULL))
+		}
+		return s, out
+	}
+	for range 50 {
+		if _, c := full(time.Now(), pods[0].pod.uid); c[0].Count != nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	nextInterval()
+	began := time.Now()
 	low := 3*busiest + 100
 	if n, err := strconv.ParseUint(most, 10, 64); err != nil || low >= n || low > 5000 {
 		g.skip(axis, atMost, fmt.Sprintf("the machine tracks %d of %s: the maximum is left alone", busiest, most))
@@ -613,6 +634,10 @@ func checkConntrack(g *grader, axis string, pods []*limitPod, read func() *pb.No
 		cost := counter(r, "drop") + counter(r, "early_drop")
 		g.check(axis, atMost, r.GetCeiling() == low && r.GetLevel() >= low*9/10 && r.GetLevel() <= low+1 && cost > 0,
 			fmt.Sprintf("about %d/%d, 1 dropped or more", low, low), fmt.Sprintf("%s, %d dropped or thrown out early, of the counters %v, gaps %q", limitSay(r), cost, r.Counters, l.Gaps))
+		time.Sleep(10 * time.Millisecond)
+		s, c := full(began, pods[0].pod.uid, pods[1].pod.uid)
+		g.check(axis, "  each time it was full, of the pod whose table it was, and none of the other's", failIs(s, c[0], cost) && failIs(s, c[1], 0),
+			fmt.Sprintf("%d, 0", cost), failSay(c[0])+", "+failSay(c[1]))
 		return
 	}
 	g.check(axis, atMost, false, "a row", "none")
