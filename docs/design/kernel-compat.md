@@ -104,6 +104,10 @@ target did not make.
 - **A new kprobe or `tp_btf` program needs a row in `attachPoints`.**
   `TestAttachPointsMatchPrograms` reads the `.bpf.c` sources back, as
   `TestEBPFCollectorsMatchPrograms` does for the capability table.
+- **A kernel before 5.13 or so attaches a fentry or fexit program once.** Taken off by
+  node mode's budget, it answers `ENOENT` from then on. That was read on 5.10, where
+  the DNS lane never came back, nor would have what is watched after it. Such a program
+  is loaded again, on the same maps (`attachTracing` in `tracing.go`).
 
 What it cannot say: a kprobe that attaches is `partial` whether or not
 anything was inlined, since only DWARF can rule that out. A tracepoint's

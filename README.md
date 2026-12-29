@@ -1254,6 +1254,7 @@ names a pod and a minute, and what ran there is still held.
 | every TCP connection refused, timed out, reset, unreachable or given up | counted by 10s intervals, with the address |
 | every DNS query that failed, over UDP | counted by 10s intervals: what became of it, its type, the name and the resolver |
 | every connection a full accept queue dropped, and every handshake with a listener not over in a second | counted by 10s intervals: the listener's port, and whether the client had answered; never the client's address |
+| every refusal at a ceiling: a connect with no local port left, a full conntrack table, a fork past `pids.max`, a descriptor past `RLIMIT_NOFILE` | counted by 10s intervals: the pod, and the destination, or the process's name and whose `pids.max` it was |
 | every connection refused because nobody listens on the port | counted by 10s intervals: the pod, the port, and whether the client was the pod itself, the machine (a kubelet probe) or elsewhere |
 
 The last seven are the failure class (#234), in a ring of its own.
@@ -1367,8 +1368,8 @@ queries a second ([raw data](bench/results/2026-12-24-aarch64-node-dns-cost.txt)
 
 **It has a budget** (#220): 5% of one core (`--node-max-cpu`), the probes and
 ptop together, and 160 MiB (`--node-max-memory`). Past a burst it stops
-watching one kind at a time: DNS first, then the replaced volumes, the other
-failures, connections, credential changes and program starts. Far past it,
+watching one kind at a time: DNS first, then the replaced volumes, the refused
+descriptors, the other failures, connections, credential changes and program starts. Far past it,
 everything but program starts goes at once. Each comes back when the excess has
 been paid for. A dump that overlaps such a time lists it, so "no connection" and
 "not watching between 14:02 and 14:09" do not read the same. `ptop --node

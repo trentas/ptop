@@ -8,6 +8,7 @@
 //   rename   a file renamed, back and forth, in the working directory (#245)
 //   call     a syscall that does nothing, and works (#242)
 //   callfail a syscall on an fd that is not open
+//   fd       a descriptor made and closed (#231)
 //
 // It prints its own CPU time and the wall time per operation, children
 // included, and the operations a second.
@@ -90,6 +91,7 @@ int main(int argc, char **argv)
 		fclose(fopen("a", "w"));
 	if (refused)
 		close(ls);
+	int fds = !strcmp(argv[1], "fd");
 	int calls = !strncmp(argv[1], "call", 4), bad = !strcmp(argv[1], "callfail");
 	double w = wall(), c = cpu(RUSAGE_SELF) + cpu(RUSAGE_CHILDREN);
 	for (long i = 0; i < n; i++) {
@@ -104,6 +106,12 @@ int main(int argc, char **argv)
 		if (calls) {
 			if (((bad ? syscall(SYS_fchdir, -1) : syscall(SYS_getppid)) < 0) != bad)
 				die("a call");
+			continue;
+		}
+		if (fds) {
+			int fd = dup(0);
+			if (fd < 0 || close(fd))
+				die("a descriptor");
 			continue;
 		}
 		if (moves) {

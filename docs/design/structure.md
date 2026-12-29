@@ -81,6 +81,7 @@ ptop/
 │   │   ├── capgates.go            which cap gates which collector; --caps report
 │   │   ├── capjson.go             --caps=json: the same inventory, for a preflight script (#210)
 │   │   ├── attachcheck.go         every kprobe and tp_btf point against the running kernel: BTF prototype, clones, inlining (#210)
+│   │   ├── tracing.go             a fentry or fexit program attached again, where the kernel takes each once (#231)
 │   │   ├── tplayout.go            each tracepoint program's record against the event's format; every loader parses through it (#210)
 │   │   ├── testdata/depsurf/      the DepSurf dataset's records of what ptop hooks, 8 kernels; the checks' verdicts on each (#210)
 │   │   ├── helperguard.go         which helpers each compiled program calls; user reads behind the filter (#211)
