@@ -1104,6 +1104,12 @@ enum NodeLimitResource {
   // the ceiling is usual where files are read: reclaimable is what the kernel can
   // take back first. counters: max, oom, oom_kill
   NODE_LIMIT_RESOURCE_CGROUP_MEMORY = 9;
+  // A user's inotify instances (EMFILE past the ceiling) and the watches in all of
+  // them (ENOSPC). Workloads that run as one user share the count. An instance is
+  // charged to who made it, there and in the user namespaces above. uid,
+  // user_namespace, consumers
+  NODE_LIMIT_RESOURCE_INOTIFY_INSTANCES = 10;
+  NODE_LIMIT_RESOURCE_INOTIFY_WATCHES = 11;
 }
 
 // NodeLimitScope is what a level is of, and its ceiling with it.
@@ -1117,6 +1123,8 @@ enum NodeLimitScope {
   // One source address, destination address and destination port in one network
   // namespace.
   NODE_LIMIT_SCOPE_DESTINATION = 6;
+  // One user of one user namespace.
+  NODE_LIMIT_SCOPE_USER = 7;
 }
 
 // ReadLimitsResponse is levels and ceilings, and predicts nothing: when a level
@@ -1139,7 +1147,7 @@ message NodeLimitReading {
   // What was not looked at: no row speaks for it, and a level may be short of it.
   // Empty: nothing that is known.
   repeated string gaps = 7;
-  uint64 unlimited = 8; // cgroups with no ceiling of their own, which have no row
+  uint64 unlimited = 8; // cgroups and users with no ceiling of their own, which have no row
 }
 
 message NodeLimit {
@@ -1169,6 +1177,10 @@ message NodeLimit {
   // resource has none told, and where they could not be read: gaps says so.
   repeated NodeLimitConsumer consumers = 14;
   uint64 other_consumers = 15; // what those past them hold
+  // Of a user: who, as the machine's first user namespace numbers it, and the inode of
+  // the one it is counted in.
+  optional uint32 uid = 16;
+  uint32 user_namespace = 17;
 }
 
 message NodeLimitCounter {

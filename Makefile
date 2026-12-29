@@ -101,6 +101,7 @@ BPF_SRCS := \
 	internal/bpf/programs/tlsmeta.bpf.c \
 	internal/bpf/programs/tlsverify.bpf.c \
 	internal/bpf/programs/waits.bpf.c \
+	internal/bpf/programs/inotify.bpf.c \
 	internal/bpf/programs/memory.bpf.c \
 	internal/bpf/programs/heap.bpf.c \
 	internal/bpf/programs/goalloc.bpf.c \

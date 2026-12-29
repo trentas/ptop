@@ -43,6 +43,7 @@ var compiledObjects = map[string][]byte{
 	"tlsverify.bpf.o": tlsVerifyBPFObj,
 	"offcpu.bpf.o":    offcpuBPFObj,
 	"waits.bpf.o":     waitsBPFObj,
+	"inotify.bpf.o":   inotifyBPFObj,
 	"tls.bpf.o":       tlsBPFObj,
 }
 

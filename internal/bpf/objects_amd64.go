@@ -89,6 +89,9 @@ var tlsBPFObj []byte
 //go:embed programs/obj/amd64/waits.bpf.o
 var waitsBPFObj []byte
 
+//go:embed programs/obj/amd64/inotify.bpf.o
+var inotifyBPFObj []byte
+
 //go:embed programs/obj/amd64/node.bpf.o
 var nodeBPFObj []byte
 

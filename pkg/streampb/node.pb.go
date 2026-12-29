@@ -1222,33 +1222,43 @@ const (
 	// the ceiling is usual where files are read: reclaimable is what the kernel can
 	// take back first. counters: max, oom, oom_kill
 	NodeLimitResource_NODE_LIMIT_RESOURCE_CGROUP_MEMORY NodeLimitResource = 9
+	// A user's inotify instances (EMFILE past the ceiling) and the watches in all of
+	// them (ENOSPC). Workloads that run as one user share the count. An instance is
+	// charged to who made it, there and in the user namespaces above. uid,
+	// user_namespace, consumers
+	NodeLimitResource_NODE_LIMIT_RESOURCE_INOTIFY_INSTANCES NodeLimitResource = 10
+	NodeLimitResource_NODE_LIMIT_RESOURCE_INOTIFY_WATCHES   NodeLimitResource = 11
 )
 
 // Enum value maps for NodeLimitResource.
 var (
 	NodeLimitResource_name = map[int32]string{
-		0: "NODE_LIMIT_RESOURCE_UNSPECIFIED",
-		1: "NODE_LIMIT_RESOURCE_CONNTRACK",
-		2: "NODE_LIMIT_RESOURCE_PORTS",
-		3: "NODE_LIMIT_RESOURCE_ACCEPT_QUEUE",
-		4: "NODE_LIMIT_RESOURCE_NEIGHBOURS",
-		5: "NODE_LIMIT_RESOURCE_PROCESS_FDS",
-		6: "NODE_LIMIT_RESOURCE_NODE_FILES",
-		7: "NODE_LIMIT_RESOURCE_CGROUP_PIDS",
-		8: "NODE_LIMIT_RESOURCE_NODE_THREADS",
-		9: "NODE_LIMIT_RESOURCE_CGROUP_MEMORY",
+		0:  "NODE_LIMIT_RESOURCE_UNSPECIFIED",
+		1:  "NODE_LIMIT_RESOURCE_CONNTRACK",
+		2:  "NODE_LIMIT_RESOURCE_PORTS",
+		3:  "NODE_LIMIT_RESOURCE_ACCEPT_QUEUE",
+		4:  "NODE_LIMIT_RESOURCE_NEIGHBOURS",
+		5:  "NODE_LIMIT_RESOURCE_PROCESS_FDS",
+		6:  "NODE_LIMIT_RESOURCE_NODE_FILES",
+		7:  "NODE_LIMIT_RESOURCE_CGROUP_PIDS",
+		8:  "NODE_LIMIT_RESOURCE_NODE_THREADS",
+		9:  "NODE_LIMIT_RESOURCE_CGROUP_MEMORY",
+		10: "NODE_LIMIT_RESOURCE_INOTIFY_INSTANCES",
+		11: "NODE_LIMIT_RESOURCE_INOTIFY_WATCHES",
 	}
 	NodeLimitResource_value = map[string]int32{
-		"NODE_LIMIT_RESOURCE_UNSPECIFIED":   0,
-		"NODE_LIMIT_RESOURCE_CONNTRACK":     1,
-		"NODE_LIMIT_RESOURCE_PORTS":         2,
-		"NODE_LIMIT_RESOURCE_ACCEPT_QUEUE":  3,
-		"NODE_LIMIT_RESOURCE_NEIGHBOURS":    4,
-		"NODE_LIMIT_RESOURCE_PROCESS_FDS":   5,
-		"NODE_LIMIT_RESOURCE_NODE_FILES":    6,
-		"NODE_LIMIT_RESOURCE_CGROUP_PIDS":   7,
-		"NODE_LIMIT_RESOURCE_NODE_THREADS":  8,
-		"NODE_LIMIT_RESOURCE_CGROUP_MEMORY": 9,
+		"NODE_LIMIT_RESOURCE_UNSPECIFIED":       0,
+		"NODE_LIMIT_RESOURCE_CONNTRACK":         1,
+		"NODE_LIMIT_RESOURCE_PORTS":             2,
+		"NODE_LIMIT_RESOURCE_ACCEPT_QUEUE":      3,
+		"NODE_LIMIT_RESOURCE_NEIGHBOURS":        4,
+		"NODE_LIMIT_RESOURCE_PROCESS_FDS":       5,
+		"NODE_LIMIT_RESOURCE_NODE_FILES":        6,
+		"NODE_LIMIT_RESOURCE_CGROUP_PIDS":       7,
+		"NODE_LIMIT_RESOURCE_NODE_THREADS":      8,
+		"NODE_LIMIT_RESOURCE_CGROUP_MEMORY":     9,
+		"NODE_LIMIT_RESOURCE_INOTIFY_INSTANCES": 10,
+		"NODE_LIMIT_RESOURCE_INOTIFY_WATCHES":   11,
 	}
 )
 
@@ -1292,6 +1302,8 @@ const (
 	// One source address, destination address and destination port in one network
 	// namespace.
 	NodeLimitScope_NODE_LIMIT_SCOPE_DESTINATION NodeLimitScope = 6
+	// One user of one user namespace.
+	NodeLimitScope_NODE_LIMIT_SCOPE_USER NodeLimitScope = 7
 )
 
 // Enum value maps for NodeLimitScope.
@@ -1304,6 +1316,7 @@ var (
 		4: "NODE_LIMIT_SCOPE_PROCESS",
 		5: "NODE_LIMIT_SCOPE_SOCKET",
 		6: "NODE_LIMIT_SCOPE_DESTINATION",
+		7: "NODE_LIMIT_SCOPE_USER",
 	}
 	NodeLimitScope_value = map[string]int32{
 		"NODE_LIMIT_SCOPE_UNSPECIFIED":       0,
@@ -1313,6 +1326,7 @@ var (
 		"NODE_LIMIT_SCOPE_PROCESS":           4,
 		"NODE_LIMIT_SCOPE_SOCKET":            5,
 		"NODE_LIMIT_SCOPE_DESTINATION":       6,
+		"NODE_LIMIT_SCOPE_USER":              7,
 	}
 )
 
@@ -6752,7 +6766,7 @@ type NodeLimitReading struct {
 	// What was not looked at: no row speaks for it, and a level may be short of it.
 	// Empty: nothing that is known.
 	Gaps          []string `protobuf:"bytes,7,rep,name=gaps,proto3" json:"gaps,omitempty"`
-	Unlimited     uint64   `protobuf:"varint,8,opt,name=unlimited,proto3" json:"unlimited,omitempty"` // cgroups with no ceiling of their own, which have no row
+	Unlimited     uint64   `protobuf:"varint,8,opt,name=unlimited,proto3" json:"unlimited,omitempty"` // cgroups and users with no ceiling of their own, which have no row
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6871,8 +6885,12 @@ type NodeLimit struct {
 	// resource has none told, and where they could not be read: gaps says so.
 	Consumers      []*NodeLimitConsumer `protobuf:"bytes,14,rep,name=consumers,proto3" json:"consumers,omitempty"`
 	OtherConsumers uint64               `protobuf:"varint,15,opt,name=other_consumers,json=otherConsumers,proto3" json:"other_consumers,omitempty"` // what those past them hold
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Of a user: who, as the machine's first user namespace numbers it, and the inode of
+	// the one it is counted in.
+	Uid           *uint32 `protobuf:"varint,16,opt,name=uid,proto3,oneof" json:"uid,omitempty"`
+	UserNamespace uint32  `protobuf:"varint,17,opt,name=user_namespace,json=userNamespace,proto3" json:"user_namespace,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NodeLimit) Reset() {
@@ -7006,6 +7024,20 @@ func (x *NodeLimit) GetConsumers() []*NodeLimitConsumer {
 func (x *NodeLimit) GetOtherConsumers() uint64 {
 	if x != nil {
 		return x.OtherConsumers
+	}
+	return 0
+}
+
+func (x *NodeLimit) GetUid() uint32 {
+	if x != nil && x.Uid != nil {
+		return *x.Uid
+	}
+	return 0
+}
+
+func (x *NodeLimit) GetUserNamespace() uint32 {
+	if x != nil {
+		return x.UserNamespace
 	}
 	return 0
 }
@@ -7661,7 +7693,7 @@ const file_node_proto_rawDesc = "" +
 	"\vunread_rows\x18\x06 \x01(\x04R\n" +
 	"unreadRows\x12\x12\n" +
 	"\x04gaps\x18\a \x03(\tR\x04gaps\x12\x1c\n" +
-	"\tunlimited\x18\b \x01(\x04R\tunlimited\"\x8c\x05\n" +
+	"\tunlimited\x18\b \x01(\x04R\tunlimited\"\xd2\x05\n" +
 	"\tNodeLimit\x12-\n" +
 	"\x05scope\x18\x01 \x01(\x0e2\x17.ptop.v1.NodeLimitScopeR\x05scope\x12(\n" +
 	"\x05owner\x18\x02 \x01(\v2\x12.ptop.v1.NodeOwnerR\x05owner\x12\x19\n" +
@@ -7678,13 +7710,16 @@ const file_node_proto_rawDesc = "" +
 	"\x11reclaimable_bytes\x18\f \x01(\x04H\x03R\x10reclaimableBytes\x88\x01\x01\x125\n" +
 	"\bcounters\x18\r \x03(\v2\x19.ptop.v1.NodeLimitCounterR\bcounters\x128\n" +
 	"\tconsumers\x18\x0e \x03(\v2\x1a.ptop.v1.NodeLimitConsumerR\tconsumers\x12'\n" +
-	"\x0fother_consumers\x18\x0f \x01(\x04R\x0eotherConsumersB\b\n" +
+	"\x0fother_consumers\x18\x0f \x01(\x04R\x0eotherConsumers\x12\x15\n" +
+	"\x03uid\x18\x10 \x01(\rH\x04R\x03uid\x88\x01\x01\x12%\n" +
+	"\x0euser_namespace\x18\x11 \x01(\rR\ruserNamespaceB\b\n" +
 	"\x06_levelB\n" +
 	"\n" +
 	"\b_ceilingB\f\n" +
 	"\n" +
 	"_time_waitB\x14\n" +
-	"\x12_reclaimable_bytes\"<\n" +
+	"\x12_reclaimable_bytesB\x06\n" +
+	"\x04_uid\"<\n" +
 	"\x10NodeLimitCounter\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x04R\x05value\"\xb6\x01\n" +
@@ -7847,7 +7882,7 @@ const file_node_proto_rawDesc = "" +
 	")NODE_CAPTURE_OUTCOME_SKIPPED_PROCESS_GONE\x10\x05\x12%\n" +
 	"!NODE_CAPTURE_OUTCOME_SKIPPED_BUSY\x10\x06\x12'\n" +
 	"#NODE_CAPTURE_OUTCOME_STOPPED_BUDGET\x10\a\x12\x1f\n" +
-	"\x1bNODE_CAPTURE_OUTCOME_FAILED\x10\b*\xff\x02\n" +
+	"\x1bNODE_CAPTURE_OUTCOME_FAILED\x10\b*\xd3\x03\n" +
 	"\x11NodeLimitResource\x12#\n" +
 	"\x1fNODE_LIMIT_RESOURCE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dNODE_LIMIT_RESOURCE_CONNTRACK\x10\x01\x12\x1d\n" +
@@ -7858,7 +7893,10 @@ const file_node_proto_rawDesc = "" +
 	"\x1eNODE_LIMIT_RESOURCE_NODE_FILES\x10\x06\x12#\n" +
 	"\x1fNODE_LIMIT_RESOURCE_CGROUP_PIDS\x10\a\x12$\n" +
 	" NODE_LIMIT_RESOURCE_NODE_THREADS\x10\b\x12%\n" +
-	"!NODE_LIMIT_RESOURCE_CGROUP_MEMORY\x10\t*\xef\x01\n" +
+	"!NODE_LIMIT_RESOURCE_CGROUP_MEMORY\x10\t\x12)\n" +
+	"%NODE_LIMIT_RESOURCE_INOTIFY_INSTANCES\x10\n" +
+	"\x12'\n" +
+	"#NODE_LIMIT_RESOURCE_INOTIFY_WATCHES\x10\v*\x8a\x02\n" +
 	"\x0eNodeLimitScope\x12 \n" +
 	"\x1cNODE_LIMIT_SCOPE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15NODE_LIMIT_SCOPE_NODE\x10\x01\x12&\n" +
@@ -7866,7 +7904,8 @@ const file_node_proto_rawDesc = "" +
 	"\x17NODE_LIMIT_SCOPE_CGROUP\x10\x03\x12\x1c\n" +
 	"\x18NODE_LIMIT_SCOPE_PROCESS\x10\x04\x12\x1b\n" +
 	"\x17NODE_LIMIT_SCOPE_SOCKET\x10\x05\x12 \n" +
-	"\x1cNODE_LIMIT_SCOPE_DESTINATION\x10\x062\xda\x03\n" +
+	"\x1cNODE_LIMIT_SCOPE_DESTINATION\x10\x06\x12\x19\n" +
+	"\x15NODE_LIMIT_SCOPE_USER\x10\a2\xda\x03\n" +
 	"\x13NodeRecorderService\x125\n" +
 	"\x04Dump\x12\x14.ptop.v1.DumpRequest\x1a\x15.ptop.v1.DumpResponse0\x01\x12B\n" +
 	"\tSummarize\x12\x19.ptop.v1.SummarizeRequest\x1a\x1a.ptop.v1.SummarizeResponse\x12E\n" +

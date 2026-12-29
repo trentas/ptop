@@ -22,7 +22,7 @@ import (
 )
 
 // The kernel's ceilings, and the level against each (#231). They are read when
-// they are asked for, from procfs, cgroupfs and netlink. What each is held to, and
+// they are asked for, from procfs, cgroupfs, netlink and an eBPF iterator. What each is held to, and
 // whose it is, was read in the kernel's source for 5.10 to 7.4 (docs/design/node.md).
 
 const (
@@ -36,6 +36,9 @@ const (
 	nodeThreads = pb.NodeLimitResource_NODE_LIMIT_RESOURCE_NODE_THREADS
 	cgroupMem   = pb.NodeLimitResource_NODE_LIMIT_RESOURCE_CGROUP_MEMORY
 
+	inotifyInstances = pb.NodeLimitResource_NODE_LIMIT_RESOURCE_INOTIFY_INSTANCES
+	inotifyWatches   = pb.NodeLimitResource_NODE_LIMIT_RESOURCE_INOTIFY_WATCHES
+
 	scopeNode   = pb.NodeLimitScope_NODE_LIMIT_SCOPE_NODE
 	scopeNetns  = pb.NodeLimitScope_NODE_LIMIT_SCOPE_NETWORK_NAMESPACE
 	scopeCgroup = pb.NodeLimitScope_NODE_LIMIT_SCOPE_CGROUP
@@ -44,6 +47,7 @@ const (
 // limitResources in the order an answer has them.
 var limitResources = []pb.NodeLimitResource{
 	conntrack, ports, acceptQueue, neighbours, processFDs, nodeFiles, cgroupPIDs, nodeThreads, cgroupMem,
+	inotifyInstances, inotifyWatches,
 }
 
 const (
@@ -127,10 +131,16 @@ type limitReader struct {
 	// neighNetns is whether each namespace has neighbour tables of its own. Nil:
 	// not known yet.
 	neighNetns *bool
+
+	openInotify func() (inotifyReader, error)
+	inotify     inotifyReader // nil until it is asked for
+	watches     func(tid, fd uint32) (uint64, error)
 }
 
 func newLimitReader(o *owners) *limitReader {
-	return &limitReader{proc: "/proc", owners: o, fds: countFDs, enter: enterNetns}
+	l := &limitReader{proc: "/proc", owners: o, fds: countFDs, enter: enterNetns, openInotify: openInotify}
+	l.watches = l.countWatches
+	return l
 }
 
 // limitReading is a resource's rows before the answer is cut.
@@ -240,6 +250,7 @@ func (r *Recorder) ReadLimits(ctx context.Context, req *pb.ReadLimitsRequest) (*
 		{asked(conntrack, ports, acceptQueue, neighbours), r.limits.namespaces},
 		{asked(processFDs, nodeFiles, nodeThreads), r.limits.processes},
 		{asked(cgroupPIDs, cgroupMem), r.limits.cgroups},
+		{asked(inotifyInstances, inotifyWatches), r.limits.users},
 	} {
 		if len(group.of) == 0 {
 			continue
