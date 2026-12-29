@@ -21,6 +21,7 @@ import (
 // (#237). A kernel that does not take it leaves the rest of node mode alone.
 type nodeDNS struct {
 	coll *ebpf.Collection
+	spec *ebpf.CollectionSpec // coll's
 	rb   *ringbuf.Reader
 	rec  ringbuf.Record
 }
@@ -96,7 +97,7 @@ func openNodeDNS(view kernelView) (d *nodeDNS, gaps []string, err error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("load: %w", err)
 	}
-	d = &nodeDNS{coll: coll}
+	d = &nodeDNS{coll: coll, spec: spec}
 	if d.rb, err = ringbuf.NewReader(coll.Maps["node_dns_events"]); err != nil {
 		coll.Close()
 		return nil, nil, fmt.Errorf("ringbuf reader: %w", err)
@@ -110,7 +111,7 @@ func openNodeDNS(view kernelView) (d *nodeDNS, gaps []string, err error) {
 func (d *nodeDNS) attach() (link.Link, error) {
 	var all links
 	for _, name := range nodeDNSPrograms {
-		l, err := link.AttachTracing(link.TracingOptions{Program: d.coll.Programs[name]})
+		l, err := attachTracing(d.coll, d.spec, name)
 		if err != nil {
 			_ = all.Close()
 			ap, _ := attachPointFor(name)

@@ -320,7 +320,7 @@ func TestSummarySaysWhatWasShed(t *testing.T) {
 			t.Errorf("%v: %s, want %s", k, got, want)
 		}
 	}
-	if len(s.Coverage[0].Sheds) != 2 || len(s.Coverage[1].Sheds) != 3 {
+	if len(s.Coverage[0].Sheds) != 2 || len(s.Coverage[1].Sheds) != 4 {
 		t.Errorf("sheds: %v", s.Coverage)
 	}
 }

@@ -174,6 +174,11 @@ func failureRow(ev *pb.NodeEvent) *pb.NodeFailureRow {
 		row.Fields = &pb.NodeFailureRow_Dns{Dns: &pb.NodeDnsFields{Outcome: f.Outcome, Rcode: f.Rcode, Errno: f.Errno, QueryType: f.QueryType}}
 	case *pb.NodeEvent_Inbound:
 		row.Fields = &pb.NodeFailureRow_Inbound{Inbound: d.Inbound}
+	case *pb.NodeEvent_LimitReached:
+		l := d.LimitReached
+		row.Fields = &pb.NodeFailureRow_LimitReached{LimitReached: &pb.NodeLimitFields{
+			Resource: l.Resource, Comm: l.Comm, LimitAttribution: l.LimitOwner.GetAttribution(),
+		}}
 	case *pb.NodeEvent_SyscallError:
 		row.Fields = &pb.NodeFailureRow_SyscallError{SyscallError: d.SyscallError.Call}
 	default:

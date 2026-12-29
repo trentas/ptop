@@ -173,11 +173,15 @@ func (r *Recorder) watchAddrs(now time.Time) {
 	}
 }
 
-// placeNoListener gives each connect to a port nobody listens on its workload.
-func (r *Recorder) placeNoListener(rows []bpf.NodeAggregate) {
+// placeByNetns gives its workload to each row the kernel has a network namespace of
+// and no cgroup.
+func (r *Recorder) placeByNetns(rows []bpf.NodeAggregate) {
 	for i := range rows {
-		if a := &rows[i]; a.Kind == bpf.NodeNoListener {
+		switch a := &rows[i]; a.Kind {
+		case bpf.NodeNoListener:
 			a.CgroupID = r.owners.inNetns(a.Listener.Netns, a.First)
+		case bpf.NodeConntrackFull:
+			a.CgroupID = r.owners.inNetns(a.Limit.Netns, a.First)
 		}
 	}
 }

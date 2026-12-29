@@ -467,8 +467,8 @@ func (r *Recorder) readCounted(wanted, calls bool) (ended, open []bpf.NodeAggreg
 	if err != nil {
 		r.aggErr.Do(func() { fmt.Fprintf(os.Stderr, "[ptop] node: reading the counted failures: %v\n", err) })
 	}
-	r.placeNoListener(ended)
-	r.placeNoListener(open)
+	r.placeByNetns(ended)
+	r.placeByNetns(open)
 	dnsEnded, dnsOpen := r.dns.aggregates(done, wanted)
 	logEnded, logOpen := r.log.aggregates(done)
 	ended, open = append(append(ended, dnsEnded...), logEnded...), append(append(open, dnsOpen...), logOpen...)
@@ -544,6 +544,9 @@ func (r *Recorder) readLosses() {
 	for h, n := range skipped {
 		if h == bpf.NodeHookClockSet || h == bpf.NodeHookClockAdjust {
 			continue
+		}
+		if n < r.skipped[h] { // a program that was loaded again counts from 0
+			r.skipped[h] = 0
 		}
 		if gained := n - r.skipped[h]; gained > 0 {
 			c, _ := hostOfHook(h)
