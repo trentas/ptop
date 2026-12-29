@@ -3,7 +3,7 @@
 #ifndef PTOP_NODECOST_BPF_H
 #define PTOP_NODECOST_BPF_H
 
-#define NODE_COST_PROGS 17 // NODE_KINDS
+#define NODE_COST_PROGS 18 // NODE_KINDS
 
 // What each program costs, for the budget (#220): every run counted, and one in
 // 64 timed. The gap to the next timed run is drawn at random, since a

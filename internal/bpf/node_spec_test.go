@@ -96,3 +96,24 @@ func TestParseNodeRecordRefusesTornRecords(t *testing.T) {
 		t.Error("a path longer than the program writes was read")
 	}
 }
+
+func TestParseNodeConfigReplaced(t *testing.T) {
+	dirs := func(names ...string) []byte {
+		b := nodeRecordBytes(NodeConfigReplaced, "")
+		binary.LittleEndian.PutUint64(b[64:], 253<<20|7)
+		for i, n := range names {
+			copy(b[nodeFixedPath+i*nodeConfigName:], n+"\x00left over")
+		}
+		binary.LittleEndian.PutUint32(b[148:], uint32(len(names)*nodeConfigName))
+		return b
+	}
+	for want, b := range map[string][]byte{
+		"/": dirs(), // the root of a Secret's own filesystem
+		"/pods/u-1/volumes/kubernetes.io~configmap/app": dirs("app", "kubernetes.io~configmap", "volumes", "u-1", "pods"),
+	} {
+		r, err := parseNodeRecord(b)
+		if err != nil || r.Path != want || r.Device.String() != "253:7" || r.PID != 10 {
+			t.Errorf("%+v, %v; want %s on 253:7", r, err, want)
+		}
+	}
+}

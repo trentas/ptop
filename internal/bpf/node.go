@@ -81,6 +81,7 @@ var nodeHooks = []nodeHook{
 	{NodeHookMachineCheck, "handle_node_machine_check", "mce", "mce_record", "no machine check is seen", true},
 	{NodeHookClockSet, "handle_node_clock_set", "", "", "who sets the clock is not always known", false},
 	{NodeHookClockAdjust, "handle_node_clock_adjust", "", "", "who sets the clock is not always known", false},
+	{NodeHookConfig, "handle_node_config", "", "", "no replacement of a ConfigMap or a Secret is seen", false},
 }
 
 // wanted reports whether opts asks for a hook. NodeHookTCP's program is
@@ -210,8 +211,11 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 		}
 		// A kprobe that attached says what it may still miss.
 		what := "credential changes"
-		if h.hook == NodeHookClockSet || h.hook == NodeHookClockAdjust {
+		switch h.hook {
+		case NodeHookClockSet, NodeHookClockAdjust:
 			what = "who set the clock"
+		case NodeHookConfig:
+			what = "replaced volumes"
 		}
 		for _, ap := range points {
 			if ap.Program == h.prog && ap.Kind == AttachKindKprobe {

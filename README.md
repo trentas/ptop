@@ -1287,6 +1287,11 @@ queries a second on the machine a part is followed, and the count is replaced
 by an estimate marked as one (`SAMPLED`). Not seen: DNS over TCP, TLS or HTTPS.
 arm64 kernels before 6.4 cannot run it, and the probe says so.
 
+**A replaced ConfigMap or Secret** (`CONFIG_REPLACED`, #245) is told as the kubelet
+puts the new payload in the pod's volume, by the pod, the volume's name and its
+kind. A sync that changed nothing is no event. No file of the volume is read.
+Whether the program read it again is told by `ptop --pid` (`config_reads`).
+
 **What the machine itself did wrong** (#239) is in the same answer, whichever pods
 it was asked for: requests a disk failed or did not answer in time, errors a
 filesystem found in itself, one that became read-only, tasks the kernel reports
@@ -1340,12 +1345,12 @@ queries a second ([raw data](bench/results/2026-12-24-aarch64-node-dns-cost.txt)
 
 **It has a budget** (#220): 5% of one core (`--node-max-cpu`), the probes and
 ptop together, and 160 MiB (`--node-max-memory`). Past a burst it stops
-watching one kind at a time: DNS first, then the other failures, connections,
-credential changes and program starts. Far past it, everything but program
-starts goes at once. Each comes back when the excess has been paid for. A dump
-that overlaps such a time lists it, so "no connection" and "not watching
-between 14:02 and 14:09" do not read the same. `ptop --node --dry-run` prints
-the budget and the order.
+watching one kind at a time: DNS first, then the replaced volumes, the other
+failures, connections, credential changes and program starts. Far past it,
+everything but program starts goes at once. Each comes back when the excess has
+been paid for. A dump that overlaps such a time lists it, so "no connection" and
+"not watching between 14:02 and 14:09" do not read the same. `ptop --node
+--dry-run` prints the budget and the order.
 
 Measured from outside ptop, with every default
 ([raw data](bench/results/2026-12-24-aarch64-node-dns-cost.txt)):

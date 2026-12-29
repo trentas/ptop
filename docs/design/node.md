@@ -253,10 +253,29 @@ counts.
   can send off the machine. A failure's rows are closed fields and the
   container's id. `Dump` has the rest, and sends the failure kinds only when
   they are named: a client written before them reads the same dump.
-- **Kinds nobody records yet are listed** (failed syscalls, accept overflows,
-  config swaps), so their absence is not read as nothing.
-- **It goes first** when the budget is spent (DNS, then the rest of it), before
-  the security core. Each unit
+- **A volume the kubelet replaced** (`config_replaced`, #245) is a rename. Its
+  atomic writer puts a new payload beside the old one and renames a link,
+  `..data_tmp`, over `..data`, only when the content changed. So the event is
+  evidence of a change, at its instant, and `internal/node/volume.go` says whose.
+  - The hook is a kprobe on `d_move`, where every filesystem tells a rename that
+    is done, with both names still what they were. `vfs_rename` would tell the
+    ones that fail too, through a struct that has changed. It is out of line in
+    every DepSurf kernel (5.8 to 6.8).
+  - A volume's first payload has no `..data` to replace, and is no event.
+  - The kernel sends the names of the directories above. A ConfigMap's say the
+    pod, the plugin and the volume. A Secret and a projected volume are each a
+    tmpfs whose root has no name, so the device is looked up in the kubelet's own
+    mount table. If that table cannot be read, the event has no owner and names no
+    volume.
+  - A process of a pod is never the kubelet. A container can have the same
+    directories in it, and would otherwise name another pod's volume.
+  - Volumes of the downward API and of CSI drivers use the same writer or a copy,
+    and are not told: they are not the three kinds of the target's `ConfigReads`.
+  - Whether the pod read it again is target mode's to say (`io.md`).
+- **Kinds nobody records yet are listed** (failed syscalls, accept overflows),
+  so their absence is not read as nothing.
+- **It goes first** when the budget is spent (DNS, the replaced volumes, then the
+  rest of it), before the security core. Each unit
   shed has let a burst through, so a flood's first minute can read a point or two
   over the budget: 6.8% in 60s and 4.4% in 200s
   (`bench/results/2026-12-24-aarch64-node-failures.txt`).
@@ -287,6 +306,20 @@ On the arm64 dev host (7.3), 24 of 24. Each rule undone fails its own check:
 - every workload answered, asked for or not: one too many;
 - before 6.16, two last threads not told apart: 313 to 315 exits for 312, in 3
   runs of 4. It is a race, so the case has 312 processes of 64 threads exit.
+
+The `nodeconfig` case writes a ConfigMap, a Secret and a projected volume as the
+kubelet does, and replaces them. Each replacement must be told once, by pod,
+volume and kind, at the time of its rename. Beside them it plants a first payload,
+an emptyDir with the same names, a rename the kernel refuses, and a container with
+the kubelet's layout. It passed on 5.10, 5.15, 6.12, 7.3 and 7.4 (x86_64). Each
+rule undone fails it:
+- first payloads told: 7 events for 4;
+- no mount table: the Secret and the projected volume are missing;
+- every plugin's volume told: the emptyDir is an event;
+- a pod's own renames taken: the container's is.
+
+It costs ~80ns a rename, whoever makes it
+(`bench/results/2026-12-28-x86_64-node-config-replaced-cost.txt`).
 
 ### What the machine itself did wrong (#239)
 

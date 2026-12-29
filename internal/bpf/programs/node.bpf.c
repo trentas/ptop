@@ -23,6 +23,8 @@
 //   do_settimeofday64,
 //   do_adjtimex             one a call that sets the clock; the ones that read
 //                           it, or change its pace, end at their mode
+//   d_move                  one a rename; the ones that put a new payload in a
+//                           volume of the kubelet's are kept
 //
 // A failure that can repeat fast is not a record: it is counted in a hash, by
 // interval, and ptop reads the counts.
@@ -56,7 +58,8 @@ char LICENSE[] SEC("license") = "GPL";
 #define NODE_HUNG_TASK       14
 #define NODE_MACHINE_CHECK   15
 #define NODE_CLOCK_SET       16
-#define NODE_KINDS           17
+#define NODE_CONFIG_REPLACED 17
+#define NODE_KINDS           18
 
 #define NODE_F_TTY        (1u << 0) // the process has a controlling terminal
 #define NODE_F_UNLINKED   (1u << 1) // the executed file has no name left (memfd, deleted)
@@ -172,7 +175,7 @@ struct node_event {
     char  pcomm[16];
     // exec: ctime ns, the pid namespace's start; cred: caps before, after;
     // exit: the process's start; signal: the sender's cgroup; oom: anon, file,
-    // shmem and virtual memory, KiB
+    // shmem and virtual memory, KiB; config: the filesystem's device
     __u64 v[4];
     // exec: pid in its namespace, the namespace's level; cred: uid, euid
     // before, after; net: family, sport, dport; exit: wait()'s status, pid in
@@ -957,5 +960,78 @@ int BPF_KPROBE(handle_node_clock_adjust, struct __kernel_timex___ptop *txc)
     if (BPF_CORE_READ(txc, modes) & ADJ_SETOFFSET)
         node_clock_set();
     cost_end(NODE_CLOCK_SET, t0);
+    return 0;
+}
+
+// ── Volumes the kubelet replaced (#245) ─────────────────────────────────────
+//
+// A ConfigMap, a Secret or a projected volume is a directory with a link,
+// ..data, to its payload. The kubelet's writer puts a new payload beside it and
+// renames a new link, ..data_tmp, over it, and only when the content changed.
+//
+// d_move is where every filesystem tells a rename that is done, with both names
+// still what they were. A volume's first payload has no ..data to take the place
+// of, and replaces nothing.
+
+struct qstr___ptop {
+    __u32 len;
+    const unsigned char *name;
+} __attribute__((preserve_access_index));
+struct super_block___ptop { __u32 s_dev; } __attribute__((preserve_access_index));
+struct dentry___ptop {
+    struct dentry___ptop *d_parent;
+    struct qstr___ptop d_name;
+    struct inode___ptop *d_inode;
+    struct super_block___ptop *d_sb;
+} __attribute__((preserve_access_index));
+
+// The directories above the link, the nearest first, each in a slot of the path:
+// <volume>, kubernetes.io~configmap, volumes, <pod>, pods. A Secret is a tmpfs of
+// its own, and has none: the mount table says where it is.
+#define CONFIG_DIRS 5
+#define CONFIG_NAME 64 // a volume's name is 63 bytes at most
+_Static_assert(CONFIG_DIRS * CONFIG_NAME <= PATH_LEN, "the directories fit the path");
+
+static __always_inline int node_config(const struct dentry___ptop *link, const struct dentry___ptop *over)
+{
+    // Every rename of the machine comes here: the length alone ends most.
+    if (BPF_CORE_READ(link, d_name.len) != sizeof("..data_tmp") - 1 ||
+        BPF_CORE_READ(over, d_name.len) != sizeof("..data") - 1)
+        return 0;
+    char name[16] = {};
+    bpf_probe_read_kernel(name, sizeof("..data_tmp") - 1, BPF_CORE_READ(link, d_name.name));
+    if (__builtin_memcmp(name, "..data_tmp", sizeof("..data_tmp") - 1))
+        return 0;
+    __builtin_memset(name, 0, sizeof(name));
+    bpf_probe_read_kernel(name, sizeof("..data") - 1, BPF_CORE_READ(over, d_name.name));
+    if (__builtin_memcmp(name, "..data", sizeof("..data") - 1) || !BPF_CORE_READ(over, d_inode))
+        return 0;
+    struct node_event *e = bpf_ringbuf_reserve(&node_events, sizeof(*e), 0);
+    if (!e) {
+        lost(NODE_CONFIG_REPLACED);
+        return 0;
+    }
+    begin(e, NODE_CONFIG_REPLACED);
+    by_current(e);
+    e->v[0] = BPF_CORE_READ(link, d_sb, s_dev);
+    const struct dentry___ptop *dir = BPF_CORE_READ(link, d_parent);
+    for (int i = 0; i < CONFIG_DIRS; i++) {
+        const struct dentry___ptop *above = BPF_CORE_READ(dir, d_parent);
+        if (above == dir)
+            break; // the filesystem's root has no name
+        bpf_probe_read_kernel_str(e->path + i * CONFIG_NAME, CONFIG_NAME, BPF_CORE_READ(dir, d_name.name));
+        e->path_len = (i + 1) * CONFIG_NAME;
+        dir = above;
+    }
+    submit(e);
+    return 0;
+}
+
+SEC("kprobe/d_move")
+int BPF_KPROBE(handle_node_config, struct dentry___ptop *link, struct dentry___ptop *over)
+{
+    __u64 t0 = cost_begin(NODE_CONFIG_REPLACED);
+    node_config(link, over);
+    cost_end(NODE_CONFIG_REPLACED, t0);
     return 0;
 }

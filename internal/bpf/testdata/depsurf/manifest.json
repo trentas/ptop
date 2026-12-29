@@ -38,6 +38,7 @@
   ],
   "functions": [
     "commit_creds",
+    "d_move",
     "do_adjtimex",
     "do_settimeofday64",
     "tcp_cleanup_rbuf",

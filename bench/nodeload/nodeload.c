@@ -5,6 +5,7 @@
 //   fail     a program start that exits 1
 //   refused  a TCP connect to a port nobody listens on
 //   signal   a SIGTERM to a child that handles it
+//   rename   a file renamed, back and forth, in the working directory (#245)
 //
 // It prints its own CPU time and the wall time per operation, children
 // included, and the operations a second.
@@ -81,6 +82,9 @@ int main(int argc, char **argv)
 			die("fork");
 		usleep(100000);
 	}
+	int moves = !strcmp(argv[1], "rename");
+	if (moves)
+		fclose(fopen("a", "w"));
 	if (refused)
 		close(ls);
 	double w = wall(), c = cpu(RUSAGE_SELF) + cpu(RUSAGE_CHILDREN);
@@ -91,6 +95,11 @@ int main(int argc, char **argv)
 			int st;
 			if (posix_spawn(&p, "/proc/self/exe", NULL, NULL, args, environ) || waitpid(p, &st, 0) != p || WEXITSTATUS(st) != fail)
 				die("spawn");
+			continue;
+		}
+		if (moves) {
+			if (rename(i % 2 ? "b" : "a", i % 2 ? "a" : "b"))
+				die("rename");
 			continue;
 		}
 		if (child) {

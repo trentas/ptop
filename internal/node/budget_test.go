@@ -292,11 +292,11 @@ func TestDumpSaysWhatWasShedAndWhen(t *testing.T) {
 		t.Error("the execs went with the connections")
 	}
 	h, _ := dump(t, r, &pb.DumpRequest{})
-	if h.Complete || len(h.Sheds) != 4 || h.Sheds[0].To != nil || h.Sheds[0].Reason != hard ||
-		h.Probe.State != pb.ProbeState_PROBE_STATE_PARTIAL || !strings.Contains(h.Probe.Detail, "DNS, failures, connections, credential changes") {
+	if h.Complete || len(h.Sheds) != 5 || h.Sheds[0].To != nil || h.Sheds[0].Reason != hard ||
+		h.Probe.State != pb.ProbeState_PROBE_STATE_PARTIAL || !strings.Contains(h.Probe.Detail, "DNS, replaced volumes, failures, connections, credential changes") {
 		t.Errorf("shed: complete %v, %v, probe %v", h.Complete, h.Sheds, h.Probe)
 	}
-	if h, _ = dump(t, r, &pb.DumpRequest{Kinds: []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_EXEC}}); !h.Complete || len(h.Sheds) != 4 {
+	if h, _ = dump(t, r, &pb.DumpRequest{Kinds: []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_EXEC}}); !h.Complete || len(h.Sheds) != 5 {
 		t.Errorf("the execs alone, which were watched: complete %v, %v", h.Complete, h.Sheds)
 	}
 	f.load(0)
@@ -323,7 +323,7 @@ func TestAHookThatDoesNotComeBackStaysShed(t *testing.T) {
 	f.stay, f.cost = true, 0
 	f.mu.Unlock()
 	time.Sleep(400 * time.Millisecond)
-	if h, _ := dump(t, r, &pb.DumpRequest{}); h.Complete || len(h.Sheds) != 4 || h.Sheds[0].To != nil || h.Sheds[3].To != nil {
+	if h, _ := dump(t, r, &pb.DumpRequest{}); h.Complete || len(h.Sheds) != 5 || h.Sheds[0].To != nil || h.Sheds[4].To != nil {
 		t.Errorf("complete %v, %v", h.Complete, h.Sheds)
 	}
 }

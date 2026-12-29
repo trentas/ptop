@@ -177,6 +177,33 @@ func kubeletVolume(p string) (uid string, kind ConfigKind, vol, rest string, ok 
 	return uid, kind, vol, rest, true
 }
 
+// ConfigVolumeOf is the ConfigMap, Secret or projected volume a directory on the
+// host is, and its pod's uid. A directory below a volume is none.
+func ConfigVolumeOf(dir string) (podUID string, kind ConfigKind, volume string, ok bool) {
+	podUID, kind, volume, rest, ok := kubeletVolume(dir)
+	if !ok || rest != "" {
+		return "", 0, "", false
+	}
+	return podUID, kind, volume, true
+}
+
+// ConfigVolumeOn is ConfigVolumeOf for a volume that is a filesystem of its own,
+// as a Secret is: the first of the mountinfo tables that has the device
+// ("major:minor") mounted as a volume says which.
+func ConfigVolumeOn(device string, mountinfo ...[]byte) (podUID string, kind ConfigKind, volume string, ok bool) {
+	for _, table := range mountinfo {
+		for _, m := range parseMountinfo(table) {
+			if m.dev != device || m.root != "/" {
+				continue
+			}
+			if podUID, kind, volume, ok = ConfigVolumeOf(m.point); ok {
+				return podUID, kind, volume, true
+			}
+		}
+	}
+	return "", 0, "", false
+}
+
 // hostPaths are the paths a mount of the target's is reached by on the host:
 // every mount of the same filesystem whose root holds the target mount's root,
 // with the rest appended. The target's own root comes last, for a view of the

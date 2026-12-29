@@ -103,6 +103,8 @@ const (
 	argSiginfoPtr
 	// argMsghdrPtr: a pointer to struct msghdr (#237).
 	argMsghdrPtr
+	// argDentryPtr: a pointer to struct dentry (#245).
+	argDentryPtr
 )
 
 // argStructs is the struct each pointer kind points to.
@@ -115,6 +117,7 @@ var argStructs = map[argKind]string{
 	argTaskPtr:    "task_struct",
 	argSiginfoPtr: "kernel_siginfo",
 	argMsghdrPtr:  "msghdr",
+	argDentryPtr:  "dentry",
 }
 
 func (k argKind) String() string {
@@ -213,6 +216,8 @@ var attachPoints = []attachPoint{
 	{Collector: "node", Kind: AttachKindKprobe, Name: "do_settimeofday64", Program: "handle_node_clock_set", Lane: nodeLaneName},
 	{Collector: "node", Kind: AttachKindKprobe, Name: "do_adjtimex", Program: "handle_node_clock_adjust", Lane: nodeLaneName,
 		Args: []argWant{{Index: 0, Name: "txc", Kind: argTimexPtr}}},
+	{Collector: "node", Kind: AttachKindKprobe, Name: "d_move", Program: "handle_node_config", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "dentry", Kind: argDentryPtr}, {Index: 1, Name: "target", Kind: argDentryPtr}}},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udp_sendmsg", Program: "handle_node_dns_send", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udpv6_sendmsg", Program: "handle_node_dns_send6", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFexit, Name: "udp_recvmsg", Program: "handle_node_dns_recv", Lane: nodeLaneName, Args: udpMessageArgs},
@@ -517,7 +522,7 @@ func matches(t btf.Type, k argKind) bool {
 		}
 		c, ok := btf.UnderlyingType(ptr.Target).(*btf.Int)
 		return ok && c.Size == 1
-	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr:
+	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr, argDentryPtr:
 		want := argStructs[k]
 		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
 		if !ok {
