@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/trentas/ptop/pkg/streampb"
@@ -150,9 +151,20 @@ func (r *Recorder) watchNear(now time.Time) {
 	defer r.limitMu.Unlock()
 	began := time.Now()
 	for _, a := range due {
-		ev, fired := r.lookNear(a, r.readNear(a), now)
+		l := r.readNear(a)
+		ev, fired := r.lookNear(a, l, now)
 		if ev == nil {
 			continue
+		}
+		if a.t.Limit == conntrack { // once a fire: it walks the table
+			r.mu.Lock()
+			waits := a.waits(now, 0)
+			r.mu.Unlock()
+			if waits { // the status has the row already, and a client may be reading it
+				limit := proto.Clone(ev.GetLimitNear().Limit).(*pb.NodeLimit)
+				r.limits.whoTracks(&limitReading{rows: []*pb.NodeLimit{limit}})
+				ev.GetLimitNear().Limit = limit
+			}
 		}
 		r.mu.Lock()
 		if a.waits(now, 0) {

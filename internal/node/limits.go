@@ -85,6 +85,9 @@ type netView interface {
 	// conntrack asks for the counters that /proc/net/stat/nf_conntrack has, one body
 	// for each CPU.
 	conntrack(each func([]byte)) error
+	// tracked is every connection in the namespace's table.
+	tracked(each func(flow)) error
+	addresses(each func(netip.Addr)) error
 }
 
 // tcpSocket is one that inet_diag tells of.
@@ -246,6 +249,9 @@ func (r *Recorder) ReadLimits(ctx context.Context, req *pb.ReadLimitsRequest) (*
 		}
 		began, at := time.Now(), timestamppb.New(r.clock.now())
 		read := group.read(group.of, w)
+		if tracks := read[conntrack]; tracks != nil {
+			r.limits.whoTracks(tracks)
+		}
 		took := time.Since(began)
 		for _, res := range group.of {
 			out.Readings = append(out.Readings, read[res].answer(res, at, took, top))

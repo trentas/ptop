@@ -32,6 +32,9 @@ type fakeNetns struct {
 	socks []tcpSocket
 	neigh map[uint8][]neighbour
 	stats [][]byte
+	flows []flow
+	addrs []string
+	walks *int  // of flows
 	err   error // of the dumps
 }
 
@@ -56,6 +59,23 @@ func (n fakeNetns) conntrack(each func([]byte)) error {
 		each(b)
 	}
 	return n.err
+}
+
+func (n fakeNetns) tracked(each func(flow)) error {
+	if n.walks != nil {
+		*n.walks++
+	}
+	for _, f := range n.flows {
+		each(f)
+	}
+	return n.err
+}
+
+func (n fakeNetns) addresses(each func(netip.Addr)) error {
+	for _, a := range n.addrs {
+		each(netip.MustParseAddr(a))
+	}
+	return nil
 }
 
 func (n fakeNetns) neighbours(family uint8, each func(neighbour)) error {
@@ -355,7 +375,7 @@ func TestConntrack(t *testing.T) {
 		t.Errorf("no module: %v", l)
 	}
 	r, _ = limitNode(t, map[uint32]fakeNetns{1: view("1", "100")}) // the pod's cannot be entered
-	if l = readLimit(t, r, of(conntrack)); len(l.Rows) != 1 || len(l.Gaps) != 1 || !strings.HasPrefix(l.Gaps[0], "EPERM: 1 network") {
+	if l = readLimit(t, r, of(conntrack)); len(l.Rows) != 1 || len(l.Gaps) != 2 || !strings.HasPrefix(l.Gaps[0], "EPERM: 1 network") || !strings.Contains(l.Gaps[1], "not told as theirs") {
 		t.Errorf("a namespace shut: %v", l)
 	}
 }

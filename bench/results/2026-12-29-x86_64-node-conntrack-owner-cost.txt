@@ -1,0 +1,21 @@
+What telling who has the machine's tracked connections costs in node mode (#231)
+2026-12-29, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5
+
+ReadLimits for CONNTRACK alone, 25 times, with that many UDP entries in the machine's
+table: "old" has the level and the ceiling, "new" walks the table too and says whose
+the entries are. It is the same tree with the call taken out. The median, the least and
+the most of the wall clock, the median of the process's CPU (user and system), and the
+most memory the process had. The table has 262,144 buckets, which the kernel walks
+however few the entries: that is most of the first "new".
+
+The host was running other work, so the figures are good to a third or so.
+
+old  level    100, told      0  wall    3.79ms (2.48 to 6.10)  cpu    4.64ms  peak 40356 kB
+new  level    100, told    100  wall   16.97ms (10.90 to 60.99)  cpu   16.59ms  peak 45228 kB
+old  level  10000, told      0  wall    3.17ms (1.86 to 4.97)  cpu    3.35ms  peak 44792 kB
+new  level  10000, told  10000  wall   20.70ms (14.77 to 29.62)  cpu   21.90ms  peak 40200 kB
+old  level 100000, told      0  wall    2.63ms (1.76 to 4.06)  cpu    3.18ms  peak 40264 kB
+new  level 100000, told 100000  wall  125.74ms (100.31 to 170.45)  cpu  127.38ms  peak 40584 kB
+
+About 1.1us for each connection. It is paid when a client asks, and once for each fire
+of a limit_near trigger on CONNTRACK: the trigger's looks read the count alone.
