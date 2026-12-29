@@ -342,7 +342,12 @@ func stuckDisk(dir string) (path string, thaw func(), err error) {
 
 // startIn runs a program in a pod's cgroup, and waits for its "ready".
 func startIn(p nodePod, bin string, args ...string) (*runningPod, error) {
-	cg, err := os.Open(p.dir())
+	return startAt(p.dir(), bin, args...)
+}
+
+// startAt is startIn for any cgroup, by its directory.
+func startAt(cgroup, bin string, args ...string) (*runningPod, error) {
+	cg, err := os.Open(cgroup)
 	if err != nil {
 		return nil, err
 	}

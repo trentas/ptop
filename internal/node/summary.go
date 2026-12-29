@@ -33,6 +33,9 @@ func CheckSummary(req *pb.SummarizeRequest) error {
 		return fmt.Errorf("%d workloads named, over the most, %d", n, maxWorkloads)
 	}
 	for _, c := range req.Classes {
+		if c == disks {
+			return errDisksSummary
+		}
 		if !slices.Contains(allClasses, c) {
 			return fmt.Errorf("unknown event class %d", int32(c))
 		}
@@ -254,7 +257,9 @@ func (r *Recorder) named(req *pb.SummarizeRequest, events []*pb.NodeEvent) (out 
 // is a measurement (#234).
 func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb.SummarizeResponse, error) {
 	defer r.answering()()
-	wants := func(c pb.NodeEventClass) bool { return len(req.Classes) == 0 || slices.Contains(req.Classes, c) }
+	wants := func(c pb.NodeEventClass) bool {
+		return c != disks && (len(req.Classes) == 0 || slices.Contains(req.Classes, c))
+	}
 	of := slices.DeleteFunc(slices.Clone(allClasses), func(c pb.NodeEventClass) bool { return !wants(c) })
 	v, err := r.window(ctx, r.asked(req.From, req.To), of, nil)
 	if err != nil {

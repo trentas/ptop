@@ -1261,11 +1261,18 @@ The last seven are the failure class (#234), in a ring of its own.
 `--events security-core` leaves it off.
 
 **Failed syscalls** (#242) are a class of their own, and off unless
-`--events security-core,failure,syscall-errors` asks for them: every syscall of the
+`--events security-core,failure,disk-writes,syscall-errors` asks for them: every syscall of the
 machine then costs 25ns more, 0.25% of a core at 100,000 a second. They are counted
 by call, errno and what the call was made on, and each says whether it is a failure
 healthy programs have too. A path is never read, so whether a missing file matters
 is not said there: `ptop --pid` says it.
+
+**Who writes to the disks** (#240) is `ReadDisks`: for a window, by filesystem, the
+workloads that wrote the most and what kind of place it was: the container's own layer, an
+emptyDir, a volume, a hostPath, its logs (the pod's, though its runtime writes them), an
+image's layers. Each has its files with the most. It counts the pages of files as they
+turn dirty, whatever wrote them, so it is in units of 4 KiB; `O_DIRECT` is not seen, nor a
+scratch volume in memory, which is on no disk. How full a disk is, it does not say yet.
 
 Each event says whose it is: a pod (namespace, name and uid), a container, or
 the host, from the cgroup it ran in. Where that cannot be told it says
@@ -1275,7 +1282,8 @@ the host, from the cgroup it ran in. Where that cannot be told it says
 sudo ./bin/ptop --node --serve unix:///run/ptop.sock --node-ring-bytes 67108864 --node-ring-age 15m
 ```
 
-The ring is bounded by memory (64 MiB, and 16 MiB for the failures) and by age
+The ring is bounded by memory (60 MiB, 16 MiB for the failures and 4 for the disk
+writes) and by age
 (15 minutes), whichever comes first. `NodeRecorderService.Dump` ([`proto/node.proto`](proto/node.proto))
 takes a window, pods, containers and kinds, and answers with a header and then
 the events. The header is what makes an absence readable: how far back the ring

@@ -22,6 +22,9 @@ enum NodeEventClass {
   // The syscalls that failed (#242). Off unless --events names it, or a trigger
   // needs it: every syscall of the machine pays for it.
   NODE_EVENT_CLASS_SYSCALL_ERROR = 3;
+  // What is written to the machine's disks (#240). ReadDisks adds it up, and
+  // Summarize leaves it out.
+  NODE_EVENT_CLASS_DISK_WRITE = 4;
 }
 
 // NodeEventKind is what a NodeEvent is.
@@ -100,6 +103,9 @@ enum NodeEventKind {
   NODE_EVENT_KIND_FORK_REFUSED = 24;
   // A new descriptor refused by RLIMIT_NOFILE: EMFILE.
   NODE_EVENT_KIND_FD_REFUSED = 25;
+  // The one kind of the disk-write class: what one workload wrote to one kind of
+  // place on one filesystem, by interval. counted.count is in pages.
+  NODE_EVENT_KIND_DISK_WRITE = 26;
 }
 
 // NodeAttribution is how much is known of whose an event is.
@@ -168,6 +174,7 @@ message NodeEvent {
     NodeInbound inbound = 19;
     NodeLimitNear limit_near = 20;
     NodeLimitReached limit_reached = 21;
+    NodeDiskWrite disk_write = 22;
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -794,6 +801,112 @@ message NodeLimitReached {
   NodeOwner limit_owner = 5;
 }
 
+// NodeDiskPlace is what kind of place a file is in, by its path on the machine.
+enum NodeDiskPlace {
+  // Not known: the file is on a filesystem the machine's own mount table does not
+  // have, or over 48 directories deep, or there was no room for its path.
+  NODE_DISK_PLACE_UNSPECIFIED = 0;
+  NODE_DISK_PLACE_CONTAINER_LAYER = 1; // the container's own writable layer
+  NODE_DISK_PLACE_EMPTYDIR = 2; // a pod's scratch volume, on disk
+  // A volume of a storage plugin: a claim's, or one in the pod's own spec.
+  NODE_DISK_PLACE_PERSISTENT_VOLUME = 3;
+  // Any other path of the machine that a container writes to. A claim on a volume
+  // of type hostPath is one, and so is a volume of Docker's.
+  NODE_DISK_PLACE_HOSTPATH = 4;
+  // Where a container's runtime keeps what the container prints. The owner is the
+  // pod, or the container, whose output it is, and writer is the runtime.
+  NODE_DISK_PLACE_CONTAINER_LOGS = 5;
+  // Written by no container where a runtime keeps images and layers: a pull.
+  NODE_DISK_PLACE_IMAGE_LAYERS = 6;
+  // The device's own blocks, of no file: a filesystem's metadata and journal, as
+  // far as it keeps them there, or a program that writes to the device. The owner
+  // of metadata is whoever ran as it changed, the kernel's own threads too.
+  NODE_DISK_PLACE_DEVICE = 7;
+  NODE_DISK_PLACE_NODE_OTHER = 8; // anywhere else, by no container
+}
+
+// NodeDiskWrite is what one workload wrote to the files of one place.
+//
+// It is counted as the kernel marks pages to be written: 4 KiB at least, once until
+// they are on the disk. A page written twice in between is one, and so a program can
+// have written more than this; one that adds a few bytes to a file at a time wrote
+// less. On a filesystem with large folios (XFS, and ext4 since 6.16) the whole folio
+// is marked. O_DIRECT is not seen, and nor is a filesystem that keeps no pages to
+// write, tmpfs among them. A filesystem on a loop device is there twice: as itself,
+// and as writes to the file under it.
+message NodeDiskWrite {
+  string device = 1; // "nvme0n1p2"; "major:minor" for one with no name
+  string filesystem = 2; // "ext4". Empty: not in the machine's mount table
+  string mount = 3; // where the machine has it mounted
+  NodeDiskPlace place = 4;
+  string volume = 5; // the pod's name for it, or the claim's volume. Of EMPTYDIR and PERSISTENT_VOLUME
+  string log_container = 6; // the container's name in the pod. Of CONTAINER_LOGS
+  uint64 bytes = 7;
+  // The part of bytes that is an estimate: past 61,000 marks a second on a CPU, one
+  // in 16 is counted.
+  uint64 estimated_bytes = 8;
+  // The directory that most of it was under, eight below the filesystem's root at
+  // most, and at least how much.
+  string directory = 9;
+  uint64 directory_bytes = 10;
+  // The files with the most, of those with 256 KiB or more in an interval of 10
+  // seconds. Five of an interval at most.
+  repeated NodeFileWrite files = 11;
+  NodeOwner writer = 12; // of CONTAINER_LOGS
+  // Above 0, this is what so many together wrote, past the 128 kept of an interval.
+  uint64 omitted_writers = 13;
+}
+
+message NodeFileWrite {
+  string path = 1; // on the machine; within its filesystem where mount is empty
+  bool path_cut = 2;
+  uint64 bytes = 3; // at least
+}
+
+// ReadDisksRequest asks who wrote to the machine's disks (#240).
+message ReadDisksRequest {
+  google.protobuf.Timestamp from = 1; // absent: as far back as it is recorded
+  google.protobuf.Timestamp to = 2; // absent: now
+  // Whose. Both empty: everybody's.
+  repeated string pod_uids = 3;
+  repeated uint64 cgroup_ids = 4; // each with the cgroups below it
+  uint32 top = 5; // writers of each filesystem, the most first. 0: 10. 100 at most.
+}
+
+message ReadDisksResponse {
+  // The writes are counted by interval, and those the window touches are here whole:
+  // it can hold up to one more on either side.
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+  uint64 interval_ns = 3;
+  repeated NodeDiskReading filesystems = 4; // the most written first
+  // Why the window is not whole: every figure is then of what was recorded. A
+  // filesystem that is not here had nothing written only when this is unspecified.
+  NodeCountAbsence absence = 5;
+  string detail = 6;
+  NodeClassCoverage coverage = 7;
+  PtopBuild ptop = 8;
+  NodeBudget budget = 9;
+}
+
+message NodeDiskReading {
+  string device = 1; // these three as NodeDiskWrite's
+  string filesystem = 2;
+  string mount = 3;
+  uint64 bytes = 4; // of those asked for, the omitted too
+  uint64 estimated_bytes = 5;
+  repeated NodeDiskWriter writers = 6;
+  uint64 omitted_writers = 7; // past top
+  uint64 omitted_bytes = 8;
+}
+
+message NodeDiskWriter {
+  NodeOwner owner = 1;
+  NodeDiskWrite write = 2; // without the device, filesystem and mount
+  google.protobuf.Timestamp first = 3;
+  google.protobuf.Timestamp last = 4;
+}
+
 // NodeConfigReplaced is a volume with a new payload. The event's owner is the
 // pod, with no container and no cgroup, and its process is the kubelet. No file
 // of the volume is opened or read.
@@ -1211,6 +1324,8 @@ service NodeRecorderService {
   // ReadLimits reads the kernel's ceilings, and the level against each. It reads
   // them when it is called, and nothing between two calls.
   rpc ReadLimits(ReadLimitsRequest) returns (ReadLimitsResponse);
+  // ReadDisks adds up who wrote to the machine's disks, and where, over a window.
+  rpc ReadDisks(ReadDisksRequest) returns (ReadDisksResponse);
   // Arm waits for a condition, and keeps the evidence when it happens (#235).
   rpc Arm(ArmRequest) returns (ArmResponse);
   rpc Disarm(DisarmRequest) returns (DisarmResponse);

@@ -39,6 +39,7 @@ type NodeOptions struct {
 	Core     bool // execs, connections, credential changes
 	Failures bool // exits, signals, OOM kills, failed connections (#234)
 	Syscalls bool // syscalls that failed (#242)
+	Disk     bool // what is written to the disks (#240)
 	// AggInterval is how long failures are counted together. 0: 10s.
 	AggInterval time.Duration
 }
@@ -60,6 +61,7 @@ type NodeTracer struct {
 	refused map[NodeHook]string // the hooks this kernel does not take, wanted or not
 	dns     *nodeDNS            // nil when this kernel does not take it
 	sys     *nodeSyscalls       // nil until it is wanted
+	disk    *nodeDisk           // nil when it is not wanted, or this kernel does not take it
 }
 
 type nodeHook struct {
@@ -115,6 +117,8 @@ func (o NodeOptions) wanted(h NodeHook) bool {
 		return o.Core
 	case NodeHookSyscalls:
 		return o.Syscalls
+	case NodeHookDisk:
+		return o.Disk
 	}
 	return o.Failures
 }
@@ -287,6 +291,17 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			t.Gaps = append(t.Gaps, t.missing[NodeHookSyscalls]+": no failed syscall is seen")
 		}
 	}
+	if opts.Disk {
+		if t.disk, err = openNodeDisk(view, opts.AggInterval); err == nil {
+			err = t.Attach(NodeHookDisk)
+		}
+		if err == nil {
+			attached++
+		} else {
+			t.missing[NodeHookDisk] = fmt.Sprintf("writeback/writeback_dirty_folio not attached (%v)", err)
+			t.Gaps = append(t.Gaps, t.missing[NodeHookDisk]+": "+nodeDiskWithout)
+		}
+	}
 	if attached == 0 {
 		gaps := t.Gaps
 		t.Close()
@@ -452,7 +467,7 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 	defer t.mu.Unlock()
 	var h nodeHook
 	var prog *ebpf.Program
-	if hook != NodeHookDNS && hook != NodeHookSyscalls {
+	if hook != NodeHookDNS && hook != NodeHookSyscalls && hook != NodeHookDisk {
 		h = hookEntry(hook)
 		if prog = t.coll.Programs[h.prog]; prog == nil {
 			return errors.New(h.prog + " was not loaded")
@@ -472,6 +487,16 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 			return errors.New("the failed syscalls' program was not loaded")
 		}
 		l, err := t.sys.attach()
+		if err == nil {
+			t.links[hook], t.on[hook] = l, true
+		}
+		return err
+	}
+	if hook == NodeHookDisk {
+		if t.disk == nil {
+			return errors.New("the disk writes' program was not loaded")
+		}
+		l, err := t.disk.attach()
 		if err == nil {
 			t.links[hook], t.on[hook] = l, true
 		}
@@ -729,6 +754,9 @@ func (t *NodeTracer) Skipped() map[NodeHook]uint64 {
 	if n := t.syscalls().skipped(); n > 0 && opts.wanted(NodeHookSyscalls) {
 		out[NodeHookSyscalls] = n
 	}
+	if n := t.disk.skipped(); n > 0 {
+		out[NodeHookDisk] = n
+	}
 	return out
 }
 
@@ -745,14 +773,15 @@ func (t *NodeTracer) Cost() (NodeCost, error) {
 		}
 	}
 	cost := sumNodeCost(progs)
-	if s := t.syscalls(); s != nil {
+	// The two that can run millions of times a second are timed whole.
+	for _, one := range t.busy() {
 		cpus := make([]nodeProgCost, ebpf.MustPossibleCPU())
-		if err := s.coll.Maps["node_cost"].Lookup(uint32(0), &cpus); err != nil {
+		if err := one.coll.Maps["node_cost"].Lookup(uint32(0), &cpus); err != nil {
 			return NodeCost{}, err
 		}
 		c := sumNodeCost([][]nodeProgCost{cpus})
 		cost.Runs += c.Runs
-		cost.Ns += c.Ns + float64(c.Runs)*nodeSyscallTripNs
+		cost.Ns += c.Ns + float64(c.Runs)*one.tripNs
 	}
 	return cost, nil
 }
@@ -761,8 +790,8 @@ func (t *NodeTracer) Cost() (NodeCost, error) {
 func (t *NodeTracer) MapBytes() uint64 {
 	var n uint64
 	colls := t.collections()
-	if s := t.syscalls(); s != nil {
-		colls = append(colls, s.coll)
+	for _, one := range t.busy() {
+		colls = append(colls, one.coll)
 	}
 	for _, coll := range colls {
 		for _, m := range coll.Maps {
@@ -774,6 +803,22 @@ func (t *NodeTracer) MapBytes() uint64 {
 		}
 	}
 	return n
+}
+
+// busyProg is a program that costs more than its timed mean, by tripNs a run.
+type busyProg struct {
+	coll   *ebpf.Collection
+	tripNs float64
+}
+
+func (t *NodeTracer) busy() (out []busyProg) {
+	if s := t.syscalls(); s != nil {
+		out = append(out, busyProg{s.coll, nodeSyscallTripNs})
+	}
+	if t.disk != nil {
+		out = append(out, busyProg{t.disk.coll, nodeDiskTripNs})
+	}
+	return out
 }
 
 func (t *NodeTracer) collections() []*ebpf.Collection {
@@ -858,6 +903,9 @@ func (t *NodeTracer) Lost() map[NodeKind]uint64 {
 	if n := t.syscalls().lost(); n > 0 {
 		out[NodeSyscallError] = n
 	}
+	if n := t.disk.lost(); n > 0 {
+		out[NodeDiskWritten] = n
+	}
 	return out
 }
 
@@ -876,6 +924,7 @@ func (t *NodeTracer) Close() error {
 	t.mu.Unlock()
 	t.dns.close()
 	t.syscalls().close()
+	t.disk.close()
 	if t.coll != nil {
 		t.coll.Close()
 	}

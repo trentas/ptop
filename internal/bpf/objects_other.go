@@ -32,6 +32,7 @@ var signalBPFObj []byte
 var nodeBPFObj []byte
 var nodeDNSBPFObj []byte
 var nodeSyscallBPFObj []byte
+var nodeDiskBPFObj []byte
 var syscallsBPFObj []byte
 var threadsBPFObj []byte
 var tlsBPFObj []byte

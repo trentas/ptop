@@ -242,6 +242,15 @@ node.bpf.o      bpf_ringbuf_query
 node.bpf.o      bpf_ringbuf_reserve
 node.bpf.o      bpf_ringbuf_submit
 
+nodedisk.bpf.o  bpf_get_current_cgroup_id
+nodedisk.bpf.o  bpf_get_prandom_u32
+nodedisk.bpf.o  bpf_ktime_get_boot_ns
+nodedisk.bpf.o  bpf_ktime_get_ns
+nodedisk.bpf.o  bpf_map_lookup_elem
+nodedisk.bpf.o  bpf_map_update_elem
+nodedisk.bpf.o  bpf_probe_read_kernel
+nodedisk.bpf.o  bpf_probe_read_kernel_str
+
 nodedns.bpf.o   bpf_get_current_cgroup_id
 nodedns.bpf.o   bpf_get_current_pid_tgid
 nodedns.bpf.o   bpf_get_prandom_u32

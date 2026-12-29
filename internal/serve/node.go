@@ -123,3 +123,10 @@ func (s *nodeRecorderService) ReadLimits(ctx context.Context, req *pb.ReadLimits
 	out, err := s.rec.ReadLimits(ctx, req)
 	return out, refusal(err)
 }
+
+func (s *nodeRecorderService) ReadDisks(ctx context.Context, req *pb.ReadDisksRequest) (*pb.ReadDisksResponse, error) {
+	if err := node.CheckDisks(req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return s.rec.ReadDisks(ctx, req)
+}

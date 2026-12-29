@@ -62,6 +62,9 @@ const (
 	NodeFDRefused      NodeKind = 27
 
 	nodeKinds = 28 // node.bpf.c's
+
+	// NodeDiskWritten is nodedisk.bpf.c's (#240), whose rows are NodeDiskWrites.
+	NodeDiskWritten NodeKind = 28
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -123,6 +126,8 @@ func (k NodeKind) String() string {
 		return "fork_refused"
 	case NodeFDRefused:
 		return "fd_refused"
+	case NodeDiskWritten:
+		return "disk_write"
 	}
 	return fmt.Sprintf("kind_%d", uint32(k))
 }
@@ -456,6 +461,8 @@ const (
 	// NodeHookSyscalls is on every syscall of the machine (#242): a class of its
 	// own, and an object of its own.
 	NodeHookSyscalls
+	// NodeHookDisk is on every page of a file that turns dirty (#240): the same.
+	NodeHookDisk
 	// NodeHookOverflow is three programs: every SYN, and every handshake's end.
 	NodeHookOverflow
 	NodeHookSynack

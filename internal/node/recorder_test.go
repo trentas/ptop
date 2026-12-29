@@ -36,6 +36,7 @@ type fake struct {
 	missing map[bpf.NodeHook]string
 	late    []bpf.NodeHook // that the next AttachLate attaches
 	aggs    []bpf.NodeAggregate
+	writes  []bpf.NodeDiskWrite
 	shut    bool
 }
 
@@ -118,6 +119,20 @@ func (f *fake) Aggregates(done time.Duration, _ bool) (ended, open []bpf.NodeAgg
 		}
 	}
 	f.aggs = slices.Clone(open)
+	return ended, open, nil
+}
+
+func (f *fake) DiskWrites(done time.Duration, _ bool) (ended, open []bpf.NodeDiskWrite, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, w := range f.writes {
+		if w.Interval+aggEvery <= done {
+			ended = append(ended, w)
+		} else {
+			open = append(open, w)
+		}
+	}
+	f.writes = slices.Clone(open)
 	return ended, open, nil
 }
 
@@ -428,7 +443,7 @@ func TestCheckRequest(t *testing.T) {
 func TestParseClasses(t *testing.T) {
 	both := bpf.NodeOptions{Core: true, Failures: true}
 	for spec, want := range map[string]bpf.NodeOptions{
-		"security-core": {Core: true}, " failure ": {Failures: true}, DefaultClasses: both, "failure, security-core": both,
+		"security-core": {Core: true}, " failure ": {Failures: true}, DefaultClasses: {Core: true, Failures: true, Disk: true}, "disk-writes": {Disk: true}, "failure, security-core": both,
 	} {
 		if got, err := ParseClasses(spec); err != nil || got != want {
 			t.Errorf("%q: %+v, %v", spec, got, err)
