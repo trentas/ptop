@@ -147,6 +147,21 @@ func TestSummaryCountsByWorkload(t *testing.T) {
 		t.Error("an exec has a row")
 	}
 
+	// What is known of a pod alone may be any of its containers'.
+	f.mu.Lock()
+	whole := failed(bpf.NodeAcceptOverflow, 8, 1, now, now)
+	f.aggs = append(f.aggs, whole)
+	f.mu.Unlock()
+	s = summarize(t, r, &pb.SummarizeRequest{From: timestamppb.New(began), PodUids: []string{podUID}, CgroupIds: []uint64{10, 9}})
+	for w, want := range []string{"0", "UNRESOLVED >=7", "8"} {
+		if got := say(countOf(t, s.Workloads[w], kOverflow)); got != want {
+			t.Errorf("a pod's own, in workload %d: %s, want %s", w, got, want)
+		}
+	}
+	f.mu.Lock()
+	f.aggs = f.aggs[:2]
+	f.mu.Unlock()
+
 	// With none named: the pod first, by its events, and a class alone.
 	s = summarize(t, r, &pb.SummarizeRequest{From: timestamppb.New(began), Classes: []pb.NodeEventClass{failures}})
 	if len(s.Workloads) != 2 || s.Workloads[0].Owner.PodUid != podUID || s.Workloads[1].Owner.CgroupId != 10 {

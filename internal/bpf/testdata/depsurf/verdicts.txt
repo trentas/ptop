@@ -13,7 +13,9 @@ kprobe     do_settimeofday64           node       used   partial: callers of do_
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
@@ -73,7 +75,9 @@ dwarf      do_settimeofday64           inlined: Selective; inlined into []; symb
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock]
+dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
@@ -92,7 +96,9 @@ kprobe     do_settimeofday64           node       used   partial: callers of do_
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
@@ -152,7 +158,9 @@ dwarf      do_settimeofday64           inlined: Selective; inlined into []; symb
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock]
+dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
@@ -171,7 +179,9 @@ kprobe     do_settimeofday64           node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
@@ -231,7 +241,9 @@ dwarf      do_settimeofday64           inlined: Selective; inlined into []; symb
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock]
+dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
@@ -250,7 +262,9 @@ kprobe     do_settimeofday64           node       used   partial: callers of do_
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
@@ -310,7 +324,9 @@ dwarf      do_settimeofday64           inlined: Selective; inlined into []; symb
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset tcp_v4_send_reset.cold]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock.cold tcp_v4_syn_recv_sock]
+dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset tcp_v6_send_reset.cold]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock tcp_v6_syn_recv_sock.cold]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
@@ -329,7 +345,9 @@ kprobe     do_settimeofday64           node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
@@ -389,7 +407,9 @@ dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset tcp_v4_send_reset.cold]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock.cold tcp_v4_syn_recv_sock]
+dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset tcp_v6_send_reset.cold]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock tcp_v6_syn_recv_sock.cold]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
@@ -408,7 +428,9 @@ kprobe     do_settimeofday64           node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
@@ -468,7 +490,9 @@ dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset tcp_v4_send_reset.cold]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock.cold tcp_v4_syn_recv_sock]
+dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset tcp_v6_send_reset.cold]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock tcp_v6_syn_recv_sock.cold]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]
@@ -487,7 +511,9 @@ kprobe     do_settimeofday64           node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
@@ -547,7 +573,9 @@ dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset tcp_v4_send_reset.cold]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock.cold tcp_v4_syn_recv_sock]
+dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset tcp_v6_send_reset.cold]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock tcp_v6_syn_recv_sock.cold]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]
@@ -566,7 +594,9 @@ kprobe     do_settimeofday64           node       used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
@@ -626,7 +656,9 @@ dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
+dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset tcp_v4_send_reset.cold]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock.cold tcp_v4_syn_recv_sock]
+dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset tcp_v6_send_reset.cold]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock tcp_v6_syn_recv_sock.cold]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]

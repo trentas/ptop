@@ -65,7 +65,8 @@ func (f *fake) WatchSyscalls(on bool) {
 		f.Detach(bpf.NodeHookSyscalls)
 	}
 }
-func (f *fake) SyscallArgs() bool { return true }
+func (f *fake) SyscallArgs() bool                          { return true }
+func (f *fake) SetMachineAddrs(uint32, []netip.Addr) error { return nil }
 func (f *fake) AttachLate() []bpf.NodeHook {
 	f.mu.Lock()
 	defer f.mu.Unlock()

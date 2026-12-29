@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/netip"
 	"os"
 	"slices"
 	"sync"
@@ -85,13 +86,17 @@ var nodeHooks = []nodeHook{
 	{NodeHookClockAdjust, "handle_node_clock_adjust", "", "", "who sets the clock is not always known", false},
 	{NodeHookConfig, "handle_node_config", "", "", "no replacement of a ConfigMap or a Secret is seen", false},
 	{NodeHookOverflow, "handle_node_syn", "", "", "no accept queue is seen to overflow", false},
+	{NodeHookNoListener, "handle_node_refused", "", "", "no connect to a port nobody listens on is seen", false},
 	{NodeHookSynack, "handle_node_synack", "tcp", "tcp_retransmit_synack", "no handshake is seen to stop halfway", false},
 }
 
-// progs are h's programs: one, but for NodeHookOverflow, which has all or none.
+// progs are h's programs: one, but for two hooks, which have all or none.
 func (h nodeHook) progs() []string {
-	if h.hook == NodeHookOverflow {
+	switch h.hook {
+	case NodeHookOverflow:
 		return []string{h.prog, "handle_node_ack", "handle_node_ack6"}
+	case NodeHookNoListener:
+		return []string{h.prog, "handle_node_refused6"}
 	}
 	return []string{h.prog}
 }
@@ -241,6 +246,8 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			what = "replaced volumes"
 		case NodeHookOverflow:
 			what = "full accept queues"
+		case NodeHookNoListener:
+			what = "connects to a port nobody listens on"
 		}
 		for _, ap := range points {
 			if slices.Contains(h.progs(), ap.Program) && ap.Kind == AttachKindKprobe {
@@ -564,33 +571,71 @@ func (t *NodeTracer) SyscallArgs() bool {
 // that ended before it (their rows are removed); the others are read and stay. The
 // failed syscalls' open ones are read when calls asks for them.
 func (t *NodeTracer) Aggregates(done time.Duration, calls bool) (ended, open []NodeAggregate, err error) {
-	m := t.coll.Maps["node_agg"]
 	last := uint64(max(done, 0) / t.opts.AggInterval) // the first interval not ended by then
-	var k nodeAggKey
-	var v nodeAggVal
-	var gone []nodeAggKey
-	for it := m.Iterate(); ; {
-		if !it.Next(&k, &v) {
-			err = it.Err()
-			break
+	for _, name := range []string{"node_agg", "node_ports"} {
+		m := t.coll.Maps[name]
+		var k nodeAggKey
+		var v nodeAggVal
+		var gone []nodeAggKey
+		of := len(ended)
+		it := m.Iterate()
+		for it.Next(&k, &v) {
+			a := k.aggregate(v, t.opts.AggInterval)
+			if k.Slot < last {
+				gone = append(gone, k)
+				ended = append(ended, a)
+			} else {
+				open = append(open, a)
+			}
 		}
-		a := k.aggregate(v, t.opts.AggInterval)
-		if k.Slot < last {
-			gone = append(gone, k)
-			ended = append(ended, a)
-		} else {
-			open = append(open, a)
-		}
-	}
-	for i := range gone {
-		// Read again as it goes: a run that began in the interval may have
-		// counted since.
-		if m.LookupAndDelete(&gone[i], &v) == nil {
-			ended[i] = gone[i].aggregate(v, t.opts.AggInterval)
+		err = errors.Join(err, it.Err())
+		for i := range gone {
+			// Read again as it goes: a run that began in the interval may have
+			// counted since.
+			if m.LookupAndDelete(&gone[i], &v) == nil {
+				ended[of+i] = gone[i].aggregate(v, t.opts.AggInterval)
+			}
 		}
 	}
 	done1, open1, err1 := t.syscalls().aggregates(last, t.opts.AggInterval, calls)
 	return append(ended, done1...), append(open, open1...), errors.Join(err, err1)
+}
+
+// SetMachineAddrs says which addresses are the machine's own, for where the client
+// of a NodeNoListener is, and the inode of its network namespace. addrs is nil when
+// they could not be read: a client that is not in the same namespace is then
+// NodeClientUnknown.
+func (t *NodeTracer) SetMachineAddrs(netns uint32, addrs []netip.Addr) error {
+	m := t.coll.Maps["node_addrs"]
+	want := map[[16]byte]bool{}
+	for _, a := range addrs {
+		if !a.IsLoopback() {
+			want[a.As16()] = true
+		}
+	}
+	err := t.coll.Variables["machine_netns"].Set(netns)
+	var k [16]byte
+	var v uint8
+	var gone [][16]byte
+	it := m.Iterate()
+	for it.Next(&k, &v) {
+		if !want[k] {
+			gone = append(gone, k)
+		}
+		delete(want, k)
+	}
+	err = errors.Join(err, it.Err())
+	for _, k := range gone {
+		_ = m.Delete(&k)
+	}
+	for k := range want {
+		err = errors.Join(err, m.Put(&k, uint8(1)))
+	}
+	known := uint32(1)
+	if addrs == nil || err != nil {
+		known = 0
+	}
+	return errors.Join(err, t.coll.Variables["addrs_known"].Set(known))
 }
 
 // AggInterval is how long failures are counted together.

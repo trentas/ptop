@@ -107,6 +107,12 @@ type workload struct {
 	undecided  uint64                    // names that did not exist, and may be steps of a walk
 }
 
+// partOf reports whether the workload is a container of the pod that o says whole:
+// what is known of the pod alone may be the container's.
+func (w *workload) partOf(o *pb.NodeOwner) bool {
+	return o.PodUid != "" && o.ContainerId == "" && o.PodUid == w.owner.PodUid && w.owner.ContainerId != ""
+}
+
 func (w *workload) add(ev *pb.NodeEvent, v *window) {
 	k := w.counts[ev.Kind]
 	if k == nil {
@@ -288,7 +294,7 @@ func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb
 			for _, w := range all {
 				if w.matches(ev.Owner) {
 					w.add(ev, v)
-				} else if lost {
+				} else if lost || w.partOf(ev.Owner) {
 					w.unresolved[ev.Kind] = true
 				}
 			}

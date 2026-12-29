@@ -219,7 +219,7 @@ func nodeBudgetRound(g *grader) (inTheWay string) {
 		}
 		reasons[s.Reason]++
 	}
-	want := []string{"DNS_FAILURE", "CONFIG_REPLACED", "EXIT", "CLEAN_EXIT", "SIGNAL", "OOM_KILL", "CONNECT_FAILURE", "RESET", "SOCK_ERROR", "ACCEPT_OVERFLOW", "HANDSHAKE_LATE", "CONNECT", "ACCEPT", "CRED_CHANGE"}
+	want := []string{"DNS_FAILURE", "CONFIG_REPLACED", "EXIT", "CLEAN_EXIT", "SIGNAL", "OOM_KILL", "CONNECT_FAILURE", "RESET", "SOCK_ERROR", "ACCEPT_OVERFLOW", "HANDSHAKE_LATE", "NO_LISTENER", "CONNECT", "ACCEPT", "CRED_CHANGE"}
 	g.check(axis, "a flood over twice the budget sheds everything but the execs, at once",
 		slices.Equal(kinds, want) && reasons[pb.NodeShedReason_NODE_SHED_REASON_HARD_STOP] == len(h.Sheds),
 		fmt.Sprintf("%v, by the hard stop", want), fmt.Sprintf("%v, %v", kinds, reasons))

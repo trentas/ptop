@@ -106,6 +106,7 @@ var kinds = []kindInfo{
 	{pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE, failures, bpf.NodeHookDNS, bpf.NodeDNSFailure, false},
 	{pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT_OVERFLOW, failures, bpf.NodeHookOverflow, bpf.NodeAcceptOverflow, false},
 	{pb.NodeEventKind_NODE_EVENT_KIND_HANDSHAKE_LATE, failures, bpf.NodeHookSynack, bpf.NodeHandshakeLate, false},
+	{pb.NodeEventKind_NODE_EVENT_KIND_NO_LISTENER, failures, bpf.NodeHookNoListener, bpf.NodeNoListener, false},
 	{kind: nodeEvent, class: failures, host: true},
 	{pb.NodeEventKind_NODE_EVENT_KIND_CONFIG_REPLACED, failures, bpf.NodeHookConfig, bpf.NodeConfigReplaced, false},
 	{pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR, syscalls, bpf.NodeHookSyscalls, bpf.NodeSyscallError, false},

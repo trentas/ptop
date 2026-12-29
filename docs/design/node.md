@@ -780,9 +780,7 @@ by listening port, and an `accept_overflow` trigger keeps the evidence.
 - **What it cannot say:**
   - a SYN dropped for another reason: the queue of attempts full with syncookies
     off, a firewall, no memory;
-  - an attempt behind a syncookie, which leaves nothing at the listener;
-  - a connect to a port nobody listens on, which has no socket to say whose it was
-    (still open in #236).
+  - an attempt behind a syncookie, which leaves nothing at the listener.
 
 **Cost:** the kernel counts 73ns a connection in the two programs that see one, its SYN
 and its last ACK, without the kprobes' own entry. A connection made, accepted and closed
@@ -802,3 +800,54 @@ next one, into a full queue. The total is graded against the kernel's
 - `client_answered` not read: the deferred ones read as clients that are gone;
 - the cgroup of the current task: 0;
 - the trigger's port ignored: the one on the listener with room fires.
+
+### A connect to a port nobody listens on (#236)
+
+A probe or a client that comes before the server listens, or after it died, or to the
+wrong port, is answered with a reset by the kernel, and no process knows. The kind is
+`no_listener`, of the failure class, by port and by where the client is.
+
+- **The hook is a kprobe on `tcp_v4_send_reset` and `tcp_v6_send_reset`, called with no
+  socket.** The tracepoint in them, `tcp:tcp_send_reset`, tells of a reset without a
+  socket only from 6.10. The functions were not inlined in any kernel of DepSurf's.
+- **Only a SYN is a connect.** What is left of a connection that is gone is answered
+  the same way.
+- **There is no socket, and so no cgroup.** The kernel says the network namespace, and
+  ptop finds the workload whose processes are in it (`netns.go`). That is the pod: its
+  containers share one, so no container is named. A count asked of one of the pod's
+  containers reads `UNRESOLVED` and never 0.
+  - A namespace's number is given to the next one at once. A process says whose it is
+    only from its own start to the last time it was seen there, and a connect outside
+    of that is `UNRESOLVED`. So is one to a pod that ended within a second of it, and to
+    a namespace that two workloads share.
+  - A pod's process outranks a host's: one that entered the namespace
+    (`ip netns exec`) does not take it.
+  - A pod on the host's network is the machine, here.
+  - The processes are read when a namespace has no known owner: 5ms for 450 of them.
+- **Where the client is** (`client`): the workload `ITSELF`; the `NODE`, by the
+  machine's own addresses, which is where the kubelet's probes come from; or `OTHER`.
+  - A connection the machine masquerades reads `NODE`, wherever it began.
+  - Another pod of the same machine is `OTHER`: it is not told from a remote one.
+  - The machine's addresses are read every 5s. One just added reads `OTHER` until then.
+- **A port scan does not cost the other counts.** The ports have a table of their own,
+  of 4,096 an interval for the whole machine. Past that a connect is counted with port
+  0, by pod and client, and the total stays exact.
+- **Not told:** a connect that a firewall rejects or drops, which never gets there; and
+  UDP.
+
+**Cost:** nothing where connections work: the functions run for a reset alone. The
+kernel counts 132ns for each connect refused, without the kprobe's own entry
+([raw data](../../bench/results/2026-12-28-x86_64-node-no-listener-cost.txt)). They are
+shed with the rest of the failure class.
+
+The `nodenolistener` case has two pods with network namespaces of their own, and veth
+pairs from the machine to the first and from the first to the second. Connects are
+planted from each side, IPv4 and IPv6, with stray ACKs among them. Then come 5,000 ports
+of the second pod. Passed on 5.10, 5.15, 6.12, 7.3 and 7.4 (x86_64). The pinned kernels have no
+veth, and there the two origins that need one are skipped. Each rule undone fails it:
+- any segment counted: 31 of 17;
+- the machine's addresses not looked up: its connects read `OTHER`;
+- the machine's namespace not known: its own connects read `ITSELF`;
+- no row with port 0: the scan reads `LOST`;
+- the owner always the machine: the pod's read 0;
+- the pod's count not held against its container: the container reads 0.

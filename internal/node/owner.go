@@ -32,6 +32,13 @@ type owners struct {
 
 	devices *devices // names of the machine's own (#239)
 
+	// Whose a network namespace is (#236).
+	netnsOf      func(pid int) (ino uint32, started time.Duration, err error)
+	sinceBoot    func() time.Duration
+	netns        map[uint32]netnsClaim
+	netnsAt      time.Duration // the last scan
+	machineNetns uint32
+
 	mounts func(pid uint32) (tables [][]byte, its bool) // the process's table first; its: it could be read
 
 	byID    map[uint64]*cgroup
@@ -75,7 +82,7 @@ func PodLogsForSelftest(dir string) func() {
 // ptop's own mounts are the container's. The strings are what will stay
 // unresolved, and why.
 func newOwners() (*owners, []string) {
-	o := &owners{pods: "/var/log/pods", devices: newDevices(), mounts: mountTables, byID: map[uint64]*cgroup{}, missing: map[uint64]bool{}, now: time.Now}
+	o := &owners{pods: "/var/log/pods", devices: newDevices(), mounts: mountTables, netnsOf: netnsOf, sinceBoot: sinceBoot, byID: map[uint64]*cgroup{}, missing: map[uint64]bool{}, now: time.Now}
 	var why string
 	for _, proc := range []string{"/proc/1", "/proc/self"} {
 		data, err := os.ReadFile(proc + "/mountinfo")
