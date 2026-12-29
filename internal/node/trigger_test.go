@@ -99,7 +99,7 @@ func TestCheckTriggerRefusals(t *testing.T) {
 		{"", func(*pb.NodeTrigger) {}},
 		{"UNKNOWN_KIND", func(t *pb.NodeTrigger) { t.Kind = 0 }},
 		{"UNKNOWN_KIND", func(t *pb.NodeTrigger) { t.Kind = 77 }},
-		{"UNSUPPORTED", func(t *pb.NodeTrigger) { t.Kind = pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT }},
+		{"UNSUPPORTED", func(t *pb.NodeTrigger) { t.Kind = pb.NodeTriggerKind_NODE_TRIGGER_KIND_LATENCY_ABOVE }},
 		{"UNKNOWN_FIELD", func(t *pb.NodeTrigger) { t.ProtoReflect().SetUnknown(unknown) }},
 		{"UNKNOWN_FIELD", func(t *pb.NodeTrigger) {
 			t.Capture = &pb.NodeTriggerCapture{}

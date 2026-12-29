@@ -17,6 +17,7 @@ func NewSymbolizer(int, ...Option) (*Symbolizer, error) {
 }
 
 func (*Symbolizer) Symbolize(uint64) Frame   { return Frame{} }
+func (*Symbolizer) MappedPath(uint64) string { return "" }
 func (*Symbolizer) Close() error             { return nil }
 func (*Symbolizer) ProcessBuildID() string   { return "" }
 func (*Symbolizer) CFAAt(uint64) (CFA, bool) { return CFA{}, false }

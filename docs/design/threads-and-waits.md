@@ -257,7 +257,7 @@ the deadlocks, and the roots of the convoys. A snapshot, not a total.
   wait there is `unsymbolized`, with no owner read. A PI mutex is known from
   its op on every build.
 - **Pid mode only.** A 32-bit target is refused, as io refuses one. The
-  trigger (#235) is left for later.
+  trigger (#235) asks the same iterators in another way: `node.md`.
 - **The cost is ptop's** (`bench/results/2026-12-19-aarch64-waits-cost.txt`).
   A snapshot takes ~0.5ms for 200 threads, 4-6ms for 2,000, and up to 37ms
   for the first, which symbolizes every stack. A stack is walked again only

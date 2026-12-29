@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	pb "github.com/trentas/ptop/pkg/streampb"
 )
 
 // initPIDNamespace is the initial pid namespace's inode (PROC_PID_INIT_INO).
@@ -16,12 +18,49 @@ const initPIDNamespace = 0xEFFFFFFC
 
 const userHZ = 100 // USER_HZ, on both architectures
 
+// hostPIDs checks that ptop's pids are the machine's.
+func hostPIDs() error {
+	var st unix.Stat_t
+	if err := unix.Stat("/proc/self/ns/pid", &st); err != nil || st.Ino != initPIDNamespace {
+		return errNotHostPIDs
+	}
+	return nil
+}
+
+// processNow is a process as /proc has it, or its pid alone once it is gone.
+func processNow(pid int) *pb.NodeProcess {
+	p := &pb.NodeProcess{Pid: uint32(pid), Comm: comm(pid)}
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if err != nil {
+		return p
+	}
+	for line := range strings.Lines(string(b)) {
+		name, value, _ := strings.Cut(line, ":")
+		f := strings.Fields(value)
+		if len(f) == 0 {
+			continue
+		}
+		n, _ := strconv.ParseUint(f[0], 10, 32)
+		switch name {
+		case "PPid":
+			p.ParentPid, p.ParentComm = uint32(n), comm(int(n))
+		case "Uid":
+			p.Uid = uint32(n)
+		}
+	}
+	return p
+}
+
+func comm(pid int) string {
+	b, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
+	return utf8(strings.TrimSuffix(string(b), "\n"))
+}
+
 // sameProcess checks that pid, as the kernel numbers it, names here the
 // process it was at a time since the boot.
 func sameProcess(pid uint32, at time.Duration) error {
-	var st unix.Stat_t
-	if err := unix.Stat("/proc/self/ns/pid", &st); err != nil || st.Ino != initPIDNamespace {
-		return errors.New("ptop does not run in the host's pid namespace, and cannot name the process")
+	if err := hostPIDs(); err != nil {
+		return err
 	}
 	f, err := statFields(int(pid))
 	if err != nil || f[0] == "Z" || f[0] == "X" {

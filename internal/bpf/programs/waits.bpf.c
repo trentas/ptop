@@ -71,16 +71,21 @@ struct waits_task {
     __u64 lr; // arm64's x30; 0 on x86
     char comm[16];
     __u64 jiffies; // the kernel's tick count when the record was written
+    // How often it was switched out. A thread asleep in two readings with the
+    // same count slept from one to the other: node mode's only clock for a
+    // wait, with no hook on the scheduler (#235).
+    __u64 switches;
 };
 
 // The collector copies each record into bpf.WaitsTask byte for byte; its test
 // checks the same numbers.
-_Static_assert(sizeof(struct waits_task) == 96, "waits_task: bpf.WaitsTask is 96 bytes");
+_Static_assert(sizeof(struct waits_task) == 104, "waits_task: bpf.WaitsTask is 104 bytes");
 _Static_assert(__builtin_offsetof(struct waits_task, args) == 16, "waits_task.args");
 _Static_assert(__builtin_offsetof(struct waits_task, pc) == 40, "waits_task.pc");
 _Static_assert(__builtin_offsetof(struct waits_task, lr) == 64, "waits_task.lr");
 _Static_assert(__builtin_offsetof(struct waits_task, comm) == 72, "waits_task.comm");
 _Static_assert(__builtin_offsetof(struct waits_task, jiffies) == 88, "waits_task.jiffies");
+_Static_assert(__builtin_offsetof(struct waits_task, switches) == 96, "waits_task.switches");
 
 // One TCP socket the target holds. Mirrored by WaitsSock in
 // internal/bpf/waits_spec.go. The stamps are the kernel's own, in jiffies
@@ -159,6 +164,8 @@ struct task_struct___waits {
     unsigned int __state;
     unsigned int in_iowait:1;
     int exit_state;
+    unsigned long nvcsw;
+    unsigned long nivcsw;
     struct task_struct___waits *group_leader;
     struct pid___waits *thread_pid;
     char comm[16];
@@ -264,6 +271,9 @@ int waits_task(struct bpf_iter__task___waits *ctx)
     struct waits_task rec = {};
     rec.tid = (__u32)tid;
     rec.jiffies = bpf_jiffies64();
+    // The count before the state: a thread that wakes in between reads as
+    // awake, or with the count of the sleep that is over.
+    rec.switches = BPF_CORE_READ(task, nvcsw) + BPF_CORE_READ(task, nivcsw);
     rec.state = task_state(task);
     if (bpf_core_field_exists(task->in_iowait) && BPF_CORE_READ_BITFIELD_PROBED(task, in_iowait))
         rec.flags |= WAITS_F_IOWAIT;

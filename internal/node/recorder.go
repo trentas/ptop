@@ -84,9 +84,10 @@ type Options struct {
 	measure func() (boot time.Time, off time.Duration)      // tests: the wall clock
 	// tests: a detector's setting in the kernel, 0 for off
 	setting func(pb.NodeHostEventClass) (value int, built bool)
-	openLog func() (logFile, error)    // tests: the kernel's log
-	links   func() (linkSocket, error) // tests: the machine's network interfaces
-	mounts  func() ([]byte, error)     // tests: the machine's mount table
+	openLog func() (logFile, error)     // tests: the kernel's log
+	links   func() (linkSocket, error)  // tests: the machine's network interfaces
+	mounts  func() ([]byte, error)      // tests: the machine's mount table
+	waits   func() (waitScanner, error) // tests: the waits of a workload's threads
 }
 
 // Recorder records until Close, and serves dumps meanwhile.
@@ -145,6 +146,11 @@ type Recorder struct {
 	captured     captured // by the captures that have ended
 	captureShare float64  // % of a core the last one took
 	captureRSS   uint64
+
+	// Of the blocked_wait triggers. armMu guards them.
+	scanner     waitScanner // nil: none is armed
+	blockedNext time.Time
+	blockedGap  time.Duration // what the last look asks for, before the next
 }
 
 // shed is a time a unit was off. A zero to: it still is.
@@ -249,6 +255,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	}
 	if opts.mounts == nil {
 		opts.mounts = machineMounts
+	}
+	if opts.waits == nil {
+		opts.waits = openWaitScanner
 	}
 	clk := newClock(opts.measure)
 	now := clk.now()
@@ -445,6 +454,7 @@ func (r *Recorder) watchLosses() {
 			r.armMu.Lock()
 			r.dropExpired(now)
 			r.watchThrottled(now)
+			r.watchBlocked(now)
 			r.armMu.Unlock()
 		}
 	}
@@ -707,6 +717,12 @@ func checkWindow(from, to *timestamppb.Timestamp) error {
 func (r *Recorder) Close() error {
 	r.closing.Do(func() {
 		close(r.stop)
+		r.armMu.Lock()
+		if r.scanner != nil {
+			_ = r.scanner.Close()
+			r.scanner = nil
+		}
+		r.armMu.Unlock()
 		r.mu.Lock() // no reading of the counters meanwhile
 		_ = r.src.Close()
 		r.mu.Unlock()

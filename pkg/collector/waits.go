@@ -54,6 +54,16 @@ type waitsEnv struct {
 	jiffyNs    float64
 }
 
+// waitsStackKey is one wait: a thread's registers while it sleeps.
+type waitsStackKey struct {
+	pc, sp, fp, lr uint64
+	nr             int32
+}
+
+func stackKeyOf(t bpf.WaitsTask) waitsStackKey {
+	return waitsStackKey{pc: t.PC, sp: t.SP, fp: t.FP, lr: t.LR, nr: t.Nr}
+}
+
 // waitInfo is one asleep thread, classified.
 type waitInfo struct {
 	task        bpf.WaitsTask
@@ -421,18 +431,8 @@ const (
 // wrong owner names an innocent thread.
 func libcOf(stack []WaitFrame) libcKind {
 	for _, f := range stack {
-		m := f.Module
-		if i := strings.LastIndexByte(m, '/'); i >= 0 {
-			if strings.Contains(m[:i+1], "/musl/") {
-				return libcMusl
-			}
-			m = m[i+1:]
-		}
-		switch {
-		case strings.HasPrefix(m, "ld-musl-"), strings.HasPrefix(m, "libc.musl-"):
-			return libcMusl
-		case strings.HasPrefix(m, "libc.so."), strings.HasPrefix(m, "libc-2."), strings.HasPrefix(m, "libpthread"):
-			return libcGlibc
+		if l := libcModule(f.Module); l != libcUnknown {
+			return l
 		}
 		// A static binary has no libc module: its internal names say.
 		switch f.Func {
@@ -442,6 +442,23 @@ func libcOf(stack []WaitFrame) libcKind {
 			"__futex_abstimed_wait_common64", "__pthread_mutex_lock_full", "___pthread_mutex_lock":
 			return libcGlibc
 		}
+	}
+	return libcUnknown
+}
+
+// libcModule says which libc a mapped file is, by its name.
+func libcModule(m string) libcKind {
+	if i := strings.LastIndexByte(m, '/'); i >= 0 {
+		if strings.Contains(m[:i+1], "/musl/") {
+			return libcMusl
+		}
+		m = m[i+1:]
+	}
+	switch {
+	case strings.HasPrefix(m, "ld-musl-"), strings.HasPrefix(m, "libc.musl-"):
+		return libcMusl
+	case strings.HasPrefix(m, "libc.so."), strings.HasPrefix(m, "libc-2."), strings.HasPrefix(m, "libpthread"):
+		return libcGlibc
 	}
 	return libcUnknown
 }

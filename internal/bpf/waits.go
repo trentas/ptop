@@ -48,36 +48,20 @@ func UnscopedWaitsForSelftest() (restore func()) {
 	return func() { unscopedWaits.Store(false) }
 }
 
-// waitsSocketsMinKernel is what the socket list needs: a task_file iterator
-// linked to one process.
-const waitsSocketsMinKernel = "6.1"
-
 // OpenWaitsTracer loads the iterator for the process pid. Pid mode only: the
 // iterator compares each task's pid namespace and number with the target's,
 // and a cgroup has no one process to read registers of.
 func OpenWaitsTracer(pid int) (*WaitsTracer, error) {
-	if len(waitsBPFObj) == 0 {
-		return nil, errors.New("waits: no compiled object for this architecture")
-	}
 	if err := refuseCompatTarget(pid, "waits"); err != nil {
 		return nil, err
 	}
-	f, err := resolvePIDTarget(pid)
+	coll, err := loadWaits()
 	if err != nil {
 		return nil, err
 	}
-	spec, _, err := loadCollectionSpec(waitsBPFObj, "waits")
-	if err != nil {
-		return nil, err
-	}
-	coll, err := ebpf.NewCollection(spec)
-	if err != nil {
-		return nil, fmt.Errorf("load waits iterator: %w", needsTaskPtRegs(err))
-	}
-	cfg := struct{ NsInum, Tgid uint32 }{uint32(f.Ino), f.Pid}
-	if err := coll.Maps["waits_cfg"].Put(uint32(0), cfg); err != nil {
+	if err := aimWaits(coll, pid); err != nil {
 		coll.Close()
-		return nil, fmt.Errorf("waits_cfg: %w", err)
+		return nil, err
 	}
 	prog := coll.Programs["waits_task"]
 	fd, err := -1, error(unix.E2BIG)
@@ -108,6 +92,115 @@ func OpenWaitsTracer(pid int) (*WaitsTracer, error) {
 	return &WaitsTracer{coll: coll, scoped: -1, it: it, sockets: -1,
 		socketsErr: "unsupported: the socket list needs a kernel that links an iterator to one process (" + waitsSocketsMinKernel + "+)",
 		caveat:     "every snapshot walks every task on the host: this kernel takes no process to iterate (6.1+)"}, nil
+}
+
+func loadWaits() (*ebpf.Collection, error) {
+	if len(waitsBPFObj) == 0 {
+		return nil, errors.New("waits: no compiled object for this architecture")
+	}
+	spec, _, err := loadCollectionSpec(waitsBPFObj, "waits")
+	if err != nil {
+		return nil, err
+	}
+	coll, err := ebpf.NewCollection(spec)
+	if err != nil {
+		return nil, fmt.Errorf("load waits iterator: %w", needsTaskPtRegs(err))
+	}
+	return coll, nil
+}
+
+// aimWaits has the iterators keep the threads and sockets of pid.
+func aimWaits(coll *ebpf.Collection, pid int) error {
+	f, err := resolvePIDTarget(pid)
+	if err != nil {
+		return err
+	}
+	cfg := struct{ NsInum, Tgid uint32 }{uint32(f.Ino), f.Pid}
+	if err := coll.Maps["waits_cfg"].Put(uint32(0), cfg); err != nil {
+		return fmt.Errorf("waits_cfg: %w", err)
+	}
+	return nil
+}
+
+// WaitsScanner reads the threads and the TCP sockets of many processes, one
+// after another, with one load of the programs: node mode's blocked_wait
+// trigger (#235). It needs an iterator linked to one process (6.1+): unscoped,
+// each process would cost a walk of every task on the host. Not safe for use by
+// two goroutines at once.
+type WaitsScanner struct{ coll *ebpf.Collection }
+
+// OpenWaitsScanner loads the iterators, and tries them on ptop itself.
+func OpenWaitsScanner() (*WaitsScanner, error) {
+	coll, err := loadWaits()
+	if err != nil {
+		return nil, err
+	}
+	s := &WaitsScanner{coll}
+	fd, err := -1, error(unix.E2BIG)
+	if !unscopedWaits.Load() {
+		fd, err = linkTaskIter(coll.Programs["waits_task"], os.Getpid())
+	}
+	if err != nil {
+		coll.Close()
+		if errors.Is(err, unix.E2BIG) || errors.Is(err, unix.EINVAL) {
+			err = ErrNoScopedIterator
+		}
+		return nil, fmt.Errorf("attach the thread iterator to one process: %w", err)
+	}
+	_ = unix.Close(fd)
+	return s, nil
+}
+
+// Read returns the threads of pid, as ptop's namespace numbers it, and its TCP
+// sockets if asked for.
+func (s *WaitsScanner) Read(pid int, sockets bool) ([]WaitsTask, []WaitsSock, error) {
+	if err := refuseCompatTarget(pid, "waits"); err != nil {
+		return nil, nil, err
+	}
+	if err := aimWaits(s.coll, pid); err != nil {
+		return nil, nil, err
+	}
+	data, err := s.run("waits_task", pid)
+	if err != nil {
+		return nil, nil, err
+	}
+	tasks, err := decodeWaitsTasks(data)
+	if err != nil || !sockets {
+		return tasks, nil, err
+	}
+	// The answer of the last process: its task's address may be another's now.
+	if err := s.coll.Maps["waits_seen"].Put(uint32(0), [16]byte{}); err != nil {
+		return nil, nil, fmt.Errorf("waits_seen: %w", err)
+	}
+	if data, err = s.run("waits_sock", pid); err != nil {
+		return nil, nil, err
+	}
+	socks, err := decodeRecords[WaitsSock](data, "socket")
+	return tasks, socks, err
+}
+
+func (s *WaitsScanner) run(prog string, pid int) ([]byte, error) {
+	fd, err := linkTaskIter(s.coll.Programs[prog], pid)
+	if err != nil {
+		return nil, fmt.Errorf("attach %s to pid %d: %w", prog, pid, err)
+	}
+	defer unix.Close(fd)
+	rc, err := openIterLink(fd)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", prog, err)
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", prog, err)
+	}
+	return data, nil
+}
+
+// Close unloads the programs.
+func (s *WaitsScanner) Close() error {
+	s.coll.Close()
+	return nil
 }
 
 // SocketsError says why a snapshot has no socket list; "" when it has one.

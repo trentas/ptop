@@ -17,8 +17,8 @@ import (
 // same numbers at compile time.
 func TestWaitsTaskMatchesTheProgramsLayout(t *testing.T) {
 	var w WaitsTask
-	if got := unsafe.Sizeof(w); got != 96 {
-		t.Fatalf("WaitsTask is %d bytes, the program's struct is 96", got)
+	if got := unsafe.Sizeof(w); got != 104 {
+		t.Fatalf("WaitsTask is %d bytes, the program's struct is 104", got)
 	}
 	for _, f := range []struct {
 		name      string
@@ -29,6 +29,7 @@ func TestWaitsTaskMatchesTheProgramsLayout(t *testing.T) {
 		{"lr", unsafe.Offsetof(w.LR), 64},
 		{"comm", unsafe.Offsetof(w.Comm), 72},
 		{"jiffies", unsafe.Offsetof(w.Jiffies), 88},
+		{"switches", unsafe.Offsetof(w.Switches), 96},
 	} {
 		if f.got != f.want {
 			t.Errorf("WaitsTask's %s at %d, the program's at %d", f.name, f.got, f.want)

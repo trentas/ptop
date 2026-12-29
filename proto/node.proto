@@ -59,6 +59,7 @@ enum NodeEventKind {
   // Of a trigger's fire alone (#235): it is measured where one is armed, and is
   // in no ring, dump or summary.
   NODE_EVENT_KIND_THROTTLED = 17;
+  NODE_EVENT_KIND_BLOCKED_WAIT = 18; // as THROTTLED
   // Kinds of the class that no ptop records yet. A summary lists them, so that
   // their absence is not read as nothing.
   NODE_EVENT_KIND_SYSCALL_ERROR = 12;
@@ -126,6 +127,7 @@ message NodeEvent {
     NodeDnsFailure dns_failure = 13;
     NodeHostEvent host_event = 14; // NODE_EVENT_KIND_NODE_EVENT
     NodeThrottled throttled = 15;
+    NodeBlockedWait blocked_wait = 16;
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -643,6 +645,34 @@ message NodeThrottled {
   uint64 throttled_ns = 4; // summed over its CPUs
 }
 
+// NodeBlockedWaitKind is what a workload is stuck on. A wait on a condition
+// variable, a poll, a sleep, an accept, and a server's read of its client's next
+// request are none of them: an idle worker has that shape.
+enum NodeBlockedWaitKind {
+  NODE_BLOCKED_WAIT_KIND_UNSPECIFIED = 0;
+  NODE_BLOCKED_WAIT_KIND_ANY = 1; // the three below; an event names one
+  NODE_BLOCKED_WAIT_KIND_LOCK = 2; // a mutex, an rwlock
+  // A thread blocked in a connect, a send, or a read of a TCP connection it
+  // opened; or a request on such a connection with no reply, no thread blocked.
+  NODE_BLOCKED_WAIT_KIND_SOCKET = 3;
+  NODE_BLOCKED_WAIT_KIND_DISK = 4;
+}
+
+// NodeBlockedWait is the waits of one kind in one cgroup, the owner's, that
+// lasted the trigger's blocked_seconds or more. The event's process is that of
+// the longest.
+message NodeBlockedWait {
+  NodeBlockedWaitKind kind = 1;
+  // At least: a thread's wait from before the trigger was armed is timed from
+  // then.
+  uint64 longest_ns = 2;
+  // Timed from when the trigger was armed, as said: a request older than it can
+  // be counted in connections before the thread that reads its reply is here.
+  uint32 threads = 3;
+  uint32 connections = 4; // of SOCKET: requests with no reply
+  string thread = 5; // the longest one's name; empty when it is a connection
+}
+
 // NodeTriggerKind is a condition a trigger waits for (#235).
 enum NodeTriggerKind {
   NODE_TRIGGER_KIND_UNSPECIFIED = 0;
@@ -658,10 +688,12 @@ enum NodeTriggerKind {
   // periods, over 10 seconds with 20 periods at least. Refused, INVALID_PARAMETER,
   // where none has a quota.
   NODE_TRIGGER_KIND_THROTTLED = 14; // throttled_percent
+  // A thread or a connection of the scope has waited for blocked_seconds. One
+  // wait fires once, however long it goes on. Linux 6.1 or later.
+  NODE_TRIGGER_KIND_BLOCKED_WAIT = 9; // blocked_wait, blocked_seconds
   // No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
   NODE_TRIGGER_KIND_SYSCALL_ERROR = 6;
   NODE_TRIGGER_KIND_ACCEPT_OVERFLOW = 7;
-  NODE_TRIGGER_KIND_BLOCKED_WAIT = 9;
   NODE_TRIGGER_KIND_LATENCY_ABOVE = 10;
   NODE_TRIGGER_KIND_PACKET_DROP = 11;
   NODE_TRIGGER_KIND_LIMIT_NEAR = 12;
@@ -738,6 +770,8 @@ message NodeTrigger {
   NodeDnsFailureKind dns_failure = 15;
   NodeHostEventClass host_class = 17;
   uint32 throttled_percent = 18; // 1 to 100
+  NodeBlockedWaitKind blocked_wait = 19;
+  uint32 blocked_seconds = 20; // 1 to 3600
 }
 
 // NodeTriggerCapture asks for a capture as the trigger fires: of the process,
@@ -790,6 +824,25 @@ message NodeTriggerStatus {
   // What the condition needs is not being watched now, and why.
   NodeCountAbsence not_watched = 7;
   string not_watched_detail = 8;
+  NodeWaitScan wait_scan = 9; // of a BLOCKED_WAIT trigger
+}
+
+// NodeWaitScan is the last look a BLOCKED_WAIT trigger took at its scope, and
+// what it could not tell there.
+message NodeWaitScan {
+  google.protobuf.Timestamp time = 1;
+  // From one look to the next. Over a second when a look is slow, so that they
+  // take 1% of a core at most.
+  uint64 interval_ns = 2;
+  uint32 processes = 3;
+  // Those not looked at: gone meanwhile, 32-bit, unreadable, or past the most.
+  uint32 unread_processes = 4;
+  uint32 threads = 5;
+  // Threads that waited for blocked_seconds or more, and whose wait may be of the
+  // kind armed and could not be told: a futex no libc function names (a Go
+  // program's parked threads, a static binary), io_uring, a read of a socket that
+  // is not TCP. They fire nothing.
+  uint32 undetermined = 6;
 }
 
 // WatchFiresRequest asks for the fires held, and then for each new one.

@@ -83,6 +83,13 @@ func (s *Symbolizer) Symbolize(addr uint64) Frame {
 	return s.supplement(m.Resolve(v), v)
 }
 
+// MappedPath is the file mapped at a runtime address, "" for none. It opens
+// nothing, so a caller can leave a binary's symbols unread.
+func (s *Symbolizer) MappedPath(addr uint64) string {
+	seg, _ := s.segFor(addr)
+	return seg.path
+}
+
 // CFAAt is the frame rule at a runtime address, from the .eh_frame of the
 // module mapped there (#244). ok is false for an address in no file-backed
 // segment, or one its module's .eh_frame does not cover.
