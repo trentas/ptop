@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	NodeRecorderService_Dump_FullMethodName         = "/ptop.v1.NodeRecorderService/Dump"
 	NodeRecorderService_Summarize_FullMethodName    = "/ptop.v1.NodeRecorderService/Summarize"
+	NodeRecorderService_ReadLimits_FullMethodName   = "/ptop.v1.NodeRecorderService/ReadLimits"
 	NodeRecorderService_Arm_FullMethodName          = "/ptop.v1.NodeRecorderService/Arm"
 	NodeRecorderService_Disarm_FullMethodName       = "/ptop.v1.NodeRecorderService/Disarm"
 	NodeRecorderService_ListTriggers_FullMethodName = "/ptop.v1.NodeRecorderService/ListTriggers"
@@ -39,6 +40,9 @@ type NodeRecorderServiceClient interface {
 	Dump(ctx context.Context, in *DumpRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DumpResponse], error)
 	// Summarize counts a window's events by workload, kind and closed fields.
 	Summarize(ctx context.Context, in *SummarizeRequest, opts ...grpc.CallOption) (*SummarizeResponse, error)
+	// ReadLimits reads the kernel's ceilings, and the level against each. It reads
+	// them when it is called, and nothing between two calls.
+	ReadLimits(ctx context.Context, in *ReadLimitsRequest, opts ...grpc.CallOption) (*ReadLimitsResponse, error)
 	// Arm waits for a condition, and keeps the evidence when it happens (#235).
 	Arm(ctx context.Context, in *ArmRequest, opts ...grpc.CallOption) (*ArmResponse, error)
 	Disarm(ctx context.Context, in *DisarmRequest, opts ...grpc.CallOption) (*DisarmResponse, error)
@@ -78,6 +82,16 @@ func (c *nodeRecorderServiceClient) Summarize(ctx context.Context, in *Summarize
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SummarizeResponse)
 	err := c.cc.Invoke(ctx, NodeRecorderService_Summarize_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeRecorderServiceClient) ReadLimits(ctx context.Context, in *ReadLimitsRequest, opts ...grpc.CallOption) (*ReadLimitsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadLimitsResponse)
+	err := c.cc.Invoke(ctx, NodeRecorderService_ReadLimits_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -145,6 +159,9 @@ type NodeRecorderServiceServer interface {
 	Dump(*DumpRequest, grpc.ServerStreamingServer[DumpResponse]) error
 	// Summarize counts a window's events by workload, kind and closed fields.
 	Summarize(context.Context, *SummarizeRequest) (*SummarizeResponse, error)
+	// ReadLimits reads the kernel's ceilings, and the level against each. It reads
+	// them when it is called, and nothing between two calls.
+	ReadLimits(context.Context, *ReadLimitsRequest) (*ReadLimitsResponse, error)
 	// Arm waits for a condition, and keeps the evidence when it happens (#235).
 	Arm(context.Context, *ArmRequest) (*ArmResponse, error)
 	Disarm(context.Context, *DisarmRequest) (*DisarmResponse, error)
@@ -166,6 +183,9 @@ func (UnimplementedNodeRecorderServiceServer) Dump(*DumpRequest, grpc.ServerStre
 }
 func (UnimplementedNodeRecorderServiceServer) Summarize(context.Context, *SummarizeRequest) (*SummarizeResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Summarize not implemented")
+}
+func (UnimplementedNodeRecorderServiceServer) ReadLimits(context.Context, *ReadLimitsRequest) (*ReadLimitsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReadLimits not implemented")
 }
 func (UnimplementedNodeRecorderServiceServer) Arm(context.Context, *ArmRequest) (*ArmResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Arm not implemented")
@@ -225,6 +245,24 @@ func _NodeRecorderService_Summarize_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(NodeRecorderServiceServer).Summarize(ctx, req.(*SummarizeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeRecorderService_ReadLimits_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadLimitsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeRecorderServiceServer).ReadLimits(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeRecorderService_ReadLimits_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeRecorderServiceServer).ReadLimits(ctx, req.(*ReadLimitsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -304,6 +342,10 @@ var NodeRecorderService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Summarize",
 			Handler:    _NodeRecorderService_Summarize_Handler,
+		},
+		{
+			MethodName: "ReadLimits",
+			Handler:    _NodeRecorderService_ReadLimits_Handler,
 		},
 		{
 			MethodName: "Arm",
