@@ -51,6 +51,7 @@ func findDB(name string) (string, error) {
 
 func asNobody(name string, args ...string) *exec.Cmd {
 	c := exec.Command(name, args...)
+	c.Env = append(os.Environ(), "HOME=/nonexistent") // root's cannot be read, and libpq looks there for a certificate
 	c.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: realUID, Gid: realUID}, Pdeathsig: syscall.SIGKILL}
 	return c
 }
