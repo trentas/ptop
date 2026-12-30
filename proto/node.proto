@@ -879,14 +879,56 @@ message ReadDisksResponse {
   google.protobuf.Timestamp from = 1;
   google.protobuf.Timestamp to = 2;
   uint64 interval_ns = 3;
-  repeated NodeDiskReading filesystems = 4; // the most written first
-  // Why the window is not whole: every figure is then of what was recorded. A
-  // filesystem that is not here had nothing written only when this is unspecified.
+  // The most written first, and then the fullest. Asked for a workload, those it wrote
+  // to or holds deleted files on.
+  repeated NodeDiskReading filesystems = 4;
+  // Why what was written is not whole: every figure of it is then of what was recorded,
+  // and a filesystem with bytes of 0 had nothing written only when this is
+  // unspecified. The levels do not depend on it.
   NodeCountAbsence absence = 5;
   string detail = 6;
   NodeClassCoverage coverage = 7;
   PtopBuild ptop = 8;
   NodeBudget budget = 9;
+  // Scratch volumes backed by memory. What is in them counts against the pod's
+  // memory, and is on no disk.
+  repeated NodeMemoryVolume memory_volumes = 10;
+  // When the deleted files were looked for: as the answer was made, whatever the
+  // window. Absent: they could not be, and gaps says why.
+  google.protobuf.Timestamp unlinked_at = 11;
+  repeated string gaps = 12; // of the levels and the deleted files
+}
+
+// NodeDiskLevel is how full a filesystem was at a time, by statfs(2).
+message NodeDiskLevel {
+  google.protobuf.Timestamp time = 1;
+  uint64 total_bytes = 2;
+  uint64 used_bytes = 3;
+  // What a program without privileges can still write. It is less than what is not used
+  // where the filesystem keeps some back.
+  uint64 available_bytes = 4;
+  // Absent: the filesystem has no fixed number of them.
+  optional uint64 inodes = 5;
+  optional uint64 used_inodes = 6;
+}
+
+// NodeUnlinkedFile is a file with no name left, whose room is not free until every
+// descriptor of it is closed. One that is only mapped is not found.
+message NodeUnlinkedFile {
+  NodeOwner owner = 1; // of the first process that holds it
+  NodeProcess process = 2;
+  uint32 processes = 3; // that hold it, this one too
+  string path = 4; // the last it had, as that process sees it
+  uint64 bytes = 5; // it takes on the disk
+}
+
+message NodeMemoryVolume {
+  NodeOwner owner = 1; // the pod
+  string volume = 2;
+  string mount = 3;
+  // As NodeDiskReading's.
+  NodeDiskLevel level = 4;
+  NodeDiskLevel level_before = 5;
 }
 
 message NodeDiskReading {
@@ -898,6 +940,17 @@ message NodeDiskReading {
   repeated NodeDiskWriter writers = 6;
   uint64 omitted_writers = 7; // past top
   uint64 omitted_bytes = 8;
+  // The last level taken by the end of the window, and the last one before it began, or
+  // else the first in it. What it grew by is the difference. They are taken every
+  // interval, and as it is asked. Absent: none was, and of level_before, no other.
+  NodeDiskLevel level = 9;
+  NodeDiskLevel level_before = 10;
+  // Deleted files that are held open, the most first, as many as top; what all those
+  // of the workloads asked for take, and how many are not listed. A file of an image
+  // that a container deleted is among them, and the image still has it.
+  repeated NodeUnlinkedFile unlinked = 11;
+  uint64 unlinked_bytes = 12;
+  uint64 omitted_unlinked = 13;
 }
 
 message NodeDiskWriter {

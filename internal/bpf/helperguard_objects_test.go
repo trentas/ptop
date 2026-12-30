@@ -45,6 +45,7 @@ var compiledObjects = map[string][]byte{
 	"offcpu.bpf.o":    offcpuBPFObj,
 	"waits.bpf.o":     waitsBPFObj,
 	"inotify.bpf.o":   inotifyBPFObj,
+	"unlinked.bpf.o":  unlinkedBPFObj,
 	"tls.bpf.o":       tlsBPFObj,
 }
 

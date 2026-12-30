@@ -121,6 +121,7 @@ type Recorder struct {
 
 	limitMu sync.Mutex // one reading of the limits at a time
 	limits  *limitReader
+	levels  *diskLevels
 
 	aggMu sync.Mutex // one reading of the counted failures at a time; before mu
 
@@ -315,7 +316,7 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 		skipped:  map[bpf.NodeHook]uint64{},
 		lostRead: now, started: now, news: make(chan struct{}),
 		detectors: map[pb.NodeHostEventClass]detector{}, hostSince: map[bpf.NodeHook]time.Time{}, devicesAt: now,
-		mounts: mountTable{read: opts.mounts}, limits: newLimitReader(own),
+		mounts: mountTable{read: opts.mounts}, limits: newLimitReader(own), levels: newDiskLevels(opts.mounts),
 	}
 	r.readDetectors(now)
 	r.dns = newDNSLane(src)
@@ -518,6 +519,7 @@ func (r *Recorder) watchLosses() {
 			r.mu.Unlock()
 			ended, open := r.readCounted(watched, calls)
 			r.readDisks(false)
+			disk := r.rings[disks] != nil
 			r.mu.Lock()
 			r.takeCounted(ended, open, false)
 			r.aggMu.Unlock()
@@ -526,6 +528,9 @@ func (r *Recorder) watchLosses() {
 			}
 			r.forget()
 			r.mu.Unlock()
+			if disk {
+				r.levels.take(now, r.src.AggInterval(), r.opts.RingAge, false)
+			}
 			r.armMu.Lock()
 			r.dropExpired(now)
 			r.watchThrottled(now)
@@ -803,6 +808,7 @@ func (r *Recorder) Close() error {
 			r.limits.inotify = nil
 		}
 		r.limitMu.Unlock()
+		r.levels.close()
 		r.mu.Lock() // no reading of the counters meanwhile
 		_ = r.src.Close()
 		r.mu.Unlock()

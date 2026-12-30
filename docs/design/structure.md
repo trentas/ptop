@@ -43,6 +43,7 @@ ptop/
 │   │   │   ├── offcpu.bpf.c       tail-called at a sleep: the syscall, the fd's class, iowait, the user stack (#228)
 │   │   │   ├── waits.bpf.c        task iterator: each target thread's state, syscall and stack-walk registers; task_file iterator: its TCP sockets (#244)
 │   │   │   ├── inotify.bpf.c      task_file iterator: who holds inotify instances, and the kernel's counts by user (#231)
+│   │   │   ├── unlinked.bpf.c     task_file iterator: who holds files that were deleted (#240)
 │   │   │   ├── memory.bpf.c       mmap/munmap/brk on raw_syscalls (#264); no kprobe left (#210)
 │   │   │   ├── heap.bpf.c         libc malloc/free uprobes → lifetime + leak
 │   │   │   ├── goalloc.bpf.c      runtime.mallocgc uprobe → Go alloc sites, byte-sampled (#108)
@@ -124,6 +125,7 @@ ptop/
 │   │   ├── waits.go               the iterators, linked to the target (6.1+); before, the threads' walks the host's and there is no socket list (#244)
 │   │   ├── waits_spec.go          the record and the task states (build-tag-free)
 │   │   ├── inotify.go             the inotify iterator, run when it is read; inotify_types.go its record, inotify_stub.go without eBPF (#231)
+│   │   ├── unlinked.go            the iterator of deleted files, run when it is read; unlinked_types.go its record, unlinked_stub.go without eBPF (#240)
 │   │   ├── futex.go               futex wait/wake loader + contention stacks
 │   │   ├── signal.go              signal_generate loader (#58)
 │   │   ├── proc.go                sched fork/exec/exit loader → exec lineage (#60)
@@ -148,6 +150,7 @@ ptop/
 │   │   ├── recorder.go            the read loop, the counted failures filed, the losses placed in time, a window's dump
 │   │   ├── dns.go                 the DNS queries that failed, counted by interval as the kernel counts connections (#237)
 │   │   ├── syscalls.go            the syscalls that failed: judged, cut to 16 kinds a workload, and their trigger (#242)
+│   │   ├── levels.go              how full the disks are, each interval; the deleted files held open, as it is asked; levels_linux.go the statfs (#240)
 │   │   ├── disks.go               who writes to the disks: the kind of place by its path, cut to 128 rows an interval, and ReadDisks (#240)
 │   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)
 │   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)

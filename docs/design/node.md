@@ -832,6 +832,46 @@ undone fails its own check:
 - the first mount taken for the volume's: the claim's volume is a `HOSTPATH`;
 - the hard stop for all of them: a pod that writes has seven units off, and not one.
 
+**How full the disks are** (`levels.go`). `ReadDisks` has the level of each filesystem at
+the end of the window and as it began, so that what it grew by is beside who wrote.
+
+- **Taken every interval with `statfs`,** in ptop and by no hook, and kept as long as the
+  events are. A shed of the disk writes leaves it be. It is taken once more as it is asked,
+  and that one is dropped at the next: a client that asks all the time does not fill the
+  history.
+- **By the mount table of the machine's first process,** and through its root, since ptop's
+  own is a container's. A filesystem with another mounted over it is tried by its other
+  mounts, and else is a gap: `statfs` there would answer for the one on top.
+- **Only filesystems on a disk of the machine's.** One over the network can hold `statfs`
+  for ever, and is not told. An image (squashfs, erofs) is always full, and is not either.
+- **A scratch volume in memory is apart,** in `memory_volumes`: what is in it counts
+  against the pod's memory. The kubelet's other tmpfs (secrets, tokens) are left out.
+- **No time to full is told.** The two levels have their times.
+
+**What deleted files still take** (`unlinked.bpf.c`) is looked for as it is asked, whatever
+the window: `unlinked_at` has when. An iterator walks the descriptors and leaves the regular
+files with no link, and each is then asked its size by `/proc/<tid>/fd`.
+
+- **An overlay's inode has no blocks,** and its device is on no disk. The descriptor's
+  `stat` has the blocks of the file underneath, and the overlay's `upperdir` says on which
+  filesystem they are.
+- **One that several processes hold is one,** and the first one's.
+- **Not told:** a file that is only mapped, with its descriptor closed. And one of the
+  image that a container deleted is told as held, though closing it frees nothing.
+
+**Cost:** a reading of the levels takes 0.02ms of CPU, and 1.8ms with 300 volumes in memory,
+every 10 seconds. The deleted files cost nothing until asked: 9ms with 100,000 descriptors,
+and 15ms with 1,000 of them deleted files
+([raw data](../../bench/results/2026-12-29-x86_64-node-disk-levels-cost.txt)).
+
+The `nodedisk` case writes 24 MiB and deletes 40, and the level has to go down by the
+difference. It holds deleted files open in a scratch volume, in a container's layer and in
+memory, and then closes them. Passed on the same six kernels. Each rule undone fails it:
+- the level not held against the one before the window: no growth;
+- a volume in memory not told from a tmpfs: none;
+- the overlay taken for the device: the layer's file is on no disk;
+- files in memory let through: the one of the memory volume is there.
+
 ### What a listener never got to accept (#236)
 
 A pod whose server is stuck, or slow to accept, refuses nobody: its clients time

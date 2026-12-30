@@ -1272,7 +1272,9 @@ workloads that wrote the most and what kind of place it was: the container's own
 emptyDir, a volume, a hostPath, its logs (the pod's, though its runtime writes them), an
 image's layers. Each has its files with the most. It counts the pages of files as they
 turn dirty, whatever wrote them, so it is in units of 4 KiB; `O_DIRECT` is not seen, nor a
-scratch volume in memory, which is on no disk. How full a disk is, it does not say yet.
+scratch volume in memory, which is on no disk. Beside that it says how full each disk is and
+was as the window began, what is in each scratch volume in memory, and which deleted files
+are still held open, by whom, and how much of the disk they keep.
 
 Each event says whose it is: a pod (namespace, name and uid), a container, or
 the host, from the cgroup it ran in. Where that cannot be told it says

@@ -1,0 +1,17 @@
+What reading how full the disks are costs, and who holds deleted files (#240)
+2026-12-29, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5
+
+"the levels" is one reading of the mount table and a statfs of each filesystem, which node
+mode does every 10 seconds, and as ReadDisks is asked. "the deleted files" is the walk of
+every descriptor of the machine, and a stat of each deleted file found: only as ReadDisks is
+asked. 15 rounds of 10 after the first: the median, the least and the most of the wall
+clock, and the median of the process's CPU. The first reading of the deleted files loads the
+iterator. The host was running other work, so the figures are good to a third or so.
+
+the levels, 0 more mounts                                  wall    0.02ms (0.02 to 0.03)  cpu    0.02ms  first    0.12ms
+the deleted files, 0 more processes, none held             wall    0.04ms (0.04 to 0.06)  cpu    0.04ms  first   22.81ms
+the levels, 300 volumes in memory                          wall    1.57ms (1.47 to 1.71)  cpu    1.79ms  first    2.27ms
+the deleted files, 100 processes of 1000 descriptors, none wall    8.64ms (8.33 to 9.01)  cpu    8.85ms  first   13.22ms
+  and 1000 held                                            wall   14.16ms (13.91 to 14.70)  cpu   15.42ms  first   16.30ms
+
+The walk is about 85ns a descriptor, and a file that is held 5.5us.
