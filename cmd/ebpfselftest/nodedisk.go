@@ -424,15 +424,16 @@ func diskSelftestTables(g *grader, axis string, open func(string) *node.Recorder
 		fmt.Sprintf("about %d, a part of it estimated", storm), fmt.Sprintf("%d, of which %d", bytes, estimated))
 
 	_ = (*rec).Close()
-	diskSelftestShed(g, axis, func() bool { return do("write %s/storm %d %d", dir, storm, 4096) })
+	unix.Sync()
+	// A file that is cut again before it reaches the disk: a slow one would hold the writer.
+	diskSelftestShed(g, axis, func() bool { return do("write %s/storm %d %d", dir, 32*oneMiB, 4096) })
 }
 
 // diskSelftestShed writes without a pause, past the hard stop of a budget that all the
 // rest is under: the disk writes are what has to go, and nothing else with them.
 //
 // The budget is put between what ptop's own process costs here and that with the
-// programs: a slow host pays more for the first, and with it alone past the hard stop
-// all of them do go. So a shed on such a reading says nothing, and is taken again.
+// programs: with the first alone past the hard stop all of them do go. So a shed on such a reading says nothing, and is taken again.
 func diskSelftestShed(g *grader, axis string, write func() bool) {
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
