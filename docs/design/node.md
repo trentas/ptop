@@ -136,7 +136,8 @@ an interval on the wire (`NodeShed`).
     average did not: a two-second burst a minute, half the budget on average,
     had the connections off half the time.
   - Shed again soon after, the cooldown doubles, up to 16 minutes.
-- **The order** (`shedOrder`): failed syscalls, where they are on (#242), disk writes (#240), DNS (#237),
+- **The order** (`shedOrder`): failed syscalls, where they are on (#242), disk writes and
+  refused writes (#240), DNS (#237),
   replaced volumes (#245), the refused descriptors (#231), the rest of the failure class
   (#234), connections, credential changes, execs. A cgroup's creation is never
   shed: it fires once a container and names the rest. Nor are the machine's own
@@ -146,9 +147,10 @@ an interval on the wire (`NodeShed`).
   them too. A unit that goes meanwhile does not begin the three again: over six
   times the budget the burst is gone in two readings, and units went one by one,
   the connections last, for as long as a storm took (#231).
-- **It takes the failed syscalls and the disk writes alone when they are the cost** (#240):
-  when what is left without them is under twice the budget. Their programs are timed whole,
-  so what they cost is known apart (`NodeCost.Own`). Four writers at the page cache's speed
+- **It takes only what any program can have run without end, when that is the cost** (#240):
+  the failed syscalls, the disk writes, the refused writes and the refused descriptors, as
+  far down the order as it takes for the rest to be under twice the budget. What each of
+  them costs is known apart (`NodeCost.Own`). Four writers at the page cache's speed
   took 13.3% of a core in one program, and had the connections and the changes of
   credentials off with it, which any pod could do. The others' cost is mostly ptop's own,
   which is of no hook, so for them it is all but the execs.
@@ -283,7 +285,7 @@ counts.
   - Whether the pod read it again is target mode's to say (`io.md`).
 - **Kinds nobody records yet are listed** (failed syscalls, accept overflows),
   so their absence is not read as nothing.
-- **It goes first** when the budget is spent (DNS, the replaced volumes, the
+- **It goes first** when the budget is spent (the refused writes, DNS, the replaced volumes, the
   refused descriptors, then the rest of it), before the security core. Each unit
   shed has let a burst through, so a flood's first minute can read a point or two
   over the budget: 6.8% in 60s and 4.4% in 200s
@@ -871,6 +873,73 @@ memory, and then closes them. Passed on the same six kernels. Each rule undone f
 - a volume in memory not told from a tmpfs: none;
 - the overlay taken for the device: the layer's file is on no disk;
 - files in memory let through: the one of the memory volume is there.
+
+### What a full disk or a quota refused (#240)
+
+`write_refused` is of the failure class, on by default and counted by interval: a call that
+returned `ENOSPC` or `EDQUOT`, with the pod, the process's name, the errno, and the
+filesystem it was on. There is no one place in the kernel that a refusal goes through and
+nothing else does, since each filesystem finds out in code of its own. So these run for every
+call and look at what it returned:
+
+| Call | Hook (fexit) |
+|---|---|
+| `WRITE` | `vfs_write`, `vfs_writev`, and `iter_file_splice_write` for `sendfile()`, `splice()` and `copy_file_range()`, which is how `cp` writes |
+| `SYNC` | `file_write_and_wait_range`, where `fsync()` ends: a disk can refuse what the filesystem had taken |
+| `ALLOCATE` | `vfs_fallocate` |
+| `OPEN` | `path_openat`: no inode or block for a new file |
+
+- **All six are attached or none is.** With a part of them, a count would be too low and
+  not say so.
+- **An answer of `ENOSPC` is not always a disk's.** `/dev/full` gives it, and so do cgroupfs
+  (a process moved to a cpuset with no CPUs), sysfs and proc. Only a file or a directory
+  counts, and none of those filesystems.
+- **An overlay hands the call down** to the filesystem its layer is on, as whoever mounted
+  it: the task's `cred` is not its `real_cred` then. By that the second pass of a
+  `fallocate()` is told from the first, which would make it two, and a `sendfile()` or an
+  `fsync()`, which are only seen below, are told as of the container's layer.
+- **A container's own layer** is told as the disk it is on, by the overlay's `upperdir`,
+  with `container_layer`. That disk is what is full.
+- **The mount tables of the last three intervals are kept.** A row is read when its interval
+  is over, and a container that a full disk ended has no overlay by then.
+- **The inode of a refused open is the directory's.** `terminate_walk` lets go of the path,
+  and leaves `nd->inode`.
+- **A compiler can put `vfs_fallocate` inside the syscall,** as on one 7.3 kernel, and the
+  hook attaches all the same and never runs. So once attached, ptop makes a `fallocate()` of
+  length 0 on a memfd of its own, and says in the probe's detail if it was not seen. DWARF
+  would say it, and no host has it. `vfs_fsync_range` was often inlined too, and is not used.
+- **Not told:**
+  - a write by io_uring, or a fault on a mapping of a file with holes;
+  - `mkdir()`, `rename()`, `link()` and the like;
+  - a write that got part of its bytes in: the next one is told;
+  - an `fsync()` on btrfs, which waits for its pages in code of its own;
+  - where the filesystem is not in the machine's own mount table, how it is mounted;
+  - arm64 before BPF trampolines (6.4) has none of it, and says so.
+- **A write to a file opened with `O_SYNC` that is refused by the sync in it is two:** a
+  `WRITE` and a `SYNC`.
+
+**Cost:** 14ns a write (83 to 97ns for a byte to `/dev/null`) and 21ns an open and close
+(458 to 479ns): at 100,000 a second of each, 0.35% of a core. Making and removing a small file
+costs 2% more ([raw data](../../bench/results/2026-12-29-x86_64-node-refused-writes-cost.txt)).
+A program that does nothing but write a byte has them take 15% of a core. That is past the
+hard stop of the default budget, and only the disk writes and this go for it (above).
+
+The `nodefull` case fills a volume in memory, a claim's volume, a container's layer, a user's
+quota and a thin pool under a filesystem, and counts the errno each call got. `/dev/full` and
+an empty cpuset may not count. The overlay is gone before its row is read. Then a pod writes
+without a pause, and the connections have to stay on. On 7.3 (x86_64) `fallocate()` is
+skipped, for the reason above. The other kernels have no ext4 there, and so no quota. Up to
+6.1 a loop device answers `EIO` for a full image, and the sync is skipped. The cpuset needs
+cgroup v1's, which 6.12 and later were built without. Each rule undone fails it:
+- one program of the six attached: 5 of 20;
+- any kind of file let through: `/dev/full`'s 9 are there;
+- cgroupfs let through: 7 of 3;
+- `ENOSPC` alone taken: the quota's 8 are not;
+- the call handed down counted again: 41 of 36;
+- the call handed down not told as the layer's, or the overlay not followed to its disk;
+- the hook's cost not told apart: the connections and the credential changes go too.
+
+That a container already gone is still placed is a unit test's (`refused_test.go`).
 
 ### What a listener never got to accept (#236)
 

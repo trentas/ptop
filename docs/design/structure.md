@@ -62,7 +62,7 @@ ptop/
 │   │   │   ├── resolver.bpf.c     getaddrinfo uprobe + uretprobe, and the entry of Go's dialer → the names no answer on port 53 gave (#217)
 │   │   │   ├── tls.bpf.c          libssl SSL_write/read (and _ex) uprobes → plaintext (#55); the socket's endpoints read through CO-RE, a reader woken at a quarter of the ring (#216); the socket of an SSL whose fd was never seen set, from the syscalls inside its calls (#297)
 │   │   │   ├── proc.bpf.c         sched fork/exec/exit → exec lineage subtree (#60); exit status, grace window, OOM victim (#241); the fork's child pid through CO-RE (#210); a command's tree by its cgroup or kept here, its root picked out at its exec, what it could not record counted, what outlived it (#226)
-│   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214); exits, signals, OOM kills, replaced volumes (#245), and failed connections counted by interval (#234)
+│   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214); exits, signals, OOM kills, replaced volumes (#245), failed connections counted by interval (#234), what a ceiling (#231) or a full disk (#240) refused
 │   │   │   ├── nodesyscall.bpf.c  node mode's failed syscalls: raw_syscalls/sys_exit alone, the arguments from the saved registers (#242)
 │   │   │   ├── nodedisk.bpf.c     node mode's disk writes: pages that turn dirty, by cgroup and file; the place a path names (#240)
 │   │   │   ├── syscallerr.bpf.h   which calls act on an fd, and which returns are failures: syscalls and nodesyscall (#242)
@@ -151,6 +151,7 @@ ptop/
 │   │   ├── dns.go                 the DNS queries that failed, counted by interval as the kernel counts connections (#237)
 │   │   ├── syscalls.go            the syscalls that failed: judged, cut to 16 kinds a workload, and their trigger (#242)
 │   │   ├── levels.go              how full the disks are, each interval; the deleted files held open, as it is asked; levels_linux.go the statfs (#240)
+│   │   ├── refused.go             where a write was refused: the filesystem and its mount, by the last three mount tables (#240)
 │   │   ├── disks.go               who writes to the disks: the kind of place by its path, cut to 128 rows an interval, and ReadDisks (#240)
 │   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)
 │   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)
