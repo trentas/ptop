@@ -255,3 +255,22 @@ func TestBusWithholdsAHeldBackCollector(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// Every probe there can be fails at once, and each is told, with nobody reading yet.
+func TestFilterCheckHasRoomForEveryProbe(t *testing.T) {
+	w, ev := &fakeWitness{}, &fakeEvidence{perTick: filterCheckMinSwitches}
+	c := newFilterCheck(w, SubsystemCPU, "pid 42's threads", ev.read, func(detail string) (out []ProbeChange) {
+		for _, name := range filterSubsystems {
+			out = append(out, ProbeChange{Status: ProbeStatus{Name: name, State: ProbeFailed, Detail: detail}})
+		}
+		return out
+	})
+	c.interval = time.Millisecond
+	if err := c.Start(42); err != nil {
+		t.Fatal(err)
+	}
+	<-c.done
+	if got := len(c.ch); got != len(filterSubsystems) {
+		t.Errorf("%d changes told of %d", got, len(filterSubsystems))
+	}
+}

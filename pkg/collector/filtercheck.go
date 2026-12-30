@@ -132,7 +132,7 @@ func newFilterCheck(w filterWitness, witnessName, scope string,
 	return &FilterCheckCollector{
 		witness: w, witnessName: witnessName, scope: scope, evidence: evidence, fail: fail,
 		interval: filterCheckInterval,
-		ch:       make(chan interface{}, 16),
+		ch:       make(chan interface{}, 2*len(filterSubsystems)), // a change a probe, all at once
 		stop:     make(chan struct{}),
 		done:     make(chan struct{}),
 	}
