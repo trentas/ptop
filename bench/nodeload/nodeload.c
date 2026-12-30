@@ -9,12 +9,16 @@
 //   call     a syscall that does nothing, and works (#242)
 //   callfail a syscall on an fd that is not open
 //   fd       a descriptor made and closed (#231)
+//   dirty    a new page of a file, in the working directory (#240): 64 MiB, cut to
+//            nothing, and again. On a tmpfs it is none
+//   files    a file of a page made there, and removed
 //
 // It prints its own CPU time and the wall time per operation, children
 // included, and the operations a second.
 //
 //   nodeload <load> <count>
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <signal.h>
 #include <spawn.h>
@@ -92,6 +96,12 @@ int main(int argc, char **argv)
 	if (refused)
 		close(ls);
 	int fds = !strcmp(argv[1], "fd");
+	int files = !strcmp(argv[1], "files"), dirty = !strcmp(argv[1], "dirty"), into = -1;
+	static char page[4096];
+	char name[32];
+	snprintf(name, sizeof name, "w%d", getpid());
+	if (dirty && (into = open(name, O_CREAT | O_RDWR, 0600)) < 0)
+		die("a file");
 	int calls = !strncmp(argv[1], "call", 4), bad = !strcmp(argv[1], "callfail");
 	double w = wall(), c = cpu(RUSAGE_SELF) + cpu(RUSAGE_CHILDREN);
 	for (long i = 0; i < n; i++) {
@@ -112,6 +122,17 @@ int main(int argc, char **argv)
 			int fd = dup(0);
 			if (fd < 0 || close(fd))
 				die("a descriptor");
+			continue;
+		}
+		if (dirty) {
+			if ((i % 16384 == 0 && (ftruncate(into, 0) || lseek(into, 0, SEEK_SET))) || write(into, page, sizeof page) != sizeof page)
+				die("a page");
+			continue;
+		}
+		if (files) {
+			int fd = open(name, O_CREAT | O_WRONLY, 0600);
+			if (fd < 0 || write(fd, page, sizeof page) != sizeof page || close(fd) || unlink(name))
+				die("a small file");
 			continue;
 		}
 		if (moves) {

@@ -136,7 +136,7 @@ an interval on the wire (`NodeShed`).
     average did not: a two-second burst a minute, half the budget on average,
     had the connections off half the time.
   - Shed again soon after, the cooldown doubles, up to 16 minutes.
-- **The order** (`shedOrder`): failed syscalls, where they are on (#242), DNS (#237),
+- **The order** (`shedOrder`): failed syscalls, where they are on (#242), disk writes (#240), DNS (#237),
   replaced volumes (#245), the refused descriptors (#231), the rest of the failure class
   (#234), connections, credential changes, execs. A cgroup's creation is never
   shed: it fires once a container and names the rest. Nor are the machine's own
@@ -146,6 +146,12 @@ an interval on the wire (`NodeShed`).
   them too. A unit that goes meanwhile does not begin the three again: over six
   times the budget the burst is gone in two readings, and units went one by one,
   the connections last, for as long as a storm took (#231).
+- **It takes the failed syscalls and the disk writes alone when they are the cost** (#240):
+  when what is left without them is under twice the budget. Their programs are timed whole,
+  so what they cost is known apart (`NodeCost.Own`). Four writers at the page cache's speed
+  took 13.3% of a core in one program, and had the connections and the changes of
+  credentials off with it, which any pod could do. The others' cost is mostly ptop's own,
+  which is of no hook, so for them it is all but the execs.
 - **What was recorded before a shed sheds nothing more (#339).** The hooks are
   off, but the ring still holds up to 4 MiB of the flood, and the reading after
   a shed spans the detach (~0.4s for the DNS lane). Charged to what was left on,
@@ -204,7 +210,7 @@ most 40 times. `bench/nodeload/budget.sh` measures it from outside
 ### What failed on a node, and counts that can be believed (#234)
 
 By the time somebody looks, the process has restarted and the connection is
-closed. `--events security-core,failure` (the default) also records what
+closed. `--events failure` (on by default) also records what
 failed, in a ring of its own (16 MiB, `--node-failure-ring-bytes`), and
 `Summarize` answers "what failed in this pod between these two times" with
 counts.
@@ -749,6 +755,82 @@ fails in 21 ways, a third by `int 0x80`, and a fourth not at all. Passed on 5.10
 - the kinds cut not matched: the trigger on one fires nothing;
 - the verdict ignored: a trigger fires on a poll;
 - the class kept for any trigger: still on for an exit's.
+
+### Who writes to the disks, and where (#240)
+
+A node goes into DiskPressure, and the question is whose bytes those are. `ReadDisks`
+answers for a window: by filesystem, the workloads that wrote the most, in what kind of
+place, and in which files. The class is `disk-writes`, on by default, in a ring of its own
+(4 MiB, which the security core's default gave up: 60).
+
+- **Counted as pages turn dirty** (`nodedisk.bpf.c`), and not at `write(2)`. The kernel
+  says it at one place, `writeback_dirty_folio` (`writeback_dirty_page` before 5.18), in
+  the task that wrote and with interrupts off. The exit of every syscall, which is what
+  #242 pays, would miss a mapping, a splice and io_uring. This runs only when a file is
+  written.
+  - What it is not: the bytes a program asked for. A page is 4 KiB however little of it
+    is new, and one written a thousand times before it reaches the disk is one. With large
+    folios a whole folio is marked again.
+  - `O_DIRECT` has no page and is not seen. It is what a database may write with, so an
+    answer cannot say that a workload wrote nothing to a disk. tmpfs never says it.
+  - A filesystem on a loop device is there twice, as itself and as its file's pages.
+- **A row a file, and then a row a place.** The kernel's table has 16,384 files an
+  interval of 10s. Past that a file's pages go to its place's row, in a table of 4,096.
+  Past both they are counted as lost, and the answer says so. The names are in a third
+  table: a file has one from 64 pages in an interval, a place always.
+  - *A place is the directory eight below the filesystem's root* at most. That tells
+    `/var/lib/kubelet/pods/<uid>/volumes/<plugin>/<name>`, and a build with a million
+    files does not take a row for each.
+  - The path is climbed through the dentries by a function the verifier takes apart
+    (`__noinline`), whose loop keeps its state in a map. Inlined, or with it in
+    registers, the verifier gave up at a million instructions, on 7.x also for one
+    branch more a turn.
+- **Sampled past 61,000 pages a second on a CPU** (1,024 in 16.8ms): one in 16 then
+  stands for the rest, by chance and never by turn. `estimated_bytes` is that part.
+- **The place is told by the path on the machine** (`disks.go`), once an interval, while
+  the pod's directories are likely still there. A device mounted in several places is read
+  where a pod has its volume, or else by the mount that has the most of it: the kubelet
+  mounts a claim at its plugin's directory first.
+  - `/var/log/pods/...` is the output of the container it names, whoever writes it. The
+    owner is that pod, and `writer` is the runtime. A pod that writes there by itself has
+    a `HOSTPATH`.
+  - A runtime's store is a `CONTAINER_LAYER` when a container writes in it, and
+    `IMAGE_LAYERS` when the machine does. Overlayfs needs nothing: the pages are of the
+    file in the upper directory.
+  - A cgroup that is not known may be a container's, so anywhere else its place is not
+    known either.
+- **`DEVICE` is what a filesystem writes of its own.** ext4 marks its metadata as its
+  journal commits, in a thread of the kernel's, so it is the machine's and not the pod's.
+- **An interval keeps 128 rows,** the most written first, and one a filesystem for the
+  rest, with how many they were. The total is exact.
+- **`Summarize` leaves the class out,** and refuses it by name: its counts are bytes.
+  `Dump` has the rows (`DISK_WRITE`).
+- **It is shed second,** after the failed syscalls. When it is what takes the budget past
+  the hard stop, it goes alone (above).
+
+**Cost:** 51ns a page for a writer at the page cache's full speed, 4% of its time, and
+590ns for each small file made and removed, 8.5%. At 40,000 pages a second (156 MiB/s)
+the program takes 0.5% of a core. One writer at full speed, 3 GB/s, is 3.5%, and two are
+past the budget: the class is then off until the excess is paid for, and the window says
+so ([raw data](../../bench/results/2026-12-29-x86_64-node-disk-writes-cost.txt)).
+
+The `nodedisk` case has a filesystem with the kubelet's and containerd's directories on
+it, and another for a claim. Two pods and a service write files of a known size to each
+kind of place, and the answer has to be that size, to the byte. The sums have to equal
+the `write_bytes` the kernel counts for each process. An emptyDir in memory and an
+`O_DIRECT` write have to be missing. Passed on 5.10, 5.15, 6.1, 6.12 and 7.4, which have
+no ext4 here and get a vfat (no overlay, no `O_DIRECT`), and on 7.3 with ext4. Each rule
+undone fails its own check:
+- a folio counted as a page: 13 MiB of 60;
+- a sampled page at the weight of one: 6 MiB of 96;
+- a full table's files not put with their place: 64 files of 2,000;
+- a full table not counted: nothing said to be lost;
+- a file never named; a filesystem's root with no path: the claim's volume is unknown;
+- the device's blocks not told from a file: a place that is not known;
+- the pod's output taken for the runtime's own; its writer not said;
+- a container's layer taken for a path of the machine's;
+- the first mount taken for the volume's: the claim's volume is a `HOSTPATH`;
+- the hard stop for all of them: a pod that writes has seven units off, and not one.
 
 ### What a listener never got to accept (#236)
 

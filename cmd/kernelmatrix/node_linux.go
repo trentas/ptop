@@ -32,7 +32,7 @@ const nodeRow = "node"
 func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	row := kernelmatrix.Row{Collector: nodeRow, Event: kernelmatrix.EventNotRun}
 	// Every class, the one that is off by default too: each has programs to load.
-	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true}})
+	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true, Disk: true}})
 	if err != nil {
 		row.State, row.Detail = "failed", kernelmatrix.Normalize(err.Error())
 		return row, nil

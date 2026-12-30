@@ -219,8 +219,8 @@ func nodeBudgetRound(g *grader) (inTheWay string) {
 		}
 		reasons[s.Reason]++
 	}
-	want := []string{"DNS_FAILURE", "CONFIG_REPLACED", "FD_REFUSED", "EXIT", "CLEAN_EXIT", "SIGNAL", "OOM_KILL", "CONNECT_FAILURE", "RESET", "SOCK_ERROR", "ACCEPT_OVERFLOW", "HANDSHAKE_LATE", "NO_LISTENER", "PORTS_EXHAUSTED", "CONNTRACK_FULL", "FORK_REFUSED", "CONNECT", "ACCEPT", "CRED_CHANGE"}
-	units := []string{"DNS", "replaced volumes", "refused descriptors", "failures", "connections", "credential changes"}
+	want := []string{"DISK_WRITE", "DNS_FAILURE", "CONFIG_REPLACED", "FD_REFUSED", "EXIT", "CLEAN_EXIT", "SIGNAL", "OOM_KILL", "CONNECT_FAILURE", "RESET", "SOCK_ERROR", "ACCEPT_OVERFLOW", "HANDSHAKE_LATE", "NO_LISTENER", "PORTS_EXHAUSTED", "CONNTRACK_FULL", "FORK_REFUSED", "CONNECT", "ACCEPT", "CRED_CHANGE"}
+	units := []string{"disk writes", "DNS", "replaced volumes", "refused descriptors", "failures", "connections", "credential changes"}
 	// Nothing is shed of what this kernel does not have: conntrack until it is loaded, or
 	// the pids controller.
 	if _, err := os.Stat("/sys/module/nf_conntrack"); err != nil {
@@ -231,7 +231,7 @@ func nodeBudgetRound(g *grader) (inTheWay string) {
 	}
 	if strings.Contains(rec.Probe().Detail, "alloc_fd not attached") {
 		want = slices.DeleteFunc(want, func(k string) bool { return k == "FD_REFUSED" })
-		units = slices.Delete(units, 2, 3)
+		units = slices.Delete(units, 3, 4)
 	}
 	g.check(axis, "a flood over twice the budget sheds everything but the execs, at once",
 		slices.Equal(kinds, want) && reasons[pb.NodeShedReason_NODE_SHED_REASON_HARD_STOP] == len(h.Sheds),

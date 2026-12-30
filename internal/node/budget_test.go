@@ -147,6 +147,49 @@ func TestAStormMeetsTheHardStop(t *testing.T) {
 	}
 }
 
+// One unit that is known to be the cost goes alone: the rest is no hard stop.
+func TestAHardStopTakesOnlyWhatIsKnownToBeTheCost(t *testing.T) {
+	for name, c := range map[string]struct {
+		own  []float64 // of the first two units
+		rest float64
+		want move
+	}{
+		"the first":                      {[]float64{13, 0}, 1, move{3, 1, hard}},
+		"the second, and what is before": {[]float64{0.5, 13}, 1, move{3, 2, hard}},
+		"both":                           {[]float64{12, 12}, 1, move{3, 2, hard}},
+		"neither":                        {[]float64{1, 1}, 12, move{3, 5, hard}},
+		"one, and the rest is too much":  {[]float64{6, 0}, 11, move{3, 5, hard}},
+		"not told":                       {nil, 14, move{3, 5, hard}},
+	} {
+		g := newGovernor(Budget{MaxCPUPct: 5}.withDefaults(), 6, 5, time.Unix(0, 0))
+		moves, _ := drive(g, 10, func(_, level int) float64 {
+			g.own = make([]float64, 6)
+			sum := c.rest
+			for i, own := range c.own {
+				if i >= level {
+					g.own[i] = own
+					sum += own
+				}
+			}
+			if level >= 5 {
+				return 1
+			}
+			return sum
+		})
+		if len(moves) != 1 || moves[0] != c.want {
+			t.Errorf("%s: %v, want %v", name, moves, c.want)
+		}
+	}
+}
+
+func TestOwnCostIsOfTheUnitsHooks(t *testing.T) {
+	units := []shedUnit{{hooks: []bpf.NodeHook{bpf.NodeHookDisk}}, {hooks: []bpf.NodeHook{bpf.NodeHookTCP}}}
+	got := ownCost(units, map[bpf.NodeHook]float64{bpf.NodeHookDisk: 3e8, bpf.NodeHookSyscalls: 9e8}, map[bpf.NodeHook]float64{bpf.NodeHookDisk: 1e8}, 2*time.Second)
+	if want := []float64{10, 0}; !slices.Equal(got, want) {
+		t.Errorf("%v, want %v", got, want)
+	}
+}
+
 // A load that never stops is met again each time a unit comes back. The
 // average still has to hold, and the units must not flap.
 func TestAHostileLoadStaysWithinTheBudgetAndDoesNotFlap(t *testing.T) {
@@ -311,21 +354,21 @@ func TestDumpSaysWhatWasShedAndWhen(t *testing.T) {
 		t.Error("the execs went with the connections")
 	}
 	h, _ := dump(t, r, &pb.DumpRequest{})
-	if h.Complete || len(h.Sheds) != 6 || h.Sheds[0].To != nil || h.Sheds[0].Reason != hard ||
-		h.Probe.State != pb.ProbeState_PROBE_STATE_PARTIAL || !strings.Contains(h.Probe.Detail, "DNS, replaced volumes, refused descriptors, failures, connections, credential changes") {
+	if h.Complete || len(h.Sheds) != 7 || h.Sheds[0].To != nil || h.Sheds[0].Reason != hard ||
+		h.Probe.State != pb.ProbeState_PROBE_STATE_PARTIAL || !strings.Contains(h.Probe.Detail, "disk writes, DNS, replaced volumes, refused descriptors, failures, connections, credential changes") {
 		t.Errorf("shed: complete %v, %v, probe %v", h.Complete, h.Sheds, h.Probe)
 	}
-	if h, _ = dump(t, r, &pb.DumpRequest{Kinds: []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_EXEC}}); !h.Complete || len(h.Sheds) != 6 {
+	if h, _ = dump(t, r, &pb.DumpRequest{Kinds: []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_EXEC}}); !h.Complete || len(h.Sheds) != 7 {
 		t.Errorf("the execs alone, which were watched: complete %v, %v", h.Complete, h.Sheds)
 	}
 	f.load(0)
 	waitFor(t, func() bool {
-		return f.Attached(bpf.NodeHookDNS) && f.Attached(bpf.NodeHookOOM) && f.Attached(bpf.NodeHookTCP) && f.Attached(bpf.NodeHookCred)
+		return f.Attached(bpf.NodeHookDisk) && f.Attached(bpf.NodeHookDNS) && f.Attached(bpf.NodeHookOOM) && f.Attached(bpf.NodeHookTCP) && f.Attached(bpf.NodeHookCred)
 	})
 	time.Sleep(5 * time.Millisecond)
 	after := time.Now()
 	h, _ = dump(t, r, &pb.DumpRequest{})
-	if h.Complete || h.Sheds[0].To == nil || h.Sheds[1].To == nil || h.Sheds[1].To.AsTime().After(after) || h.Sheds[1].From.AsTime().Before(before) {
+	if h.Complete || h.Sheds[0].To == nil || h.Sheds[1].To == nil || h.Sheds[2].To == nil || h.Sheds[2].To.AsTime().After(after) || h.Sheds[2].From.AsTime().Before(before) {
 		t.Errorf("back: complete %v, %v", h.Complete, h.Sheds)
 	}
 	// But for DNS, whose queries of then have failed up to 5 seconds later.
@@ -342,7 +385,7 @@ func TestAHookThatDoesNotComeBackStaysShed(t *testing.T) {
 	f.stay, f.cost = true, 0
 	f.mu.Unlock()
 	time.Sleep(400 * time.Millisecond)
-	if h, _ := dump(t, r, &pb.DumpRequest{}); h.Complete || len(h.Sheds) != 6 || h.Sheds[0].To != nil || h.Sheds[5].To != nil {
+	if h, _ := dump(t, r, &pb.DumpRequest{}); h.Complete || len(h.Sheds) != 7 || h.Sheds[0].To != nil || h.Sheds[6].To != nil {
 		t.Errorf("complete %v, %v", h.Complete, h.Sheds)
 	}
 }

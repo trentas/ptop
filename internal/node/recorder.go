@@ -28,9 +28,10 @@ import (
 const MinRingBytes = 64 << 10
 
 const (
-	DefaultRingBytes        = 64 << 20
+	DefaultRingBytes        = 60 << 20
 	DefaultFailureRingBytes = 16 << 20
 	DefaultSyscallRingBytes = 8 << 20
+	DefaultDiskRingBytes    = 4 << 20
 	DefaultRingAge          = 15 * time.Minute
 
 	// countedSettle is how long after an interval its counts are taken: a run
@@ -64,6 +65,7 @@ type source interface {
 	AttachLate() []bpf.NodeHook
 	WatchFailures(on bool)
 	WatchSyscalls(on bool)
+	DiskWrites(done time.Duration, wanted bool) (ended, open []bpf.NodeDiskWrite, err error)
 	SyscallArgs() bool
 	Cost() (bpf.NodeCost, error)
 	MapBytes() uint64
@@ -76,6 +78,7 @@ type Options struct {
 	RingBytes        int             // the security core's
 	FailureRingBytes int
 	SyscallRingBytes int // the failed syscalls'
+	DiskRingBytes    int // the disk writes'
 	RingAge          time.Duration
 	Budget           Budget
 	// MaxTriggers is how many may be armed at once. 0: DefaultMaxTriggers;
@@ -114,6 +117,7 @@ type Recorder struct {
 	stop    chan struct{}
 	closing sync.Once
 	aggErr  sync.Once
+	diskErr sync.Once
 
 	limitMu sync.Mutex // one reading of the limits at a time
 	limits  *limitReader
@@ -195,6 +199,11 @@ func (o Options) TotalRingBytes() (n int) {
 			n += DefaultSyscallRingBytes
 		}
 	}
+	if o.Watch.Disk {
+		if n += o.DiskRingBytes; o.DiskRingBytes == 0 {
+			n += DefaultDiskRingBytes
+		}
+	}
 	return n
 }
 
@@ -218,11 +227,17 @@ func (l loss) touches(k pb.NodeEventKind) bool {
 	return !l.mkdir && (len(l.kinds) == 0 || slices.Contains(l.kinds, k))
 }
 
+// watched is what is recorded: with no class named, the default ones.
+func watched(w bpf.NodeOptions) bpf.NodeOptions {
+	if !w.Core && !w.Failures && !w.Syscalls && !w.Disk {
+		w.Core, w.Failures, w.Disk = true, true, true
+	}
+	return w
+}
+
 // Start attaches the probe and begins recording.
 func Start(opts Options) (*Recorder, error) {
-	if !opts.Watch.Core && !opts.Watch.Failures && !opts.Watch.Syscalls {
-		opts.Watch.Core, opts.Watch.Failures = true, true
-	}
+	opts.Watch = watched(opts.Watch)
 	tr, err := bpf.OpenNodeTracer(opts.Watch)
 	if err != nil {
 		return nil, err
@@ -239,9 +254,7 @@ func Start(opts Options) (*Recorder, error) {
 // start runs a recorder over src. missed is what the probe may not see, and
 // makes it partial; unresolved is what it sees and cannot attribute.
 func start(src source, own *owners, missed, unresolved []string, opts Options) *Recorder {
-	if !opts.Watch.Core && !opts.Watch.Failures && !opts.Watch.Syscalls {
-		opts.Watch.Core, opts.Watch.Failures = true, true
-	}
+	opts.Watch = watched(opts.Watch)
 	if opts.RingBytes <= 0 {
 		opts.RingBytes = DefaultRingBytes
 	}
@@ -250,6 +263,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	}
 	if opts.SyscallRingBytes <= 0 {
 		opts.SyscallRingBytes = DefaultSyscallRingBytes
+	}
+	if opts.DiskRingBytes <= 0 {
+		opts.DiskRingBytes = DefaultDiskRingBytes
 	}
 	if opts.RingAge <= 0 {
 		opts.RingAge = DefaultRingAge
@@ -322,6 +338,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.Watch.Syscalls {
 		r.rings[syscalls] = r.countedRing(syscalls, now)
 	}
+	if opts.Watch.Disk {
+		r.rings[disks] = r.countedRing(disks, now)
+	}
 	if len(missed) > 0 {
 		r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
 	}
@@ -339,8 +358,11 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 // countedRing is a ring of a class whose failures are counted by interval.
 func (r *Recorder) countedRing(class pb.NodeEventClass, since time.Time) *ring {
 	size := r.opts.FailureRingBytes
-	if class == syscalls {
+	switch class {
+	case syscalls:
 		size = r.opts.SyscallRingBytes
+	case disks:
+		size = r.opts.DiskRingBytes
 	}
 	// Counted failures are filed by their last one, once their interval is
 	// over.
@@ -495,6 +517,7 @@ func (r *Recorder) watchLosses() {
 			calls := slices.ContainsFunc(r.armed, func(a *armed) bool { return a.class() == syscalls })
 			r.mu.Unlock()
 			ended, open := r.readCounted(watched, calls)
+			r.readDisks(false)
 			r.mu.Lock()
 			r.takeCounted(ended, open, false)
 			r.aggMu.Unlock()

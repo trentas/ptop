@@ -75,7 +75,7 @@ func (r *Recorder) asked(from, to *timestamppb.Timestamp) func(now time.Time) []
 // taken, the events stay where they are: it is called at the instant the window
 // is taken, with the counts of the intervals that have not ended.
 func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span, of []pb.NodeEventClass, taken func(open []openEvent)) (*window, error) {
-	fail, calls := slices.Contains(of, failures), slices.Contains(of, syscalls)
+	fail, calls, written := slices.Contains(of, failures), slices.Contains(of, syscalls), slices.Contains(of, disks)
 	r.clock.check()
 	r.readLinks()
 	r.log.read(logFlush) // before the time of asking: a line is no older than its reading
@@ -97,9 +97,13 @@ func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span,
 	if fail || calls {
 		ended, open = r.readCounted(true, calls)
 	}
+	var writes []openEvent
+	if written {
+		writes = r.readDisks(true)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	rest := r.takeCounted(ended, open, true)
+	rest := append(r.takeCounted(ended, open, true), writes...)
 	r.readDetectors(v.asked)
 	v.detectors, v.hostSince = maps.Clone(r.detectors), maps.Clone(r.hostSince)
 	for class, g := range r.rings {
@@ -151,7 +155,7 @@ func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span,
 			}
 		}
 	}
-	for _, class := range []pb.NodeEventClass{failures, syscalls} {
+	for _, class := range []pb.NodeEventClass{failures, syscalls, disks} {
 		g := r.rings[class]
 		if g == nil || !slices.Contains(of, class) {
 			continue
@@ -164,9 +168,9 @@ func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span,
 			}
 		}
 	}
-	if fail || calls {
+	if fail || calls || written {
 		for _, e := range rest {
-			if fail && calls || slices.Contains(of, e.class) {
+			if slices.Contains(of, e.class) {
 				v.events = append(v.events, e.event1)
 			}
 		}

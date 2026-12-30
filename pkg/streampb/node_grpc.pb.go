@@ -22,6 +22,7 @@ const (
 	NodeRecorderService_Dump_FullMethodName         = "/ptop.v1.NodeRecorderService/Dump"
 	NodeRecorderService_Summarize_FullMethodName    = "/ptop.v1.NodeRecorderService/Summarize"
 	NodeRecorderService_ReadLimits_FullMethodName   = "/ptop.v1.NodeRecorderService/ReadLimits"
+	NodeRecorderService_ReadDisks_FullMethodName    = "/ptop.v1.NodeRecorderService/ReadDisks"
 	NodeRecorderService_Arm_FullMethodName          = "/ptop.v1.NodeRecorderService/Arm"
 	NodeRecorderService_Disarm_FullMethodName       = "/ptop.v1.NodeRecorderService/Disarm"
 	NodeRecorderService_ListTriggers_FullMethodName = "/ptop.v1.NodeRecorderService/ListTriggers"
@@ -43,6 +44,8 @@ type NodeRecorderServiceClient interface {
 	// ReadLimits reads the kernel's ceilings, and the level against each. It reads
 	// them when it is called, and nothing between two calls.
 	ReadLimits(ctx context.Context, in *ReadLimitsRequest, opts ...grpc.CallOption) (*ReadLimitsResponse, error)
+	// ReadDisks adds up who wrote to the machine's disks, and where, over a window.
+	ReadDisks(ctx context.Context, in *ReadDisksRequest, opts ...grpc.CallOption) (*ReadDisksResponse, error)
 	// Arm waits for a condition, and keeps the evidence when it happens (#235).
 	Arm(ctx context.Context, in *ArmRequest, opts ...grpc.CallOption) (*ArmResponse, error)
 	Disarm(ctx context.Context, in *DisarmRequest, opts ...grpc.CallOption) (*DisarmResponse, error)
@@ -92,6 +95,16 @@ func (c *nodeRecorderServiceClient) ReadLimits(ctx context.Context, in *ReadLimi
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReadLimitsResponse)
 	err := c.cc.Invoke(ctx, NodeRecorderService_ReadLimits_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeRecorderServiceClient) ReadDisks(ctx context.Context, in *ReadDisksRequest, opts ...grpc.CallOption) (*ReadDisksResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadDisksResponse)
+	err := c.cc.Invoke(ctx, NodeRecorderService_ReadDisks_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -162,6 +175,8 @@ type NodeRecorderServiceServer interface {
 	// ReadLimits reads the kernel's ceilings, and the level against each. It reads
 	// them when it is called, and nothing between two calls.
 	ReadLimits(context.Context, *ReadLimitsRequest) (*ReadLimitsResponse, error)
+	// ReadDisks adds up who wrote to the machine's disks, and where, over a window.
+	ReadDisks(context.Context, *ReadDisksRequest) (*ReadDisksResponse, error)
 	// Arm waits for a condition, and keeps the evidence when it happens (#235).
 	Arm(context.Context, *ArmRequest) (*ArmResponse, error)
 	Disarm(context.Context, *DisarmRequest) (*DisarmResponse, error)
@@ -186,6 +201,9 @@ func (UnimplementedNodeRecorderServiceServer) Summarize(context.Context, *Summar
 }
 func (UnimplementedNodeRecorderServiceServer) ReadLimits(context.Context, *ReadLimitsRequest) (*ReadLimitsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReadLimits not implemented")
+}
+func (UnimplementedNodeRecorderServiceServer) ReadDisks(context.Context, *ReadDisksRequest) (*ReadDisksResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReadDisks not implemented")
 }
 func (UnimplementedNodeRecorderServiceServer) Arm(context.Context, *ArmRequest) (*ArmResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Arm not implemented")
@@ -263,6 +281,24 @@ func _NodeRecorderService_ReadLimits_Handler(srv interface{}, ctx context.Contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(NodeRecorderServiceServer).ReadLimits(ctx, req.(*ReadLimitsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeRecorderService_ReadDisks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadDisksRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeRecorderServiceServer).ReadDisks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeRecorderService_ReadDisks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeRecorderServiceServer).ReadDisks(ctx, req.(*ReadDisksRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -346,6 +382,10 @@ var NodeRecorderService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReadLimits",
 			Handler:    _NodeRecorderService_ReadLimits_Handler,
+		},
+		{
+			MethodName: "ReadDisks",
+			Handler:    _NodeRecorderService_ReadDisks_Handler,
 		},
 		{
 			MethodName: "Arm",

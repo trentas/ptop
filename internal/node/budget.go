@@ -81,7 +81,7 @@ type shedUnit struct {
 }
 
 // shedOrder is the order they go in. The failed syscalls' program, where it is on,
-// runs on every syscall. The failure class goes before the security core, and in it
+// runs on every syscall, and the disk writes' on every page that turns dirty. The failure class goes before the security core, and in it
 // the DNS lane first: it runs on every UDP datagram of the machine. The replaced
 // volumes' runs on every rename, and the refused descriptors' on every one given.
 // Within the core, the first costs the most, by its
@@ -90,6 +90,7 @@ type shedUnit struct {
 // failure makes them, and a machine in trouble is when they are wanted.
 var shedOrder = []shedUnit{
 	{name: "syscall errors", hooks: []bpf.NodeHook{bpf.NodeHookSyscalls}},
+	{name: "disk writes", hooks: []bpf.NodeHook{bpf.NodeHookDisk}},
 	{name: "DNS", hooks: []bpf.NodeHook{bpf.NodeHookDNS}},
 	{name: "replaced volumes", hooks: []bpf.NodeHook{bpf.NodeHookConfig}},
 	{name: "refused descriptors", hooks: []bpf.NodeHook{bpf.NodeHookFDRefused}},
@@ -125,7 +126,8 @@ func (b Budget) Describe(ringBytes int, ringAge time.Duration) string {
 		fmt.Fprintf(&s, "  %d. %s\n", i+1, u.name)
 	}
 	fmt.Fprintf(&s, "  never: the creation of cgroups, which names the rest, and the machine's own events, which only a failure makes\n")
-	fmt.Fprintf(&s, "over %d times it for %v: everything but execs, at once\n", hardTimes, hardReadings*b.Every)
+	fmt.Fprintf(&s, "over %d times it for %v: at once, the syscall errors and the disk writes if they are the cost, or else everything but execs\n",
+		hardTimes, hardReadings*b.Every)
 	fmt.Fprintf(&s, "each comes back once the excess is paid for, after %v at least; shed again soon, it waits twice as long, up to %v\n",
 		b.Cooldown, maxBackoff*b.Cooldown)
 	fmt.Fprintf(&s, "over the memory budget: the rings shrink, and cover less time\n")
@@ -145,6 +147,9 @@ type governor struct {
 	Budget
 	units int // that can be shed: 1 to len(shedOrder)
 	hard  int // off after a hard stop: all but the execs
+	// own is what each unit is known to have cost in the reading, in % of a core; 0
+	// where it is not told from the rest.
+	own []float64
 
 	level   int
 	debt    float64   // % of a core × seconds
@@ -192,7 +197,7 @@ func (g *governor) observe(now time.Time, pct float64, dt time.Duration) (level 
 		// What it leaves behind is not the recording's.
 		g.mark, g.over = g.debt, 0
 	case g.over >= hardReadings && g.level < g.units:
-		g.shed(now, max(g.hard, g.level+1))
+		g.shed(now, g.hardLevel(pct))
 		return g.level, pb.NodeShedReason_NODE_SHED_REASON_HARD_STOP
 	case g.debt > g.mark+burst && g.level < g.units:
 		over := g.over
@@ -204,6 +209,19 @@ func (g *governor) observe(now time.Time, pct float64, dt time.Duration) (level 
 		g.raised = now
 	}
 	return g.level, pb.NodeShedReason_NODE_SHED_REASON_UNSPECIFIED
+}
+
+// hardLevel is how far a hard stop goes: up to the units that are known to be the cost,
+// if what is left without them is no hard stop, and else all but the execs. A pod that
+// does nothing but write to a disk would have the connections off, and the changes of
+// credentials (#240).
+func (g *governor) hardLevel(pct float64) int {
+	for i := g.level; i < min(len(g.own), g.units); i++ {
+		if pct -= g.own[i]; pct <= hardTimes*g.MaxCPUPct {
+			return i + 1
+		}
+	}
+	return max(g.hard, g.level+1)
 }
 
 // quiet reports whether what is still on leaves half the budget: what a unit

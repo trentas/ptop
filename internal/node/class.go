@@ -14,14 +14,17 @@ const (
 	ClassSecurityCore = "security-core"
 	ClassFailure      = "failure"
 	ClassSyscalls     = "syscall-errors"
+	ClassDisks        = "disk-writes"
 )
 
 // DefaultClasses is what --events is when it is not given. ClassSyscalls costs
 // every syscall of the machine something, and is asked for.
-const DefaultClasses = ClassSecurityCore + "," + ClassFailure
+const DefaultClasses = ClassSecurityCore + "," + ClassFailure + "," + ClassDisks
 
 // KnownClasses lists the classes --events takes.
-func KnownClasses() string { return ClassSecurityCore + ", " + ClassFailure + ", " + ClassSyscalls }
+func KnownClasses() string {
+	return ClassSecurityCore + ", " + ClassFailure + ", " + ClassDisks + ", " + ClassSyscalls
+}
 
 // ParseClasses reads an --events list, and refuses one that names anything
 // else, or nothing.
@@ -35,6 +38,8 @@ func ParseClasses(spec string) (bpf.NodeOptions, error) {
 			out.Failures = true
 		case ClassSyscalls:
 			out.Syscalls = true
+		case ClassDisks:
+			out.Disk = true
 		default:
 			return out, fmt.Errorf("unknown event class %q (known: %s)", c, KnownClasses())
 		}
@@ -46,12 +51,13 @@ const (
 	core     = pb.NodeEventClass_NODE_EVENT_CLASS_SECURITY_CORE
 	failures = pb.NodeEventClass_NODE_EVENT_CLASS_FAILURE
 	syscalls = pb.NodeEventClass_NODE_EVENT_CLASS_SYSCALL_ERROR
+	disks    = pb.NodeEventClass_NODE_EVENT_CLASS_DISK_WRITE
 )
 
 // classNames are --events'.
-var classNames = map[pb.NodeEventClass]string{core: ClassSecurityCore, failures: ClassFailure, syscalls: ClassSyscalls}
+var classNames = map[pb.NodeEventClass]string{core: ClassSecurityCore, failures: ClassFailure, syscalls: ClassSyscalls, disks: ClassDisks}
 
-// allClasses in the order an answer has them.
+// allClasses in the order a summary has them. The disk writes are ReadDisks'.
 var allClasses = []pb.NodeEventClass{core, failures, syscalls}
 
 // classesOf are the classes of the kinds that ok takes.
@@ -114,6 +120,7 @@ var kinds = []kindInfo{
 	{kind: nodeEvent, class: failures, host: true},
 	{pb.NodeEventKind_NODE_EVENT_KIND_CONFIG_REPLACED, failures, bpf.NodeHookConfig, bpf.NodeConfigReplaced, false},
 	{pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR, syscalls, bpf.NodeHookSyscalls, bpf.NodeSyscallError, false},
+	{diskWrite, disks, bpf.NodeHookDisk, bpf.NodeDiskWritten, false},
 }
 
 func kindOf(k pb.NodeEventKind) (kindInfo, bool) {

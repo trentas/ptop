@@ -86,6 +86,7 @@ BPF_SRCS := \
 	internal/bpf/programs/node.bpf.c \
 	internal/bpf/programs/nodedns.bpf.c \
 	internal/bpf/programs/nodesyscall.bpf.c \
+	internal/bpf/programs/nodedisk.bpf.c \
 	internal/bpf/programs/syscalls.bpf.c \
 	internal/bpf/programs/gopause.bpf.c \
 	internal/bpf/programs/jvmpause.bpf.c \

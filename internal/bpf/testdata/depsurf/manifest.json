@@ -35,7 +35,9 @@
     "tp_btf/signal_generate",
     "tp_btf/tcp_retransmit_skb",
     "tp_btf/tcp_retransmit_synack",
-    "tp_btf/tcp_send_reset"
+    "tp_btf/tcp_send_reset",
+    "tp_btf/writeback_dirty_folio",
+    "tp_btf/writeback_dirty_page"
   ],
   "functions": [
     "alloc_fd",

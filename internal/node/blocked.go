@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/trentas/ptop/pkg/collector"
@@ -186,6 +187,13 @@ func (r *Recorder) watchBlocked(now time.Time) {
 		r.mu.Unlock()
 	}
 	r.blockedGap = blockedShare * time.Since(began)
+	r.mu.Lock()
+	for _, a := range due { // the next look is that far, and not as the one before was
+		scan := proto.Clone(a.scan).(*pb.NodeWaitScan) // a client may be reading that one
+		scan.IntervalNs = uint64(max(r.blockedGap, blockedEvery))
+		a.scan = scan
+	}
+	r.mu.Unlock()
 	// Short of the gap by half a tick: the ticks are not exact.
 	r.blockedNext = now.Add(r.blockedGap - blockedEvery/2)
 }

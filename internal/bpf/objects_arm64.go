@@ -100,3 +100,6 @@ var nodeDNSBPFObj []byte
 
 //go:embed programs/obj/arm64/nodesyscall.bpf.o
 var nodeSyscallBPFObj []byte
+
+//go:embed programs/obj/arm64/nodedisk.bpf.o
+var nodeDiskBPFObj []byte

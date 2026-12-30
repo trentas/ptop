@@ -211,9 +211,9 @@ func TestNamesPastTheRoomAreCountedWithoutThem(t *testing.T) {
 
 func TestADNSShedReachesPastItsEnds(t *testing.T) {
 	r, _, _ := dnsRecorder(t)
-	unit := shedOrder[1]
+	unit := shedOrder[2]
 	if unit.name != "DNS" {
-		t.Fatalf("%s goes first", unit.name)
+		t.Fatalf("%s goes third", unit.name)
 	}
 	unit.kinds = kindsOfHooks(unit.hooks...)
 	r.shed([]shedUnit{unit}, pb.NodeShedReason_NODE_SHED_REASON_BUDGET, usage{})

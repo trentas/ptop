@@ -508,12 +508,14 @@ func checkTLSMeta(g *grader, _ int) {
 	httpPeer := func(c net.Conn) bool {
 		defer c.Close()
 		for {
-			for l := " "; strings.TrimSpace(l) != ""; {
+			for l := "a request"; strings.TrimSpace(l) != ""; { // up to its empty line
 				if l = readLine(c); l == "" {
 					return false
 				}
 			}
-			_, _ = io.WriteString(c, "HTTP/1.1 204 No Content\n")
+			if _, err := io.WriteString(c, "HTTP/1.1 204 No Content\n"); err != nil {
+				return false
+			}
 		}
 	}
 	srv := map[string]*tlsMetaServer{}

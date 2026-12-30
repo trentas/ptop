@@ -83,6 +83,7 @@ func (r *Recorder) govern() {
 			g.units, g.hard, r.reunit = len(units), hard, false
 			maps = r.src.MapBytes() // a class that came on may have loaded its own
 		}
+		g.own = ownCost(units, now.own, prev.own, dt)
 		was := g.level
 		level, why := g.observe(now.at, u.programs+u.ptop+u.capture, dt)
 		r.room = room{level: level, known: true}
@@ -104,6 +105,17 @@ func (r *Recorder) govern() {
 			}
 		}
 	}
+}
+
+// ownCost is what each unit's hooks say they cost between two readings, in % of a core.
+func ownCost(units []shedUnit, now, prev map[bpf.NodeHook]float64, dt time.Duration) []float64 {
+	own := make([]float64, len(units))
+	for i, u := range units {
+		for _, h := range u.hooks {
+			own[i] += 100 * max(0, now[h]-prev[h]) / float64(dt)
+		}
+	}
+	return own
 }
 
 // shedUnits are the units of what is watched, and how many of them a hard stop
@@ -137,7 +149,8 @@ func (r *Recorder) drained(limit time.Duration) <-chan struct{} {
 
 type spent struct {
 	at       time.Time
-	programs float64 // ns
+	programs float64                  // ns
+	own      map[bpf.NodeHook]float64 // of that, by the hooks that tell theirs
 	ptop     time.Duration
 	rss      uint64
 	records  uint64
@@ -156,7 +169,7 @@ func (r *Recorder) spent() spent {
 	s.capture, s.captureRSS = cap.cpu+cap.programs, cap.rss
 	r.mu.Unlock()
 	cpu, rss, ok := r.opts.self()
-	s.programs, s.ptop, s.rss, s.failed = c.Ns, cpu, rss, err != nil || !ok
+	s.programs, s.own, s.ptop, s.rss, s.failed = c.Ns, c.Own, cpu, rss, err != nil || !ok
 	return s
 }
 
