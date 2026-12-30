@@ -26,6 +26,7 @@ func tracepointObjects() []tpObject {
 		{"memory", memoryBPFObj},
 		{"io", ioBPFObj},
 		{"network", networkBPFObj},
+		{"dbclient", dbClientBPFObj},
 		{"syscalls", syscallsBPFObj},
 		{"futex", futexBPFObj},
 		{"security", securityBPFObj},

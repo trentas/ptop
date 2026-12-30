@@ -22,6 +22,7 @@ var memoryBPFObj []byte
 var networkBPFObj []byte
 var dnsBPFObj []byte
 var dropsBPFObj []byte
+var dbClientBPFObj []byte
 var resolverBPFObj []byte
 var startupBPFObj []byte
 var tlsMetaBPFObj []byte

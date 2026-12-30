@@ -191,6 +191,7 @@ message Event {
     Startup startup = 48; // #243 — a command's start, once, when its window ends
     TlsHandshakes tls_handshakes = 49; // #215 — how the target negotiated TLS, by peer and by what was agreed, cumulative, every second; never a byte of a record
     PacketDrops packet_drops = 51; // #232 — the target's packets that the kernel threw away, and why, cumulative, every second
+    DbClients db_clients = 52; // #230 — the databases the target is a client of, and how long each takes to answer, cumulative, every second; never a byte of a query
     TlsVerification tls_verification = 50; // #215 — whether its TLS clients verify the certificate, cumulative, every second
   }
 }
@@ -2953,4 +2954,76 @@ message PacketDropPeer {
   bool own_port = 3;
   uint64 count = 4;
   optional uint64 estimated = 5; // as the row's
+}
+
+// DbClients is the databases the target is a client of, and how long each takes to answer,
+// cumulative since the attach (#230). It is of TCP: a database on a Unix socket is in none.
+// It has times and counts, and no field for what was asked.
+message DbClients {
+  repeated DbClientPeer peers = 1; // the most exchanges first
+  uint32 total_peers = 2;
+  uint64 omitted_exchanges = 3; // of the servers not listed
+  uint64 lost_connections = 4; // there was no room for them: in no count
+  uint64 skipped_runs = 5; // of the probe's programs, by the kernel
+}
+
+// DbDetectedBy is what told that a server is a database, the surest first.
+enum DbDetectedBy {
+  DB_DETECTED_BY_UNSPECIFIED = 0;
+  // The first bytes the target sent on a connection are the protocol's. TLS hides none of
+  // it, as both protocols ask for it in the clear.
+  DB_DETECTED_BY_PROTOCOL = 1;
+  DB_DETECTED_BY_CONFIG = 2; // the user said so: --db-peer
+  DB_DETECTED_BY_PORT = 3; // 5432 or 3306, and no more than that
+}
+
+// DbClientPeer is one server. An exchange is the last send of a request to the first bytes
+// that came for it. A query can be several of them, and one can be a connection's setup:
+// nothing after a connection's first bytes is looked at, so which is not told. What the
+// server sends unasked is no exchange, and neither is the time between two.
+// Histograms have 32 buckets: i counts [2^i, 2^(i+1)) µs, 0 those under 1 too, and the last
+// all above.
+message DbClientPeer {
+  string address = 1;
+  uint32 port = 2;
+  string kind = 3; // "postgresql", "mysql" (MariaDB too), or as --db-peer has it
+  DbDetectedBy detected_by = 4; // of its connections, the surest
+  uint64 connections = 5;
+  uint64 unproven_connections = 6; // of them, those known by the port or --db-peer alone
+  // Of them, those in use before the capture, whose first bytes had gone.
+  uint64 older_connections = 7;
+  // As of this reading: the connections there are, those with a request out, and how long
+  // the one that waits the longest has. None of these requests is in exchanges yet.
+  uint32 open = 8;
+  uint32 waiting = 9;
+  uint64 longest_wait_ns = 10;
+  uint64 exchanges = 11;
+  // Until the answer came to this machine: the server's time, and the way there and back.
+  uint64 answer_sum_ns = 12;
+  repeated uint64 answer = 13;
+  // How long it then lay there before the target read it: the target's own time.
+  uint64 unread_sum_ns = 14;
+  repeated uint64 unread = 15;
+  // The exchanges that had the two told apart to a tick of the kernel's (1 to 10ms), and
+  // not to a µs. Their sum is exact.
+  uint64 estimated = 16;
+  // Several requests were out at once, so no time here is one request's. The share is
+  // overlapped of (exchanges - setup).
+  bool pipelined = 17;
+  // The exchanges with a second send before the answer: several requests at once, or one in
+  // pieces, which is not told. early: those whose answer had to be to an earlier send,
+  // which is what pipelined says.
+  uint64 overlapped = 18;
+  uint64 early = 19;
+  // The first four of a connection that asked for TLS. They send twice in a row by
+  // themselves, and are in neither.
+  uint64 setup = 20;
+  uint64 failed = 21; // connections that broke (reset, timed out) with a request out
+  uint64 tx_bytes = 22; // as the target wrote and read them: with TLS, encrypted
+  uint64 rx_bytes = 23;
+  // The kernel's smoothed round trip, read at an exchange, at most every 100ms of a
+  // connection.
+  uint64 rtt_samples = 24;
+  uint64 rtt_sum_us = 25;
+  repeated uint64 rtt = 26;
 }

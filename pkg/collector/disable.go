@@ -77,6 +77,8 @@ const (
 	SubsystemResolver = "resolver"
 	// SubsystemDrops is the target's packets that the kernel threw away (#232).
 	SubsystemDrops = "drops"
+	// SubsystemDBClient is how long the target's databases take to answer (#230).
+	SubsystemDBClient = "dbclient"
 	// SubsystemStartup is a command's start, from its exec to the first
 	// connection it takes (#243): `ptop -- <command>` alone.
 	SubsystemStartup = "startup"
@@ -102,6 +104,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemResolver: true,
 	SubsystemStartup:  true,
 	SubsystemDrops:    true,
+	SubsystemDBClient: true,
 }
 
 // ParseDisable turns a comma-separated subsystem list into the set

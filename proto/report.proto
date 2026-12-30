@@ -110,6 +110,9 @@ message CaptureReport {
   // The target's packets that the kernel threw away in the window (#232). Absent when the
   // drops probe did not run: no row in it is a measurement.
   PacketDropsReport packet_drops = 32;
+  // How long the databases the target is a client of took to answer in the window (#230).
+  // Absent when the dbclient probe did not run: no server in it is a measurement.
+  DbClientsReport db_clients = 33;
 }
 
 // WindowEnd is how a capture window ended.
@@ -445,6 +448,18 @@ message PacketDropsReport {
   PacketDrops drops = 3;
   // Readings whose peers the collector had already cut. While 0, every peer's count is
   // exact.
+  uint32 truncated_readings = 4;
+}
+
+// DbClientsReport is the databases the target is a client of over the window (#230): the
+// last reading less the first.
+message DbClientsReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  // Every count as DbClients has it, over the span. open, waiting and longest_wait_ns are
+  // the last reading's. detected_by is of all its connections, those before the span too.
+  DbClients clients = 3;
+  // Readings that listed only a part of the servers. While 0, every count is exact.
   uint32 truncated_readings = 4;
 }
 

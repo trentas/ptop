@@ -265,6 +265,8 @@ var ebpfCollectors = []struct {
 	// The kernel's event of a packet it drops, and kprobes where a socket gets its
 	// port (#232).
 	{"drops", attachKprobe | attachRawTP, false},
+	// tcp_sendmsg by a kprobe, the read by a BTF-typed event (#230).
+	{"dbclient", attachTracepoint | attachKprobe | attachRawTP, false},
 	{"syscalls", attachTracepoint, false},
 	{"futex", attachTracepoint, false},
 	{"security", attachTracepoint, false},

@@ -89,6 +89,12 @@ var probeCases = []probeCase{
 				any1(r.Peers, func(p collector.PacketDropPeer) bool { return p.Port == matrixClosed })
 		})
 	}},
+	{"dbclient", collector.SubsystemDBClient, "go", nil, func(v any) bool {
+		d, _ := v.(collector.DBClients)
+		return any1(d.Peers, func(p collector.DBClientPeer) bool {
+			return p.Kind == collector.DBPostgreSQL && p.DetectedBy == collector.DBDetectedByProtocol && p.Exchanges > 0 && p.AnswerSumNs > 0
+		})
+	}},
 	{"tlsmeta", collector.SubsystemTLSMeta, "go", nil, func(v any) bool {
 		h, _ := v.(collector.TLSHandshakes)
 		return any1(h.Rows, func(r collector.TLSHandshakeRow) bool {

@@ -74,6 +74,8 @@ func main() {
 	flag.IntVar(&nodeMode.maxMemory, "node-max-memory", node.DefaultMaxMemoryBytes>>20, "With --node: the memory it may take, in MiB. Over it, the rings hold less")
 	flag.IntVar(&nodeMode.maxTriggers, "node-max-triggers", node.DefaultMaxTriggers, "With --node: how many triggers clients may have armed at once. 0: none (#235)")
 	flag.BoolVar(&nodeMode.dryRun, "dry-run", false, "With --node: print the budget, how it is measured and what is shed first, and exit")
+	var dbPeers dbPeerFlag
+	flag.Var(&dbPeers, "db-peer", "A server that is a database, host:port=kind (10.0.0.5:6432=postgresql, :6379=redis for any host), for one that is neither PostgreSQL nor MySQL or that ptop would know by its port alone. Repeat for more (#230)")
 	flag.Parse()
 
 	// Which flags were given at all: a default and an explicit value can mean
@@ -334,7 +336,7 @@ func main() {
 	base := collector.SetConfig{
 		NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap, TLSClassify: *tlsClassify,
 		Disable: disable, HeapSampleBytes: heapSampleBytes, Symbols: symbolOpts,
-		CPUProfHz: *cpuProfHz, OverheadBudgetPct: budget, StartupWindow: *startupWindow,
+		CPUProfHz: *cpuProfHz, OverheadBudgetPct: budget, StartupWindow: *startupWindow, DBPeers: dbPeers,
 	}
 
 	// Transport security of the event stream (#95) — distinct from --tls, which
@@ -402,7 +404,7 @@ func main() {
 
 		var tuiCfg *tui.Config
 		if *withTUI {
-			tuiCfg = &tui.Config{PID: *pid, FPS: *fps, NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap, TLSClassify: *tlsClassify, Disable: disable, HeapSampleBytes: heapSampleBytes, CPUProfHz: *cpuProfHz, Symbols: symbolOpts, OverheadBudgetPct: budget}
+			tuiCfg = &tui.Config{PID: *pid, FPS: *fps, NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap, TLSClassify: *tlsClassify, Disable: disable, HeapSampleBytes: heapSampleBytes, CPUProfHz: *cpuProfHz, Symbols: symbolOpts, OverheadBudgetPct: budget, DBPeers: dbPeers}
 		}
 		runServe(*serveAddr, target, base, opts, tuiCfg)
 		return
@@ -421,6 +423,7 @@ func main() {
 		CPUProfHz:         *cpuProfHz,
 		Symbols:           symbolOpts,
 		OverheadBudgetPct: budget,
+		DBPeers:           dbPeers,
 	})
 }
 

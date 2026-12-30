@@ -117,7 +117,8 @@ jobs:
           sudo apt-get update
           # musl-tools: the waitsmusl case compiles its program with musl-gcc
           # and runs it under a pinned Alpine loader (make ebpf-selftest).
-          sudo apt-get install -y --no-install-recommends clang libbpf-dev musl-tools libssl-dev
+          # postgresql, mysql-server: the dbreal case runs both, as servers of its own.
+          sudo apt-get install -y --no-install-recommends clang libbpf-dev musl-tools libssl-dev postgresql mysql-server
 
       # The jvmpause case's target is a real HotSpot JVM (#189). Temurin's
       # libjvm.so carries both lanes: SafepointSynchronize in .symtab, and the
@@ -153,7 +154,7 @@ jobs:
 
       # sudo resets the environment, and with it setup-java's JAVA_HOME.
       - name: run as root
-        run: sudo env JAVA_HOME="$JAVA_HOME" ./bin/ebpf-selftest
+        run: sudo env JAVA_HOME="$JAVA_HOME" PTOP_SELFTEST_DATABASES=required ./bin/ebpf-selftest
 
   proto:
     name: buf lint · format · generate · breaking

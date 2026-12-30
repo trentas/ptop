@@ -24,6 +24,7 @@ kprobe     security_sock_graft         drops      used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -37,6 +38,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
+tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -80,6 +82,7 @@ tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    dbclient   used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:inet_sock_set_state    startup    used   whole
@@ -138,6 +141,7 @@ kprobe     security_sock_graft         drops      used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -151,6 +155,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
+tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -194,6 +199,7 @@ tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    dbclient   used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:inet_sock_set_state    startup    used   whole
@@ -252,6 +258,7 @@ kprobe     security_sock_graft         drops      used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -265,6 +272,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
+tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -308,6 +316,7 @@ tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    dbclient   used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:inet_sock_set_state    startup    used   whole
@@ -366,6 +375,7 @@ kprobe     security_sock_graft         drops      used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -379,6 +389,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
+tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -422,6 +433,7 @@ tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    dbclient   used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:inet_sock_set_state    startup    used   whole
@@ -480,6 +492,7 @@ kprobe     security_sock_graft         drops      used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -493,6 +506,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
+tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -536,6 +550,7 @@ tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    dbclient   used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:inet_sock_set_state    startup    used   whole
@@ -594,6 +609,7 @@ kprobe     security_sock_graft         drops      used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -607,6 +623,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
+tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -650,6 +667,7 @@ tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    dbclient   used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:inet_sock_set_state    startup    used   whole
@@ -708,6 +726,7 @@ kprobe     security_sock_graft         drops      used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -721,6 +740,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
+tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -764,6 +784,7 @@ tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    dbclient   used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:inet_sock_set_state    startup    used   whole
@@ -822,6 +843,7 @@ kprobe     security_sock_graft         drops      used   partial: a call site in
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -835,6 +857,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
+tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -878,6 +901,7 @@ tracepoint sched:sched_wakeup          threads    used   whole
 tracepoint signal:signal_deliver       futex      used   whole
 tracepoint signal:signal_generate      lifecycle  used   whole
 tracepoint signal:signal_generate      signals    used   whole
+tracepoint sock:inet_sock_set_state    dbclient   used   whole
 tracepoint sock:inet_sock_set_state    network    used   whole
 tracepoint sock:inet_sock_set_state    node       used   whole
 tracepoint sock:inet_sock_set_state    startup    used   whole
