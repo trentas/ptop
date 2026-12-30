@@ -83,6 +83,7 @@ type shedUnit struct {
 // shedOrder is the order they go in. The failed syscalls' program, where it is on,
 // runs on every syscall, the disk writes' on every page that turns dirty, and the refused
 // writes' on every write and open: a program that does nothing else is to cost those alone.
+// So is a flood from outside, whose packets the kernel drops.
 // The failure class goes before the security core, and in it the DNS lane first: it runs on
 // every UDP datagram of the machine. The replaced volumes' runs on every rename, and the
 // refused descriptors' on every one given.
@@ -94,6 +95,7 @@ var shedOrder = []shedUnit{
 	{name: "syscall errors", hooks: []bpf.NodeHook{bpf.NodeHookSyscalls}},
 	{name: "disk writes", hooks: []bpf.NodeHook{bpf.NodeHookDisk}},
 	{name: "refused writes", hooks: []bpf.NodeHook{bpf.NodeHookWriteRefused}},
+	{name: "packet drops", hooks: []bpf.NodeHook{bpf.NodeHookDrops}},
 	{name: "DNS", hooks: []bpf.NodeHook{bpf.NodeHookDNS}},
 	{name: "replaced volumes", hooks: []bpf.NodeHook{bpf.NodeHookConfig}},
 	{name: "refused descriptors", hooks: []bpf.NodeHook{bpf.NodeHookFDRefused}},

@@ -29,6 +29,7 @@ kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site in
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -131,6 +132,7 @@ kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site in
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -233,6 +235,7 @@ kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site in
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -335,6 +338,7 @@ kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site in
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -437,6 +441,7 @@ kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site in
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -539,6 +544,7 @@ kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site in
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -641,6 +647,7 @@ kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site in
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
@@ -743,6 +750,7 @@ kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site in
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole

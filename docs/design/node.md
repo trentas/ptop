@@ -137,7 +137,7 @@ an interval on the wire (`NodeShed`).
     had the connections off half the time.
   - Shed again soon after, the cooldown doubles, up to 16 minutes.
 - **The order** (`shedOrder`): failed syscalls, where they are on (#242), disk writes and
-  refused writes (#240), DNS (#237),
+  refused writes (#240), packet drops (#232), DNS (#237),
   replaced volumes (#245), the refused descriptors (#231), the rest of the failure class
   (#234), connections, credential changes, execs. A cgroup's creation is never
   shed: it fires once a container and names the rest. Nor are the machine's own
@@ -148,8 +148,8 @@ an interval on the wire (`NodeShed`).
   times the budget the burst is gone in two readings, and units went one by one,
   the connections last, for as long as a storm took (#231).
 - **It takes only what any program can have run without end, when that is the cost** (#240):
-  the failed syscalls, the disk writes, the refused writes and the refused descriptors, as
-  far down the order as it takes for the rest to be under twice the budget. What each of
+  the failed syscalls, the disk writes, the refused writes, the packet drops and the refused
+  descriptors, as far down the order as it takes for the rest to be under twice the budget. What each of
   them costs is known apart (`NodeCost.Own`). Four writers at the page cache's speed
   took 13.3% of a core in one program, and had the connections and the changes of
   credentials off with it, which any pod could do. The others' cost is mostly ptop's own,
@@ -285,7 +285,7 @@ counts.
   - Whether the pod read it again is target mode's to say (`io.md`).
 - **Kinds nobody records yet are listed** (failed syscalls, accept overflows),
   so their absence is not read as nothing.
-- **It goes first** when the budget is spent (the refused writes, DNS, the replaced volumes, the
+- **It goes first** when the budget is spent (the refused writes, the packet drops, DNS, the replaced volumes, the
   refused descriptors, then the rest of it), before the security core. Each unit
   shed has let a burst through, so a flood's first minute can read a point or two
   over the budget: 6.8% in 60s and 4.4% in 200s
@@ -940,6 +940,79 @@ cgroup v1's, which 6.12 and later were built without. Each rule undone fails it:
 - the hook's cost not told apart: the connections and the credential changes go too.
 
 That a container already gone is still placed is a unit test's (`refused_test.go`).
+
+### The packets the kernel dropped, and why (#232)
+
+A policy that denies, a full receive buffer, a port nobody has open: the kernel throws the
+packet away, and the program that sent it sees a timeout or nothing. `skb:kfree_skb` says each
+one, with a reason since 5.17 (and in some 5.15), on by default, counted by interval in a
+collection of its own (`nodedrop.bpf.c`).
+
+- **Two kinds, since the event is two things.** It fires for a packet that is thrown away, and
+  for one that is only let go of. 500 connections on loopback that all worked made 500 of them
+  on each kernel looked at.
+  - `packet_drop` is one with a reason. `packet_freed` is one with none: `QUEUE_PURGE`, or
+    `NOT_SPECIFIED`, which is all the older kernels say of a queue emptied.
+  - What it costs: an older kernel gives no reason for some losses, and they are in
+    `packet_freed`. A full UDP receive buffer is one on 5.15, and has its reason on 6.1.
+- **The reasons are the running kernel's,** by its BTF, in small letters. Their numbers moved
+  between releases, so there is no table here. Those of mac80211 and openvswitch are in the
+  modules' BTF. A number with no name is told as the number.
+- **The place is a function,** which the kernel names itself: a program that ptop runs has
+  `bpf_snprintf("%ps")` look the address up. `/proc/kallsyms` takes 190ms of a CPU to read (450,000
+  symbols), and ptop read it at each function not seen before: its own cost took the disk
+  writes and the refused writes off on CI.
+  It tells an nftables rule (`nft_do_chain`) from what else drops with the same reason.
+- **`current` proves nothing:** most of them are in softirq. Whose a packet was is, in order:
+  1. its socket's cgroup: the receiving one, which the event has since 6.11, or the packet's.
+     One in TIME_WAIT or of a handshake has a namespace and no cgroup;
+  2. the pod whose network namespace it was in, as for a refused connect (#236): the pod, and
+     not which of its containers;
+  3. in the machine's namespace, where a pod's traffic goes through, the pod with the sender's
+     address, or else with the receiver's. A network policy enforced on the node drops there.
+     A pod's addresses are read in its namespace, at most 1% of the time but for an answer. One
+     counts from the start of the pod's oldest process to when the pod was last seen with it, so
+     a reused address is not the gone pod's;
+  4. nobody known: `UNRESOLVED`, and a pod's count then says it may be short.
+- **`packet_freed` has no addresses,** so in the machine's namespace it has no owner. A machine
+  that is well makes thousands a second, and their rows would fill the map.
+- **A flood from outside can make as many as it likes.** Past 256 of a kind on a CPU in 16.8ms
+  (15,000 a second), one in 16 is counted, at random. The count is `SAMPLED`, with what it
+  stands for.
+- **No room is said.** Past 2,048 rows an interval a packet is counted without its addresses
+  (`ends_omitted`), in 1,024 more. Past those the count is `LOST`.
+- **Not told:**
+  - a kernel whose event has no reason has neither kind, and says so: 5.10, and most 5.15;
+  - a frame a driver or XDP dropped before the kernel had a packet of it: `ethtool -S` and
+    `ip -s link` count those;
+  - what a dataplane in eBPF drops as it returns `TC_ACT_SHOT` has the reason `tc_ingress` or
+    `tc_egress`, and not the policy's name;
+  - the process: only its container, where there is a socket;
+  - the addresses are the packet's as it was dropped, before or after NAT.
+
+**Cost:** 211ns a packet counted whole, 0.2% of a core at 10,000 a second. In a flood, where one
+in 16 is, 12ns a packet (796 to 808ns for a datagram to a closed port), and at 550,000 a second
+3.4% of a core by the kernel's own count, its timing included. A connection that opens and
+closes costs under 1% more
+([raw data](../../bench/results/2026-12-30-x86_64-node-drops-cost.txt)). What the hook costs is
+known apart, so a flood that is the cost takes it off, and with it only what goes before it.
+
+The `nodedrops` case has two pods with network namespaces of their own. It counts datagrams to a
+closed port, a reader with a full buffer (against what the socket says it missed), a rule in the
+pod, one of the machine's between the pods, one from an address of nobody's here to a pod and to
+the machine, and a pod whose 200 connections all work, which has none. Then 5,000 ports, a
+flood, and no room at all. Only the 7.3 kernel has nftables and veth there; the others skip the
+rules. On 5.10 it is graded for saying that it cannot tell. Each rule undone fails it:
+- the receiving socket not read: the pod, without its container;
+- the packet's own not read: 13 of nobody known;
+- one kind for both: 200 drops in the pod that had none;
+- a sampled one that stands for itself: 2,592 of 40,000. What was left out not told: `COUNTED`;
+- no second map: 5,000 ports are `LOST`. What had no room not counted: 0, and not `LOST`;
+- the way in not told, or the namespace not asked, or the pod's address;
+- the receiver before the sender: the other pod's 17;
+- the machine's own address not known: `UNRESOLVED`.
+
+That an address passes from a pod to the next is a unit test's (`drops_test.go`).
 
 ### What a listener never got to accept (#236)
 

@@ -106,3 +106,6 @@ var nodeSyscallBPFObj []byte
 
 //go:embed programs/obj/amd64/nodedisk.bpf.o
 var nodeDiskBPFObj []byte
+
+//go:embed programs/obj/amd64/nodedrop.bpf.o
+var nodeDropBPFObj []byte

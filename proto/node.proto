@@ -107,6 +107,15 @@ enum NodeEventKind {
   // full (ENOSPC) or a quota was (EDQUOT): of its blocks, or of its inodes. Of the
   // failure class, counted by interval (#240).
   NODE_EVENT_KIND_WRITE_REFUSED = 27;
+  // A packet the kernel threw away, with the reason it gives (#232). Of the failure
+  // class, counted by interval. In a pod's own network namespace it is the pod's; in
+  // the machine's, the sender's when that is on this machine, or else the one's it was
+  // for. The kernel gives a reason from 5.17, and in some 5.15.
+  NODE_EVENT_KIND_PACKET_DROP = 28;
+  // A packet it let go of with no cause given: a queue emptied as a connection closed
+  // (queue_purge), or not_specified, which in older kernels some losses are too. A
+  // machine that is well makes them.
+  NODE_EVENT_KIND_PACKET_FREED = 29;
   // The one kind of the disk-write class: what one workload wrote to one kind of
   // place on one filesystem, by interval. counted.count is in pages.
   NODE_EVENT_KIND_DISK_WRITE = 26;
@@ -180,6 +189,7 @@ message NodeEvent {
     NodeLimitReached limit_reached = 21;
     NodeDiskWrite disk_write = 22;
     NodeWriteRefused write_refused = 23;
+    NodePacketDrop packet_drop = 24; // of PACKET_DROP and of PACKET_FREED
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -697,6 +707,7 @@ message NodeFailureRow {
     NodeInbound inbound = 13;
     NodeLimitFields limit_reached = 14;
     NodeWriteRefused write_refused = 15;
+    NodePacketDrop packet_drop = 16; // without from, to and port
   }
   optional uint64 estimated = 11; // when only a part was followed
 }
@@ -856,6 +867,24 @@ message NodeWriteRefused {
   NodeRefusedCall call = 6;
   string errno = 7; // ENOSPC, EDQUOT
   string comm = 8; // the process's
+}
+
+// NodePacketDrop is packets the kernel dropped for one reason, at one place.
+message NodePacketDrop {
+  // The running kernel's own name for it, in small letters ("netfilter_drop",
+  // "no_socket"). A number: one that its type information does not name.
+  string reason = 1;
+  string function = 2; // the kernel's, that dropped it. Empty: not known
+  // "tcp", "udp", …; of what is no IP packet, "arp" or the frame's type ("0x88cc").
+  // "ipv4", "ipv6": its header was not read. Empty: of no network, as a unix socket's.
+  string protocol = 3;
+  bool received = 4; // it had come in by an interface; not set: it was on its way out
+  // The packet's own addresses, before or after any translation, as they were there.
+  // Empty with ends_omitted: there was no room for them in the interval.
+  string from = 5;
+  string to = 6;
+  uint32 port = 7; // the one it was for
+  bool ends_omitted = 8;
 }
 
 // NodeDiskWrite is what one workload wrote to the files of one place.

@@ -64,6 +64,7 @@ type NodeTracer struct {
 	dns     *nodeDNS            // nil when this kernel does not take it
 	sys     *nodeSyscalls       // nil until it is wanted
 	disk    *nodeDisk           // nil when it is not wanted, or this kernel does not take it
+	drops   *nodeDrops          // nil when this kernel does not take it
 }
 
 type nodeHook struct {
@@ -296,6 +297,9 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 	if t.openDNS(view) {
 		attached++
 	}
+	if t.openDrops(view) {
+		attached++
+	}
 	if opts.Syscalls {
 		if t.WatchSyscalls(true); t.missing[NodeHookSyscalls] == "" {
 			attached++
@@ -486,13 +490,35 @@ func hookEntry(hook NodeHook) nodeHook {
 	panic(fmt.Sprintf("node: no program for hook %d", hook))
 }
 
+// openDrops loads the count of dropped packets and, when the failures are wanted,
+// attaches it.
+func (t *NodeTracer) openDrops(view kernelView) (attached bool) {
+	wanted := t.opts.wanted(NodeHookDrops)
+	d, err := openNodeDrops(view, t.opts.AggInterval)
+	if err == nil {
+		if t.drops = d; !wanted {
+			return false
+		}
+		if err = t.Attach(NodeHookDrops); err == nil {
+			return true
+		}
+	}
+	why := fmt.Sprintf("skb/kfree_skb not attached (%v)", err)
+	t.refused[NodeHookDrops] = why
+	if wanted {
+		t.missing[NodeHookDrops] = why
+		t.Gaps = append(t.Gaps, why+": "+nodeDropsWithout)
+	}
+	return false
+}
+
 // Attach puts a hook back that Detach took off. One that is on stays.
 func (t *NodeTracer) Attach(hook NodeHook) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var h nodeHook
 	var prog *ebpf.Program
-	if hook != NodeHookDNS && hook != NodeHookSyscalls && hook != NodeHookDisk {
+	if hook != NodeHookDNS && hook != NodeHookSyscalls && hook != NodeHookDisk && hook != NodeHookDrops {
 		h = hookEntry(hook)
 		if prog = t.coll.Programs[h.prog]; prog == nil {
 			return errors.New(h.prog + " was not loaded")
@@ -522,6 +548,16 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 			return errors.New("the disk writes' program was not loaded")
 		}
 		l, err := t.disk.attach()
+		if err == nil {
+			t.links[hook], t.on[hook] = l, true
+		}
+		return err
+	}
+	if hook == NodeHookDrops {
+		if t.drops == nil {
+			return errors.New("the dropped packets' program was not loaded")
+		}
+		l, err := t.drops.attach()
 		if err == nil {
 			t.links[hook], t.on[hook] = l, true
 		}
@@ -639,6 +675,7 @@ func (t *NodeTracer) WatchFailures(on bool) {
 		}
 	}
 	watch(NodeHookDNS, "DNS")
+	watch(NodeHookDrops, "skb/kfree_skb")
 }
 
 // WatchSyscalls turns the count of failed syscalls on or off while the tracer
@@ -720,7 +757,8 @@ func (t *NodeTracer) Aggregates(done time.Duration, calls bool) (ended, open []N
 		}
 	}
 	done1, open1, err1 := t.syscalls().aggregates(last, t.opts.AggInterval, calls)
-	return append(ended, done1...), append(open, open1...), errors.Join(err, err1)
+	done2, open2, err2 := t.drops.aggregates(last, t.opts.AggInterval)
+	return append(append(ended, done1...), done2...), append(append(open, open1...), open2...), errors.Join(err, err1, err2)
 }
 
 // SetMachineAddrs says which addresses are the machine's own, for where the client
@@ -795,6 +833,9 @@ func (t *NodeTracer) Skipped() map[NodeHook]uint64 {
 	if n := t.disk.skipped(); n > 0 {
 		out[NodeHookDisk] = n
 	}
+	if n := t.drops.skipped(); n > 0 && opts.wanted(NodeHookDrops) {
+		out[NodeHookDrops] = n
+	}
 	return out
 }
 
@@ -816,7 +857,7 @@ func (t *NodeTracer) Cost() (NodeCost, error) {
 	}
 	cost := sumNodeCost(progs)
 	cost.Own = own
-	// The two that can run millions of times a second are timed whole.
+	// Those that can run millions of times a second are timed whole.
 	for _, one := range t.busy() {
 		cpus := make([]nodeProgCost, ebpf.MustPossibleCPU())
 		if err := one.coll.Maps["node_cost"].Lookup(uint32(0), &cpus); err != nil {
@@ -863,6 +904,9 @@ func (t *NodeTracer) busy() (out []busyProg) {
 	}
 	if t.disk != nil {
 		out = append(out, busyProg{NodeHookDisk, t.disk.coll, nodeDiskTripNs})
+	}
+	if t.drops != nil {
+		out = append(out, busyProg{NodeHookDrops, t.drops.coll, nodeDropTripNs})
 	}
 	return out
 }
@@ -952,6 +996,7 @@ func (t *NodeTracer) Lost() map[NodeKind]uint64 {
 	if n := t.disk.lost(); n > 0 {
 		out[NodeDiskWritten] = n
 	}
+	maps.Copy(out, t.drops.lost())
 	return out
 }
 
@@ -971,6 +1016,7 @@ func (t *NodeTracer) Close() error {
 	t.dns.close()
 	t.syscalls().close()
 	t.disk.close()
+	t.drops.close()
 	if t.coll != nil {
 		t.coll.Close()
 	}

@@ -284,6 +284,8 @@ var attachPoints = []attachPoint{
 		Args: []argWant{{Index: 0, Name: "folio", Kind: argFolioPtr}, {Index: 1, Name: "mapping", Kind: argMappingPtr}}},
 	{Collector: "node", Kind: AttachKindRawTP, Group: "writeback", Name: "writeback_dirty_page", Program: "handle_node_dirty_page", Lane: nodeLaneName, Instead: "writeback_dirty_folio",
 		Args: []argWant{{Index: 0, Name: "page", Kind: argPagePtr}, {Index: 1, Name: "mapping", Kind: argMappingPtr}}},
+	{Collector: "node", Kind: AttachKindRawTP, Group: "skb", Name: "kfree_skb", Program: "handle_node_drop", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "skb", Kind: argSkbPtr}, {Index: 2, Name: "reason", Kind: argInt}, {Index: 3, Name: "rx_sk", Kind: argSockPtr, Optional: true}}},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udp_sendmsg", Program: "handle_node_dns_send", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udpv6_sendmsg", Program: "handle_node_dns_send6", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFexit, Name: "udp_recvmsg", Program: "handle_node_dns_recv", Lane: nodeLaneName, Args: udpMessageArgs},

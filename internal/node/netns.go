@@ -161,7 +161,7 @@ func (r *Recorder) watchAddrs(now time.Time) {
 		addrs = nil
 	}
 	r.owners.mu.Lock()
-	r.owners.machineNetns = ns
+	r.owners.machineNetns, r.owners.machineAddrs = ns, addrs
 	r.owners.mu.Unlock()
 	if err1 := r.src.SetMachineAddrs(ns, addrs); err == nil {
 		err = err1
@@ -174,14 +174,16 @@ func (r *Recorder) watchAddrs(now time.Time) {
 }
 
 // placeByNetns gives its workload to each row the kernel has a network namespace of
-// and no cgroup.
-func (r *Recorder) placeByNetns(rows []bpf.NodeAggregate) {
+// and no cgroup. now: they are told as they are placed here. The caller holds aggMu.
+func (r *Recorder) placeByNetns(rows []bpf.NodeAggregate, now bool) {
 	for i := range rows {
 		switch a := &rows[i]; a.Kind {
 		case bpf.NodeNoListener:
 			a.CgroupID = r.owners.inNetns(a.Listener.Netns, a.First)
 		case bpf.NodeConntrackFull:
 			a.CgroupID = r.owners.inNetns(a.Limit.Netns, a.First)
+		case bpf.NodePacketDrop, bpf.NodePacketFreed:
+			a.CgroupID = r.packetOf(a, now)
 		}
 	}
 }

@@ -1256,9 +1256,10 @@ names a pod and a minute, and what ran there is still held.
 | every connection a full accept queue dropped, and every handshake with a listener not over in a second | counted by 10s intervals: the listener's port, and whether the client had answered; never the client's address |
 | every refusal at a ceiling: a connect with no local port left, a full conntrack table, a fork past `pids.max`, a descriptor past `RLIMIT_NOFILE` | counted by 10s intervals: the pod, and the destination, or the process's name and whose `pids.max` it was |
 | every write, `fsync`, `fallocate` or open that a full disk or a quota refused | counted by 10s intervals: the pod, the process's name, the errno, the filesystem and where it is mounted, whether it was the container's own layer, and the volume |
+| every packet the kernel dropped, with its own reason (`netfilter_drop`, `no_socket`, `socket_rcvbuff`), from Linux 5.17 | counted by 10s intervals: the pod, the reason, the function that dropped it, the addresses and the port. What it let go of with no cause, as every connection that closes does, is a count apart |
 | every connection refused because nobody listens on the port | counted by 10s intervals: the pod, the port, and whether the client was the pod itself, the machine (a kubelet probe) or elsewhere |
 
-The last eight are the failure class (#234), in a ring of its own.
+The last nine are the failure class (#234), in a ring of its own.
 `--events security-core` leaves it off.
 
 **Failed syscalls** (#242) are a class of their own, and off unless
@@ -1381,8 +1382,8 @@ queries a second ([raw data](bench/results/2026-12-24-aarch64-node-dns-cost.txt)
 
 **It has a budget** (#220): 5% of one core (`--node-max-cpu`), the probes and
 ptop together, and 160 MiB (`--node-max-memory`). Past a burst it stops
-watching one kind at a time: the disk writes first, then the refused writes, DNS, the replaced
-volumes, the refused descriptors, the other failures, connections, credential changes and program starts. Far past it,
+watching one kind at a time: the disk writes first, then the refused writes, the packet
+drops, DNS, the replaced volumes, the refused descriptors, the other failures, connections, credential changes and program starts. Far past it,
 everything but program starts goes at once, or only the first of those when they are the cost: a pod that
 does nothing but write has no connection or credential change go unseen. Each comes back when the excess has
 been paid for. A dump that overlaps such a time lists it, so "no connection" and

@@ -184,6 +184,9 @@ func failureRow(ev *pb.NodeEvent) *pb.NodeFailureRow {
 		}}
 	case *pb.NodeEvent_WriteRefused:
 		row.Fields = &pb.NodeFailureRow_WriteRefused{WriteRefused: d.WriteRefused}
+	case *pb.NodeEvent_PacketDrop:
+		p := d.PacketDrop
+		row.Fields = &pb.NodeFailureRow_PacketDrop{PacketDrop: &pb.NodePacketDrop{Reason: p.Reason, Function: p.Function, Protocol: p.Protocol, Received: p.Received}}
 	case *pb.NodeEvent_SyscallError:
 		row.Fields = &pb.NodeFailureRow_SyscallError{SyscallError: d.SyscallError.Call}
 	default:

@@ -69,6 +69,10 @@ const (
 
 	// NodeDiskWritten is nodedisk.bpf.c's (#240), whose rows are NodeDiskWrites.
 	NodeDiskWritten NodeKind = 29
+
+	// NodePacketDrop and NodePacketFreed are nodedrop.bpf.c's (#232), only ever counted.
+	NodePacketDrop  NodeKind = 30
+	NodePacketFreed NodeKind = 31
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -134,6 +138,10 @@ func (k NodeKind) String() string {
 		return "write_refused"
 	case NodeDiskWritten:
 		return "disk_write"
+	case NodePacketDrop:
+		return "packet_drop"
+	case NodePacketFreed:
+		return "packet_freed"
 	}
 	return fmt.Sprintf("kind_%d", uint32(k))
 }
@@ -246,6 +254,8 @@ type NodeAggregate struct {
 	Limit NodeLimitCount
 
 	Refused NodeRefusedWrite // the errno is Errno
+
+	Drop NodeDropCount
 
 	Syscall NodeSyscallCount
 	// SyscallOmitted, above 0, makes this row the calls of so many kinds
@@ -506,6 +516,9 @@ const (
 	NodeHookFDRefused     // on every descriptor the machine gives
 	// NodeHookWriteRefused is six programs (#240): every write, sync and open.
 	NodeHookWriteRefused
+	// NodeHookDrops is on every packet the kernel drops or lets go of (#232), and has an
+	// object of its own.
+	NodeHookDrops
 )
 
 // NodeCost is what the programs have cost since the attach: every run

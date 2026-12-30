@@ -1,0 +1,29 @@
+What counting the packets the kernel drops costs in node mode (#232)
+2026-12-30, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5
+
+One program on skb:kfree_skb, which runs for every packet dropped and for every one let go of
+as a queue is emptied. The loads are of bench/nodeload: a datagram to a port of loopback that
+nobody has open (drop), each of them a packet dropped; a TCP connection on loopback, made and
+closed (conn), of which the kernel lets go of a packet. Three arms: no ptop, ptop of main
+before this, and ptop with it, as `ptop --node --node-max-cpu 1000 --node-max-memory 1024`.
+Six rounds of the three, in an order that turns, and in each six runs of 200,000 drop and
+15,000 conn, on one CPU. The host's load average was 1.0 to 1.1, on 16 CPUs. The CPU time of an
+operation, in ns, of the 36 runs.
+
+load   arm              min    q1  median    q3
+drop   none             712   720     724   731
+drop   before           783   791     796   802
+drop   with the hook    792   802     808   817
+conn   none            5391  5470    5514  5592
+conn   before          6246  6299    6372  6417
+conn   with the hook   6266  6348    6409  6475
+
+At over 500,000 a second nearly all of the packets are past the 256 of a CPU in 16.8ms, and
+one in 16 of those is counted. So the 12ns are of a flood.
+
+The program by the kernel's statistics (bench/probecost), whose timing is in the ns/run. The
+second load is 100 datagrams and a pause of 10ms, over and over: all are counted whole, with
+their owner and addresses.
+load                  runs/s    ns/run   % of a core
+a flood               550666        63        3.442%
+below the sampling      8167       211        0.172%

@@ -33,6 +33,7 @@ var nodeBPFObj []byte
 var nodeDNSBPFObj []byte
 var nodeSyscallBPFObj []byte
 var nodeDiskBPFObj []byte
+var nodeDropBPFObj []byte
 var syscallsBPFObj []byte
 var threadsBPFObj []byte
 var tlsBPFObj []byte

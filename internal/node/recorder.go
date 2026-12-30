@@ -52,6 +52,7 @@ type source interface {
 	Next() (bpf.NodeRecord, error)
 	NextDNS() (bpf.NodeDNSEvent, error)
 	DNSLeftOut() uint64
+	DropsLeftOut() map[bpf.NodeKind]uint64
 	Flush() error
 	Lost() map[bpf.NodeKind]uint64
 	Skipped() map[bpf.NodeHook]uint64
@@ -125,18 +126,20 @@ type Recorder struct {
 
 	aggMu sync.Mutex // one reading of the counted failures at a time; before mu
 
-	mu       sync.Mutex
-	rings    map[pb.NodeEventClass]*ring // of the classes recorded
-	losses   []loss
-	lost     map[bpf.NodeKind]uint64 // as last read
-	skipped  map[bpf.NodeHook]uint64 // as last read
-	leftOut  uint64                  // DNS queries, as last read
-	lostRead time.Time
-	sheds    []shed
-	usage    usage  // the last readings
-	dumps    int    // being sent
-	dumped   bool   // one was, since the last reading
-	records  uint64 // read since the start
+	mu        sync.Mutex
+	rings     map[pb.NodeEventClass]*ring // of the classes recorded
+	losses    []loss
+	lost      map[bpf.NodeKind]uint64 // as last read
+	skipped   map[bpf.NodeHook]uint64 // as last read
+	leftOut   uint64                  // DNS queries, as last read
+	dropsLeft map[bpf.NodeKind]uint64
+	addresses podAddrs // aggMu guards it
+	lostRead  time.Time
+	sheds     []shed
+	usage     usage  // the last readings
+	dumps     int    // being sent
+	dumped    bool   // one was, since the last reading
+	records   uint64 // read since the start
 
 	// The machine's own events (#239).
 	detectors map[pb.NodeHostEventClass]detector
@@ -312,11 +315,13 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 		},
 		flushed: make(chan struct{}, 1), done: make(chan struct{}), stop: make(chan struct{}),
 		rings: map[pb.NodeEventClass]*ring{}, borrowed: map[pb.NodeEventClass]bool{},
-		lost:     map[bpf.NodeKind]uint64{},
-		skipped:  map[bpf.NodeHook]uint64{},
-		lostRead: now, started: now, news: make(chan struct{}),
+		lost:      map[bpf.NodeKind]uint64{},
+		skipped:   map[bpf.NodeHook]uint64{},
+		dropsLeft: map[bpf.NodeKind]uint64{},
+		lostRead:  now, started: now, news: make(chan struct{}),
 		detectors: map[pb.NodeHostEventClass]detector{}, hostSince: map[bpf.NodeHook]time.Time{}, devicesAt: now,
 		mounts: mountTable{read: opts.mounts}, limits: newLimitReader(own), levels: newDiskLevels(opts.mounts),
+		addresses: podAddrs{enter: enterNetns},
 	}
 	r.readDetectors(now)
 	r.dns = newDNSLane(src)
@@ -478,8 +483,8 @@ func newest(a bpf.NodeAggregate) time.Duration {
 // readCounted reads the counts, the kernel's and the DNS lane's. An error leaves
 // rows for next time. Of the DNS lane, the intervals that have not ended are
 // thousands of rows, and are read when somebody wants them; and so are the failed
-// syscalls'.
-func (r *Recorder) readCounted(wanted, calls bool) (ended, open []bpf.NodeAggregate) {
+// syscalls'. answer: it is for one, and not for the triggers.
+func (r *Recorder) readCounted(wanted, calls, answer bool) (ended, open []bpf.NodeAggregate) {
 	r.mu.Lock()
 	counts := r.counts()
 	r.mu.Unlock()
@@ -491,8 +496,8 @@ func (r *Recorder) readCounted(wanted, calls bool) (ended, open []bpf.NodeAggreg
 	if err != nil {
 		r.aggErr.Do(func() { fmt.Fprintf(os.Stderr, "[ptop] node: reading the counted failures: %v\n", err) })
 	}
-	r.placeByNetns(ended)
-	r.placeByNetns(open)
+	r.placeByNetns(ended, true)
+	r.placeByNetns(open, answer)
 	dnsEnded, dnsOpen := r.dns.aggregates(done, wanted)
 	logEnded, logOpen := r.log.aggregates(done)
 	ended, open = append(append(ended, dnsEnded...), logEnded...), append(append(open, dnsOpen...), logOpen...)
@@ -518,7 +523,7 @@ func (r *Recorder) watchLosses() {
 			watched := len(r.armed) > 0
 			calls := slices.ContainsFunc(r.armed, func(a *armed) bool { return a.class() == syscalls })
 			r.mu.Unlock()
-			ended, open := r.readCounted(watched, calls)
+			ended, open := r.readCounted(watched, calls, false)
 			r.readDisks(false)
 			disk := r.rings[disks] != nil
 			r.mu.Lock()
@@ -590,6 +595,12 @@ func (r *Recorder) readLosses() {
 	if n := r.src.DNSLeftOut(); n > r.leftOut {
 		add(loss{n: n - r.leftOut, kinds: kindsOfHooks(bpf.NodeHookDNS), sampled: true})
 		r.leftOut = n
+	}
+	for k, n := range r.src.DropsLeftOut() {
+		if gained := n - r.dropsLeft[k]; gained > 0 {
+			add(loss{n: gained, kinds: kindsWhere(func(i kindInfo) bool { return i.of(k) }), sampled: true})
+		}
+		r.dropsLeft[k] = n
 	}
 	if n := r.log.takeLost(); n > 0 {
 		add(loss{n: n, kinds: []pb.NodeEventKind{nodeEvent}, log: true})

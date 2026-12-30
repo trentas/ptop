@@ -31,6 +31,7 @@
     "sock/sock_send_length",
     "tcp/tcp_retransmit_synack",
     "tp_btf/cgroup_mkdir",
+    "tp_btf/kfree_skb",
     "tp_btf/sched_process_hang",
     "tp_btf/signal_generate",
     "tp_btf/tcp_retransmit_skb",
