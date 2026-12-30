@@ -158,17 +158,23 @@ func (f *fake) Next() (bpf.NodeRecord, error) {
 	return r, nil
 }
 func (f *fake) NextDNS() (bpf.NodeDNSEvent, error) {
-	select {
-	case e, ok := <-f.dns:
-		switch {
-		case !ok:
-			return e, io.EOF
-		case e.Factor == 0:
-			return e, bpf.ErrNodeFlushed
+	idle := time.After(time.Millisecond)
+	for {
+		select {
+		case e, ok := <-f.dns:
+			switch {
+			case !ok:
+				return e, io.EOF
+			case e.Factor == 0:
+				return e, bpf.ErrNodeFlushed
+			}
+			return e, nil
+		case <-idle:
+			// With both ready select takes either, and a ring with something in it is not idle.
+			if len(f.dns) == 0 {
+				return bpf.NodeDNSEvent{}, bpf.ErrNodeDNSIdle
+			}
 		}
-		return e, nil
-	case <-time.After(time.Millisecond):
-		return bpf.NodeDNSEvent{}, bpf.ErrNodeDNSIdle
 	}
 }
 func (f *fake) HasDropReason(name string) bool {
