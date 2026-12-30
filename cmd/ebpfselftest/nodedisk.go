@@ -424,9 +424,27 @@ func diskSelftestTables(g *grader, axis string, open func(string) *node.Recorder
 		fmt.Sprintf("about %d, a part of it estimated", storm), fmt.Sprintf("%d, of which %d", bytes, estimated))
 
 	_ = (*rec).Close()
-	unix.Sync()
-	// A file that is cut again before it reaches the disk: a slow one would hold the writer.
-	diskSelftestShed(g, axis, func() bool { return do("write %s/storm %d %d", dir, 32*oneMiB, 4096) })
+	// On a filesystem whose image is in memory: a slow disk holds the writer for whole
+	// readings, as it did on CI, and then there is no load to shed for.
+	ram, err := os.MkdirTemp("", "ptop-selftest-nodedisk-ram-")
+	if err != nil {
+		g.broken(axis, "a scratch directory", err)
+		return
+	}
+	defer os.RemoveAll(ram)
+	if err := unix.Mount("tmpfs", ram, "tmpfs", 0, "size=200m"); err != nil {
+		g.broken(axis, "a tmpfs", err)
+		return
+	}
+	defer unix.Unmount(ram, unix.MNT_DETACH)
+	fast := filepath.Join(ram, "fast")
+	_, undo, err := diskOn(filepath.Join(ram, "fast.img"), fast, 128*oneMiB)
+	if err != nil {
+		g.broken(axis, "a filesystem in memory", err)
+		return
+	}
+	defer undo()
+	diskSelftestShed(g, axis, func() bool { return do("write %s/storm %d %d", fast, 32*oneMiB, 4096) })
 }
 
 // diskSelftestShed writes without a pause, past the hard stop of a budget that all the
