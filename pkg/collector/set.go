@@ -142,6 +142,7 @@ type Sources struct {
 	Threads   string
 	OffCPU    string
 	DNS       string
+	Drops     string
 	Resolver  string
 	TLSMeta   string
 	TLSVerify string
@@ -175,6 +176,7 @@ type Set struct {
 	ThreadsProc       *ThreadsCollector
 	ThreadsEBPF       *ThreadsEBPFCollector
 	OffCPUEBPF        *OffCPUEBPFCollector    // where asleep time went (#228)
+	DropsEBPF         *DropsEBPFCollector     // its packets that the kernel threw away (#232)
 	DNSEBPF           *DNSEBPFCollector       // the queries sent and what became of each (#237)
 	ResolverEBPF      *ResolverEBPFCollector  // the names the target's resolver was asked for (#217)
 	WaitsEBPF         *WaitsEBPFCollector     // the threads blocked right now (#244)
@@ -438,6 +440,10 @@ func NewSet(cfg SetConfig) *Set {
 					s.probes.unsupported(name, bpf.ErrNoResolver.Error())
 					return
 				}
+				if errors.Is(err, bpf.ErrNoDropReason) {
+					s.probes.unsupported(name, bpf.ErrNoDropReason.Error())
+					return
+				}
 				// Nor can it run on a kernel older than what its program calls.
 				if errors.Is(err, bpf.ErrKernelTooOld) {
 					s.probes.unsupported(name, bpf.ErrKernelTooOld.Error())
@@ -471,6 +477,14 @@ func NewSet(cfg SetConfig) *Set {
 		startEBPF(SubsystemNetwork, c3, func() {
 			s.NetworkEBPF = c3
 			s.Sources.Net = SourceNetworkRich
+		})
+
+		// The packets of its that the kernel threw away, and why (#232).
+		c19 := NewDropsEBPFCollector()
+		c19.SetListCap(cfg.ListCap)
+		startEBPF(SubsystemDrops, c19, func() {
+			s.DropsEBPF = c19
+			s.Sources.Drops = "eBPF"
 		})
 
 		// The DNS queries the target sends and what became of each (#237), at
@@ -966,6 +980,12 @@ func (s *Set) startCgroup(cfg SetConfig) {
 		s.NetworkEBPF = c
 		s.Sources.Net = SourceNetworkRich
 	}
+	drops := NewDropsEBPFCollector()
+	drops.SetListCap(cfg.ListCap)
+	if s.startCgroupCollector(SubsystemDrops, drops, cfg) {
+		s.DropsEBPF = drops
+		s.Sources.Drops = "eBPF"
+	}
 	dns := NewDNSEBPFCollector()
 	dns.names = names
 	dns.SetListCap(cfg.ListCap)
@@ -1051,6 +1071,10 @@ func (s *Set) startCgroupCollector(name string, c CgroupTargeter, cfg SetConfig)
 			s.probes.unsupported(name, bpf.ErrKernelTooOld.Error())
 			return false
 		}
+		if errors.Is(err, bpf.ErrNoDropReason) {
+			s.probes.unsupported(name, bpf.ErrNoDropReason.Error())
+			return false
+		}
 		warnEBPFFailure(name, err)
 		s.probes.failed(name, err, bpf.Available)
 		return false
@@ -1126,6 +1150,9 @@ func (s *Set) Stop() {
 	}
 	if s.DNSEBPF != nil {
 		s.DNSEBPF.Stop()
+	}
+	if s.DropsEBPF != nil {
+		s.DropsEBPF.Stop()
 	}
 	if s.ResolverEBPF != nil {
 		s.ResolverEBPF.Stop()
@@ -1210,6 +1237,7 @@ func (s *Set) Collectors() []Collector {
 	held(s.NetworkEBPF, s.NetworkEBPF != nil)
 	held(s.FutexEBPF, s.FutexEBPF != nil)
 	held(s.DNSEBPF, s.DNSEBPF != nil)
+	held(s.DropsEBPF, s.DropsEBPF != nil)
 	held(s.ResolverEBPF, s.ResolverEBPF != nil)
 	held(s.StartupEBPF, s.StartupEBPF != nil)
 	held(s.TLSMetaEBPF, s.TLSMetaEBPF != nil)
@@ -1263,6 +1291,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemNetwork, s.NetworkEBPF, s.NetworkEBPF != nil)
 	add(SubsystemFutex, s.FutexEBPF, s.FutexEBPF != nil)
 	add(SubsystemDNS, s.DNSEBPF, s.DNSEBPF != nil)
+	add(SubsystemDrops, s.DropsEBPF, s.DropsEBPF != nil)
 	add(SubsystemResolver, s.ResolverEBPF, s.ResolverEBPF != nil)
 	add(SubsystemStartup, s.StartupEBPF, s.StartupEBPF != nil)
 	add(SubsystemTLSMeta, s.TLSMetaEBPF, s.TLSMetaEBPF != nil)

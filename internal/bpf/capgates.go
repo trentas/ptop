@@ -262,6 +262,9 @@ var ebpfCollectors = []struct {
 	// The kprobes are the byte lane before 6.4; the error events are tp_btf;
 	// a task_file iterator reads the target's socket windows (#229).
 	{"network", attachTracepoint | attachKprobe | attachRawTP | attachIter, false},
+	// The kernel's event of a packet it drops, and kprobes where a socket gets its
+	// port (#232).
+	{"drops", attachKprobe | attachRawTP, false},
 	{"syscalls", attachTracepoint, false},
 	{"futex", attachTracepoint, false},
 	{"security", attachTracepoint, false},

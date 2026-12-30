@@ -56,8 +56,8 @@ func (c *IOWaitCollector) Start(pid int) error {
 	return nil
 }
 
-func (c *IOWaitCollector) Stop()                          { close(c.stop) }
-func (c *IOWaitCollector) Subscribe() <-chan interface{}  { return c.ch }
+func (c *IOWaitCollector) Stop()                         { close(c.stop) }
+func (c *IOWaitCollector) Subscribe() <-chan interface{} { return c.ch }
 
 func (c *IOWaitCollector) loop() {
 	// Sample thread states 10× per second; publish the rolling % every 500ms.

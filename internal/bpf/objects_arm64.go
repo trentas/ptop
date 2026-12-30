@@ -109,3 +109,6 @@ var nodeDiskBPFObj []byte
 
 //go:embed programs/obj/arm64/nodedrop.bpf.o
 var nodeDropBPFObj []byte
+
+//go:embed programs/obj/arm64/drops.bpf.o
+var dropsBPFObj []byte

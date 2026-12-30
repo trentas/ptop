@@ -75,6 +75,12 @@
           "event": "seen"
         },
         {
+          "collector": "drops",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs a kernel that gives a reason for each packet it drops: Linux 5.17 or later"
+        },
+        {
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
@@ -247,6 +253,12 @@
           "source": "eBPF",
           "attach": "perf_uprobe",
           "event": "seen"
+        },
+        {
+          "collector": "drops",
+          "state": "unsupported",
+          "event": "not_run",
+          "detail": "needs a kernel that gives a reason for each packet it drops: Linux 5.17 or later"
         },
         {
           "collector": "tlsmeta",
@@ -422,6 +434,13 @@
           "source": "eBPF",
           "attach": "perf_uprobe",
           "event": "seen"
+        },
+        {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         },
         {
           "collector": "tlsmeta",
@@ -601,6 +620,13 @@
           "event": "seen"
         },
         {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "security_sock_graft not attached (no prototype in the kernel's BTF, so the arguments the program reads cannot be checked (pahole leaves out a function whose parameters the compiler changed)), so the packets of the connections it accepts are not known to be its; what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
@@ -774,6 +800,13 @@
           "source": "eBPF",
           "attach": "perf_uprobe",
           "event": "seen"
+        },
+        {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         },
         {
           "collector": "tlsmeta",
@@ -950,6 +983,13 @@
           "source": "eBPF",
           "attach": "perf_uprobe",
           "event": "seen"
+        },
+        {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "security_sock_graft not attached (no prototype in the kernel's BTF, so the arguments the program reads cannot be checked (pahole leaves out a function whose parameters the compiler changed)), so the packets of the connections it accepts are not known to be its; what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         },
         {
           "collector": "tlsmeta",
@@ -1126,6 +1166,13 @@
           "event": "seen"
         },
         {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
@@ -1301,6 +1348,13 @@
           "event": "seen"
         },
         {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "security_sock_graft not attached (no prototype in the kernel's BTF, so the arguments the program reads cannot be checked (pahole leaves out a function whose parameters the compiler changed)), so the packets of the connections it accepts are not known to be its; what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
@@ -1473,6 +1527,13 @@
           "source": "eBPF",
           "attach": "uprobe_multi",
           "event": "seen"
+        },
+        {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         },
         {
           "collector": "tlsmeta",
@@ -1648,6 +1709,13 @@
           "source": "eBPF",
           "attach": "uprobe_multi",
           "event": "seen"
+        },
+        {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "security_sock_graft not attached (no prototype in the kernel's BTF, so the arguments the program reads cannot be checked (pahole leaves out a function whose parameters the compiler changed)), so the packets of the connections it accepts are not known to be its; what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         },
         {
           "collector": "tlsmeta",
@@ -1824,6 +1892,13 @@
           "event": "seen"
         },
         {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
@@ -1997,6 +2072,13 @@
           "source": "eBPF",
           "attach": "uprobe_multi",
           "event": "seen"
+        },
+        {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "security_sock_graft not attached (no prototype in the kernel's BTF, so the arguments the program reads cannot be checked (pahole leaves out a function whose parameters the compiler changed)), so the packets of the connections it accepts are not known to be its; what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         },
         {
           "collector": "tlsmeta",
@@ -2173,6 +2255,13 @@
           "event": "seen"
         },
         {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
           "collector": "tlsmeta",
           "state": "active",
           "source": "eBPF",
@@ -2346,6 +2435,13 @@
           "source": "eBPF",
           "attach": "uprobe_multi",
           "event": "seen"
+        },
+        {
+          "collector": "drops",
+          "state": "partial",
+          "source": "eBPF",
+          "event": "seen",
+          "detail": "security_sock_graft not attached (no prototype in the kernel's BTF, so the arguments the program reads cannot be checked (pahole leaves out a function whose parameters the compiler changed)), so the packets of the connections it accepts are not known to be its; what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
         },
         {
           "collector": "tlsmeta",

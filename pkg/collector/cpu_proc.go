@@ -45,8 +45,8 @@ func (c *CPUCollector) Start(pid int) error {
 	return nil
 }
 
-func (c *CPUCollector) Stop()                          { close(c.stop) }
-func (c *CPUCollector) Subscribe() <-chan interface{}  { return c.ch }
+func (c *CPUCollector) Stop()                         { close(c.stop) }
+func (c *CPUCollector) Subscribe() <-chan interface{} { return c.ch }
 
 func (c *CPUCollector) loop() {
 	t := time.NewTicker(500 * time.Millisecond)

@@ -28,7 +28,7 @@ type ProcLifecycleEBPFCollector struct {
 	gaps []string
 
 	oom   *oom.Judge // whose limit an OOM kill enforced (#241)
-	dedup exitDedup // one process exit per process
+	dedup exitDedup  // one process exit per process
 
 	// grace is where the target's waits between its SIGTERM and its exit
 	// come from, nil without the offcpu probe (#241). mark is the reading

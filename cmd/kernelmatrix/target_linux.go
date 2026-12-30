@@ -45,6 +45,7 @@ const (
 	dataFile         = "/ptop-matrix.data" // below os.TempDir()
 	resolverIP       = "127.0.0.97"
 	matrixSNI        = "matrix.test"
+	matrixClosed     = 9   // the discard port, which nobody has open
 	futexWaitPrivate = 128 // FUTEX_WAIT | FUTEX_PRIVATE_FLAG
 )
 
@@ -117,6 +118,16 @@ func runTarget(peer string) {
 				_ = c.SetDeadline(time.Now().Add(time.Second))
 				_, _ = c.Write(q)
 				_, _ = c.Read(make([]byte, 512))
+				_ = c.Close()
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+	// Datagrams that the kernel throws away (#232).
+	go func() {
+		for {
+			if c, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: matrixClosed}); err == nil {
+				_, _ = c.Write([]byte("drop"))
 				_ = c.Close()
 			}
 			time.Sleep(100 * time.Millisecond)

@@ -248,7 +248,7 @@ var ebpfOnlySubsystems = []string{
 	SubsystemCPUProf, SubsystemSyscalls, SubsystemNetwork, SubsystemFutex,
 	SubsystemHeap, SubsystemSignals, SubsystemLifecycle, SubsystemSecurity,
 	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause, SubsystemOffCPU, SubsystemWaits,
-	SubsystemResolver, SubsystemStartup,
+	SubsystemResolver, SubsystemStartup, SubsystemDrops,
 }
 
 // cgroupUnsupported names the subsystems a cgroup subtree structurally cannot
@@ -303,7 +303,7 @@ var filterSubsystems = []string{
 	SubsystemCPU, SubsystemCPUProf, SubsystemThreads, SubsystemOffCPU, SubsystemWaits, SubsystemMemory, SubsystemHeap,
 	SubsystemSyscalls, SubsystemIO, SubsystemNetwork, SubsystemFutex, SubsystemSecurity,
 	SubsystemTLS, SubsystemGoPause, SubsystemJVMPause, SubsystemDNS, SubsystemTLSMeta,
-	SubsystemTLSVerify, SubsystemResolver, SubsystemStartup,
+	SubsystemTLSVerify, SubsystemResolver, SubsystemStartup, SubsystemDrops,
 }
 
 // FilterSubsystems returns the probes behind the shared target filter, the ones
@@ -314,5 +314,5 @@ func FilterSubsystems() []string { return append([]string(nil), filterSubsystems
 // everything not in cgroupUnsupported.
 var cgroupSubsystems = []string{
 	SubsystemCPU, SubsystemSyscalls, SubsystemIO,
-	SubsystemNetwork, SubsystemFutex, SubsystemSecurity, SubsystemDNS, SubsystemTLSMeta,
+	SubsystemNetwork, SubsystemFutex, SubsystemSecurity, SubsystemDNS, SubsystemTLSMeta, SubsystemDrops,
 }

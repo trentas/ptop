@@ -50,8 +50,8 @@ func (c *IOThroughputCollector) Start(pid int) error {
 	return nil
 }
 
-func (c *IOThroughputCollector) Stop()                          { close(c.stop) }
-func (c *IOThroughputCollector) Subscribe() <-chan interface{}  { return c.ch }
+func (c *IOThroughputCollector) Stop()                         { close(c.stop) }
+func (c *IOThroughputCollector) Subscribe() <-chan interface{} { return c.ch }
 
 func (c *IOThroughputCollector) loop() {
 	t := time.NewTicker(500 * time.Millisecond)

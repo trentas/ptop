@@ -156,7 +156,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// or Go allocator uprobes attached, else unavailable with why (macOS,
 		// --no-ebpf, the attach error, or a target with neither allocator).
 		statusRowProbe("heap", collector.SubsystemHeap, m.heapSource,
-			"needs eBPF + a libc-linked or Go target")+sourceStyle.Render(m.probeCostNote(collector.SubsystemHeap)),
+			"needs eBPF + a libc-linked or Go target") + sourceStyle.Render(m.probeCostNote(collector.SubsystemHeap)),
 		statusRowMaybeNA("locks", locksUnavailable, "no public __ulock_wait hook on macOS (see #22)",
 			srcLocks, m.locksSource),
 		// Signals (#58) are eBPF-only and never simulated.
@@ -187,6 +187,10 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// The DNS queries and what became of each (#237), F8: eBPF-only.
 		statusRowProbe("dns", collector.SubsystemDNS, m.dnsSource,
 			"needs eBPF (raw_syscalls, BTF)"),
+		// The packets the kernel threw away (#232): in the stream, the report and the
+		// snapshot. eBPF-only.
+		statusRowProbe("drops", collector.SubsystemDrops, m.dropsSource,
+			"needs eBPF (skb:kfree_skb with a reason, Linux 5.17)"),
 		// The names asked of the resolver (#217), F8: eBPF-only.
 		statusRowProbe("resolver", collector.SubsystemResolver, m.resolverSource,
 			"needs eBPF (uprobes on libc and Go's dialer)"),

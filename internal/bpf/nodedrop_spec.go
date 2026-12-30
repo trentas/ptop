@@ -71,6 +71,41 @@ func (k nodeDropKey) aggregate(v nodeDropVal, every time.Duration, reason func(u
 	return a
 }
 
+// DropProtocol names a dropped packet's protocol: the transport of an IP packet that was
+// read, or else what the frame held. "": of no network, as a unix socket's.
+func DropProtocol(protocol uint16, transport uint8) string {
+	switch {
+	case transport != 0:
+		return TransportName(transport)
+	case protocol == 0:
+		return ""
+	case protocol == 0x0800:
+		return "ipv4"
+	case protocol == 0x86DD:
+		return "ipv6"
+	case protocol == 0x0806:
+		return "arp"
+	}
+	return fmt.Sprintf("%#04x", protocol)
+}
+
+// TransportName names an IPPROTO_, or gives its number.
+func TransportName(p uint8) string {
+	switch p {
+	case 1:
+		return "icmp"
+	case 6:
+		return "tcp"
+	case 17:
+		return "udp"
+	case 58:
+		return "icmpv6"
+	case 132:
+		return "sctp"
+	}
+	return strconv.Itoa(int(p))
+}
+
 // dropReasons are the kernel's names for why it drops a packet, by number. They are
 // read from its BTF: the numbers move from one version to the next.
 type dropReasons struct {

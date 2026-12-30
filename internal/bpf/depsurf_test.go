@@ -420,8 +420,9 @@ func TestAttachPointsAcrossDepSurfKernels(t *testing.T) {
 		lines := make([]string, 0, len(out.Verdicts))
 		for _, v := range out.Verdicts {
 			lines = append(lines, depsurfVerdict(out, v))
-			// A probe a supported kernel would fail.
-			if out.Used(v) && v.Required && v.Refused != "" {
+			// A probe a supported kernel would fail. drops is unsupported before 5.17,
+			// and says so.
+			if out.Used(v) && v.Required && v.Refused != "" && !(v.Collector == "drops" && slices.Contains([]string{"5.8", "5.11", "5.13", "5.15"}, img[:strings.LastIndex(img[:strings.Index(img, "-")], ".")])) {
 				t.Errorf("%s: %s %s, which %s needs, is refused: %s", img, v.Kind, v.Point(), v.Collector, v.Refused)
 			}
 			if v.Point() == "sched:sched_process_fork" && (!v.Relocated || v.Refused != "") {

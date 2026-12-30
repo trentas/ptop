@@ -2130,6 +2130,57 @@ type ResolverName struct {
 	Failed uint64 // of the calls
 }
 
+// PacketDrops is the target's packets that the kernel threw away, and why, cumulative
+// since the attach (#232). It is of its TCP and UDP sockets.
+type PacketDrops struct {
+	Timestamp time.Time
+	Rows      []PacketDropRow // those with a cause first, then the most first
+
+	// Packets of the target's that had no room for a row: in no count above.
+	Lost, FreedLost uint64
+	// Packets of the whole machine's that were not looked at, as a CPU dropped too many:
+	// one in 16 stood for them, and a row that has one is Estimated.
+	LeftOut, FreedLeftOut uint64
+	// UntrackedSockets is the ports and addresses of the target's there was no room for,
+	// and SkippedRuns the runs of the probe's programs that the kernel skipped.
+	UntrackedSockets, SkippedRuns uint64
+}
+
+// PacketDropRole is what a dropped packet had to do with the target.
+type PacketDropRole uint8
+
+const (
+	PacketDropReceived     PacketDropRole = iota + 1 // it was for the target
+	PacketDropSent                                   // the target sent it
+	PacketDropUnattributed                           // in the target's network namespace, of no socket that is known
+)
+
+// PacketDropRow is the packets dropped for one reason, by one function of the kernel's.
+type PacketDropRow struct {
+	Role PacketDropRole
+	// Freed: the kernel let go of them and gave no cause ("not_specified", "queue_purge").
+	// A connection that closes well does so, and an older kernel says no more of a loss.
+	Freed     bool
+	Reason    string // the running kernel's name for it, or its number
+	Function  string // "": not known
+	Protocol  string // "tcp", "udp"; of nobody's, any other
+	Count     uint64
+	Estimated uint64 // for how many Count stands: itself, but in a flood
+	// Peers are the other ends with the most, of those with a cause.
+	Peers            []PacketDropPeer
+	TotalPeers       int
+	OmittedPeerDrops uint64 // of Count, those of the peers not listed
+	PeerUnknown      uint64 // of Count, those whose other end had no room
+}
+
+// PacketDropPeer is one other end. Port is its own, or with OwnPort the target's: the one
+// that was asked for, whoever asked.
+type PacketDropPeer struct {
+	Address          string
+	Port             uint16 // 0: not read
+	OwnPort          bool
+	Count, Estimated uint64
+}
 
 // Startup is one start of a program (#243): `ptop -- <command>`, from the
 // command's exec to the first connection a listener of its tree takes, or its
