@@ -2,7 +2,6 @@ package bpf
 
 import (
 	"errors"
-	"io"
 	"strings"
 	"testing"
 
@@ -69,35 +68,12 @@ func TestDropReasonsAreTheKernelsOwn(t *testing.T) {
 	}
 }
 
-func TestKernelText(t *testing.T) {
-	const table = "0000000000000000 A fixed_percpu_data\n" +
-		"ffffffff81000000 T _stext\nffffffff81000100 T first\nffffffff81000200 t second.constprop.0\nffffffff81000280 d a_table\nffffffff81000300 T third\n" +
-		"ffffffffc0000000 t nft_do_chain\t[nf_tables]\n"
-	reads := 0
-	open := func(s string) func() (io.ReadCloser, error) {
-		return func() (io.ReadCloser, error) { reads++; return io.NopCloser(strings.NewReader(s)), nil }
-	}
-	text := &kernelText{open: open(table), names: map[uint64]string{}}
-	at := map[uint64]string{0xffffffff81000150: "first", 0xffffffff81000200: "first", 0xffffffff810002f0: "second", 0xffffffffc0000040: "nft_do_chain", 0x10: ""}
-	var ask []uint64
-	for a := range at {
-		ask = append(ask, a)
-	}
-	text.learn(ask)
-	text.learn(ask)
-	for a, want := range at {
-		if got := text.name(a); got != want {
-			t.Errorf("%#x is in %q, want %q", a, got, want)
+func TestDropFunction(t *testing.T) {
+	for said, want := range map[string]string{
+		"udp_rcv": "udp_rcv", "nft_do_chain [nf_tables]": "nft_do_chain", "tcp_v4_rcv.constprop.0": "tcp_v4_rcv", "0xffffffff81000000": "", "": "",
+	} {
+		if got := dropFunction(said); got != want {
+			t.Errorf("%q: %q, want %q", said, got, want)
 		}
-	}
-	if reads != 1 {
-		t.Errorf("the table was read %d times", reads)
-	}
-	if text.hidden() {
-		t.Error("a table with addresses reads as hidden")
-	}
-	text.open = open("0000000000000000 T _stext\n0000000000000000 T first\n")
-	if !text.hidden() {
-		t.Error("a table of zeros does not read as hidden")
 	}
 }

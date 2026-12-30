@@ -958,9 +958,11 @@ collection of its own (`nodedrop.bpf.c`).
 - **The reasons are the running kernel's,** by its BTF, in small letters. Their numbers moved
   between releases, so there is no table here. Those of mac80211 and openvswitch are in the
   modules' BTF. A number with no name is told as the number.
-- **The place is a function,** by the nearest symbol of `/proc/kallsyms` under the address.
+- **The place is a function,** which the kernel names itself: a program that ptop runs has
+  `bpf_snprintf("%ps")` look the address up. `/proc/kallsyms` takes 190ms of a CPU to read (450,000
+  symbols), and ptop read it at each function not seen before: its own cost took the disk
+  writes and the refused writes off on CI.
   It tells an nftables rule (`nft_do_chain`) from what else drops with the same reason.
-  Where the kernel hides its addresses (`kptr_restrict`), it is empty and the probe says so.
 - **`current` proves nothing:** most of them are in softirq. Whose a packet was is, in order:
   1. its socket's cgroup: the receiving one, which the event has since 6.11, or the packet's.
      One in TIME_WAIT or of a handshake has a namespace and no cgroup;

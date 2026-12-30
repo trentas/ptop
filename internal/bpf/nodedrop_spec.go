@@ -1,11 +1,8 @@
 package bpf
 
 import (
-	"bufio"
 	"fmt"
-	"io"
 	"net/netip"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -184,78 +181,13 @@ func (d *dropReasons) name(n uint32) string {
 	return fmt.Sprintf("%#x", n)
 }
 
-// kernelText names the functions of the kernel that addresses are in.
-type kernelText struct {
-	open  func() (io.ReadCloser, error)
-	names map[uint64]string
+// dropFunction is the function's own name of what the kernel says of an address:
+// "nft_do_chain [nf_tables]". One in no function comes back as a number.
+func dropFunction(said string) string {
+	name, _, _ := strings.Cut(said, " ")
+	name, _, _ = strings.Cut(name, ".") // a clone the compiler made
+	if strings.HasPrefix(name, "0x") {
+		return ""
+	}
+	return name
 }
-
-// hidden reports whether the kernel shows ptop no addresses.
-func (t *kernelText) hidden() bool {
-	f, err := t.open()
-	if err != nil {
-		return true
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		// A per-CPU symbol is at 0 in the kernels where they come first.
-		if at, kind, _, ok := symbolLine(sc.Text()); ok && (kind == 't' || kind == 'T') {
-			return at == 0
-		}
-	}
-	return true
-}
-
-func symbolLine(line string) (at uint64, kind byte, name string, ok bool) {
-	addr, rest, ok := strings.Cut(line, " ")
-	if !ok || len(rest) < 3 || rest[1] != ' ' {
-		return 0, 0, "", false
-	}
-	at, err := strconv.ParseUint(addr, 16, 64)
-	name, _, _ = strings.Cut(rest[2:], "\t") // a module's has its module after a tab
-	return at, rest[0], name, err == nil
-}
-
-// learn reads the names of the addresses it does not have, all at once: the kernel's
-// table is of 200,000 symbols, and is not kept.
-func (t *kernelText) learn(at []uint64) {
-	type nearest struct {
-		want, sym uint64
-		name      string
-	}
-	var ask []nearest
-	for _, a := range at {
-		if _, ok := t.names[a]; !ok && a != 0 {
-			t.names[a] = ""
-			ask = append(ask, nearest{want: a})
-		}
-	}
-	if len(ask) == 0 {
-		return
-	}
-	f, err := t.open()
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		at, kind, name, ok := symbolLine(sc.Text())
-		if !ok || at == 0 || !slices.Contains([]byte("tTwW"), kind) {
-			continue
-		}
-		for i := range ask {
-			// Before the address: it is where the call returns to.
-			if n := &ask[i]; at < n.want && at > n.sym {
-				n.sym, n.name = at, name
-			}
-		}
-	}
-	for _, n := range ask {
-		name, _, _ := strings.Cut(n.name, ".") // a clone the compiler made
-		t.names[n.want] = name
-	}
-}
-
-func (t *kernelText) name(at uint64) string { return t.names[at] }

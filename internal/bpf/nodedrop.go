@@ -5,13 +5,12 @@ package bpf
 import (
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"sync/atomic"
 	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
+	"golang.org/x/sys/unix"
 )
 
 // nodeDrops is node mode's count of the packets dropped (#232): a collection of its
@@ -19,7 +18,6 @@ import (
 type nodeDrops struct {
 	coll    *ebpf.Collection
 	reasons *dropReasons
-	text    *kernelText
 
 	// aggregates' alone, which has one caller at a time.
 	keys []nodeDropKey
@@ -52,10 +50,7 @@ func openNodeDrops(view kernelView, every time.Duration) (*nodeDrops, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &nodeDrops{
-		reasons: readDropReasons(view.btf, view.module),
-		text:    &kernelText{open: func() (io.ReadCloser, error) { return os.Open(kallsymsPath) }, names: map[uint64]string{}},
-	}
+	d := &nodeDrops{reasons: readDropReasons(view.btf, view.module)}
 	set := map[string]any{
 		"agg_interval_ns": uint64(every),
 		"reason_none":     d.reasons.number("not_specified"),
@@ -91,6 +86,15 @@ func (d *nodeDrops) aggregates(last uint64, every time.Duration) (ended, open []
 	if d == nil {
 		return nil, nil, nil
 	}
+	names := map[uint64]string{} // not kept: a module can go, and another have its place
+	function := func(at uint64) string {
+		name, ok := names[at]
+		if !ok {
+			name = d.function(at)
+			names[at] = name
+		}
+		return name
+	}
 	for _, table := range []string{"node_drops", "node_drops_rest"} {
 		m := d.coll.Maps[table]
 		if n := int(m.MaxEntries()); len(d.keys) < n {
@@ -101,22 +105,37 @@ func (d *nodeDrops) aggregates(last uint64, every time.Duration) (ended, open []
 		if e != nil && !errors.Is(e, ebpf.ErrKeyNotExist) { // which is: that was all
 			err = errors.Join(err, e)
 		}
-		places := make([]uint64, 0, n)
-		for _, k := range d.keys[:n] {
-			places = append(places, k.Location)
-		}
-		d.text.learn(places)
 		for i, k := range d.keys[:n] {
 			v := d.vals[i]
 			if uint64(k.Slot) >= last {
-				open = append(open, k.aggregate(v, every, d.reasons.name, d.text.name))
+				open = append(open, k.aggregate(v, every, d.reasons.name, function))
 				continue
 			}
 			_ = m.LookupAndDelete(&k, &v) // read again as it goes
-			ended = append(ended, k.aggregate(v, every, d.reasons.name, d.text.name))
+			ended = append(ended, k.aggregate(v, every, d.reasons.name, function))
 		}
 	}
 	return ended, open, err
+}
+
+// function asks the kernel which of its functions an address is in. Empty: it cannot say.
+func (d *nodeDrops) function(at uint64) string {
+	var place struct {
+		At   uint64
+		Name [96]byte
+	}
+	place.At = at
+	m := d.coll.Maps["drop_place"]
+	if m.Put(uint32(0), &place) != nil {
+		return ""
+	}
+	if failed, err := d.coll.Programs["name_node_drop_place"].Run(&ebpf.RunOptions{}); err != nil || failed != 0 {
+		return ""
+	}
+	if m.Lookup(uint32(0), &place) != nil {
+		return ""
+	}
+	return dropFunction(unix.ByteSliceToString(place.Name[:]))
 }
 
 func (d *nodeDrops) lost() map[NodeKind]uint64 {
