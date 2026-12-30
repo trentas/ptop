@@ -1,0 +1,31 @@
+What timing a database client's requests costs (#230)
+2026-12-30, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5, PostgreSQL 16
+
+pgbench -S -M prepared -c 2 -j 2 against a PostgreSQL of the same VM over loopback, without TLS:
+a transaction is one SELECT by its key, so one send and one read at each end. Three arms: no
+ptop; `ptop --pid` of a process that sleeps, so both ends are another's (other); `ptop --cgroup`
+of pgbench's own (target), whose server is outside of it. Both with `--probes dbclient`. Six
+rounds of the three, 2s each, in an order that turns. The host was 98% idle as it began.
+
+arm      transactions a second, by round                   median   against none
+none      96796 102468 104142 106708 106425 106326         105234
+other    101257 102158 103373 104079 103998  98456         102766   -2.3%
+target   102162 100612 103505 103333 102503 102699         102601   -2.5%
+
+The rounds of one arm are up to 10% apart, so the difference is known roughly.
+
+The programs by the kernel's statistics (bench/probecost), whose timing is in the ns/run, for 3s.
+paced is pgbench -R 1000. The runs are of both ends. A run costs more where they are few, with
+the processor's caches cold.
+arm      load     tps      program          runs/s    ns/run   % of a core
+other    flood    98011    handle_db_send   195259        87        1.695%
+other    flood    98011    handle_db_read   195257        31        0.609%
+other    paced     1003    handle_db_send     2029       303        0.062%
+other    paced     1003    handle_db_read     2029       122        0.025%
+target   flood    91891    handle_db_send   178588        64        1.149%
+target   flood    91891    handle_db_read   178590       153        2.741%
+target   paced      986    handle_db_send     1967       281        0.055%
+target   paced      986    handle_db_read     1967       324        0.064%
+
+ptop's own CPU time, from /proc/<pid>/stat, was 40 to 50ms from its start to the end of a load of
+6s, its loading included.

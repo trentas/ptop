@@ -25,7 +25,7 @@ simplifications were tried and gave silently wrong numbers.
 | Syscall names, restarts, failures; futex counting; row creation races | `syscalls.md` |
 | Threads, off-CPU, `waits` (hangs, deadlocks, pending sockets) | `threads-and-waits.md` |
 | io probe, file naming, `configread` | `io.md` |
-| Socket ownership, origin, failures, peers, zero windows, dropped packets | `network.md` |
+| Socket ownership, origin, failures, peers, databases, zero windows, dropped packets | `network.md` |
 | `dns`, `resolver`, the names of connections | `dns-and-names.md` |
 | `--tls-classify`, `tlsmeta`, `tlsverify` | `tls.md` |
 | Exits, signals, grace window, OOM | `lifecycle.md` |

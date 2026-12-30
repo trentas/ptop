@@ -15,6 +15,7 @@ ptop/
 │   └── node.proto                 NodeRecorderService: node mode's dumps (#214)
 ├── cmd/ptop/main.go               entrypoint: parse flags, start model
 ├── cmd/ptop/exitlike_linux.go     `-- <command>`: ptop exits as the command did, by its code or its signal (#226)
+├── cmd/ptop/dbpeer.go             --db-peer: a name looked up once (#230)
 ├── cmd/ptop/node.go               --node: its flags, checked, and its run (#214)
 ├── cmd/ebpfselftest/              root-only planted-behaviour suite: each axis graded against a known workload, in CI (#155)
 ├── cmd/kernelmatrix/              every collector on every pinned kernel, booted in QEMU, in CI (#219)
@@ -66,9 +67,11 @@ ptop/
 │   │   │   ├── nodesyscall.bpf.c  node mode's failed syscalls: raw_syscalls/sys_exit alone, the arguments from the saved registers (#242)
 │   │   │   ├── nodedisk.bpf.c     node mode's disk writes: pages that turn dirty, by cgroup and file; the place a path names (#240)
 │   │   │   ├── drop.bpf.h         a dropped packet's kind, addresses and sampling: drops and nodedrop (#232)
+│   │   │   ├── dbclient.bpf.c     a database's answers: the first bytes of a connection, a send, a read, a close (#230)
 │   │   │   ├── drops.bpf.c        the target's dropped packets: its ports and connections as it opens them, and tp_btf on kfree_skb (#232)
 │   │   │   ├── nodedrop.bpf.c     node mode's dropped packets, by reason, place and owner; tp_btf on kfree_skb (#232)
 │   │   │   ├── syscallerr.bpf.h   which calls act on an fd, and which returns are failures: syscalls and nodesyscall (#242)
+│   │   │   ├── msgbuf.bpf.h       where a msghdr's first buffer is, across kernels: dbclient and nodedns (#230)
 │   │   │   ├── nodedns.bpf.c      node mode's DNS: fentry/fexit on the four UDP functions; the port is the filter; sampled past 1,000 queries a second (#237)
 │   │   │   ├── nodecost.bpf.h     node mode's programs count their runs and time one in 64 (#220)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
@@ -143,6 +146,8 @@ ptop/
 │   │   ├── nodesyscall_spec.go    the counts' key (build-tag-free)
 │   │   ├── nodedisk.go            its disk writes: a collection of its own, read in batches (#240)
 │   │   ├── nodedisk_spec.go       the counts' key and names (build-tag-free)
+│   │   ├── dbclient.go            the databases the target asks: the tick measured, the rows read (#230)
+│   │   ├── dbclient_spec.go       its keys, kinds and ports (build-tag-free)
 │   │   ├── drops.go               the target's dropped packets: seeded from /proc, read as rows (#232)
 │   │   ├── drops_spec.go          its keys (build-tag-free)
 │   │   ├── nodedrop.go            its dropped packets: a collection of its own, read in batches (#232)
@@ -290,6 +295,8 @@ ptop/
 │       ├── tlsclassify_ebpf.go    --tls-classify: the reader, a reading every second
 │       ├── dns.go                 queries matched with their answers, re-asks, a search list's misses (build-tag-free, #237)
 │       ├── dns_ebpf.go            DNS every second
+│       ├── dbclient.go            a line for each server; --db-peer parsed (build-tag-free, #230)
+│       ├── dbclient_ebpf.go       DBClients every second
 │       ├── drops.go               the target's dropped packets by reason and other end (build-tag-free, #232)
 │       ├── drops_ebpf.go          PacketDrops every second
 │       ├── drops_seed_linux.go    the sockets and addresses the target already has

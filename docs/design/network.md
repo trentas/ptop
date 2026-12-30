@@ -456,6 +456,72 @@ undone fails it:
 - a peer told of what is let go of: 200 for connections that worked;
 - what had no other end not said, or what had no room at all: 0.
 
+### How long a database takes to answer (#230)
+
+`DbClients`, every second and cumulative: for each server the target is a client of, the
+exchanges, how long each took, and the round trip beside it. No query is read, so with TLS it is
+the same. `dbclient.bpf.c` runs at a send, at a read and at a close.
+
+- **Two times, not one.** `answer` is from the request's last send until its answer came to this
+  machine; `unread` is how long the answer then lay there. Up to the read alone, a program that
+  is busy looks like a slow database. The issue asked for one time; the two add up to it.
+- **When it came is the kernel's stamp, checked.** `tcp_mstamp` is in µs, but a send, an ACK of
+  this machine's and, before 7.0, the read itself move it. `tcp_rcv_space_adjust` is hit in the
+  reader's context before the read does. `icsk_ack.lrcvtime` moves with data that came and with
+  nothing else, in ticks. Where the two agree to a tick the stamp is taken, elsewhere `lrcvtime`,
+  and the exchange is counted in `estimated`: its parts are known to a tick, their sum exactly.
+  It is seen when an answer is read 40ms late or more, once the delayed ACK has gone out. The
+  loader measures the tick; `CONFIG_HZ` is not everywhere to be read.
+- **Which database is told by what the client sends first:** PostgreSQL's startup, SSL and GSS
+  requests, MySQL's handshake response and SSL request. Both ask for TLS in the clear. The server's
+  greeting, which the issue also names, is not looked at: the client's bytes are enough. They
+  stay in the program.
+- **Older connections** have sent theirs (`bytes_sent` is not 0): by `--db-peer`, or by the port
+  (5432, 3306). `detected_by` is the surest of the server's connections, and
+  `unproven_connections` how many have no more than a port or the user's word. A connection seen
+  from its start that speaks something else on such a port is no database's.
+- **Several requests at once.** A second send before the answer is `overlapped`: a request in
+  pieces, or a second one, which nothing outside of the protocol tells. When the answer had to be
+  to an earlier send it is `early`: it came before the last one, or acknowledged none of it. That
+  is what `pipelined` says, and no time there is one request's.
+- **The first four exchanges of a connection that asked for TLS** send twice in a row by
+  themselves. They are in `setup`, and not judged for overlap.
+- **A request that waits** is in no exchange yet, so `waiting` and `longest_wait_ns` are of the
+  moment of the reading. One whose connection broke is in `failed`.
+
+Not told:
+- which statement was slow, or how long one took whose answer is in several pieces: the time is
+  to the last piece there at the first read;
+- the login's exchanges from the statements': they are in the histogram;
+- Unix sockets, kTLS, MPTCP, and PostgreSQL that begins with TLS (`sslnegotiation=direct`), which
+  is known by its port alone;
+- a pooler from its database: the time is of what the target talks to;
+- MariaDB from MySQL, or other servers that speak PostgreSQL's protocol from it;
+- two threads that write one connection at once: a row can have either's.
+
+A name in `--db-peer` is looked up once, as ptop starts.
+
+**Cost:** at 1,000 queries a second, 0.12% of a core for the target's and 0.09% for another
+process's. With `pgbench` flat out, 100,000 a second on two connections, 2 to 3% fewer, whoever's
+they are: both programs run at every TCP send and read of the machine, 30 to 150ns each when hot.
+ptop itself takes under 1% of a core
+([raw data](../../bench/results/2026-12-30-x86_64-dbclient-cost.txt)).
+
+The `dbclient` case has servers of its own, that answer after a known time: at once, late, read
+late, in pieces, with a pipeline, with a greeting, with TLS asked for, with another protocol, broken.
+Its clock is the program's own around each call. A delay of 10ms put on loopback is in the round
+trip and in the answer alike; only the 7.3 kernel here has `netem`. The `dbreal` case runs PostgreSQL
+and MySQL themselves under `pgbench` and `mysqlslap`, with TLS and without: 300 statements that
+sleep 5ms, whose sum is within 0.5% of the client's own (5% is allowed). A host without them
+skips it; CI does not. Each rule undone fails `dbclient`:
+- the stamp taken unchecked: 42ms of an answer that took 1; `lrcvtime` alone: 61 of 61 to a tick;
+- from the first send always: 7.3ms where the last was answered in 1; no `mark`: an answer in 5µs;
+- `early` not kept: 23 of 30; the ACK not asked: a request in pieces is taken for two;
+- the TLS setup judged: 5 early; another protocol on 5432: listed as PostgreSQL;
+- a TLS hello on 3306, an older connection, `--db-peer` with no address: not listed;
+- another process's connections to the same server: counted;
+- the greeting left out of the bytes, `srtt_us` not divided, a broken connection not removed.
+
 ### Which side stopped reading (#229)
 
 A connection stalls the same way from either end when one side stops
