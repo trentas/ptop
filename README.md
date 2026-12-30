@@ -1378,9 +1378,9 @@ queries a second ([raw data](bench/results/2026-12-24-aarch64-node-dns-cost.txt)
 
 **It has a budget** (#220): 5% of one core (`--node-max-cpu`), the probes and
 ptop together, and 160 MiB (`--node-max-memory`). Past a burst it stops
-watching one kind at a time: DNS first, then the replaced volumes, the refused
+watching one kind at a time: the disk writes first, then DNS, the replaced volumes, the refused
 descriptors, the other failures, connections, credential changes and program starts. Far past it,
-everything but program starts goes at once. Each comes back when the excess has
+everything but program starts goes at once, or the disk writes alone when they are the cost. Each comes back when the excess has
 been paid for. A dump that overlaps such a time lists it, so "no connection" and
 "not watching between 14:02 and 14:09" do not read the same. `ptop --node
 --dry-run` prints the budget and the order.

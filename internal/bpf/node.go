@@ -780,8 +780,13 @@ func (t *NodeTracer) Cost() (NodeCost, error) {
 			return NodeCost{}, err
 		}
 		c := sumNodeCost([][]nodeProgCost{cpus})
+		ns := c.Ns + float64(c.Runs)*one.tripNs
 		cost.Runs += c.Runs
-		cost.Ns += c.Ns + float64(c.Runs)*one.tripNs
+		cost.Ns += ns
+		if cost.Own == nil {
+			cost.Own = map[NodeHook]float64{}
+		}
+		cost.Own[one.hook] = ns
 	}
 	return cost, nil
 }
@@ -807,16 +812,17 @@ func (t *NodeTracer) MapBytes() uint64 {
 
 // busyProg is a program that costs more than its timed mean, by tripNs a run.
 type busyProg struct {
+	hook   NodeHook
 	coll   *ebpf.Collection
 	tripNs float64
 }
 
 func (t *NodeTracer) busy() (out []busyProg) {
 	if s := t.syscalls(); s != nil {
-		out = append(out, busyProg{s.coll, nodeSyscallTripNs})
+		out = append(out, busyProg{NodeHookSyscalls, s.coll, nodeSyscallTripNs})
 	}
 	if t.disk != nil {
-		out = append(out, busyProg{t.disk.coll, nodeDiskTripNs})
+		out = append(out, busyProg{NodeHookDisk, t.disk.coll, nodeDiskTripNs})
 	}
 	return out
 }

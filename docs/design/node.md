@@ -146,6 +146,12 @@ an interval on the wire (`NodeShed`).
   them too. A unit that goes meanwhile does not begin the three again: over six
   times the budget the burst is gone in two readings, and units went one by one,
   the connections last, for as long as a storm took (#231).
+- **It takes the failed syscalls and the disk writes alone when they are the cost** (#240):
+  when what is left without them is under twice the budget. Their programs are timed whole,
+  so what they cost is known apart (`NodeCost.Own`). Four writers at the page cache's speed
+  took 13.3% of a core in one program, and had the connections and the changes of
+  credentials off with it, which any pod could do. The others' cost is mostly ptop's own,
+  which is of no hook, so for them it is all but the execs.
 - **What was recorded before a shed sheds nothing more (#339).** The hooks are
   off, but the ring still holds up to 4 MiB of the flood, and the reading after
   a shed spans the detach (~0.4s for the DNS lane). Charged to what was left on,
@@ -799,7 +805,14 @@ place, and in which files. The class is `disk-writes`, on by default, in a ring 
   rest, with how many they were. The total is exact.
 - **`Summarize` leaves the class out,** and refuses it by name: its counts are bytes.
   `Dump` has the rows (`DISK_WRITE`).
-- **It is shed second,** after the failed syscalls.
+- **It is shed second,** after the failed syscalls. When it is what takes the budget past
+  the hard stop, it goes alone (above).
+
+**Cost:** 51ns a page for a writer at the page cache's full speed, 4% of its time, and
+590ns for each small file made and removed, 8.5%. At 40,000 pages a second (156 MiB/s)
+the program takes 0.5% of a core. One writer at full speed, 3 GB/s, is 3.5%, and two are
+past the budget: the class is then off until the excess is paid for, and the window says
+so ([raw data](../../bench/results/2026-12-29-x86_64-node-disk-writes-cost.txt)).
 
 The `nodedisk` case has a filesystem with the kubelet's and containerd's directories on
 it, and another for a claim. Two pods and a service write files of a known size to each
@@ -816,7 +829,8 @@ undone fails its own check:
 - the device's blocks not told from a file: a place that is not known;
 - the pod's output taken for the runtime's own; its writer not said;
 - a container's layer taken for a path of the machine's;
-- the first mount taken for the volume's: the claim's volume is a `HOSTPATH`.
+- the first mount taken for the volume's: the claim's volume is a `HOSTPATH`;
+- the hard stop for all of them: a pod that writes has seven units off, and not one.
 
 ### What a listener never got to accept (#236)
 

@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -419,4 +421,87 @@ func diskSelftestTables(g *grader, axis string, open func(string) *node.Recorder
 	bytes, estimated := scratch(read(from))
 	g.check(axis, "past the rate that is counted, an estimate that says it is one", bytes > storm*85/100 && bytes < storm*115/100 && estimated > storm/4 && estimated <= bytes,
 		fmt.Sprintf("about %d, a part of it estimated", storm), fmt.Sprintf("%d, of which %d", bytes, estimated))
+
+	_ = (*rec).Close()
+	diskSelftestShed(g, axis, func() bool { return do("write %s/storm %d %d", dir, storm, 4096) })
+}
+
+// diskSelftestShed writes without a pause, at three times the budget and more: the disk
+// writes are what has to go, and nothing else with them.
+func diskSelftestShed(g *grader, axis string, write func() bool) {
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				if !write() {
+					return
+				}
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+
+	const what = "a pod that writes too much for the budget costs the disk writes, and nothing else"
+	var saw string
+	for range 3 {
+		rec, err := node.Start(node.Options{Budget: node.Budget{MaxCPUPct: 1e6, MaxMemoryBytes: 4 << 30, Every: nodeBudgetEvery}})
+		if err != nil {
+			g.broken(axis, "start a recorder with no limit", err)
+			return
+		}
+		time.Sleep(time.Second) // the attach's
+		var cost float64
+		const readings = 5
+		for range readings {
+			time.Sleep(nodeBudgetEvery)
+			b := rec.Budget()
+			cost += (b.GetProgramsCpuPct() + b.GetPtopCpuPct()) / readings
+		}
+		_ = rec.Close()
+
+		var (
+			mu   sync.Mutex
+			read []float64 // up to the first shed, and the one that shed
+			shed bool
+		)
+		budget := cost / nodeFloodOver
+		rec, err = node.Start(node.Options{Budget: node.Budget{MaxCPUPct: budget, MaxMemoryBytes: 4 << 30, Every: nodeBudgetEvery,
+			Reading: func(pct float64, off int) {
+				mu.Lock()
+				defer mu.Unlock()
+				if !shed {
+					read, shed = append(read, pct), off > 0
+				}
+			}}})
+		if err != nil {
+			g.broken(axis, "start a recorder with a budget", err)
+			return
+		}
+		waitUntil(10*time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return shed })
+		time.Sleep(nodeHardReadings * nodeBudgetEvery) // what else would go with it
+		h, _, err := nodeDump(rec, &pb.DumpRequest{})
+		_ = rec.Close()
+		if err != nil {
+			g.broken(axis, "dump", err)
+			return
+		}
+		saw = ""
+		for _, s := range h.Sheds {
+			saw += fmt.Sprint(s.Kinds, " ", s.Reason, " ")
+		}
+		mu.Lock()
+		due := hardStopDue(read, budget)
+		mu.Unlock()
+		const want = "[NODE_EVENT_KIND_DISK_WRITE] NODE_SHED_REASON_HARD_STOP "
+		if due || saw == want {
+			g.check(axis, what, saw == want, want, saw)
+			return
+		}
+		saw += fmt.Sprintf("(no hard stop was due: a budget of %.2f%%, and it read %.2f)", budget, read)
+	}
+	g.check(axis, what, false, "a load that holds for three readings", saw)
 }

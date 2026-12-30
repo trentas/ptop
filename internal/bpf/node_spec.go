@@ -482,6 +482,9 @@ const (
 type NodeCost struct {
 	Runs uint64
 	Ns   float64
+	// Own is the part of Ns of each hook that is timed whole: the two that can run
+	// millions of times a second. It is what says that one of them is the cost.
+	Own map[NodeHook]float64
 }
 
 // nodeProgCost mirrors struct node_cost.

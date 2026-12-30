@@ -1,0 +1,73 @@
+What counting the pages written to files costs a node (#240)
+2026-12-29, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5, an ext4 on a loop device over memory
+   sudo TMPDIR=<on that ext4> NODE_FLAGS="--events disk-writes --node-max-cpu 1000 --node-max-memory 1024" \
+     bench/nodeload/run.sh ptop probecost dirty files
+
+The hook runs in the task that wrote, each time a page of a file turns dirty. "dirty" writes
+one page after another, and cuts the file every 64 MiB; it is past the rate that is counted one
+by one, so most runs are of the sampled kind. "files" creates, writes a page to, closes and
+removes a small file: a new file each time, which is a new row. The budget is out of the way.
+Nothing else ran on the host but its idle desktop.
+
+load         arm     cpu ns/op     ops/s  ptop % core   ptop RSS
+dirty    r1  none         1318    753488                        
+dirty    r1  node         1395    711070         0.5%     46 MiB
+dirty    r2  node         1387    716264         0.4%     48 MiB
+dirty    r2  none         1320    752917                        
+dirty    r3  none         1295    767066                        
+dirty    r3  node         1369    724182         0.5%     41 MiB
+dirty    r4  node         1362    726920         0.5%     43 MiB
+dirty    r4  none         1295    766548                        
+dirty    r5  none         1321    751645                        
+dirty    r5  node         1361    729496         0.5%     42 MiB
+files    r1  none         6931    140597                        
+files    r1  node         7521    129581         0.7%     42 MiB
+files    r2  node         7575    128991         0.9%     41 MiB
+files    r2  none         6980    139268                        
+files    r3  none         6791    143641                        
+files    r3  node         7558    128857         0.7%     41 MiB
+files    r4  node         7502    129840         0.7%     41 MiB
+files    r4  none         6975    139272                        
+files    r5  none         6891    140899                        
+files    r5  node         7415    131318         0.8%     44 MiB
+
+programs, under dirty:
+program              type             runs/s    ns/run   % of a core
+handle_node_dirty_folio Tracing          702418        50        3.536%
+
+programs, under files:
+program              type             runs/s    ns/run   % of a core
+handle_node_dirty_folio Tracing          116926       383        4.478%
+
+By the medians: 51ns a page (1318 to 1369, 3.9%), and 590ns a small file (6931 to 7521, 8.5%).
+
+## Below the rate that is counted one by one
+One writer held to 40,000 pages a second (156 MiB/s):
+
+measuring 28 loaded programs for 6s...
+program              type             runs/s    ns/run   % of a core
+handle_node_dirty_folio Tracing           40067       131        0.525%
+TOTAL                                               0.525%
+paced 39999.263776978594 pages a second
+
+## Four writers as fast as they can, under the default budget of 5%
+Counted by the kernel over 40s, of which the hook was on for the first three or four:
+
+program              type             runs/s    ns/run   % of a core
+handle_node_dirty_folio Tracing          210459        54        1.147%
+TOTAL                                               1.147%
+
+What went, with the hard stop as it was and as it is now. The host was busy with other work
+here: this says what was shed, and its percentages are not a measurement of the cost. (On the
+quiet host it was the same seven, at 13.9%: programs 13.3%, ptop 0.6%.)
+
+before:
+[ptop] node: not watching disk writes: 14.6% of a core (programs 13.9%, ptop 0.8%), over the budget of 5%
+[ptop] node: not watching DNS: 14.6% of a core (programs 13.9%, ptop 0.8%), over the budget of 5%
+[ptop] node: not watching replaced volumes: 14.6% of a core (programs 13.9%, ptop 0.8%), over the budget of 5%
+[ptop] node: not watching refused descriptors: 14.6% of a core (programs 13.9%, ptop 0.8%), over the budget of 5%
+[ptop] node: not watching failures: 14.6% of a core (programs 13.9%, ptop 0.8%), over the budget of 5%
+[ptop] node: not watching connections: 14.6% of a core (programs 13.9%, ptop 0.8%), over the budget of 5%
+[ptop] node: not watching credential changes: 14.6% of a core (programs 13.9%, ptop 0.8%), over the budget of 5%
+after:
+[ptop] node: not watching disk writes: 14.6% of a core (programs 14.0%, ptop 0.6%), over the budget of 5%
