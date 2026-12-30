@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -183,7 +185,7 @@ func checkNodeDisk(g *grader, _ int) {
 		}
 		defer run[i].stop()
 	}
-	a, b, runtime := run[0], run[1], run[2]
+	a, b, runtime_ := run[0], run[1], run[2]
 	var total [3]uint64 // the kernel's own count of each
 	do := func(r *runningPod, format string, args ...any) bool {
 		_, err := fmt.Fprintf(r.in, format+"\n", args...)
@@ -230,9 +232,9 @@ func checkNodeDisk(g *grader, _ int) {
 		!do(a, "again %s/again %d", merged, 1000) ||
 		!do(b, "map %s/db %d", claim, 6*oneMiB) ||
 		!do(b, "write %s/export %d %d", at("srv/data"), 5*oneMiB, oneMiB) ||
-		!do(runtime, "write %s/0.log %d %d", output, 7*oneMiB, 4096) ||
-		!do(runtime, "write %s/8/fs/lib %d %d", at(layers), 9*oneMiB, oneMiB) ||
-		!do(runtime, "write %s/other %d %d", at("opt/machine"), 3*oneMiB, oneMiB) {
+		!do(runtime_, "write %s/0.log %d %d", output, 7*oneMiB, 4096) ||
+		!do(runtime_, "write %s/8/fs/lib %d %d", at(layers), 9*oneMiB, oneMiB) ||
+		!do(runtime_, "write %s/other %d %d", at("opt/machine"), 3*oneMiB, oneMiB) {
 		return
 	}
 	r := read(from, first)
@@ -434,6 +436,7 @@ func diskSelftestTables(g *grader, axis string, open func(string) *node.Recorder
 // programs: a slow host pays more for the first, and with it alone past the hard stop
 // all of them do go. So a shed on such a reading says nothing, and is taken again.
 func diskSelftestShed(g *grader, axis string, write func() bool) {
+	var writes atomic.Int64
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -445,6 +448,7 @@ func diskSelftestShed(g *grader, axis string, write func() bool) {
 				if !write() {
 					return
 				}
+				writes.Add(1)
 			}
 		}
 	}()
@@ -463,6 +467,9 @@ func diskSelftestShed(g *grader, axis string, write func() bool) {
 			return
 		}
 		time.Sleep(time.Second) // the attach's
+		pf, _ := os.CreateTemp("/tmp", "prof-*.pb")
+		_ = pprof.StartCPUProfile(pf)
+		writes0 := writes.Load()
 		var programs, own float64
 		const readings = 5
 		for range readings {
@@ -471,6 +478,11 @@ func diskSelftestShed(g *grader, axis string, write func() bool) {
 			programs += b.GetProgramsCpuPct() / readings
 			own += b.GetPtopCpuPct() / readings
 		}
+		pprof.StopCPUProfile()
+		_ = pf.Close()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		fmt.Printf("DIAG own %.2f programs %.2f goroutines %d writes %d heap %d MiB gcs %d gccpu %.3f\n", own, programs, runtime.NumGoroutine(), writes.Load()-writes0, ms.HeapAlloc>>20, ms.NumGC, ms.GCCPUFraction)
 		_ = rec.Close()
 
 		var (
