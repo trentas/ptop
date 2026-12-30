@@ -560,8 +560,10 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 			one, err1 := attachTracing(t.coll, t.spec, name)
 			if err1 != nil {
 				_ = all.Close()
-				ap, _ := attachPointFor(name)
-				err = fmt.Errorf("%s: %w", ap.Name, err1)
+				if err = err1; name != h.prog { // the first is what the gap is named by
+					ap, _ := attachPointFor(name)
+					err = fmt.Errorf("%s: %w", ap.Name, err1)
+				}
 				break
 			}
 			all.all = append(all.all, one)
