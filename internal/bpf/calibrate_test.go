@@ -3,8 +3,8 @@
 package bpf
 
 import (
+	"encoding/binary"
 	"os"
-	"reflect"
 	"runtime"
 	"testing"
 
@@ -23,6 +23,12 @@ func TestCalibrationIsOnTheHeapProbesInstruction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	opcode := func(b []byte) uint32 {
+		if runtime.GOARCH == "arm64" { // str x30, [sp, #-n]!, whatever n
+			return binary.LittleEndian.Uint32(b) &^ 0x1ff000
+		}
+		return uint32(b[0]) // push %rbp
+	}
 	at := func(name string) uint32 {
 		vaddr, _, ok := mod.FuncStart(name)
 		if !ok {
@@ -36,13 +42,13 @@ func TestCalibrationIsOnTheHeapProbesInstruction(t *testing.T) {
 		if _, err := f.ReadAt(b, int64(off)); err != nil {
 			t.Fatal(err)
 		}
-		if runtime.GOARCH == "arm64" { // str x30, [sp, #-n]!, whatever n
-			return (uint32(b[3])<<24 | uint32(b[2])<<16 | uint32(b[1])<<8 | uint32(b[0])) &^ 0x1ff000
-		}
-		return uint32(b[0]) // push %rbp
+		return opcode(b)
 	}
-	name := runtime.FuncForPC(reflect.ValueOf(calibrationBody).Pointer()).Name()
-	if got, want := at(name), at(goMallocSymbol); got != want {
-		t.Errorf("%s has %#x past its stack check, %s has %#x", name, got, goMallocSymbol, want)
+	image, ok := calibELF(runtime.GOARCH)
+	if !ok {
+		t.Skipf("no calibration program for %s", runtime.GOARCH)
+	}
+	if got, want := opcode(image[calibOffset(true):]), at(goMallocSymbol); got != want {
+		t.Errorf("the calibration's probe is on %#x, %s has %#x past its stack check", got, goMallocSymbol, want)
 	}
 }

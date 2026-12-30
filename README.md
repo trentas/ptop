@@ -745,11 +745,10 @@ ptop --pid <PID> --disable heap
   - **hits:** counted in the kernel;
   - **program time:** timed there on one hit in 64;
   - **trap cost:** the entry trap is calibrated on the host when the capture
-    starts. An empty uprobe goes on a function of ptop's own, and calls are
-    timed against calls with nothing attached. A uretprobe's return trap is not
-    calibrated, because a uretprobe on Go code breaks the Go runtime's stack
-    walks. The libc lane's estimate leaves it out, so it is a floor there; the
-    Go lane has no uretprobe.
+    starts. An empty uprobe goes on a function of a small process ptop runs for
+    it, and calls are timed against calls with nothing attached. A uretprobe's
+    return trap is not calibrated. The libc lane's estimate leaves it out, so it
+    is a floor there; the Go lane has no uretprobe.
 - **Why calibrate:** the trap is most of a hit: on the reference arm64 VM,
   ~485ns of a ~530ns hit. It differs by CPU and kernel by more than a constant
   could cover: ~2µs on a CI amd64 runner with the same kernel.

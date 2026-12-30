@@ -70,6 +70,8 @@ ptop/
 │   │   │   ├── nodedns.bpf.c      node mode's DNS: fentry/fexit on the four UDP functions; the port is the filter; sampled past 1,000 queries a second (#237)
 │   │   │   ├── nodecost.bpf.h     node mode's programs count their runs and time one in 64 (#220)
 │   │   │   └── security.bpf.c     PROT_EXEC mmap/mprotect on raw_syscalls (#264) + SELinux AVC (#59)
+│   │   ├── calibrate.go           what a uprobe's trap costs on this host (#154)
+│   │   ├── calibproc.go           the program the calibration probes, by hand, for each architecture; calibproc_linux.go runs it (#379)
 │   │   ├── available.go           runtime feature flag (build-tag based)
 │   │   ├── target.go              target resolver: pid-namespace + cgroup (shared)
 │   │   ├── target_spec.go         bpf.Target + cgroup path/level/id helpers (#94)

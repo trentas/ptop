@@ -227,9 +227,10 @@ own. `docs/uprobe-multi-caps.md` measured every kind of uprobe ptop attaches
 that way on 7.0 and 7.3 without `CAP_SYS_ADMIN`, at the perf path's cost.
 
 - **Every uprobe tries the multi link first** (`uprobeLinker`,
-  `uprobe_attach.go`): heap's two lanes, tls, gopause, jvmpause, resolver, tlsverify and the trap
-  calibration. A site the link refuses is tried on the perf path, and once the
-  perf path takes one, later sites skip the link. A site neither takes
+  `uprobe_attach.go`): heap's two lanes, tls, gopause, jvmpause, resolver,
+  tlsverify and the trap calibration, which is on a process ptop runs from a
+  memfd for it (#379). A site the link refuses is tried on the perf path, and
+  once the perf path takes one, later sites skip the link. A site neither takes
   returns the perf error with the link's beside it.
 - **A second copy of the programs.** The kernel refuses a program loaded for
   the multi link on a perf link, and the reverse. So the link runs a copy of the
