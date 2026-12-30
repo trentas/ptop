@@ -24,6 +24,7 @@ func (*NodeTracer) Next() (NodeRecord, error)                  { return NodeReco
 func (*NodeTracer) Flush() error                               { return nil }
 func (*NodeTracer) NextDNS() (NodeDNSEvent, error)             { return NodeDNSEvent{}, io.EOF }
 func (*NodeTracer) DNSLeftOut() uint64                         { return 0 }
+func (*NodeTracer) HasDropReason(string) bool                  { return false }
 func (*NodeTracer) DropsLeftOut() map[NodeKind]uint64          { return nil }
 func (*NodeTracer) Lost() map[NodeKind]uint64                  { return nil }
 func (*NodeTracer) Attach(NodeHook) error                      { return nil }

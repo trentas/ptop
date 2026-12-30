@@ -1337,7 +1337,8 @@ they are, which side opened them and where most of them go.
 condition on one pod or cgroup with `Arm`, for up to 14 days: a process that
 ends badly (`exit`), a signal, an OOM kill, a connect that fails, a connection
 that is reset, a DNS query that fails, a listener whose accept queue is full
-(`accept_overflow`), a syscall that fails with one errno
+(`accept_overflow`), a packet the kernel dropped, for any reason or for one
+(`packet_drop`), a syscall that fails with one errno
 (`syscall_error`, which can turn its class on for as long as it is armed).
 `node_event` is armed on the node, for one class of the machine's own trouble.
 `throttled` fires when a workload's CPU limit

@@ -467,10 +467,10 @@ A client arms a condition on one pod or cgroup (`Arm`), and when it happens
 ptop keeps the window around it and may capture the process. It adds no hook:
 conditions are evaluated on the events node mode reads anyway.
 
-- **A closed set, and a refusal has a name.** Twelve kinds are evaluated:
+- **A closed set, and a refusal has a name.** Thirteen kinds are evaluated:
   `node_event`, `throttled`, `blocked_wait` and `limit_near` (all below), `exit`,
   `signal_received`, `oom_kill`, `connect_failure`, `reset_received`,
-  `dns_failure`, `syscall_error`, `accept_overflow`. The rest
+  `dns_failure`, `syscall_error`, `accept_overflow`, `packet_drop`. The rest
   of the issue's table is in the enum and refused, `UNSUPPORTED`; `ListTriggers`
   lists both.
   - A refusal is a gRPC status with an `ErrorInfo` whose reason is one of
@@ -981,6 +981,10 @@ collection of its own (`nodedrop.bpf.c`).
   stands for.
 - **No room is said.** Past 2,048 rows an interval a packet is counted without its addresses
   (`ends_omitted`), in 1,024 more. Past those the count is `LOST`.
+- **A `packet_drop` trigger** fires on `packet_drop`, of any reason or of one, and never on
+  `packet_freed`. A reason the running kernel does not have is refused: a mistyped one would
+  wait for ever. One dropped in the machine's namespace is told whose it is once the addresses
+  are read again, so it can fire some seconds late, within its interval or as it ends.
 - **Not told:**
   - a kernel whose event has no reason has neither kind, and says so: 5.10, and most 5.15;
   - a frame a driver or XDP dropped before the kernel had a packet of it: `ethtool -S` and
@@ -1010,7 +1014,9 @@ rules. On 5.10 it is graded for saying that it cannot tell. Each rule undone fai
 - no second map: 5,000 ports are `LOST`. What had no room not counted: 0, and not `LOST`;
 - the way in not told, or the namespace not asked, or the pod's address;
 - the receiver before the sender: the other pod's 17;
-- the machine's own address not known: `UNRESOLVED`.
+- the machine's own address not known: `UNRESOLVED`;
+- a trigger's reason ignored: the one on a rule fires with no rule (6.1). `packet_freed` taken
+  too: the pod that lost nothing fires. A reason not looked up: the mistyped one is armed.
 
 That an address passes from a pod to the next is a unit test's (`drops_test.go`).
 

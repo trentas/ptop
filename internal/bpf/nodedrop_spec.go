@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cilium/ebpf/btf"
@@ -73,6 +74,7 @@ func (k nodeDropKey) aggregate(v nodeDropVal, every time.Duration, reason func(u
 // dropReasons are the kernel's names for why it drops a packet, by number. They are
 // read from its BTF: the numbers move from one version to the next.
 type dropReasons struct {
+	mu     sync.Mutex // a trigger is armed while the counts are read
 	names  map[uint32]string
 	module func(string) (*btf.Spec, error)
 	asked  map[uint32]bool // the subsystems whose module was looked for
@@ -129,24 +131,49 @@ func (d *dropReasons) number(name string) uint32 {
 	return ^uint32(0)
 }
 
+// has reports whether the kernel drops a packet for a reason of this name, or one it
+// has no name for, of this number.
+func (d *dropReasons) has(name string) bool {
+	if n, err := strconv.ParseUint(name, 0, 32); err == nil {
+		return d.name(uint32(n)) == name
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.number(name) == ^uint32(0) {
+		d.readModules()
+	}
+	return d.number(name) != ^uint32(0)
+}
+
+// readModules reads the reasons of the subsystems that are modules, as far as they are
+// loaded.
+func (d *dropReasons) readModules() {
+	if d.module == nil {
+		return
+	}
+	for _, s := range dropSubsystems {
+		if s.module == "" {
+			continue
+		}
+		if spec, err := d.module(s.module); err == nil {
+			for _, e := range s.enums {
+				d.read(spec, e, ofSubsystem)
+			}
+		}
+	}
+}
+
 func (d *dropReasons) name(n uint32) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if name, ok := d.names[n]; ok {
 		return name
 	}
 	if sub := n >> 16; sub == 0 {
 		return strconv.Itoa(int(n))
-	} else if !d.asked[sub] && d.module != nil {
+	} else if !d.asked[sub] {
 		d.asked[sub] = true
-		for _, s := range dropSubsystems {
-			if s.module == "" {
-				continue
-			}
-			if spec, err := d.module(s.module); err == nil {
-				for _, e := range s.enums {
-					d.read(spec, e, ofSubsystem)
-				}
-			}
-		}
+		d.readModules()
 		if name, ok := d.names[n]; ok {
 			return name
 		}

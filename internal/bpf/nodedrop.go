@@ -152,6 +152,11 @@ func (d *nodeDrops) lost() map[NodeKind]uint64 {
 	return out
 }
 
+// HasDropReason reports whether the kernel drops packets for a reason of this name.
+func (t *NodeTracer) HasDropReason(name string) bool {
+	return t.drops != nil && t.drops.reasons.has(name)
+}
+
 // DropsLeftOut is how many packets were not looked at, because a CPU dropped too many:
 // one in sixteen stood for them.
 func (t *NodeTracer) DropsLeftOut() map[NodeKind]uint64 {

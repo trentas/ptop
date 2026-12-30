@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/trentas/ptop/internal/bpf"
@@ -178,6 +179,24 @@ func checkNodeDrops(g *grader, _ int) {
 		broken("the kernel's event", err)
 		return
 	}
+	arm := func(pod int, reason string) (uint64, error) {
+		return rec.Arm(&pb.ArmRequest{Trigger: &pb.NodeTrigger{
+			Kind: pb.NodeTriggerKind_NODE_TRIGGER_KIND_PACKET_DROP, Scope: &pb.NodeTrigger_PodUid{PodUid: pods[pod].uid}, DropReason: reason,
+			TtlSeconds: 600, CooldownSeconds: proto.Uint32(0), PostSeconds: proto.Uint32(0), MaxFires: 100,
+		}})
+	}
+	refusal := func(err error) string {
+		var no *node.Refusal
+		if errors.As(err, &no) {
+			return no.Reason
+		}
+		return fmt.Sprint(err)
+	}
+	any0, armErr := arm(0, "")
+	closed, _ := arm(0, "no_socket")
+	rule, _ := arm(0, "netfilter_drop")
+	any1, _ := arm(1, "")
+	_, misspelt := arm(0, "netfilter_dorp")
 	nextInterval()
 	from, spent := time.Now(), ownCPU()
 	if _, ok := tell(0, "to 127.0.0.1 7200 1 %d", drClosed); !ok {
@@ -219,6 +238,7 @@ func checkNodeDrops(g *grader, _ int) {
 		g.check(axis, "a kernel that gives no reason is said to give none, and no count is made of it",
 			!strings.Contains(format, " reason;") && mine.Count == nil && mine.AtLeast == nil && strings.Contains(rec.Probe().Detail, "skb/kfree_skb"),
 			"UNSUPPORTED_KERNEL, where its event has no reason", failSay(mine)+", of "+format)
+		g.check(axis, "  nor is a trigger armed on what it cannot tell", refusal(armErr) == "UNSUPPORTED_KERNEL", "UNSUPPORTED_KERNEL", refusal(armErr))
 		return
 	}
 
@@ -315,6 +335,18 @@ func checkNodeDrops(g *grader, _ int) {
 	}
 	g.check(axis, "  what the kernel let go of as they closed is told apart, with no cause", causes && free.GetCount()+free.GetAtLeast() >= drConns,
 		fmt.Sprintf("at least %d", drConns), failSay(free)+dropRows(free))
+
+	// What is counted is held against the triggers once a second.
+	time.Sleep(time.Until(from.Add(2500 * time.Millisecond)))
+	fires := map[uint64]uint32{}
+	for _, t := range rec.ListTriggers().Triggers {
+		fires[t.TriggerId] = t.Fires
+	}
+	g.check(axis, "a trigger on the pod's drops fires, and one on their reason; one on a rule's only where there was a rule, and the other pod's does not",
+		armErr == nil && fires[any0] > 0 && fires[closed] > 0 && (fires[rule] > 0) == (why == "") && fires[any1] == 0,
+		fmt.Sprintf("1 or more, 1 or more, %v, 0", map[bool]string{true: "1 or more", false: "0"}[why == ""]),
+		fmt.Sprintf("%d, %d, %d, %d (%v)", fires[any0], fires[closed], fires[rule], fires[any1], armErr))
+	g.check(axis, "  and one on a reason the kernel does not have is refused", refusal(misspelt) == "INVALID_PARAMETER", "INVALID_PARAMETER", refusal(misspelt))
 
 	// More addresses than there is room for.
 	nextInterval()
