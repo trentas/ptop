@@ -35,6 +35,7 @@ var eventKinds = map[bpf.NodeKind]pb.NodeEventKind{
 	bpf.NodeConntrackFull:  pb.NodeEventKind_NODE_EVENT_KIND_CONNTRACK_FULL,
 	bpf.NodeForkRefused:    pb.NodeEventKind_NODE_EVENT_KIND_FORK_REFUSED,
 	bpf.NodeFDRefused:      pb.NodeEventKind_NODE_EVENT_KIND_FD_REFUSED,
+	bpf.NodeWriteRefused:   pb.NodeEventKind_NODE_EVENT_KIND_WRITE_REFUSED,
 	bpf.NodeSyscallError:   pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR,
 }
 
@@ -146,6 +147,8 @@ func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Ti
 		ev.Detail = &pb.NodeEvent_Inbound{Inbound: &pb.NodeInbound{LocalPort: uint32(a.Listener.Port), ClientAnswered: a.Listener.Answered, Client: pb.NodeClient(a.Listener.Client)}}
 	case bpf.NodePortsExhausted, bpf.NodeConntrackFull, bpf.NodeForkRefused, bpf.NodeFDRefused:
 		ev.Detail = &pb.NodeEvent_LimitReached{LimitReached: limitReached(a, own)}
+	case bpf.NodeWriteRefused:
+		ev.Detail = &pb.NodeEvent_WriteRefused{WriteRefused: own.full.wire(a, own.devices.named)}
 	case bpf.NodeSyscallError:
 		ev.Detail = &pb.NodeEvent_SyscallError{SyscallError: syscallError(a)}
 	case bpf.NodeDNSFailure:

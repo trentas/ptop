@@ -81,9 +81,11 @@ type shedUnit struct {
 }
 
 // shedOrder is the order they go in. The failed syscalls' program, where it is on,
-// runs on every syscall, and the disk writes' on every page that turns dirty. The failure class goes before the security core, and in it
-// the DNS lane first: it runs on every UDP datagram of the machine. The replaced
-// volumes' runs on every rename, and the refused descriptors' on every one given.
+// runs on every syscall, the disk writes' on every page that turns dirty, and the refused
+// writes' on every write and open: a program that does nothing else is to cost those alone.
+// The failure class goes before the security core, and in it the DNS lane first: it runs on
+// every UDP datagram of the machine. The replaced volumes' runs on every rename, and the
+// refused descriptors' on every one given.
 // Within the core, the first costs the most, by its
 // rate, and says the least of each event. A cgroup's creation is never shed: it fires once a
 // container, and names everything else. Nor are the machine's own events: a
@@ -91,6 +93,7 @@ type shedUnit struct {
 var shedOrder = []shedUnit{
 	{name: "syscall errors", hooks: []bpf.NodeHook{bpf.NodeHookSyscalls}},
 	{name: "disk writes", hooks: []bpf.NodeHook{bpf.NodeHookDisk}},
+	{name: "refused writes", hooks: []bpf.NodeHook{bpf.NodeHookWriteRefused}},
 	{name: "DNS", hooks: []bpf.NodeHook{bpf.NodeHookDNS}},
 	{name: "replaced volumes", hooks: []bpf.NodeHook{bpf.NodeHookConfig}},
 	{name: "refused descriptors", hooks: []bpf.NodeHook{bpf.NodeHookFDRefused}},
@@ -126,7 +129,7 @@ func (b Budget) Describe(ringBytes int, ringAge time.Duration) string {
 		fmt.Fprintf(&s, "  %d. %s\n", i+1, u.name)
 	}
 	fmt.Fprintf(&s, "  never: the creation of cgroups, which names the rest, and the machine's own events, which only a failure makes\n")
-	fmt.Fprintf(&s, "over %d times it for %v: at once, the syscall errors and the disk writes if they are the cost, or else everything but execs\n",
+	fmt.Fprintf(&s, "over %d times it for %v: at once, as far as the refused descriptors if those before are the cost, or else everything but execs\n",
 		hardTimes, hardReadings*b.Every)
 	fmt.Fprintf(&s, "each comes back once the excess is paid for, after %v at least; shed again soon, it waits twice as long, up to %v\n",
 		b.Cooldown, maxBackoff*b.Cooldown)

@@ -12,6 +12,8 @@
 //   dirty    a new page of a file, in the working directory (#240): 64 MiB, cut to
 //            nothing, and again. On a tmpfs it is none
 //   files    a file of a page made there, and removed
+//   write    a byte to /dev/null: the cheapest write there is (#240)
+//   open     a file that is there, opened and closed, in the working directory
 //
 // It prints its own CPU time and the wall time per operation, children
 // included, and the operations a second.
@@ -97,11 +99,16 @@ int main(int argc, char **argv)
 		close(ls);
 	int fds = !strcmp(argv[1], "fd");
 	int files = !strcmp(argv[1], "files"), dirty = !strcmp(argv[1], "dirty"), into = -1;
+	int writes = !strcmp(argv[1], "write"), opens = !strcmp(argv[1], "open");
 	static char page[4096];
 	char name[32];
 	snprintf(name, sizeof name, "w%d", getpid());
 	if (dirty && (into = open(name, O_CREAT | O_RDWR, 0600)) < 0)
 		die("a file");
+	if (writes && (into = open("/dev/null", O_WRONLY)) < 0)
+		die("/dev/null");
+	if (opens && close(open(name, O_CREAT | O_RDWR, 0600)))
+		die("a file to open");
 	int calls = !strncmp(argv[1], "call", 4), bad = !strcmp(argv[1], "callfail");
 	double w = wall(), c = cpu(RUSAGE_SELF) + cpu(RUSAGE_CHILDREN);
 	for (long i = 0; i < n; i++) {
@@ -127,6 +134,17 @@ int main(int argc, char **argv)
 		if (dirty) {
 			if ((i % 16384 == 0 && (ftruncate(into, 0) || lseek(into, 0, SEEK_SET))) || write(into, page, sizeof page) != sizeof page)
 				die("a page");
+			continue;
+		}
+		if (writes) {
+			if (write(into, page, 1) != 1)
+				die("a byte");
+			continue;
+		}
+		if (opens) {
+			int fd = open(name, O_RDONLY);
+			if (fd < 0 || close(fd))
+				die("an open");
 			continue;
 		}
 		if (files) {

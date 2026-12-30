@@ -69,7 +69,8 @@ char LICENSE[] SEC("license") = "GPL";
 #define NODE_CONNTRACK_FULL  25
 #define NODE_FORK_REFUSED    26
 #define NODE_FD_REFUSED      27
-#define NODE_KINDS           28
+#define NODE_WRITE_REFUSED   28 // for a full device or quota (#240)
+#define NODE_KINDS           29
 
 #define NODE_F_TTY        (1u << 0) // the process has a controlling terminal
 #define NODE_F_UNLINKED   (1u << 1) // the executed file has no name left (memfd, deleted)
@@ -161,6 +162,8 @@ struct task_struct___ptop {
     struct pid___ptop *thread_pid;
     struct mm_struct___ptop *mm;
     const struct cred___ptop *cred;
+    unsigned int flags;
+    const struct cred___ptop *real_cred;
 } __attribute__((preserve_access_index));
 
 struct kernfs_node___ptop { __u64 id; } __attribute__((preserve_access_index));
@@ -230,15 +233,16 @@ struct agg_key {
     // signal: si_code; connections: 1 in the handshake; block errors: errno;
     // machine checks: the bank; a listener's: 1 once the client had answered;
     // no listener: where the client is, and a: the network namespace, as of a full
-    // conntrack table; a refused fork: a and b are the cgroup at its limit
+    // conntrack table; a refused fork: a and b are the cgroup at its limit; a refused
+    // write: the errno, and a: the filesystem's device
     __u32 b;
     // signal: result; block errors: the operation's letter; machine checks: 1
-    // for one that was not corrected
+    // for one that was not corrected; a refused write: REFUSED_*, the call
     __u32 c;
     __u32 family; // of the peer; 0: none
     __u32 port;   // the peer's, in the handshake: later it may be a client's own.
                   // A listener's own, whose peers have no row: a flood is one each
-    __u8  peer[16];       // of a refused fork or descriptor: the process's name
+    __u8  peer[16];       // of a refused fork, descriptor or write: the process's name
 };
 struct agg_val {
     __u64 count;
@@ -814,6 +818,123 @@ int BPF_PROG(handle_node_fd_refused, unsigned int start, unsigned int end, unsig
         refused_to_current(&k);
     }
     cost_end(NODE_FD_REFUSED, t0);
+    return 0;
+}
+
+// A device or a quota that is full (#240). Each filesystem finds that out in code of its
+// own, so there is no one place a refusal goes through and nothing else: these run for
+// each call, and look at what it returned. io_uring's writes do not come this way, nor
+// does a fault on a mapping.
+struct super_block___refused {
+    __u32 s_dev;
+    unsigned long s_magic;
+} __attribute__((preserve_access_index));
+struct inode___refused {
+    unsigned short i_mode;
+    struct super_block___refused *i_sb;
+} __attribute__((preserve_access_index));
+struct file___refused { struct inode___refused *f_inode; } __attribute__((preserve_access_index));
+struct nameidata___refused { struct inode___refused *inode; } __attribute__((preserve_access_index));
+
+// Mirrored in internal/bpf/node_spec.go.
+#define REFUSED_WRITE    1
+#define REFUSED_SYNC     2
+#define REFUSED_ALLOCATE 3
+#define REFUSED_OPEN     4
+
+#define REFUSED_IN_LAYER 0x100
+
+// An overlay hands a call down to the filesystem its layer is on, as whoever mounted it
+// and not as the process: that is how the call below is told from the process's own.
+static __always_inline int below_overlay(void)
+{
+    struct task_struct___ptop *task = (void *)bpf_get_current_task();
+    return !(BPF_CORE_READ(task, flags) & 0x200000 /* PF_KTHREAD */) &&
+           BPF_CORE_READ(task, cred) != BPF_CORE_READ(task, real_cred);
+}
+
+#define ENOSPC___ptop 28
+#define EDQUOT___ptop 122
+
+static __always_inline void write_refused(const struct inode___refused *inode, long err, __u32 call)
+{
+    __u16 type = BPF_CORE_READ(inode, i_mode) & 0170000;
+    if (type != 0100000 && type != 0040000) // neither a file nor a directory: /dev/full
+        return;
+    const struct super_block___refused *sb = BPF_CORE_READ(inode, i_sb);
+    switch (BPF_CORE_READ(sb, s_magic)) { // an answer of the kernel's own files, and no disk's
+    case 0x63677270: // cgroup2
+    case 0x27e0eb:   // cgroup
+    case 0x62656572: // sysfs
+    case 0x9fa0:     // proc
+        return;
+    }
+    struct agg_key k = {.kind = NODE_WRITE_REFUSED, .cgroup_id = bpf_get_current_cgroup_id(), .b = -err, .c = call};
+    if (below_overlay()) {
+        if (call == REFUSED_ALLOCATE)
+            return; // the overlay's own comes this way too, after this one
+        k.c |= REFUSED_IN_LAYER;
+    }
+    k.a = BPF_CORE_READ(sb, s_dev);
+    refused_to_current(&k);
+}
+
+static __always_inline int file_refused(const struct file___refused *file, long ret, __u32 call)
+{
+    __u64 t0 = cost_begin(NODE_WRITE_REFUSED);
+    if (ret == -ENOSPC___ptop || ret == -EDQUOT___ptop)
+        write_refused(BPF_CORE_READ(file, f_inode), ret, call);
+    cost_end(NODE_WRITE_REFUSED, t0);
+    return 0;
+}
+
+SEC("fexit/vfs_write")
+int BPF_PROG(handle_node_write, const struct file___refused *file, const void *buf, unsigned long count, void *pos, long ret)
+{
+    return file_refused(file, ret, REFUSED_WRITE);
+}
+
+SEC("fexit/vfs_writev")
+int BPF_PROG(handle_node_writev, const struct file___refused *file, const void *vec, unsigned long vlen, void *pos, int flags, long ret)
+{
+    return file_refused(file, ret, REFUSED_WRITE);
+}
+
+// sendfile(), splice() and copy_file_range(), which is how cp writes.
+SEC("fexit/iter_file_splice_write")
+int BPF_PROG(handle_node_splice, void *pipe, const struct file___refused *out, void *pos, unsigned long len, unsigned int flags, long ret)
+{
+    return file_refused(out, ret, REFUSED_WRITE);
+}
+
+// What fsync() and its kin end in, on the filesystems that keep pages: it is here that
+// a write the disk refused later is told. The syscall's own functions are often inlined.
+SEC("fexit/file_write_and_wait_range")
+int BPF_PROG(handle_node_fsync, const struct file___refused *file, long long start, long long end, int ret)
+{
+    return file_refused(file, ret, REFUSED_SYNC);
+}
+
+// Some compilers inline it in the syscall, its caller. ptop makes a call of its own once
+// this is attached, to see if it comes this way.
+volatile __u32 fallocate_seen;
+
+SEC("fexit/vfs_fallocate")
+int BPF_PROG(handle_node_fallocate, const struct file___refused *file, int mode, long long offset, long long len, int ret)
+{
+    fallocate_seen = 1;
+    return file_refused(file, ret, REFUSED_ALLOCATE);
+}
+
+// The walk is over, and what it held let go, but for the inode it was last at: the
+// directory the file was to be made in.
+SEC("fexit/path_openat")
+int BPF_PROG(handle_node_open, const struct nameidata___refused *nd, void *op, unsigned int flags, long ret)
+{
+    __u64 t0 = cost_begin(NODE_WRITE_REFUSED);
+    if (ret == -ENOSPC___ptop || ret == -EDQUOT___ptop)
+        write_refused(BPF_CORE_READ(nd, inode), ret, REFUSED_OPEN);
+    cost_end(NODE_WRITE_REFUSED, t0);
     return 0;
 }
 

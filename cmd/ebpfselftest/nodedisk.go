@@ -518,15 +518,18 @@ func diskSelftestTables(g *grader, axis string, open func(string) *node.Recorder
 		return
 	}
 	defer undo()
-	diskSelftestShed(g, axis, func() bool { return do("write %s/storm %d %d", fast, 32*oneMiB, 4096) })
+	defer bpf.NodeDiskFullForSelftest(1 << 30)() // none sampled: the most a page costs
+	shedsAlone(g, axis, "a pod that writes too much for the budget costs the disk writes, and nothing else",
+		"[NODE_EVENT_KIND_DISK_WRITE] NODE_SHED_REASON_HARD_STOP ", func() bool { return do("write %s/storm %d %d", fast, 32*oneMiB, 4096) })
 }
 
-// diskSelftestShed writes without a pause, past the hard stop of a budget that all the
-// rest is under: the disk writes are what has to go, and nothing else with them.
+// shedsAlone has a load that does not pause, past the hard stop of a budget that all the
+// rest is under: want is what has to go, and nothing else with it.
 //
 // The budget is put between what ptop's own process costs here and that with the
-// programs: with the first alone past the hard stop all of them do go. So a shed on such a reading says nothing, and is taken again.
-func diskSelftestShed(g *grader, axis string, write func() bool) {
+// programs: with the first alone past the hard stop all of them do go. So a shed on such a
+// reading says nothing, and is taken again.
+func shedsAlone(g *grader, axis, what, want string, load func() bool) {
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -535,19 +538,13 @@ func diskSelftestShed(g *grader, axis string, write func() bool) {
 			case <-stop:
 				return
 			default:
-				if !write() {
+				if !load() {
 					return
 				}
 			}
 		}
 	}()
 	defer func() { close(stop); <-done }()
-	defer bpf.NodeDiskFullForSelftest(1 << 30)() // none sampled: the most a page costs
-
-	const (
-		what = "a pod that writes too much for the budget costs the disk writes, and nothing else"
-		want = "[NODE_EVENT_KIND_DISK_WRITE] NODE_SHED_REASON_HARD_STOP "
-	)
 	var tries string
 	for range 4 {
 		rec, err := node.Start(node.Options{Budget: node.Budget{MaxCPUPct: 1e6, MaxMemoryBytes: 4 << 30, Every: nodeBudgetEvery}})

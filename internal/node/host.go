@@ -399,6 +399,7 @@ func (r *Recorder) watchHost(now time.Time) {
 			d.refresh()
 		}
 		r.log.readonly(r.mounts.refresh(), d.named)
+		r.owners.full.refresh()
 		r.devicesAt = now
 	}
 	r.mu.Lock()

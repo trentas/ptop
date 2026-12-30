@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -210,6 +211,14 @@ add rule ip %[1]s out ct state new accept
 		broken("read the limits", err)
 		return
 	}
+	// The kernel's count has the connections that have run out too, until it gets round to
+	// them, up to a minute later. A listing leaves those out and throws them away.
+	left, err := os.ReadFile("/proc/sys/net/netfilter/nf_conntrack_count")
+	count, err1 := strconv.ParseUint(strings.TrimSpace(string(left)), 10, 64)
+	if err := errors.Join(err, err1); err != nil {
+		broken("the kernel's count", err)
+		return
+	}
 	reading := r.Readings[0]
 	var row *pb.NodeLimit
 	for _, l := range reading.Rows {
@@ -253,7 +262,8 @@ add rule ip %[1]s out ct state new accept
 	for _, c := range row.GetConsumers() {
 		total += c.Count
 	}
-	g.check(axis, "  which are all there are", len(reading.Gaps) == 0 && total+20 >= row.GetLevel() && total <= row.GetLevel()+20, fmt.Sprintf("about %d", row.GetLevel()), fmt.Sprint(total)+context)
+	g.check(axis, "  which are all there are", len(reading.Gaps) == 0 && total+20 >= count && total <= count+20,
+		fmt.Sprintf("about %d, of the level's %d", count, row.GetLevel()), fmt.Sprint(total)+context)
 }
 
 func inet4(ip string, port int) *unix.SockaddrInet4 {

@@ -46,6 +46,9 @@
     "do_adjtimex",
     "do_settimeofday64",
     "early_drop",
+    "file_write_and_wait_range",
+    "iter_file_splice_write",
+    "path_openat",
     "pids_can_fork",
     "tcp_cleanup_rbuf",
     "tcp_conn_request",
@@ -57,6 +60,9 @@
     "udp_recvmsg",
     "udp_sendmsg",
     "udpv6_recvmsg",
-    "udpv6_sendmsg"
+    "udpv6_sendmsg",
+    "vfs_fallocate",
+    "vfs_write",
+    "vfs_writev"
   ]
 }

@@ -116,6 +116,9 @@ const (
 	argFolioPtr
 	argPagePtr
 	argMappingPtr
+	// argFilePtr and argNameidataPtr: pointers to struct file and struct nameidata (#240).
+	argFilePtr
+	argNameidataPtr
 )
 
 // argStructs is the struct each pointer kind points to.
@@ -137,6 +140,9 @@ var argStructs = map[argKind]string{
 	argFolioPtr:   "folio",
 	argPagePtr:    "page",
 	argMappingPtr: "address_space",
+
+	argFilePtr:      "file",
+	argNameidataPtr: "nameidata",
 }
 
 func (k argKind) String() string {
@@ -260,6 +266,19 @@ var attachPoints = []attachPoint{
 	// The program reads the return value past three arguments: 5.10's has two.
 	{Collector: "node", Kind: AttachKindFexit, Name: "alloc_fd", Program: "handle_node_fd_refused", Lane: nodeLaneName,
 		Args: []argWant{{Index: 0, Name: "start", Kind: argInt}, {Index: 1, Name: "end", Kind: argInt}, {Index: 2, Name: "flags", Kind: argInt}}},
+	// The programs read the return value, which is past the last argument.
+	{Collector: "node", Kind: AttachKindFexit, Name: "vfs_write", Program: "handle_node_write", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "file", Kind: argFilePtr}, {Index: 2, Name: "count", Kind: argInt}}},
+	{Collector: "node", Kind: AttachKindFexit, Name: "vfs_writev", Program: "handle_node_writev", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "file", Kind: argFilePtr}, {Index: 4, Name: "flags", Kind: argInt}}},
+	{Collector: "node", Kind: AttachKindFexit, Name: "iter_file_splice_write", Program: "handle_node_splice", Lane: nodeLaneName,
+		Args: []argWant{{Index: 1, Name: "out", Kind: argFilePtr}, {Index: 4, Name: "flags", Kind: argInt}}},
+	{Collector: "node", Kind: AttachKindFexit, Name: "file_write_and_wait_range", Program: "handle_node_fsync", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "file", Kind: argFilePtr}, {Index: 2, Name: "lend", Kind: argInt}}},
+	{Collector: "node", Kind: AttachKindFexit, Name: "vfs_fallocate", Program: "handle_node_fallocate", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "file", Kind: argFilePtr}, {Index: 3, Name: "len", Kind: argInt}}},
+	{Collector: "node", Kind: AttachKindFexit, Name: "path_openat", Program: "handle_node_open", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "nd", Kind: argNameidataPtr}, {Index: 2, Name: "flags", Kind: argInt}}},
 	// One or the other: the event was renamed in 5.18.
 	{Collector: "node", Kind: AttachKindRawTP, Group: "writeback", Name: "writeback_dirty_folio", Program: "handle_node_dirty_folio", Lane: nodeLaneName, Instead: "writeback_dirty_page",
 		Args: []argWant{{Index: 0, Name: "folio", Kind: argFolioPtr}, {Index: 1, Name: "mapping", Kind: argMappingPtr}}},
@@ -604,7 +623,7 @@ func matches(t btf.Type, k argKind) bool {
 		}
 		c, ok := btf.UnderlyingType(ptr.Target).(*btf.Int)
 		return ok && c.Size == 1
-	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argSkbPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr, argDentryPtr, argNetPtr, argCSSSetPtr, argFolioPtr, argPagePtr, argMappingPtr:
+	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argSkbPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr, argDentryPtr, argNetPtr, argCSSSetPtr, argFolioPtr, argPagePtr, argMappingPtr, argFilePtr, argNameidataPtr:
 		want := argStructs[k]
 		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
 		if !ok {

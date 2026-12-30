@@ -328,6 +328,7 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.Watch.Failures {
 		r.rings[failures] = r.countedRing(failures, now)
 		r.mounts.refresh()
+		own.full.refresh()
 		r.watchAddrs(now)
 		for _, why := range []string{r.log.start(), r.links.start()} {
 			if why != "" {
