@@ -61,10 +61,14 @@ const (
 	NodeForkRefused    NodeKind = 26
 	NodeFDRefused      NodeKind = 27
 
-	nodeKinds = 28 // node.bpf.c's
+	// NodeWriteRefused is a write, a sync, an allocation or an open that failed for a
+	// full device or quota (#240), only ever counted.
+	NodeWriteRefused NodeKind = 28
+
+	nodeKinds = 29 // node.bpf.c's
 
 	// NodeDiskWritten is nodedisk.bpf.c's (#240), whose rows are NodeDiskWrites.
-	NodeDiskWritten NodeKind = 28
+	NodeDiskWritten NodeKind = 29
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -126,6 +130,8 @@ func (k NodeKind) String() string {
 		return "fork_refused"
 	case NodeFDRefused:
 		return "fd_refused"
+	case NodeWriteRefused:
+		return "write_refused"
 	case NodeDiskWritten:
 		return "disk_write"
 	}
@@ -239,6 +245,8 @@ type NodeAggregate struct {
 
 	Limit NodeLimitCount
 
+	Refused NodeRefusedWrite // the errno is Errno
+
 	Syscall NodeSyscallCount
 	// SyscallOmitted, above 0, makes this row the calls of so many kinds
 	// together: ptop's, not the kernel's, and Syscall.Number is their verdict.
@@ -293,6 +301,26 @@ type NodeLimitCount struct {
 	Comm     string // the process that was refused a fork or a descriptor
 }
 
+// NodeRefusedWrite is of a NodeWriteRefused.
+type NodeRefusedWrite struct {
+	Device NodeDevice // the filesystem's; an overlay has one of its own, of no disk
+	Call   NodeRefusedCall
+	Layer  bool   // an overlay handed the call down to Device
+	Comm   string // the process's
+}
+
+const nodeRefusedInLayer = 0x100 // REFUSED_IN_LAYER
+
+// NodeRefusedCall mirrors REFUSED_* in node.bpf.c.
+type NodeRefusedCall uint32
+
+const (
+	NodeRefusedAWrite NodeRefusedCall = iota + 1
+	NodeRefusedASync
+	NodeRefusedAnAllocation
+	NodeRefusedAnOpen
+)
+
 // NodeClient is where a client is. Mirrors FROM_* in node.bpf.c.
 type NodeClient uint32
 
@@ -333,6 +361,9 @@ func (k nodeAggKey) aggregate(v nodeAggVal, every time.Duration) NodeAggregate {
 		a.Limit.Netns = k.A
 	case NodeForkRefused, NodeFDRefused:
 		a.Limit = NodeLimitCount{CgroupID: uint64(k.B)<<32 | uint64(k.A), Comm: cstr(k.Peer[:])}
+	case NodeWriteRefused:
+		a.Errno = int32(k.B)
+		a.Refused = NodeRefusedWrite{Device: NodeDevice(k.A), Call: NodeRefusedCall(k.C &^ nodeRefusedInLayer), Layer: k.C&nodeRefusedInLayer != 0, Comm: cstr(k.Peer[:])}
 	case NodeBlockError:
 		a.Host.Device, a.Errno, a.Host.Op = NodeDevice(k.A), int32(k.B), byte(k.C)
 	case NodeFSError:
@@ -473,6 +504,8 @@ const (
 	NodeHookConntrackFull // in a module, which can be loaded later
 	NodeHookForkRefused   // on every fork
 	NodeHookFDRefused     // on every descriptor the machine gives
+	// NodeHookWriteRefused is six programs (#240): every write, sync and open.
+	NodeHookWriteRefused
 )
 
 // NodeCost is what the programs have cost since the attach: every run
@@ -482,8 +515,8 @@ const (
 type NodeCost struct {
 	Runs uint64
 	Ns   float64
-	// Own is the part of Ns of each hook that is timed whole: the two that can run
-	// millions of times a second. It is what says that one of them is the cost.
+	// Own is the part of Ns of each hook that any program can have run millions of times
+	// a second. It is what says that one of them is the cost.
 	Own map[NodeHook]float64
 }
 

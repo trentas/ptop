@@ -182,6 +182,8 @@ func failureRow(ev *pb.NodeEvent) *pb.NodeFailureRow {
 		row.Fields = &pb.NodeFailureRow_LimitReached{LimitReached: &pb.NodeLimitFields{
 			Resource: l.Resource, Comm: l.Comm, LimitAttribution: l.LimitOwner.GetAttribution(),
 		}}
+	case *pb.NodeEvent_WriteRefused:
+		row.Fields = &pb.NodeFailureRow_WriteRefused{WriteRefused: d.WriteRefused}
 	case *pb.NodeEvent_SyscallError:
 		row.Fields = &pb.NodeFailureRow_SyscallError{SyscallError: d.SyscallError.Call}
 	default:

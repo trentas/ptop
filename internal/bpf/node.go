@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
@@ -93,16 +95,19 @@ var nodeHooks = []nodeHook{
 	{NodeHookConntrackFull, "handle_node_conntrack_full", "", "", "no full conntrack table is seen", false},
 	{NodeHookForkRefused, "handle_node_fork_refused", "", "", "no fork refused at pids.max is seen", false},
 	{NodeHookFDRefused, "handle_node_fd_refused", "", "", "no descriptor refused is seen", false},
+	{NodeHookWriteRefused, "handle_node_write", "", "", "no write refused by a full disk is seen", false},
 	{NodeHookSynack, "handle_node_synack", "tcp", "tcp_retransmit_synack", "no handshake is seen to stop halfway", false},
 }
 
-// progs are h's programs: one, but for two hooks, which have all or none.
+// progs are h's programs: one, but for three hooks, which have all or none.
 func (h nodeHook) progs() []string {
 	switch h.hook {
 	case NodeHookOverflow:
 		return []string{h.prog, "handle_node_ack", "handle_node_ack6"}
 	case NodeHookNoListener:
 		return []string{h.prog, "handle_node_refused6"}
+	case NodeHookWriteRefused:
+		return []string{h.prog, "handle_node_writev", "handle_node_splice", "handle_node_fsync", "handle_node_fallocate", "handle_node_open"}
 	}
 	return []string{h.prog}
 }
@@ -255,6 +260,11 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 		if h.hook != NodeHookMkdir {
 			attached++
 		}
+		if h.hook == NodeHookWriteRefused {
+			if seen, err := t.seesFallocate(); err != nil || !seen {
+				t.Gaps = append(t.Gaps, "vfs_fallocate is not reached on this kernel, which has it inlined: no fallocate() refused by a full disk is seen")
+			}
+		}
 		// A kprobe that attached says what it may still miss.
 		what := "credential changes"
 		switch h.hook {
@@ -272,6 +282,8 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			what = "forks refused at pids.max"
 		case NodeHookFDRefused:
 			what = "refused descriptors"
+		case NodeHookWriteRefused:
+			what = "writes refused by a full disk"
 		}
 		for _, ap := range points {
 			if slices.Contains(h.progs(), ap.Program) && ap.Kind.atFunction() {
@@ -313,6 +325,19 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 	}
 	t.rb.SetDeadline(time.Now().Add(nodePoll))
 	return t, nil
+}
+
+// seesFallocate makes a call that fails, and looks whether the program saw it.
+func (t *NodeTracer) seesFallocate() (bool, error) {
+	fd, err := unix.MemfdCreate("ptop", unix.MFD_CLOEXEC)
+	if err != nil {
+		return false, err
+	}
+	defer unix.Close(fd)
+	_ = unix.Fallocate(fd, 0, 0, 0) // EINVAL: a length of 0
+	var seen uint32
+	err = t.coll.Variables["fallocate_seen"].Get(&seen)
+	return seen == 1, err
 }
 
 // checkNodeRecord says why the kernel's BTF does not have the record a program
@@ -530,7 +555,18 @@ func (t *NodeTracer) Attach(hook NodeHook) error {
 		}
 		l = &all
 	default:
-		l, err = attachTracing(t.coll, t.spec, h.prog)
+		var all links
+		for _, name := range h.progs() {
+			one, err1 := attachTracing(t.coll, t.spec, name)
+			if err1 != nil {
+				_ = all.Close()
+				ap, _ := attachPointFor(name)
+				err = fmt.Errorf("%s: %w", ap.Name, err1)
+				break
+			}
+			all.all = append(all.all, one)
+		}
+		l = &all
 	}
 	if err == nil {
 		t.links[h.hook], t.on[hook] = l, true
@@ -763,6 +799,7 @@ func (t *NodeTracer) Skipped() map[NodeHook]uint64 {
 // Cost is what the programs have cost since the attach.
 func (t *NodeTracer) Cost() (NodeCost, error) {
 	var progs [][]nodeProgCost
+	own := map[NodeHook]float64{}
 	for _, coll := range t.collections() {
 		for k := range uint32(nodeKinds) {
 			cpus := make([]nodeProgCost, ebpf.MustPossibleCPU())
@@ -770,9 +807,13 @@ func (t *NodeTracer) Cost() (NodeCost, error) {
 				return NodeCost{}, err
 			}
 			progs = append(progs, cpus)
+			if hook, alone := map[NodeKind]NodeHook{NodeWriteRefused: NodeHookWriteRefused, NodeFDRefused: NodeHookFDRefused}[NodeKind(k)]; alone {
+				own[hook] += sumNodeCost([][]nodeProgCost{cpus}).Ns
+			}
 		}
 	}
 	cost := sumNodeCost(progs)
+	cost.Own = own
 	// The two that can run millions of times a second are timed whole.
 	for _, one := range t.busy() {
 		cpus := make([]nodeProgCost, ebpf.MustPossibleCPU())
@@ -783,9 +824,6 @@ func (t *NodeTracer) Cost() (NodeCost, error) {
 		ns := c.Ns + float64(c.Runs)*one.tripNs
 		cost.Runs += c.Runs
 		cost.Ns += ns
-		if cost.Own == nil {
-			cost.Own = map[NodeHook]float64{}
-		}
 		cost.Own[one.hook] = ns
 	}
 	return cost, nil

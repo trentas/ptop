@@ -5,9 +5,15 @@
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   refused: no prototype in the kernel's BTF, so the arguments the program reads cannot be checked (pahole leaves out a function whose parameters the compiler changed)
+fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -78,6 +84,9 @@ dwarf      commit_creds                inlined: No; inlined into []; symbols [co
 dwarf      d_move                      inlined: No; inlined into []; symbols [d_move]
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64.part.0 do_settimeofday64]
+dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write]
+dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork pids_can_fork.cold]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request]
@@ -90,14 +99,23 @@ dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [ud
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg]
 dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg]
+dwarf      vfs_fallocate               inlined: No; inlined into []; symbols [vfs_fallocate]
+dwarf      vfs_write                   inlined: No; inlined into []; symbols [vfs_write]
+dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 5.11.0-16-generic-amd64
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -168,6 +186,9 @@ dwarf      commit_creds                inlined: No; inlined into []; symbols [co
 dwarf      d_move                      inlined: No; inlined into []; symbols [d_move]
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64.part.0 do_settimeofday64]
+dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write]
+dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork pids_can_fork.cold]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request]
@@ -180,14 +201,23 @@ dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [ud
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg]
 dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg]
+dwarf      vfs_fallocate               inlined: No; inlined into []; symbols [vfs_fallocate]
+dwarf      vfs_write                   inlined: No; inlined into []; symbols [vfs_write]
+dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 5.13.0-19-generic-amd64
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -258,6 +288,9 @@ dwarf      commit_creds                inlined: No; inlined into []; symbols [co
 dwarf      d_move                      inlined: No; inlined into []; symbols [d_move]
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64]
+dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write]
+dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork pids_can_fork.cold]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request]
@@ -270,14 +303,23 @@ dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [ud
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg]
 dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg]
+dwarf      vfs_fallocate               inlined: No; inlined into []; symbols [vfs_fallocate]
+dwarf      vfs_write                   inlined: No; inlined into []; symbols [vfs_write]
+dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 5.15.0-25-generic-amd64
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -348,6 +390,9 @@ dwarf      commit_creds                inlined: No; inlined into []; symbols [co
 dwarf      d_move                      inlined: No; inlined into []; symbols [d_move]
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64.part.0 do_settimeofday64.part.0.cold do_settimeofday64]
+dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write.cold iter_file_splice_write]
+dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork pids_can_fork.cold]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
@@ -360,14 +405,23 @@ dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [ud
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
 dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg.cold udpv6_sendmsg]
+dwarf      vfs_fallocate               inlined: No; inlined into []; symbols [vfs_fallocate]
+dwarf      vfs_write                   inlined: No; inlined into []; symbols [vfs_write]
+dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 5.19.0-21-generic-amd64
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -438,6 +492,9 @@ dwarf      commit_creds                inlined: No; inlined into []; symbols [co
 dwarf      d_move                      inlined: No; inlined into []; symbols [d_move]
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
+dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write.cold iter_file_splice_write]
+dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork pids_can_fork.cold]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
@@ -450,14 +507,23 @@ dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [ud
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
 dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg.cold udpv6_sendmsg]
+dwarf      vfs_fallocate               inlined: No; inlined into []; symbols [vfs_fallocate]
+dwarf      vfs_write                   inlined: No; inlined into []; symbols [vfs_write]
+dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 6.2.0-20-generic-amd64
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -528,6 +594,9 @@ dwarf      commit_creds                inlined: No; inlined into []; symbols [co
 dwarf      d_move                      inlined: No; inlined into []; symbols [d_move]
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
+dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write.cold iter_file_splice_write]
+dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
@@ -540,14 +609,23 @@ dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [ud
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
 dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg.cold udpv6_sendmsg]
+dwarf      vfs_fallocate               inlined: No; inlined into []; symbols [vfs_fallocate]
+dwarf      vfs_write                   inlined: No; inlined into []; symbols [vfs_write]
+dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 6.5.0-9-generic-amd64
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -618,6 +696,9 @@ dwarf      commit_creds                inlined: No; inlined into []; symbols [co
 dwarf      d_move                      inlined: No; inlined into []; symbols [d_move]
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
+dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write.cold iter_file_splice_write]
+dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
@@ -630,14 +711,23 @@ dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [ud
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
 dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg.cold udpv6_sendmsg]
+dwarf      vfs_fallocate               inlined: No; inlined into []; symbols [vfs_fallocate]
+dwarf      vfs_write                   inlined: No; inlined into []; symbols [vfs_write]
+dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 6.8.0-31-generic-amd64
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udpv6_recvmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -708,6 +798,9 @@ dwarf      commit_creds                inlined: No; inlined into []; symbols [co
 dwarf      d_move                      inlined: No; inlined into []; symbols [d_move]
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
+dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write.cold iter_file_splice_write]
+dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
@@ -720,3 +813,6 @@ dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [ud
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
 dwarf      udpv6_sendmsg               inlined: No; inlined into []; symbols [udpv6_sendmsg.cold udpv6_sendmsg]
+dwarf      vfs_fallocate               inlined: No; inlined into []; symbols [vfs_fallocate]
+dwarf      vfs_write                   inlined: No; inlined into []; symbols [vfs_write]
+dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
