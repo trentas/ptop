@@ -32,6 +32,7 @@ own. `ptop --caps` answers for the kernel it runs on.
 | dns | active | active | active | active | active | active | active |
 | resolver (libc) | active | active | active | active | active | active | active |
 | resolver (Go) | active | active | active | active | active | active | active |
+| drops | **unsupported** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
 | tlsmeta | active | active | active | active | active | active | active |
 | tlsverify (OpenSSL) | active | active | active | active | active | active | active |
 | tlsverify (Go) | **unsupported** | active | active | active | active | active | active |
@@ -60,6 +61,10 @@ Notes:
   Kernels: 5.10, 5.15
 - network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)
   Kernels: 6.1
+- drops, unsupported: needs a kernel that gives a reason for each packet it drops: Linux 5.17 or later
+  Kernels: 5.10
+- drops, partial: what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+  Kernels: 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
 - tlsverify (Go), unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
   Kernels: 5.10
 - tls, active: --tls-classify: counts by class and destination, never the text
@@ -88,6 +93,7 @@ Notes:
 | dns | active | active | active | active | active | active | active |
 | resolver (libc) | active | active | active | active | active | active | active |
 | resolver (Go) | active | active | active | active | active | active | active |
+| drops | **unsupported** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
 | tlsmeta | active | active | active | active | active | active | active |
 | tlsverify (OpenSSL) | active | active | active | active | active | active | active |
 | tlsverify (Go) | **unsupported** | active | active | active | active | active | active |
@@ -118,6 +124,10 @@ Notes:
   Kernels: 5.10, 5.15
 - network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)
   Kernels: 6.1
+- drops, unsupported: needs a kernel that gives a reason for each packet it drops: Linux 5.17 or later
+  Kernels: 5.10
+- drops, partial: security_sock_graft not attached (no prototype in the kernel's BTF, so the arguments the program reads cannot be checked (pahole leaves out a function whose parameters the compiler changed)), so the packets of the connections it accepts are not known to be its; what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+  Kernels: 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
 - tlsverify (Go), unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
   Kernels: 5.10
 - tls, active: --tls-classify: counts by class and destination, never the text
