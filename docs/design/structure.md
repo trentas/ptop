@@ -65,6 +65,7 @@ ptop/
 │   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214); exits, signals, OOM kills, replaced volumes (#245), failed connections counted by interval (#234), what a ceiling (#231) or a full disk (#240) refused
 │   │   │   ├── nodesyscall.bpf.c  node mode's failed syscalls: raw_syscalls/sys_exit alone, the arguments from the saved registers (#242)
 │   │   │   ├── nodedisk.bpf.c     node mode's disk writes: pages that turn dirty, by cgroup and file; the place a path names (#240)
+│   │   │   ├── nodedrop.bpf.c     node mode's dropped packets, by reason, place and owner; tp_btf on kfree_skb (#232)
 │   │   │   ├── syscallerr.bpf.h   which calls act on an fd, and which returns are failures: syscalls and nodesyscall (#242)
 │   │   │   ├── nodedns.bpf.c      node mode's DNS: fentry/fexit on the four UDP functions; the port is the filter; sampled past 1,000 queries a second (#237)
 │   │   │   ├── nodecost.bpf.h     node mode's programs count their runs and time one in 64 (#220)
@@ -138,6 +139,8 @@ ptop/
 │   │   ├── nodesyscall_spec.go    the counts' key (build-tag-free)
 │   │   ├── nodedisk.go            its disk writes: a collection of its own, read in batches (#240)
 │   │   ├── nodedisk_spec.go       the counts' key and names (build-tag-free)
+│   │   ├── nodedrop.go            its dropped packets: a collection of its own, read in batches (#232)
+│   │   ├── nodedrop_spec.go       the counts' key, the reasons by the kernel's BTF, the functions by kallsyms (build-tag-free)
 │   │   ├── runtime.go             what another process's programs have run for: a capture's cost (#235)
 │   │   └── *_stub.go              stubs for non-Linux / no-ebpf builds
 │   ├── oom/                       whose limit an OOM kill enforced, from memory.events.local; global only on evidence: the lifecycle collector's and node mode's (#241, #265, #234)
@@ -152,6 +155,7 @@ ptop/
 │   │   ├── syscalls.go            the syscalls that failed: judged, cut to 16 kinds a workload, and their trigger (#242)
 │   │   ├── levels.go              how full the disks are, each interval; the deleted files held open, as it is asked; levels_linux.go the statfs (#240)
 │   │   ├── refused.go             where a write was refused: the filesystem and its mount, by the last three mount tables (#240)
+│   │   ├── drops.go               whose a dropped packet was: its socket's, its namespace's, or the pod's with its address (#232)
 │   │   ├── disks.go               who writes to the disks: the kind of place by its path, cut to 128 rows an interval, and ReadDisks (#240)
 │   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)
 │   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)
