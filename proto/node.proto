@@ -1372,7 +1372,8 @@ message NodeLimit {
   // ceiling among them.
   repeated NodeLimitCounter counters = 13;
   // The first 5, the most first. Of CONNTRACK in the machine's network namespace,
-  // whose connections they are; a pod's own table is its owner's. Empty where the
+  // whose connections they are: those that have run out and are not yet thrown away
+  // are in level alone. A pod's own table is its owner's. Empty where the
   // resource has none told, and where they could not be read: gaps says so.
   repeated NodeLimitConsumer consumers = 14;
   uint64 other_consumers = 15; // what those past them hold

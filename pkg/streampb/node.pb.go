@@ -8081,7 +8081,8 @@ type NodeLimit struct {
 	// ceiling among them.
 	Counters []*NodeLimitCounter `protobuf:"bytes,13,rep,name=counters,proto3" json:"counters,omitempty"`
 	// The first 5, the most first. Of CONNTRACK in the machine's network namespace,
-	// whose connections they are; a pod's own table is its owner's. Empty where the
+	// whose connections they are: those that have run out and are not yet thrown away
+	// are in level alone. A pod's own table is its owner's. Empty where the
 	// resource has none told, and where they could not be read: gaps says so.
 	Consumers      []*NodeLimitConsumer `protobuf:"bytes,14,rep,name=consumers,proto3" json:"consumers,omitempty"`
 	OtherConsumers uint64               `protobuf:"varint,15,opt,name=other_consumers,json=otherConsumers,proto3" json:"other_consumers,omitempty"` // what those past them hold

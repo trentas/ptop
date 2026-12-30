@@ -1128,6 +1128,10 @@ goes through it. The table has no cgroup, so `consumers` comes from the addresse
 - **Not told:** a connection only passing through (`UNRESOLVED`), and one of a pod that
   has ended, which stays in the table until it times out. A table that cannot be walked
   leaves the level and a gap.
+- **The consumers can add up to less than the level.** The kernel's count, which is what is
+  held to the maximum, has the connections that have run out too, until it gets round to
+  them, up to a minute later. A walk leaves those out, and throws them away. The case
+  compared the two within 20, and failed on CI by 21. It takes the count after the walk now.
 - **An eBPF hook on the insert was not taken.** It would be paid by each new connection,
   and would know nothing of those already there.
 
