@@ -140,6 +140,8 @@ func (c dsConv) typ(t *dsType) (btf.Type, error) {
 		return &btf.Struct{Name: t.Name}, nil // named only: no record describes its members here
 	case "UNION":
 		return &btf.Union{Name: t.Name}, nil
+	case "ENUM":
+		return &btf.Enum{Name: t.Name, Size: 4}, nil // as every one a program reads
 	case "ARRAY":
 		elem, err := c.typ(t.Type)
 		if err != nil {

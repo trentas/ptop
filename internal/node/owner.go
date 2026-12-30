@@ -2,6 +2,7 @@ package node
 
 import (
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,6 +40,7 @@ type owners struct {
 	netns        map[uint32]netnsClaim
 	netnsAt      time.Duration // the last scan
 	machineNetns uint32
+	machineAddrs []netip.Addr
 
 	mounts func(pid uint32) (tables [][]byte, its bool) // the process's table first; its: it could be read
 

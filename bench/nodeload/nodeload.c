@@ -13,6 +13,7 @@
 //            nothing, and again. On a tmpfs it is none
 //   files    a file of a page made there, and removed
 //   write    a byte to /dev/null: the cheapest write there is (#240)
+//   drop     a datagram to a port of loopback that nobody has open (#232)
 //   open     a file that is there, opened and closed, in the working directory
 //
 // It prints its own CPU time and the wall time per operation, children
@@ -109,6 +110,7 @@ int main(int argc, char **argv)
 		die("/dev/null");
 	if (opens && close(open(name, O_CREAT | O_RDWR, 0600)))
 		die("a file to open");
+	int drops = !strcmp(argv[1], "drop"), udp = drops ? socket(AF_INET, SOCK_DGRAM, 0) : -1;
 	int calls = !strncmp(argv[1], "call", 4), bad = !strcmp(argv[1], "callfail");
 	double w = wall(), c = cpu(RUSAGE_SELF) + cpu(RUSAGE_CHILDREN);
 	for (long i = 0; i < n; i++) {
@@ -139,6 +141,11 @@ int main(int argc, char **argv)
 		if (writes) {
 			if (write(into, page, 1) != 1)
 				die("a byte");
+			continue;
+		}
+		if (drops) {
+			if (sendto(udp, page, 32, 0, (void *)&a, sizeof a) != 32)
+				die("a datagram");
 			continue;
 		}
 		if (opens) {

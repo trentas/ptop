@@ -32,12 +32,13 @@ type fake struct {
 	read time.Time
 	stay bool // Attach fails
 
-	skipped map[bpf.NodeHook]uint64
-	missing map[bpf.NodeHook]string
-	late    []bpf.NodeHook // that the next AttachLate attaches
-	aggs    []bpf.NodeAggregate
-	writes  []bpf.NodeDiskWrite
-	shut    bool
+	dropsLeft map[bpf.NodeKind]uint64
+	skipped   map[bpf.NodeHook]uint64
+	missing   map[bpf.NodeHook]string
+	late      []bpf.NodeHook // that the next AttachLate attaches
+	aggs      []bpf.NodeAggregate
+	writes    []bpf.NodeDiskWrite
+	shut      bool
 }
 
 func (f *fake) Attach(h bpf.NodeHook) error {
@@ -169,6 +170,11 @@ func (f *fake) NextDNS() (bpf.NodeDNSEvent, error) {
 	case <-time.After(time.Millisecond):
 		return bpf.NodeDNSEvent{}, bpf.ErrNodeDNSIdle
 	}
+}
+func (f *fake) DropsLeftOut() map[bpf.NodeKind]uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.dropsLeft)
 }
 func (f *fake) DNSLeftOut() uint64 {
 	f.mu.Lock()

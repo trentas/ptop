@@ -95,7 +95,7 @@ func (r *Recorder) window(ctx context.Context, spans func(now time.Time) []span,
 	defer r.aggMu.Unlock()
 	var ended, open []bpf.NodeAggregate
 	if fail || calls {
-		ended, open = r.readCounted(true, calls)
+		ended, open = r.readCounted(true, calls, true)
 	}
 	var writes []openEvent
 	if written {
@@ -265,6 +265,9 @@ func (v *window) status(i kindInfo) (pb.NodeCountAbsence, string) {
 			}
 			return lossAbsence(l)
 		}
+	}
+	if sampled && i.hook == bpf.NodeHookDrops {
+		return wasSampled, "a CPU dropped more than 256 packets in 17ms, and one in 16 of the rest was looked at"
 	}
 	if sampled {
 		return wasSampled, fmt.Sprintf("the machine made more than %d DNS queries a second, and a part of them was followed", bpf.NodeDNSLimit)

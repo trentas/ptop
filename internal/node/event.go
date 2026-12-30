@@ -37,6 +37,8 @@ var eventKinds = map[bpf.NodeKind]pb.NodeEventKind{
 	bpf.NodeFDRefused:      pb.NodeEventKind_NODE_EVENT_KIND_FD_REFUSED,
 	bpf.NodeWriteRefused:   pb.NodeEventKind_NODE_EVENT_KIND_WRITE_REFUSED,
 	bpf.NodeSyscallError:   pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR,
+	bpf.NodePacketDrop:     packetDrop,
+	bpf.NodePacketFreed:    packetFreed,
 }
 
 // event puts a record on the wire's terms, but for its times, which are clk's
@@ -149,6 +151,11 @@ func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Ti
 		ev.Detail = &pb.NodeEvent_LimitReached{LimitReached: limitReached(a, own)}
 	case bpf.NodeWriteRefused:
 		ev.Detail = &pb.NodeEvent_WriteRefused{WriteRefused: own.full.wire(a, own.devices.named)}
+	case bpf.NodePacketDrop, bpf.NodePacketFreed:
+		if n := a.Drop.Estimated; n != a.Count {
+			ev.Counted.Estimated = &n
+		}
+		ev.Detail = &pb.NodeEvent_PacketDrop{PacketDrop: dropped(a.Drop)}
 	case bpf.NodeSyscallError:
 		ev.Detail = &pb.NodeEvent_SyscallError{SyscallError: syscallError(a)}
 	case bpf.NodeDNSFailure:

@@ -118,6 +118,8 @@ var kinds = []kindInfo{
 	{pb.NodeEventKind_NODE_EVENT_KIND_FORK_REFUSED, failures, bpf.NodeHookForkRefused, bpf.NodeForkRefused, false},
 	{pb.NodeEventKind_NODE_EVENT_KIND_FD_REFUSED, failures, bpf.NodeHookFDRefused, bpf.NodeFDRefused, false},
 	{pb.NodeEventKind_NODE_EVENT_KIND_WRITE_REFUSED, failures, bpf.NodeHookWriteRefused, bpf.NodeWriteRefused, false},
+	{packetDrop, failures, bpf.NodeHookDrops, bpf.NodePacketDrop, false},
+	{packetFreed, failures, bpf.NodeHookDrops, bpf.NodePacketFreed, false},
 	{kind: nodeEvent, class: failures, host: true},
 	{pb.NodeEventKind_NODE_EVENT_KIND_CONFIG_REPLACED, failures, bpf.NodeHookConfig, bpf.NodeConfigReplaced, false},
 	{pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR, syscalls, bpf.NodeHookSyscalls, bpf.NodeSyscallError, false},
