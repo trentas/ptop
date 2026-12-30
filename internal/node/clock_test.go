@@ -153,6 +153,10 @@ func TestAStepOfTheClockLosesNothing(t *testing.T) {
 			}}); err != nil {
 				t.Fatal(err)
 			}
+			// The two clocks are read one after the other: a record's time is right to
+			// within what comes between, and the windows below leave room for it.
+			const room = time.Millisecond
+			time.Sleep(2 * room)
 			began := c.now()
 			f.recs <- record(bpf.NodeExec, 9)
 			if _, evs := dump(t, r, &pb.DumpRequest{}); len(evs) != 1 {
@@ -180,7 +184,7 @@ func TestAStepOfTheClockLosesNothing(t *testing.T) {
 				want     pb.NodeEventKind
 				whole    bool
 			}{
-				{began, before, pb.NodeEventKind_NODE_EVENT_KIND_EXEC, true},
+				{began.Add(-room), before.Add(room), pb.NodeEventKind_NODE_EVENT_KIND_EXEC, true},
 				// Set back a day, the clock had read it before the recorder.
 				{after, c.now(), pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT, by > 0},
 			} {
