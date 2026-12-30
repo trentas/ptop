@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -426,8 +427,12 @@ func diskSelftestTables(g *grader, axis string, open func(string) *node.Recorder
 	diskSelftestShed(g, axis, func() bool { return do("write %s/storm %d %d", dir, storm, 4096) })
 }
 
-// diskSelftestShed writes without a pause, at three times the budget and more: the disk
-// writes are what has to go, and nothing else with them.
+// diskSelftestShed writes without a pause, past the hard stop of a budget that all the
+// rest is under: the disk writes are what has to go, and nothing else with them.
+//
+// The budget is put between what ptop's own process costs here and that with the
+// programs: a slow host pays more for the first, and with it alone past the hard stop
+// all of them do go. So a shed on such a reading says nothing, and is taken again.
 func diskSelftestShed(g *grader, axis string, write func() bool) {
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -444,44 +449,56 @@ func diskSelftestShed(g *grader, axis string, write func() bool) {
 		}
 	}()
 	defer func() { close(stop); <-done }()
+	defer bpf.NodeDiskFullForSelftest(1 << 30)() // none sampled: the most a page costs
 
-	const what = "a pod that writes too much for the budget costs the disk writes, and nothing else"
-	var saw string
-	for range 3 {
+	const (
+		what = "a pod that writes too much for the budget costs the disk writes, and nothing else"
+		want = "[NODE_EVENT_KIND_DISK_WRITE] NODE_SHED_REASON_HARD_STOP "
+	)
+	var tries string
+	for range 4 {
 		rec, err := node.Start(node.Options{Budget: node.Budget{MaxCPUPct: 1e6, MaxMemoryBytes: 4 << 30, Every: nodeBudgetEvery}})
 		if err != nil {
 			g.broken(axis, "start a recorder with no limit", err)
 			return
 		}
 		time.Sleep(time.Second) // the attach's
-		var cost float64
+		var programs, own float64
 		const readings = 5
 		for range readings {
 			time.Sleep(nodeBudgetEvery)
 			b := rec.Budget()
-			cost += (b.GetProgramsCpuPct() + b.GetPtopCpuPct()) / readings
+			programs += b.GetProgramsCpuPct() / readings
+			own += b.GetPtopCpuPct() / readings
 		}
 		_ = rec.Close()
 
 		var (
-			mu   sync.Mutex
-			read []float64 // up to the first shed, and the one that shed
-			shed bool
+			mu     sync.Mutex
+			read   []float64 // up to the first shed, and the one that shed
+			shed   bool
+			ownNow float64 // ptop's own, in that one
+			at     atomic.Pointer[node.Recorder]
 		)
-		budget := cost / nodeFloodOver
+		// Never under a quarter of the whole, or the burst is spent before the third reading.
+		budget := max(own+programs/2, (own+programs)/2) / nodeHardTimes
 		rec, err = node.Start(node.Options{Budget: node.Budget{MaxCPUPct: budget, MaxMemoryBytes: 4 << 30, Every: nodeBudgetEvery,
 			Reading: func(pct float64, off int) {
 				mu.Lock()
 				defer mu.Unlock()
 				if !shed {
 					read, shed = append(read, pct), off > 0
+					if r := at.Load(); shed && r != nil {
+						ownNow = r.Budget().GetPtopCpuPct()
+					}
 				}
 			}}})
 		if err != nil {
 			g.broken(axis, "start a recorder with a budget", err)
 			return
 		}
-		waitUntil(10*time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return shed })
+		at.Store(rec)
+		waitUntil(5*time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return shed })
 		time.Sleep(nodeHardReadings * nodeBudgetEvery) // what else would go with it
 		h, _, err := nodeDump(rec, &pb.DumpRequest{})
 		_ = rec.Close()
@@ -489,19 +506,19 @@ func diskSelftestShed(g *grader, axis string, write func() bool) {
 			g.broken(axis, "dump", err)
 			return
 		}
-		saw = ""
+		saw := ""
 		for _, s := range h.Sheds {
 			saw += fmt.Sprint(s.Kinds, " ", s.Reason, " ")
 		}
 		mu.Lock()
-		due := hardStopDue(read, budget)
+		due := hardStopDue(read, budget) && ownNow < nodeHardTimes*budget
+		say := fmt.Sprintf("(a budget of %.2f%%; it read %.2f, ptop's own %.2f of the last)", budget, read, ownNow)
 		mu.Unlock()
-		const want = "[NODE_EVENT_KIND_DISK_WRITE] NODE_SHED_REASON_HARD_STOP "
 		if due || saw == want {
-			g.check(axis, what, saw == want, want, saw)
+			g.check(axis, what, saw == want, want, saw+say)
 			return
 		}
-		saw += fmt.Sprintf("(no hard stop was due: a budget of %.2f%%, and it read %.2f)", budget, read)
+		tries += say
 	}
-	g.check(axis, what, false, "a load that holds for three readings", saw)
+	g.check(axis, what, false, "three readings past the hard stop, with ptop's own under it", tries)
 }
