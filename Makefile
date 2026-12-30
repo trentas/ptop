@@ -98,6 +98,7 @@ BPF_SRCS := \
 	internal/bpf/programs/threads.bpf.c \
 	internal/bpf/programs/offcpu.bpf.c \
 	internal/bpf/programs/drops.bpf.c \
+	internal/bpf/programs/dbclient.bpf.c \
 	internal/bpf/programs/dns.bpf.c \
 	internal/bpf/programs/resolver.bpf.c \
 	internal/bpf/programs/startup.bpf.c \

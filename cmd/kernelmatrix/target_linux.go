@@ -133,6 +133,7 @@ func runTarget(peer string) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}()
+	go matrixDB()
 	// A name dialled.
 	go func() {
 		_, port, _ := net.SplitHostPort(peer)
@@ -146,6 +147,35 @@ func runTarget(peer string) {
 	go matrixTLS()
 	fmt.Println("ready")
 	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+// matrixDB asks a server of its own process what a PostgreSQL client asks first, whether
+// it has TLS, and is told no (#230).
+func matrixDB() {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return
+	}
+	ask := []byte{0, 0, 0, 8, 4, 210, 22, 47}
+	go func() {
+		for {
+			if c, err := ln.Accept(); err == nil {
+				if _, err := io.ReadFull(c, make([]byte, len(ask))); err == nil {
+					_, _ = c.Write([]byte("N"))
+				}
+				_, _ = io.Copy(io.Discard, c)
+				_ = c.Close()
+			}
+		}
+	}()
+	for {
+		if c, err := net.Dial("tcp4", ln.Addr().String()); err == nil {
+			_, _ = c.Write(ask)
+			_, _ = c.Read(make([]byte, 1))
+			_ = c.Close()
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // matrixTLS makes TLS handshakes with a server of its own process: a key and a

@@ -112,3 +112,6 @@ var nodeDropBPFObj []byte
 
 //go:embed programs/obj/amd64/drops.bpf.o
 var dropsBPFObj []byte
+
+//go:embed programs/obj/amd64/dbclient.bpf.o
+var dbClientBPFObj []byte

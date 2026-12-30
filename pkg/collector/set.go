@@ -90,6 +90,10 @@ type SetConfig struct {
 	// binary happened to be stripped.
 	Symbols symbol.Options
 
+	// DBPeers is the servers the user says are databases, beside those that are known by
+	// their protocol or their port (#230).
+	DBPeers []DBPeer
+
 	// ListCap is how many entries the CPU profile, the heap snapshot and the
 	// lock list carry per reading. 0 takes DefaultListCap.
 	//
@@ -143,6 +147,7 @@ type Sources struct {
 	OffCPU    string
 	DNS       string
 	Drops     string
+	DBClient  string
 	Resolver  string
 	TLSMeta   string
 	TLSVerify string
@@ -177,6 +182,7 @@ type Set struct {
 	ThreadsEBPF       *ThreadsEBPFCollector
 	OffCPUEBPF        *OffCPUEBPFCollector    // where asleep time went (#228)
 	DropsEBPF         *DropsEBPFCollector     // its packets that the kernel threw away (#232)
+	DBClientEBPF      *DBClientEBPFCollector  // how long its databases take to answer (#230)
 	DNSEBPF           *DNSEBPFCollector       // the queries sent and what became of each (#237)
 	ResolverEBPF      *ResolverEBPFCollector  // the names the target's resolver was asked for (#217)
 	WaitsEBPF         *WaitsEBPFCollector     // the threads blocked right now (#244)
@@ -485,6 +491,14 @@ func NewSet(cfg SetConfig) *Set {
 		startEBPF(SubsystemDrops, c19, func() {
 			s.DropsEBPF = c19
 			s.Sources.Drops = "eBPF"
+		})
+
+		// How long the databases it is a client of take to answer (#230).
+		c20 := NewDBClientEBPFCollector(cfg.DBPeers)
+		c20.SetListCap(cfg.ListCap)
+		startEBPF(SubsystemDBClient, c20, func() {
+			s.DBClientEBPF = c20
+			s.Sources.DBClient = "eBPF"
 		})
 
 		// The DNS queries the target sends and what became of each (#237), at
@@ -986,6 +1000,12 @@ func (s *Set) startCgroup(cfg SetConfig) {
 		s.DropsEBPF = drops
 		s.Sources.Drops = "eBPF"
 	}
+	db := NewDBClientEBPFCollector(cfg.DBPeers)
+	db.SetListCap(cfg.ListCap)
+	if s.startCgroupCollector(SubsystemDBClient, db, cfg) {
+		s.DBClientEBPF = db
+		s.Sources.DBClient = "eBPF"
+	}
 	dns := NewDNSEBPFCollector()
 	dns.names = names
 	dns.SetListCap(cfg.ListCap)
@@ -1154,6 +1174,9 @@ func (s *Set) Stop() {
 	if s.DropsEBPF != nil {
 		s.DropsEBPF.Stop()
 	}
+	if s.DBClientEBPF != nil {
+		s.DBClientEBPF.Stop()
+	}
 	if s.ResolverEBPF != nil {
 		s.ResolverEBPF.Stop()
 	}
@@ -1238,6 +1261,7 @@ func (s *Set) Collectors() []Collector {
 	held(s.FutexEBPF, s.FutexEBPF != nil)
 	held(s.DNSEBPF, s.DNSEBPF != nil)
 	held(s.DropsEBPF, s.DropsEBPF != nil)
+	held(s.DBClientEBPF, s.DBClientEBPF != nil)
 	held(s.ResolverEBPF, s.ResolverEBPF != nil)
 	held(s.StartupEBPF, s.StartupEBPF != nil)
 	held(s.TLSMetaEBPF, s.TLSMetaEBPF != nil)
@@ -1292,6 +1316,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemFutex, s.FutexEBPF, s.FutexEBPF != nil)
 	add(SubsystemDNS, s.DNSEBPF, s.DNSEBPF != nil)
 	add(SubsystemDrops, s.DropsEBPF, s.DropsEBPF != nil)
+	add(SubsystemDBClient, s.DBClientEBPF, s.DBClientEBPF != nil)
 	add(SubsystemResolver, s.ResolverEBPF, s.ResolverEBPF != nil)
 	add(SubsystemStartup, s.StartupEBPF, s.StartupEBPF != nil)
 	add(SubsystemTLSMeta, s.TLSMetaEBPF, s.TLSMetaEBPF != nil)

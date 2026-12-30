@@ -85,6 +85,7 @@ type Config struct {
 
 	// OverheadBudgetPct: see collector.SetConfig.OverheadBudgetPct (#154).
 	OverheadBudgetPct float64
+	DBPeers           []collector.DBPeer // --db-peer (#230)
 
 	// CPUProfHz is the CPU attribution axis's per-CPU sampling rate; see
 	// collector.SetConfig.CPUProfHz. 0 takes the default.
@@ -164,6 +165,9 @@ type ResolverMsg collector.Resolver
 
 // PacketDropsMsg is the target's packets that the kernel threw away (#232).
 type PacketDropsMsg collector.PacketDrops
+
+// DBClientsMsg is how long the target's databases take to answer (#230).
+type DBClientsMsg collector.DBClients
 
 // TLSHandshakesMsg is how the target negotiates TLS, TLSVerificationMsg whether
 // its clients verify the certificate (#215). Both cumulative.
@@ -259,6 +263,7 @@ type Model struct {
 	DNSTrail    trail[collector.DNS]
 	Resolver    *collector.Resolver    // nil: no reading yet
 	PacketDrops *collector.PacketDrops // nil: no reading yet
+	DBClients   *collector.DBClients   // nil: no reading yet
 
 	// F8's other half (#332): view_tls.go.
 	TLSTrail  trail[collector.TLSHandshakes]
@@ -361,6 +366,7 @@ type Model struct {
 	dnsSource       string
 	resolverSource  string
 	dropsSource     string
+	dbClientSource  string
 	tlsMetaSource   string
 	tlsVerifySource string
 	waitsSource     string
@@ -442,7 +448,7 @@ func NewModel(cfg Config) Model {
 		m.ownsFeed = true
 		m.feed = collector.StartFeed(ctx, collector.SetConfig{
 			PID: cfg.PID, NoEBPF: cfg.NoEBPF, TLS: cfg.TLS, TLSMaxBytes: cfg.TLSMaxBytes, TLSClassify: cfg.TLSClassify,
-			Disable: cfg.Disable, HeapSampleBytes: cfg.HeapSampleBytes, OverheadBudgetPct: cfg.OverheadBudgetPct,
+			Disable: cfg.Disable, HeapSampleBytes: cfg.HeapSampleBytes, OverheadBudgetPct: cfg.OverheadBudgetPct, DBPeers: cfg.DBPeers,
 			CPUProfHz: cfg.CPUProfHz,
 			Symbols:   cfg.Symbols,
 		})
@@ -461,6 +467,7 @@ func NewModel(cfg Config) Model {
 	m.dnsSource = m.collectors.Sources.DNS
 	m.resolverSource = m.collectors.Sources.Resolver
 	m.dropsSource = m.collectors.Sources.Drops
+	m.dbClientSource = m.collectors.Sources.DBClient
 	m.tlsMetaSource = m.collectors.Sources.TLSMeta
 	m.tlsVerifySource = m.collectors.Sources.TLSVerify
 	m.waitsSource = m.collectors.Sources.Waits
@@ -850,6 +857,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case PacketDropsMsg:
 		d := collector.PacketDrops(v)
 		m.PacketDrops = &d
+		return m, m.waitBus()
+
+	case DBClientsMsg:
+		d := collector.DBClients(v)
+		m.DBClients = &d
 		return m, m.waitBus()
 
 	case ResolverMsg:
@@ -1833,6 +1845,8 @@ func busMsg(v interface{}) tea.Msg {
 		return DNSMsg(t)
 	case collector.PacketDrops:
 		return PacketDropsMsg(t)
+	case collector.DBClients:
+		return DBClientsMsg(t)
 	case collector.Resolver:
 		return ResolverMsg(t)
 	case collector.TLSHandshakes:
@@ -1989,6 +2003,8 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.modulesSource, m.Modules = "", nil
 	case collector.SubsystemDrops:
 		m.dropsSource, m.PacketDrops = "", nil
+	case collector.SubsystemDBClient:
+		m.dbClientSource, m.DBClients = "", nil
 	case collector.SubsystemResolver:
 		m.resolverSource, m.Resolver = "", nil
 	case collector.SubsystemTLSMeta:

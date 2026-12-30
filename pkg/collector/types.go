@@ -2182,6 +2182,70 @@ type PacketDropPeer struct {
 	Count, Estimated uint64
 }
 
+// DBClients is the databases the target is a client of, and how long each takes to answer,
+// cumulative since the attach (#230). It is of TCP: a database on a Unix socket is in none.
+type DBClients struct {
+	Timestamp        time.Time
+	Peers            []DBClientPeer // the most exchanges first
+	TotalPeers       int
+	OmittedExchanges uint64 // of the servers not listed
+	// LostConnections is those there was no room for, and SkippedRuns the runs of the
+	// probe's programs that the kernel skipped.
+	LostConnections, SkippedRuns uint64
+}
+
+// DBDetectedBy is what told that a server is a database, the surest first.
+type DBDetectedBy uint8
+
+const (
+	DBDetectedByProtocol DBDetectedBy = iota + 1 // the first bytes the target sent it
+	DBDetectedByConfig                           // --db-peer
+	DBDetectedByPort
+)
+
+// DBClientBuckets is how many buckets a histogram of DBClientPeer's has: i counts
+// [2^i, 2^(i+1)) µs, 0 those under 1 too, and the last all above.
+const DBClientBuckets = 32
+
+// DBClientPeer is one server. An exchange is the last send of a request to the first bytes
+// that came for it. What the protocol says of it, as one query being several exchanges, is
+// not known: no byte after a connection's first ones is read.
+type DBClientPeer struct {
+	Address    string
+	Port       uint16
+	Kind       string // "postgresql", "mysql", or as --db-peer has it
+	DetectedBy DBDetectedBy
+
+	Connections uint64
+	// UnprovenConnections were known by the port or by --db-peer alone, and
+	// OlderConnections were in use before the capture, when their first bytes had gone.
+	UnprovenConnections, OlderConnections uint64
+	// Open is the connections there are now, Waiting those with a request out, and
+	// LongestWaitNs how long the one that waits the longest has. None is in Exchanges yet.
+	Open, Waiting int
+	LongestWaitNs uint64
+
+	Exchanges uint64
+	// Answer is until the answer came to this machine: the server's time and the way there
+	// and back. Unread is how long it then lay there before the target read it.
+	AnswerSumNs, UnreadSumNs uint64
+	Answer, Unread           [DBClientBuckets]uint64
+	// Estimated is how many had the two told apart to a tick of the kernel's (1 to 10ms),
+	// and not to a µs.
+	Estimated uint64
+	// Overlapped is the exchanges that had a second send before the answer: several requests
+	// at once, or one in pieces. Early is those of them whose answer had to be to an
+	// earlier send, so several requests were out, and no time is one request's. The first
+	// four of a TLS connection are not judged: they are Setup.
+	Overlapped, Early, Setup uint64
+	Failed                   uint64 // connections that broke with a request out
+	TxBytes, RxBytes         uint64
+	// RTT is the kernel's smoothed round trip, read at an exchange, at most every 100ms of a
+	// connection.
+	RTTSamples, RTTSumUs uint64
+	RTT                  [DBClientBuckets]uint64
+}
+
 // Startup is one start of a program (#243): `ptop -- <command>`, from the
 // command's exec to the first connection a listener of its tree takes, or its
 // exit, or the end of the time allowed. Published once, when the window ends.

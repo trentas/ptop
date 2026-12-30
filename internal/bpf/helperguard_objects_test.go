@@ -40,6 +40,7 @@ var compiledObjects = map[string][]byte{
 	"threads.bpf.o":   threadsBPFObj,
 	"dns.bpf.o":       dnsBPFObj,
 	"drops.bpf.o":     dropsBPFObj,
+	"dbclient.bpf.o":  dbClientBPFObj,
 	"resolver.bpf.o":  resolverBPFObj,
 	"startup.bpf.o":   startupBPFObj,
 	"tlsmeta.bpf.o":   tlsMetaBPFObj,
@@ -63,6 +64,7 @@ var userReadPrograms = map[string][]string{
 	// The same, of any process, behind a lookup of the port (#237).
 	"nodedns.bpf.o": {"handle_node_dns_recv", "handle_node_dns_recv6",
 		"handle_node_dns_send", "handle_node_dns_send6"},
+	"dbclient.bpf.o":  {"handle_db_send"},                                        // the first bytes of a connection, which leave the kernel in no form (#230)
 	"startup.bpf.o":   {"startup_switch", "startup_sys_enter"},                   // a poll's one fd, a send's address (#243)
 	"tlsmeta.bpf.o":   {"handle_tlsmeta_exit"},                                   // a handshake's records (#215)
 	"tlsverify.bpf.o": {"uprobe_go_client_handshake", "uprobe_ssl_do_handshake"}, // a library's setting, and the stack (#215)

@@ -346,6 +346,10 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
 		ev.Payload = &pb.Event_PacketDrops{PacketDrops: toPacketDrops(x)}
+	case collector.DBClients:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_NETWORK
+		ev.Payload = &pb.Event_DbClients{DbClients: toDBClients(x)}
 	case collector.Resolver:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
@@ -695,6 +699,19 @@ func toPacketDrops(x collector.PacketDrops) *pb.PacketDrops {
 				Count: p.Count, Estimated: inPart(p.Count, p.Estimated)})
 		}
 		out.Rows = append(out.Rows, row)
+	}
+	return out
+}
+
+func toDBClients(x collector.DBClients) *pb.DbClients {
+	out := &pb.DbClients{TotalPeers: uint32(x.TotalPeers), OmittedExchanges: x.OmittedExchanges, LostConnections: x.LostConnections, SkippedRuns: x.SkippedRuns}
+	for _, p := range x.Peers {
+		out.Peers = append(out.Peers, &pb.DbClientPeer{Address: p.Address, Port: uint32(p.Port), Kind: p.Kind, DetectedBy: pb.DbDetectedBy(p.DetectedBy),
+			Connections: p.Connections, UnprovenConnections: p.UnprovenConnections, OlderConnections: p.OlderConnections,
+			Open: uint32(p.Open), Waiting: uint32(p.Waiting), LongestWaitNs: p.LongestWaitNs,
+			Exchanges: p.Exchanges, AnswerSumNs: p.AnswerSumNs, Answer: p.Answer[:], UnreadSumNs: p.UnreadSumNs, Unread: p.Unread[:], Estimated: p.Estimated,
+			Pipelined: p.Early > 0, Overlapped: p.Overlapped, Early: p.Early, Setup: p.Setup, Failed: p.Failed, TxBytes: p.TxBytes, RxBytes: p.RxBytes,
+			RttSamples: p.RTTSamples, RttSumUs: p.RTTSumUs, Rtt: p.RTT[:]})
 	}
 	return out
 }

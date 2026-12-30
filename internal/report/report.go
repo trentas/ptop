@@ -105,6 +105,7 @@ type Builder struct {
 	dns     dnsAgg       // #237
 	resolve resolverAgg  // #217
 	drops   dropsAgg     // #232
+	db      dbClientAgg  // #230
 	startup *pb.Startup  // sent once
 	tlsMeta tlsMetaAgg   // #215
 	verify  tlsVerifyAgg // #215
@@ -174,6 +175,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.dns.add(ts, p.Dns)
 	case *pb.Event_PacketDrops:
 		b.drops.add(ts, p.PacketDrops)
+	case *pb.Event_DbClients:
+		b.db.add(ts, p.DbClients)
 	case *pb.Event_Resolver:
 		b.resolve.add(ts, p.Resolver)
 	case *pb.Event_Startup:
@@ -280,6 +283,7 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 		Dns:             b.dns.report(n),
 		Resolver:        b.resolve.report(n),
 		PacketDrops:     b.drops.report(n),
+		DbClients:       b.db.report(n),
 		TlsHandshakes:   b.tlsMeta.report(n),
 		TlsVerification: b.verify.report(n),
 	}
@@ -381,6 +385,8 @@ func (b *Builder) retract(name string) {
 		b.dns = dnsAgg{}
 	case collector.SubsystemDrops:
 		b.drops = dropsAgg{}
+	case collector.SubsystemDBClient:
+		b.db = dbClientAgg{}
 	case collector.SubsystemResolver:
 		b.resolve = resolverAgg{}
 	case collector.SubsystemStartup:
@@ -432,6 +438,8 @@ func payloadProbe(p any) string {
 		return collector.SubsystemDNS
 	case *pb.Event_PacketDrops:
 		return collector.SubsystemDrops
+	case *pb.Event_DbClients:
+		return collector.SubsystemDBClient
 	case *pb.Event_Resolver:
 		return collector.SubsystemResolver
 	case *pb.Event_Startup:

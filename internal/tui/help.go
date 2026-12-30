@@ -191,6 +191,9 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// snapshot. eBPF-only.
 		statusRowProbe("drops", collector.SubsystemDrops, m.dropsSource,
 			"needs eBPF (skb:kfree_skb with a reason, Linux 5.17)"),
+		// How long its databases take to answer (#230): as the packets. eBPF-only.
+		statusRowProbe("dbclient", collector.SubsystemDBClient, m.dbClientSource,
+			"needs eBPF (a kprobe on tcp_sendmsg, BTF)"),
 		// The names asked of the resolver (#217), F8: eBPF-only.
 		statusRowProbe("resolver", collector.SubsystemResolver, m.resolverSource,
 			"needs eBPF (uprobes on libc and Go's dialer)"),
