@@ -64,6 +64,11 @@ because it raised the score without being right. So:
   C compiler is a failure of the case, not a skip: it is the libc lane's only
   grade.
 
+- **A case leaves the process idle.** Whatever a case leaves running is in ptop's
+  own cost for every case after it: a server of `tlsmeta` that never stopped took
+  up to three cores, and `nodedisk` failed for it. The suite looks after each case
+  (`spinning`) and names those that left the process burning CPU. That check found
+  the reader loop in ptop itself (`pipeline.md`).
 - **Wait for readings, not for time.** A collector's reading can be seconds
   late: the futex collector's first one symbolizes its sites, measured at
   0.43s to 6.4s on a busy host, and a 1.2s settle closed the `restart` case's

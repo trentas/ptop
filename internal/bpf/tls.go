@@ -212,7 +212,7 @@ const tlsSocketProg = "handle_enter_tls"
 // once it is done (#216). Returns io.EOF when the tracer is closed.
 func (t *TLSTracer) ReadRaw(rec *ringbuf.Record) error {
 	if t == nil || t.rb == nil {
-		return errors.New("tracer not initialized")
+		return io.EOF // nothing to read, now or later: a reader loops on any other error
 	}
 	for {
 		err := t.rb.ReadInto(rec)
@@ -266,7 +266,7 @@ func (t *TLSTracer) Lost() (TLSLost, error) {
 func (t *TLSTracer) Next() (TLSEventRecord, error) {
 	var ev TLSEventRecord
 	if t == nil || t.rb == nil {
-		return ev, errors.New("tracer not initialized")
+		return ev, io.EOF // nothing to read, now or later: a reader loops on any other error
 	}
 	var rec ringbuf.Record
 	if err := t.ReadRaw(&rec); err != nil {
@@ -286,8 +286,7 @@ func (t *TLSTracer) Close() error {
 		return nil
 	}
 	if t.rb != nil {
-		_ = t.rb.Close()
-		t.rb = nil
+		_ = t.rb.Close() // and kept: its reader may be between two records
 	}
 	for _, l := range t.links {
 		_ = l.Close()

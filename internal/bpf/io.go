@@ -273,7 +273,7 @@ func OpenIOTracer(target Target) (*IOTracer, error) {
 func (t *IOTracer) Next() (IORecord, error) {
 	var r IORecord
 	if t == nil || t.rb == nil {
-		return r, errors.New("tracer not initialized")
+		return r, io.EOF // nothing to read, now or later: a reader loops on any other error
 	}
 	rec, err := t.rb.Read()
 	if err != nil {
@@ -419,7 +419,7 @@ func (t *IOTracer) RetireStat(k IOKey) (IOStat, bool, error) {
 func (t *IOTracer) NextFSEvent() (FSEventRecord, error) {
 	var rec FSEventRecord
 	if t == nil || t.fsrb == nil {
-		return rec, errors.New("tracer not initialized")
+		return rec, io.EOF // nothing to read, now or later: a reader loops on any other error
 	}
 	r, err := t.fsrb.Read()
 	if err != nil {

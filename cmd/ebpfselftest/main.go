@@ -60,11 +60,22 @@ func main() {
 	pid := os.Getpid()
 	fmt.Printf("ptop eBPF self-test — target = self (pid %d)\n\n", pid)
 	g := &grader{}
+	var left []string // the cases after which the process first burned CPU
+	burning := false
 	for _, c := range selected {
 		// Each case opens and closes its own tracers, so one axis's attach
 		// failure cannot leave another reading a tracer it never set up.
 		c.run(g, pid)
+		if spinning() {
+			if !burning {
+				left = append(left, c.name)
+			}
+			burning = true
+		} else {
+			burning = false
+		}
 	}
+	g.check("selftest", "no case leaves this process burning CPU once it is done", len(left) == 0, "none", fmt.Sprint(left))
 	fmt.Printf("\n%s\n", g.summary())
 	if g.failed > 0 {
 		fmt.Fprintln(os.Stderr, "eBPF self-test FAILED")
@@ -116,6 +127,7 @@ func suite() []selfCase {
 		{"hostpace", "a slower machine is not a slower process: the pace is the work's CPU time, and contention does not move it (#273)", checkHostPace},
 		{"net", "socket ownership and bytes, against a peer in another process (#135, #142)", checkNetwork},
 		{"neterrors", "refused connects, resets from a peer in another process, SYN retransmits and the connects closed while still connecting are each counted once, against the target's own sockets; another process's are not; --caps predicts what attaches (#56, #210, #236)", checkNetErrors},
+		{"stopped", "a collector stopped while records keep coming leaves no reader behind", checkStopped},
 		{"connfail", "a connect that timed out, one an ICMP ended and one the target gave up on are told apart; a reset that answered a send after a silence is placed by it, in the peer's histograms beside the sends answered, and one that came while a write was in flight answers it; a reset the target sent carries the kernel's reason, and a burst of them is short only by the runs the probe says the kernel skipped; its listeners' repeated SYN-ACKs are counted, the one listening before the attach too; another process's are not (#236)", checkConnFail},
 		{"tplayout", "every tracepoint program reads its record where this kernel lays it out, checked against the format and the kernel's BTF; a child is named by its pid at its fork; a field planted elsewhere fails a probe that needs it, moves network to its kprobes, leaves lifecycle partial (#210)", checkTracepointLayouts},
 		{"netorigin", "connections the target opened and accepted, idle and busy each way, are told apart on the wire, by origin and by endpoint (#195)", checkNetOrigin},
