@@ -4,8 +4,12 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -100,4 +104,59 @@ func checkCost(g *grader, pid int) {
 	g.check("cost", fmt.Sprintf("estimated cost of a hit against the measured (%.0fns bare, %.0fns probed)", bare, probed),
 		measured > 0 && ratio >= 0.5 && ratio <= 2,
 		fmt.Sprintf("within 2× of %.0fns", measured), fmt.Sprintf("%.0fns (%.2f×)", estimate, ratio))
+
+	checkCalibrationDies(g, pid, heap)
+}
+
+// checkCalibrationDies kills the calibration's process where a trap gone wrong
+// would (#379). The answer is a capture that goes on, and says that it has no
+// trap cost and why.
+func checkCalibrationDies(g *grader, pid int, heap *collector.HeapEBPFCollector) {
+	cost := collector.NewCostCollector(map[string]collector.CostSource{"heap": heap})
+	killed := make(chan int, 1)
+	go func() { killed <- killCalibration(5 * time.Second) }()
+	vals, err := collect(cost, pid, 1200*time.Millisecond, func() {
+		time.Sleep(1200 * time.Millisecond)
+		_ = allocNs()
+	})
+	if err != nil {
+		g.broken("cost", "start the cost collector a second time", err)
+		return
+	}
+	victim := <-killed
+	g.check("cost", "the calibration ran in a process that is not ptop's", victim > 0 && victim != pid, "a child to kill", fmt.Sprintf("pid %d", victim))
+	var last collector.ProbeCost
+	for _, v := range vals {
+		if cc, ok := v.(collector.CaptureCost); ok {
+			for _, p := range cc.Probes {
+				if p.Probe == "heap" && p.Entries > 0 {
+					last = p
+				}
+			}
+		}
+	}
+	g.check("cost", "with the calibration killed, the hits are still counted", last.Entries > 0, "> 0", fmt.Sprint(last.Entries))
+	g.check("cost", "and the estimate says it has no trap cost, and why",
+		last.TrapEntryNs == 0 && strings.Contains(last.Calibration, "not calibrated") && strings.Contains(last.Calibration, "segmentation fault"),
+		"0ns, not calibrated: segmentation fault", fmt.Sprintf("%.0fns, %q", last.TrapEntryNs, last.Calibration))
+}
+
+// killCalibration waits for this process to have the calibration's as a child,
+// and sends it a SIGSEGV. 0 is that none came.
+func killCalibration(limit time.Duration) int {
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(200 * time.Microsecond) {
+		all, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+		for _, path := range all {
+			if cmd, _ := os.ReadFile(path); !strings.HasPrefix(string(cmd), "ptop-calibration") {
+				continue
+			}
+			dir := filepath.Dir(path)
+			child, _ := strconv.Atoi(filepath.Base(dir))
+			status, _ := os.ReadFile(dir + "/status")
+			if strings.Contains(string(status), fmt.Sprintf("\nPPid:\t%d\n", os.Getpid())) && unix.Kill(child, unix.SIGSEGV) == nil {
+				return child
+			}
+		}
+	}
+	return 0
 }

@@ -15,7 +15,7 @@ import (
 
 // probeUprobeMulti answers whether this kernel takes a BPF_TRACE_UPROBE_MULTI
 // link from this process without CAP_SYS_ADMIN (#218), by doing it: an empty
-// program on a function of this process, attached and detached.
+// program on a function no process has mapped, attached and detached.
 //
 // It runs on a thread of its own with CAP_SYS_ADMIN cleared from that thread's
 // effective set, so a root --caps answers for a setcap'd ptop rather than for
@@ -30,7 +30,7 @@ func probeUprobeMulti() error {
 			done <- fmt.Errorf("clear CAP_SYS_ADMIN on the probing thread: %w", err)
 			return
 		}
-		done <- attachUprobeMultiToSelf()
+		done <- attachUprobeMulti()
 	}()
 	return <-done
 }
@@ -45,7 +45,7 @@ func dropSysAdminOnThisThread() error {
 	return unix.Capset(&hdr, &data[0])
 }
 
-func attachUprobeMultiToSelf() error {
+func attachUprobeMulti() error {
 	spec, _, err := loadCollectionSpec(calibBPFObj, "calib")
 	if err != nil {
 		return err
@@ -60,16 +60,17 @@ func attachUprobeMultiToSelf() error {
 		return fmt.Errorf("load a program for the link: %w", err)
 	}
 	defer coll.Close()
-	off, _, err := selfFuncOffset(calibrationTarget)
+	f, err := openCalibFile()
 	if err != nil {
 		return err
 	}
-	ex, err := link.OpenExecutable("/proc/self/exe")
+	defer f.Close()
+	ex, err := link.OpenExecutable(calibPath(f))
 	if err != nil {
-		return fmt.Errorf("open own executable: %w", err)
+		return fmt.Errorf("open an executable to probe: %w", err)
 	}
 	l, err := ex.UprobeMulti(nil, coll.Programs["calib_entry"],
-		&link.UprobeMultiOptions{PID: uint32(os.Getpid()), Addresses: []uint64{off}})
+		&link.UprobeMultiOptions{PID: uint32(os.Getpid()), Addresses: []uint64{calibOffset(false)}})
 	if err != nil {
 		return err
 	}

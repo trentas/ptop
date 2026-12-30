@@ -87,17 +87,29 @@ second:
 - **Program time** is timed there on one hit in 64. Timing every hit would be a
   cost of its own.
 - **The entry trap** is calibrated at startup. `calib.bpf.c`'s empty uprobe goes
-  on a ptop function (found through `.gopclntab`, so a stripped release works),
-  and calls are timed against bare calls, fastest of five rounds. The trap is
-  most of a hit: ~485ns of ~530ns on the reference arm64 VM, ~2µs on CI amd64.
-  Leaving it out reads 0.07× of the real cost.
+  on a function of a process ptop runs for it, and calls are timed against bare
+  calls, fastest of five rounds. The trap is most of a hit: ~485ns of ~530ns on
+  the reference arm64 VM, ~2µs on CI amd64. Leaving it out reads 0.07× of the
+  real cost.
 - **The trap depends on the instruction probed**, so it is calibrated where the
   probe is. x86 kernels run a push themselves and have the CPU step over most
   others, which is a second trap. Moving the Go lane past `mallocgc`'s stack
   check, onto its `push %rbp`, took a hit on CI's amd64 from about 2.2µs to
   0.6µs. The calibration, still on an `inc`, then read 3.6 times the real cost.
-  A probe past the check is calibrated on a ptop function's push
-  (`calibrationBody`), any other as before. On arm64 both are stepped.
+  A probe past the check is calibrated on a push (`calibBodyOff`), any other on
+  an `inc`. On arm64 both are stepped.
+- **In a process of its own (#379).** The probe was on a function of ptop's until
+  it killed ptop, once, on CI's emulated arm64 5.15. The stack said that the
+  first call after the attach had run `ldr x30, [sp], #32` and a `ret` in the
+  place of the probed `add`, or after it: the Go runtime was left with a stack it
+  could not walk. The cause is not known. The same probe hit in 10,800 new
+  processes on that kernel, emulated, and in 289,000 on real arm64 machines (6.8
+  and 7.0) never did it again. So the probe is now on a program of some forty
+  instructions with no Go and no libc in it, run from a memfd (`calibproc.go`).
+  What kills it leaves the capture with no trap cost and the reason, as an attach
+  that fails does. It reads the same: 337 to 417ns against 330 to 389ns in ptop's
+  own function, in 15 runs of each over five kernels. A host that lets nobody run
+  a memfd (`vm.memfd_noexec=2`) has no trap cost, and says so.
 - **Never a uretprobe on Go code, ptop's included.** A uretprobe rewrites the
   return address on the goroutine's stack. A GC that scans the stack meanwhile
   meets a PC in no Go function and dies (SIGSEGV in
@@ -124,7 +136,7 @@ through.
   overhead over the target's own work, `est/(cpu−est)`. It had no value exactly
   when the probe was most of the target's CPU. A calibration a quarter high then
   put the estimate above `cpu`, and the budget never fired.
-- **The calibration times the thread's CPU clock** (`CLOCK_THREAD_CPUTIME_ID`),
+- **The calibration times its thread's CPU clock** (`CLOCK_THREAD_CPUTIME_ID`),
   not wall time. With the allocator competing for 2 CPUs, wall time read the trap
   at 713ns where it was ~500.
 - **The trigger:** three windows above the budget call `Set.detach`. It stops

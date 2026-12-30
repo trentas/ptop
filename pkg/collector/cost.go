@@ -77,7 +77,7 @@ func splitTrampolines(rows []SyscallEvent) ([]SyscallEvent, TrampolineSyscalls) 
 //
 // ProgramNs is measured in the kernel on one hit in 64; the entry trap is
 // calibrated on this host at startup (Calibration says how). TrapReturnNs is 0:
-// timing a uretprobe would mean one on Go code (see bpf.UprobeTrapCost). An
+// it is not calibrated (see bpf.UprobeTrapCost). An
 // estimate, published with its basis, not a measured overhead.
 type ProbeCost struct {
 	Probe                     string
@@ -248,12 +248,12 @@ func (c *CostCollector) calibrate() {
 		return
 	}
 	c.trap = trap
-	where := "on a ptop function"
+	where := "at the start of a function"
 	if goBody {
-		where = "past the stack check of a ptop function, as the probe is"
+		where = "where a Go function is past its stack check, as the probe is"
 	}
-	c.calibration = fmt.Sprintf("entry trap: an empty uprobe "+where+", %d calls, fastest of 5 rounds. "+
-		"The return trap of a uretprobe is not calibrated (a uretprobe on Go code breaks its stack walks), "+
+	c.calibration = fmt.Sprintf("entry trap: an empty uprobe "+where+", in a process ptop runs for it, %d calls, fastest of 5 rounds. "+
+		"The return trap of a uretprobe is not calibrated, "+
 		"so on the libc lane the estimate leaves it out: a floor", trap.Calls)
 }
 
