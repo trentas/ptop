@@ -49,8 +49,8 @@ func (c *ThreadsCollector) Start(pid int) error {
 	return nil
 }
 
-func (c *ThreadsCollector) Stop()                          { close(c.stop) }
-func (c *ThreadsCollector) Subscribe() <-chan interface{}  { return c.ch }
+func (c *ThreadsCollector) Stop()                         { close(c.stop) }
+func (c *ThreadsCollector) Subscribe() <-chan interface{} { return c.ch }
 
 func (c *ThreadsCollector) loop() {
 	t := time.NewTicker(1 * time.Second)

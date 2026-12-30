@@ -604,6 +604,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `tlsverify.bpf.c` — whether the target's TLS clients verify the server's certificate (#215): uprobes on `SSL_do_handshake`, `SSL_get_verify_result` and `SSL_free` of the libssl mapped into it, and on the entry of Go's `crypto/tls.(*Conn).clientHandshake`. Reads the library's setting and samples the stack. Runs beside `tlsmeta`, which finds the socket. The Go lane needs `bpf_task_pt_regs` (5.15). Pid mode only
 - `startup.bpf.c` — a command's start (#243): each thread's time from its fork, at `sched_switch` and `sched_wakeup`, divided at the milestones in the kernel; connects and what became of them; the first connection a listener takes. Needs `bpf_task_pt_regs` (5.15) and the kernel's BTF
 - `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, and of an answer to A or AAAA its records, for the names of connections (#217). Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
+- `drops.bpf.c` — the target's packets that the kernel threw away, and why (#232): `skb:kfree_skb`, with the target's ports and connections learned as it opens them
 - `resolver.bpf.c` — what the target asks its resolver for (#217): `getaddrinfo` of the libc mapped into it, glibc or musl, and the entry of Go's dialer (`net.(*sysDialer).dialSingle`), by uprobes. The names that never go over port 53 (`/etc/hosts`, DNS over TLS, nscd, systemd-resolved) come from here. Pid mode only
 - `futex.bpf.c` — wait/wake → lock graph; `signal:signal_deliver` settles a wait a signal stopped (#164)
 - `memory.bpf.c` — mmap/munmap/brk counters, on `raw_syscalls` (#264). Page faults come from `/proc` (#205)
@@ -688,6 +689,12 @@ query. Reading the addresses of an answer (#217) adds 0.2-0.5µs to a query, and
 2.3µs a call to `getaddrinfo`, 3µs when it returns 40 addresses, and 1.6µs an
 address a Go program dials for a name. Nothing else the target does pays
 anything. `--disable resolver` drops it.
+
+**The drops probe (#232) costs per packet the kernel lets go of,** anywhere on
+the machine, and per socket opened. Measured
+([`2026-12-30-x86_64-drops-cost.txt`](bench/results/2026-12-30-x86_64-drops-cost.txt)):
+~230ns a packet, 61ns in a flood, where one in 16 is counted, and 0.6-0.9µs a
+connection opened and accepted. `--disable drops` drops it.
 
 **The tlsmeta probe (#215) costs per handshake, and little per connection.**
 Measured
@@ -1200,6 +1207,7 @@ envelope):
 | `NETWORK` | `TlsHandshakes` | the TLS handshakes the target made and answered, by role, peer (a caller only by the listener's port), server name, version, cipher suite, group, resumption and outcome: negotiated, alert (which, and who sent it), closed, unanswered or unread; the certificate's key type and size and the signature scheme before TLS 1.3; the connections met past their handshake; the HTTP requests sent in the clear. Never a certificate, a session id or a byte of application data (cumulative, every second) (#215) |
 | `NETWORK` | `TlsVerification` | the handshakes the target began as a client, by library, whether it verifies the certificate, whether the program checks it itself, peer and server name; of those that take any certificate or check it themselves, the functions that began them, with their stacks; and the handshakes no watched call began (`not_read`) (cumulative, every second) (#215) |
 | `NETWORK` | `Dns` | the DNS queries sent, by resolver, type and what became of each: answered, no data, no such name, SERVFAIL, REFUSED, truncated, timed out (5s), or failed at the socket, with a latency histogram; the names that failed, by kind; the queries sent again and how long after; a search list's misses told from failures; what is not observed (DNS over TLS); the names asked for, and per registered domain the new ones, their length and entropy (#217). Never an address that was answered (cumulative, every second) (#237) |
+| `NETWORK` | `PacketDrops` | the target's TCP and UDP packets that the kernel threw away, by its own reason (`netfilter_drop`, `no_socket`, `socket_rcvbuff`), the function that did it, sent or received, and the other ends that had the most; those let go of with no cause given are apart (`freed`), and so are those of nobody known in its network namespace (`UNATTRIBUTED`). From Linux 5.17 (cumulative, every second) (#232) |
 | `NETWORK` | `Resolver` | what the target asked its resolver for, whatever answered: the calls to `getaddrinfo` (glibc, musl), the time in them and their failures by code (`EAI_NONAME`…); the names a Go program dialled; the names, most asked first. Never an address that was given (cumulative, every second, pid mode) (#217) |
 | `IO` | `FSEvent` | filesystem semantics: permission denials, deletes, renames (real paths) |
 | `IO` | `ConfigReads` | the target's ConfigMap, Secret and projected volumes, found from its mount table: each key's opens since the attach, the kubelet's replacements of each volume (seen by polling `..data`, so placed in an interval), and per key whether its last open got the current payload, told by the inode; sub-path mounts flagged, never a file's content (a snapshot, every second, pid mode) (#245) |

@@ -5,7 +5,8 @@ package collector
 import "testing"
 
 // Stat actually collected from a bash shell on Linux:
-//   pid=12345 comm=(bash) state=S ppid=12340 ... utime=42 stime=18 ... minflt=1234 ... majflt=5
+//
+//	pid=12345 comm=(bash) state=S ppid=12340 ... utime=42 stime=18 ... minflt=1234 ... majflt=5
 const sampleStat = `12345 (bash) S 12340 12345 12345 34816 12345 4194304 1234 0 5 0 42 18 0 0 20 0 1 0 88888 8454144 1024 18446744073709551615 1 1 0 0 0 0 0 0 65536 1 0 0 17 2 0 0 0 0 0 0 0 0 0 0 0 0 0`
 
 // Stat with parens inside comm — real case for programs like "((sd-pam))":

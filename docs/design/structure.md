@@ -65,6 +65,8 @@ ptop/
 │   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214); exits, signals, OOM kills, replaced volumes (#245), failed connections counted by interval (#234), what a ceiling (#231) or a full disk (#240) refused
 │   │   │   ├── nodesyscall.bpf.c  node mode's failed syscalls: raw_syscalls/sys_exit alone, the arguments from the saved registers (#242)
 │   │   │   ├── nodedisk.bpf.c     node mode's disk writes: pages that turn dirty, by cgroup and file; the place a path names (#240)
+│   │   │   ├── drop.bpf.h         a dropped packet's kind, addresses and sampling: drops and nodedrop (#232)
+│   │   │   ├── drops.bpf.c        the target's dropped packets: its ports and connections as it opens them, and tp_btf on kfree_skb (#232)
 │   │   │   ├── nodedrop.bpf.c     node mode's dropped packets, by reason, place and owner; tp_btf on kfree_skb (#232)
 │   │   │   ├── syscallerr.bpf.h   which calls act on an fd, and which returns are failures: syscalls and nodesyscall (#242)
 │   │   │   ├── nodedns.bpf.c      node mode's DNS: fentry/fexit on the four UDP functions; the port is the filter; sampled past 1,000 queries a second (#237)
@@ -141,6 +143,8 @@ ptop/
 │   │   ├── nodesyscall_spec.go    the counts' key (build-tag-free)
 │   │   ├── nodedisk.go            its disk writes: a collection of its own, read in batches (#240)
 │   │   ├── nodedisk_spec.go       the counts' key and names (build-tag-free)
+│   │   ├── drops.go               the target's dropped packets: seeded from /proc, read as rows (#232)
+│   │   ├── drops_spec.go          its keys (build-tag-free)
 │   │   ├── nodedrop.go            its dropped packets: a collection of its own, read in batches (#232)
 │   │   ├── nodedrop_spec.go       the counts' key, the reasons by the kernel's BTF, the functions' names (build-tag-free)
 │   │   ├── runtime.go             what another process's programs have run for: a capture's cost (#235)
@@ -286,6 +290,9 @@ ptop/
 │       ├── tlsclassify_ebpf.go    --tls-classify: the reader, a reading every second
 │       ├── dns.go                 queries matched with their answers, re-asks, a search list's misses (build-tag-free, #237)
 │       ├── dns_ebpf.go            DNS every second
+│       ├── drops.go               the target's dropped packets by reason and other end (build-tag-free, #232)
+│       ├── drops_ebpf.go          PacketDrops every second
+│       ├── drops_seed_linux.go    the sockets and addresses the target already has
 │       ├── resolver.go            the resolver's calls counted; a host told from an address; the search domains (build-tag-free, #217)
 │       ├── resolver_ebpf.go       Resolver every second
 │       ├── connnames.go           which name a connection's peer was resolved from, and what is known of it; an answer's records parsed (build-tag-free, #217)

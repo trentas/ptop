@@ -58,6 +58,8 @@ type AttachKind string
 
 const (
 	AttachKindKprobe AttachKind = "kprobe"
+	// AttachKindKretprobe is at a function's return, SEC("kretprobe/<function>").
+	AttachKindKretprobe AttachKind = "kretprobe"
 	// AttachKindFentry and AttachKindFexit are trampolines at a function's entry
 	// and return, SEC("fentry/<function>"). They see what a kprobe there would,
 	// and miss what it would.
@@ -74,7 +76,7 @@ const (
 // atFunction reports whether the kind hooks a kernel function, whose inlined
 // call sites and clones it does not see.
 func (k AttachKind) atFunction() bool {
-	return k == AttachKindKprobe || k == AttachKindFentry || k == AttachKindFexit
+	return k == AttachKindKprobe || k == AttachKindKretprobe || k == AttachKindFentry || k == AttachKindFexit
 }
 
 // argKind is what a program assumes an argument is.
@@ -224,6 +226,18 @@ var attachPoints = []attachPoint{
 			{Index: 0, Name: "sk", Kind: argSockPtr},
 			{Index: 1, Name: "copied", Kind: argInt},
 		}},
+	{Collector: "drops", Kind: AttachKindRawTP, Group: "skb", Name: "kfree_skb", Program: "handle_drops", Required: true,
+		Args: []argWant{{Index: 0, Name: "skb", Kind: argSkbPtr}, {Index: 2, Name: "reason", Kind: argInt}, {Index: 3, Name: "rx_sk", Kind: argSockPtr, Optional: true}}},
+	{Collector: "drops", Kind: AttachKindKprobe, Name: "tcp_connect", Program: "handle_drops_connect",
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}}},
+	{Collector: "drops", Kind: AttachKindKprobe, Name: "security_sock_graft", Program: "handle_drops_accept",
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}}},
+	{Collector: "drops", Kind: AttachKindKprobe, Name: "inet_csk_listen_start", Program: "handle_drops_listen",
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}}},
+	{Collector: "drops", Kind: AttachKindKretprobe, Name: "inet_csk_listen_start", Program: "handle_drops_listening"},
+	{Collector: "drops", Kind: AttachKindKprobe, Name: "udp_lib_get_port", Program: "handle_drops_bind",
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 1, Name: "snum", Kind: argInt}}},
+	{Collector: "drops", Kind: AttachKindKretprobe, Name: "udp_lib_get_port", Program: "handle_drops_bound"},
 	{Collector: "node", Kind: AttachKindKprobe, Name: "commit_creds", Program: "handle_node_cred",
 		Lane: nodeLaneName,
 		Args: []argWant{{Index: 0, Name: "new", Kind: argCredPtr}}},
@@ -535,7 +549,7 @@ func (v kernelView) check(ap attachPoint) AttachVerdict {
 // or why there is none to check against.
 func (v kernelView) prototype(ap attachPoint) ([]btf.FuncParam, string) {
 	switch ap.Kind {
-	case AttachKindKprobe, AttachKindFentry, AttachKindFexit:
+	case AttachKindKprobe, AttachKindKretprobe, AttachKindFentry, AttachKindFexit:
 		types, err := v.btf.AnyTypesByName(ap.Name)
 		if err != nil && !errors.Is(err, btf.ErrNotFound) {
 			return nil, fmt.Sprintf("its prototype could not be read from the kernel's BTF: %v", err)

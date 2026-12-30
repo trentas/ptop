@@ -376,7 +376,7 @@ func TestAttachPointsMatchPrograms(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no BPF programs found: %v", err)
 	}
-	re := regexp.MustCompile(`SEC\("(kprobe|kretprobe|tp_btf|fentry|fexit)/([A-Za-z0-9_]+)"\)\s*\n\s*int\s+(?:BPF_KPROBE\(|BPF_PROG\()?([A-Za-z0-9_]+)`)
+	re := regexp.MustCompile(`SEC\("(kprobe|kretprobe|tp_btf|fentry|fexit)/([A-Za-z0-9_]+)"\)\s*\n\s*int\s+(?:BPF_KPROBE\(|BPF_KRETPROBE\(|BPF_PROG\()?([A-Za-z0-9_]+)`)
 	seen := map[string]bool{}
 	for _, f := range files {
 		src, err := os.ReadFile(f)

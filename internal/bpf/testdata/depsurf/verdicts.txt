@@ -19,16 +19,23 @@ kprobe     d_move                      node       used   partial: a call site in
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_settimeofday64           node       used   partial: callers of do_settimeofday64.part.0 never reach it; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     early_drop                  node       used   refused: nf_conntrack is not loaded
+kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -86,16 +93,20 @@ dwarf      d_move                      inlined: No; inlined into []; symbols [d_
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64.part.0 do_settimeofday64]
 dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      inet_csk_listen_start       inlined: No; inlined into []; symbols [inet_csk_listen_start]
 dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write]
 dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork pids_can_fork.cold]
+dwarf      security_sock_graft         inlined: No; inlined into []; symbols [security_sock_graft]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request]
+dwarf      tcp_connect                 inlined: No; inlined into []; symbols [tcp_connect]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock]
 dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock]
+dwarf      udp_lib_get_port            inlined: No; inlined into []; symbols [udp_lib_get_port]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg]
@@ -122,16 +133,23 @@ kprobe     d_move                      node       used   partial: a call site in
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_settimeofday64           node       used   partial: callers of do_settimeofday64.part.0 never reach it; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     early_drop                  node       used   refused: nf_conntrack is not loaded
+kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -189,16 +207,20 @@ dwarf      d_move                      inlined: No; inlined into []; symbols [d_
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64.part.0 do_settimeofday64]
 dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      inet_csk_listen_start       inlined: No; inlined into []; symbols [inet_csk_listen_start]
 dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write]
 dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork pids_can_fork.cold]
+dwarf      security_sock_graft         inlined: No; inlined into []; symbols [security_sock_graft]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request]
+dwarf      tcp_connect                 inlined: No; inlined into []; symbols [tcp_connect]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock]
 dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock]
+dwarf      udp_lib_get_port            inlined: No; inlined into []; symbols [udp_lib_get_port]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg]
@@ -225,16 +247,23 @@ kprobe     d_move                      node       used   partial: a call site in
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_settimeofday64           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     early_drop                  node       used   refused: nf_conntrack is not loaded
+kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -292,16 +321,20 @@ dwarf      d_move                      inlined: No; inlined into []; symbols [d_
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64]
 dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      inet_csk_listen_start       inlined: No; inlined into []; symbols [inet_csk_listen_start]
 dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write]
 dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork pids_can_fork.cold]
+dwarf      security_sock_graft         inlined: No; inlined into []; symbols [security_sock_graft]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request]
+dwarf      tcp_connect                 inlined: No; inlined into []; symbols [tcp_connect]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock]
 dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock]
+dwarf      udp_lib_get_port            inlined: No; inlined into []; symbols [udp_lib_get_port]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg]
@@ -328,16 +361,23 @@ kprobe     d_move                      node       used   partial: a call site in
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_settimeofday64           node       used   partial: callers of do_settimeofday64.part.0 never reach it; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     early_drop                  node       used   refused: nf_conntrack is not loaded
+kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -395,16 +435,20 @@ dwarf      d_move                      inlined: No; inlined into []; symbols [d_
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: Selective; inlined into []; symbols [do_settimeofday64.part.0 do_settimeofday64.part.0.cold do_settimeofday64]
 dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      inet_csk_listen_start       inlined: No; inlined into []; symbols [inet_csk_listen_start]
 dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write.cold iter_file_splice_write]
 dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork pids_can_fork.cold]
+dwarf      security_sock_graft         inlined: No; inlined into []; symbols [security_sock_graft]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
+dwarf      tcp_connect                 inlined: No; inlined into []; symbols [tcp_connect.cold tcp_connect]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset tcp_v4_send_reset.cold]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock.cold tcp_v4_syn_recv_sock]
 dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset tcp_v6_send_reset.cold]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock tcp_v6_syn_recv_sock.cold]
+dwarf      udp_lib_get_port            inlined: No; inlined into []; symbols [udp_lib_get_port.cold udp_lib_get_port]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
@@ -431,16 +475,23 @@ kprobe     d_move                      node       used   partial: a call site in
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_settimeofday64           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     early_drop                  node       used   refused: nf_conntrack is not loaded
+kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -498,16 +549,20 @@ dwarf      d_move                      inlined: No; inlined into []; symbols [d_
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
 dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      inet_csk_listen_start       inlined: No; inlined into []; symbols [inet_csk_listen_start]
 dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write.cold iter_file_splice_write]
 dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork pids_can_fork.cold]
+dwarf      security_sock_graft         inlined: No; inlined into []; symbols [security_sock_graft]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
+dwarf      tcp_connect                 inlined: No; inlined into []; symbols [tcp_connect.cold tcp_connect]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset tcp_v4_send_reset.cold]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock.cold tcp_v4_syn_recv_sock]
 dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset tcp_v6_send_reset.cold]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock tcp_v6_syn_recv_sock.cold]
+dwarf      udp_lib_get_port            inlined: No; inlined into []; symbols [udp_lib_get_port.cold udp_lib_get_port]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg.cold udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
@@ -534,16 +589,23 @@ kprobe     d_move                      node       used   partial: a call site in
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_settimeofday64           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     early_drop                  node       used   refused: nf_conntrack is not loaded
+kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -601,16 +663,20 @@ dwarf      d_move                      inlined: No; inlined into []; symbols [d_
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
 dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      inet_csk_listen_start       inlined: No; inlined into []; symbols [inet_csk_listen_start]
 dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write.cold iter_file_splice_write]
 dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork]
+dwarf      security_sock_graft         inlined: No; inlined into []; symbols [security_sock_graft]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
+dwarf      tcp_connect                 inlined: No; inlined into []; symbols [tcp_connect.cold tcp_connect]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset tcp_v4_send_reset.cold]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock.cold tcp_v4_syn_recv_sock]
 dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset tcp_v6_send_reset.cold]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock tcp_v6_syn_recv_sock.cold]
+dwarf      udp_lib_get_port            inlined: No; inlined into []; symbols [udp_lib_get_port.cold udp_lib_get_port]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
@@ -637,16 +703,23 @@ kprobe     d_move                      node       used   partial: a call site in
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_settimeofday64           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     early_drop                  node       used   refused: nf_conntrack is not loaded
+kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -704,16 +777,20 @@ dwarf      d_move                      inlined: No; inlined into []; symbols [d_
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
 dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      inet_csk_listen_start       inlined: No; inlined into []; symbols [inet_csk_listen_start]
 dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write.cold iter_file_splice_write]
 dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork]
+dwarf      security_sock_graft         inlined: No; inlined into []; symbols [security_sock_graft]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
+dwarf      tcp_connect                 inlined: No; inlined into []; symbols [tcp_connect.cold tcp_connect]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset tcp_v4_send_reset.cold]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock.cold tcp_v4_syn_recv_sock]
 dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset tcp_v6_send_reset.cold]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock tcp_v6_syn_recv_sock.cold]
+dwarf      udp_lib_get_port            inlined: No; inlined into []; symbols [udp_lib_get_port.cold udp_lib_get_port]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]
@@ -740,16 +817,23 @@ kprobe     d_move                      node       used   partial: a call site in
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_settimeofday64           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     early_drop                  node       used   refused: nf_conntrack is not loaded
+kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
+tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -807,16 +891,20 @@ dwarf      d_move                      inlined: No; inlined into []; symbols [d_
 dwarf      do_adjtimex                 inlined: No; inlined into []; symbols [do_adjtimex]
 dwarf      do_settimeofday64           inlined: No; inlined into []; symbols [do_settimeofday64.cold do_settimeofday64]
 dwarf      file_write_and_wait_range   inlined: No; inlined into []; symbols [file_write_and_wait_range]
+dwarf      inet_csk_listen_start       inlined: No; inlined into []; symbols [inet_csk_listen_start]
 dwarf      iter_file_splice_write      inlined: No; inlined into []; symbols [iter_file_splice_write.cold iter_file_splice_write]
 dwarf      path_openat                 inlined: No; inlined into []; symbols [path_openat]
 dwarf      pids_can_fork               inlined: No; inlined into []; symbols [pids_can_fork]
+dwarf      security_sock_graft         inlined: No; inlined into []; symbols [security_sock_graft]
 dwarf      tcp_cleanup_rbuf            inlined: No; inlined into []; symbols [tcp_cleanup_rbuf]
 dwarf      tcp_conn_request            inlined: No; inlined into []; symbols [tcp_conn_request.cold tcp_conn_request]
+dwarf      tcp_connect                 inlined: No; inlined into []; symbols [tcp_connect.cold tcp_connect]
 dwarf      tcp_sendmsg                 inlined: No; inlined into []; symbols [tcp_sendmsg]
 dwarf      tcp_v4_send_reset           inlined: No; inlined into []; symbols [tcp_v4_send_reset tcp_v4_send_reset.cold]
 dwarf      tcp_v4_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v4_syn_recv_sock.cold tcp_v4_syn_recv_sock]
 dwarf      tcp_v6_send_reset           inlined: No; inlined into []; symbols [tcp_v6_send_reset tcp_v6_send_reset.cold]
 dwarf      tcp_v6_syn_recv_sock        inlined: No; inlined into []; symbols [tcp_v6_syn_recv_sock tcp_v6_syn_recv_sock.cold]
+dwarf      udp_lib_get_port            inlined: No; inlined into []; symbols [udp_lib_get_port.cold udp_lib_get_port]
 dwarf      udp_recvmsg                 inlined: No; inlined into []; symbols [udp_recvmsg.cold udp_recvmsg]
 dwarf      udp_sendmsg                 inlined: No; inlined into []; symbols [udp_sendmsg]
 dwarf      udpv6_recvmsg               inlined: No; inlined into []; symbols [udpv6_recvmsg.cold udpv6_recvmsg]

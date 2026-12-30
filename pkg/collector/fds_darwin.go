@@ -64,8 +64,8 @@ func (c *FDCollector) Start(pid int) error {
 	return nil
 }
 
-func (c *FDCollector) Stop()                          { close(c.stop) }
-func (c *FDCollector) Subscribe() <-chan interface{}  { return c.ch }
+func (c *FDCollector) Stop()                         { close(c.stop) }
+func (c *FDCollector) Subscribe() <-chan interface{} { return c.ch }
 
 func (c *FDCollector) loop() {
 	ticker := time.NewTicker(500 * time.Millisecond)

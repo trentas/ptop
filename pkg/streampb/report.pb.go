@@ -179,8 +179,11 @@ type CaptureReport struct {
 	// Whether the TLS clients of the window verified who answered (#215). Absent when
 	// the tlsverify probe did not run: 0 unchecked in it is a measurement.
 	TlsVerification *TlsVerificationReport `protobuf:"bytes,31,opt,name=tls_verification,json=tlsVerification,proto3" json:"tls_verification,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The target's packets that the kernel threw away in the window (#232). Absent when the
+	// drops probe did not run: no row in it is a measurement.
+	PacketDrops   *PacketDropsReport `protobuf:"bytes,32,opt,name=packet_drops,json=packetDrops,proto3" json:"packet_drops,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CaptureReport) Reset() {
@@ -426,6 +429,13 @@ func (x *CaptureReport) GetTlsHandshakes() *TlsHandshakesReport {
 func (x *CaptureReport) GetTlsVerification() *TlsVerificationReport {
 	if x != nil {
 		return x.TlsVerification
+	}
+	return nil
+}
+
+func (x *CaptureReport) GetPacketDrops() *PacketDropsReport {
+	if x != nil {
+		return x.PacketDrops
 	}
 	return nil
 }
@@ -2278,6 +2288,79 @@ func (x *DnsReport) GetTruncatedReadings() uint32 {
 	return 0
 }
 
+// PacketDropsReport is the packets the kernel threw away over the window (#232): the last
+// reading less the first.
+type PacketDropsReport struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Readings uint32                 `protobuf:"varint,1,opt,name=readings,proto3" json:"readings,omitempty"`
+	SpanMs   uint64                 `protobuf:"varint,2,opt,name=span_ms,json=spanMs,proto3" json:"span_ms,omitempty"`
+	// Every count as PacketDrops has it, over the span.
+	Drops *PacketDrops `protobuf:"bytes,3,opt,name=drops,proto3" json:"drops,omitempty"`
+	// Readings whose peers the collector had already cut. While 0, every peer's count is
+	// exact.
+	TruncatedReadings uint32 `protobuf:"varint,4,opt,name=truncated_readings,json=truncatedReadings,proto3" json:"truncated_readings,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *PacketDropsReport) Reset() {
+	*x = PacketDropsReport{}
+	mi := &file_report_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PacketDropsReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PacketDropsReport) ProtoMessage() {}
+
+func (x *PacketDropsReport) ProtoReflect() protoreflect.Message {
+	mi := &file_report_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PacketDropsReport.ProtoReflect.Descriptor instead.
+func (*PacketDropsReport) Descriptor() ([]byte, []int) {
+	return file_report_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *PacketDropsReport) GetReadings() uint32 {
+	if x != nil {
+		return x.Readings
+	}
+	return 0
+}
+
+func (x *PacketDropsReport) GetSpanMs() uint64 {
+	if x != nil {
+		return x.SpanMs
+	}
+	return 0
+}
+
+func (x *PacketDropsReport) GetDrops() *PacketDrops {
+	if x != nil {
+		return x.Drops
+	}
+	return nil
+}
+
+func (x *PacketDropsReport) GetTruncatedReadings() uint32 {
+	if x != nil {
+		return x.TruncatedReadings
+	}
+	return 0
+}
+
 // ResolverReport is the resolver's calls of the span (#217): the last reading
 // less the first. The names are cut at the report's top-N.
 type ResolverReport struct {
@@ -2294,7 +2377,7 @@ type ResolverReport struct {
 
 func (x *ResolverReport) Reset() {
 	*x = ResolverReport{}
-	mi := &file_report_proto_msgTypes[21]
+	mi := &file_report_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2306,7 +2389,7 @@ func (x *ResolverReport) String() string {
 func (*ResolverReport) ProtoMessage() {}
 
 func (x *ResolverReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[21]
+	mi := &file_report_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2319,7 +2402,7 @@ func (x *ResolverReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolverReport.ProtoReflect.Descriptor instead.
 func (*ResolverReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{21}
+	return file_report_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ResolverReport) GetReadings() uint32 {
@@ -2366,7 +2449,7 @@ type OffCpuReasonSummary struct {
 
 func (x *OffCpuReasonSummary) Reset() {
 	*x = OffCpuReasonSummary{}
-	mi := &file_report_proto_msgTypes[22]
+	mi := &file_report_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2378,7 +2461,7 @@ func (x *OffCpuReasonSummary) String() string {
 func (*OffCpuReasonSummary) ProtoMessage() {}
 
 func (x *OffCpuReasonSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[22]
+	mi := &file_report_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2391,7 +2474,7 @@ func (x *OffCpuReasonSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OffCpuReasonSummary.ProtoReflect.Descriptor instead.
 func (*OffCpuReasonSummary) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{22}
+	return file_report_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *OffCpuReasonSummary) GetReason() OffCpuReason {
@@ -2445,7 +2528,7 @@ type ThreadSummary struct {
 
 func (x *ThreadSummary) Reset() {
 	*x = ThreadSummary{}
-	mi := &file_report_proto_msgTypes[23]
+	mi := &file_report_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2457,7 +2540,7 @@ func (x *ThreadSummary) String() string {
 func (*ThreadSummary) ProtoMessage() {}
 
 func (x *ThreadSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[23]
+	mi := &file_report_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2470,7 +2553,7 @@ func (x *ThreadSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThreadSummary.ProtoReflect.Descriptor instead.
 func (*ThreadSummary) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{23}
+	return file_report_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ThreadSummary) GetTid() int32 {
@@ -2562,7 +2645,7 @@ type MemoryReport struct {
 
 func (x *MemoryReport) Reset() {
 	*x = MemoryReport{}
-	mi := &file_report_proto_msgTypes[24]
+	mi := &file_report_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2574,7 +2657,7 @@ func (x *MemoryReport) String() string {
 func (*MemoryReport) ProtoMessage() {}
 
 func (x *MemoryReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[24]
+	mi := &file_report_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2587,7 +2670,7 @@ func (x *MemoryReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MemoryReport.ProtoReflect.Descriptor instead.
 func (*MemoryReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{24}
+	return file_report_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *MemoryReport) GetReadings() uint32 {
@@ -2681,7 +2764,7 @@ type HeapReport struct {
 
 func (x *HeapReport) Reset() {
 	*x = HeapReport{}
-	mi := &file_report_proto_msgTypes[25]
+	mi := &file_report_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2693,7 +2776,7 @@ func (x *HeapReport) String() string {
 func (*HeapReport) ProtoMessage() {}
 
 func (x *HeapReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[25]
+	mi := &file_report_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2706,7 +2789,7 @@ func (x *HeapReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeapReport.ProtoReflect.Descriptor instead.
 func (*HeapReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{25}
+	return file_report_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *HeapReport) GetLane() string {
@@ -2836,7 +2919,7 @@ type SyscallsReport struct {
 
 func (x *SyscallsReport) Reset() {
 	*x = SyscallsReport{}
-	mi := &file_report_proto_msgTypes[26]
+	mi := &file_report_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2848,7 +2931,7 @@ func (x *SyscallsReport) String() string {
 func (*SyscallsReport) ProtoMessage() {}
 
 func (x *SyscallsReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[26]
+	mi := &file_report_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2861,7 +2944,7 @@ func (x *SyscallsReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyscallsReport.ProtoReflect.Descriptor instead.
 func (*SyscallsReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{26}
+	return file_report_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SyscallsReport) GetReadings() uint32 {
@@ -2961,7 +3044,7 @@ type SyscallErrorsReport struct {
 
 func (x *SyscallErrorsReport) Reset() {
 	*x = SyscallErrorsReport{}
-	mi := &file_report_proto_msgTypes[27]
+	mi := &file_report_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2973,7 +3056,7 @@ func (x *SyscallErrorsReport) String() string {
 func (*SyscallErrorsReport) ProtoMessage() {}
 
 func (x *SyscallErrorsReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[27]
+	mi := &file_report_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2986,7 +3069,7 @@ func (x *SyscallErrorsReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyscallErrorsReport.ProtoReflect.Descriptor instead.
 func (*SyscallErrorsReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{27}
+	return file_report_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SyscallErrorsReport) GetExpectedTableVersion() uint32 {
@@ -3090,7 +3173,7 @@ type IoReport struct {
 
 func (x *IoReport) Reset() {
 	*x = IoReport{}
-	mi := &file_report_proto_msgTypes[28]
+	mi := &file_report_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3102,7 +3185,7 @@ func (x *IoReport) String() string {
 func (*IoReport) ProtoMessage() {}
 
 func (x *IoReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[28]
+	mi := &file_report_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3115,7 +3198,7 @@ func (x *IoReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IoReport.ProtoReflect.Descriptor instead.
 func (*IoReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{28}
+	return file_report_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *IoReport) GetReadings() uint32 {
@@ -3233,7 +3316,7 @@ type IoFile struct {
 
 func (x *IoFile) Reset() {
 	*x = IoFile{}
-	mi := &file_report_proto_msgTypes[29]
+	mi := &file_report_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3245,7 +3328,7 @@ func (x *IoFile) String() string {
 func (*IoFile) ProtoMessage() {}
 
 func (x *IoFile) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[29]
+	mi := &file_report_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3258,7 +3341,7 @@ func (x *IoFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IoFile.ProtoReflect.Descriptor instead.
 func (*IoFile) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{29}
+	return file_report_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *IoFile) GetPath() string {
@@ -3319,7 +3402,7 @@ type FsEventsReport struct {
 
 func (x *FsEventsReport) Reset() {
 	*x = FsEventsReport{}
-	mi := &file_report_proto_msgTypes[30]
+	mi := &file_report_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3331,7 +3414,7 @@ func (x *FsEventsReport) String() string {
 func (*FsEventsReport) ProtoMessage() {}
 
 func (x *FsEventsReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[30]
+	mi := &file_report_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3344,7 +3427,7 @@ func (x *FsEventsReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FsEventsReport.ProtoReflect.Descriptor instead.
 func (*FsEventsReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{30}
+	return file_report_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *FsEventsReport) GetTotal() uint64 {
@@ -3403,7 +3486,7 @@ type FsEventCount struct {
 
 func (x *FsEventCount) Reset() {
 	*x = FsEventCount{}
-	mi := &file_report_proto_msgTypes[31]
+	mi := &file_report_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3415,7 +3498,7 @@ func (x *FsEventCount) String() string {
 func (*FsEventCount) ProtoMessage() {}
 
 func (x *FsEventCount) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[31]
+	mi := &file_report_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3428,7 +3511,7 @@ func (x *FsEventCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FsEventCount.ProtoReflect.Descriptor instead.
 func (*FsEventCount) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{31}
+	return file_report_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *FsEventCount) GetOp() string {
@@ -3533,7 +3616,7 @@ type NetworkReport struct {
 
 func (x *NetworkReport) Reset() {
 	*x = NetworkReport{}
-	mi := &file_report_proto_msgTypes[32]
+	mi := &file_report_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3545,7 +3628,7 @@ func (x *NetworkReport) String() string {
 func (*NetworkReport) ProtoMessage() {}
 
 func (x *NetworkReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[32]
+	mi := &file_report_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3558,7 +3641,7 @@ func (x *NetworkReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkReport.ProtoReflect.Descriptor instead.
 func (*NetworkReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{32}
+	return file_report_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *NetworkReport) GetReadings() uint32 {
@@ -3771,7 +3854,7 @@ type PeerHealthReport struct {
 
 func (x *PeerHealthReport) Reset() {
 	*x = PeerHealthReport{}
-	mi := &file_report_proto_msgTypes[33]
+	mi := &file_report_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3783,7 +3866,7 @@ func (x *PeerHealthReport) String() string {
 func (*PeerHealthReport) ProtoMessage() {}
 
 func (x *PeerHealthReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[33]
+	mi := &file_report_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3796,7 +3879,7 @@ func (x *PeerHealthReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeerHealthReport.ProtoReflect.Descriptor instead.
 func (*PeerHealthReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{33}
+	return file_report_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *PeerHealthReport) GetPeer() string {
@@ -3931,7 +4014,7 @@ type AcceptPortReport struct {
 
 func (x *AcceptPortReport) Reset() {
 	*x = AcceptPortReport{}
-	mi := &file_report_proto_msgTypes[34]
+	mi := &file_report_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3943,7 +4026,7 @@ func (x *AcceptPortReport) String() string {
 func (*AcceptPortReport) ProtoMessage() {}
 
 func (x *AcceptPortReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[34]
+	mi := &file_report_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3956,7 +4039,7 @@ func (x *AcceptPortReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptPortReport.ProtoReflect.Descriptor instead.
 func (*AcceptPortReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{34}
+	return file_report_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *AcceptPortReport) GetPort() uint32 {
@@ -3997,7 +4080,7 @@ type NetErrorCount struct {
 
 func (x *NetErrorCount) Reset() {
 	*x = NetErrorCount{}
-	mi := &file_report_proto_msgTypes[35]
+	mi := &file_report_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4009,7 +4092,7 @@ func (x *NetErrorCount) String() string {
 func (*NetErrorCount) ProtoMessage() {}
 
 func (x *NetErrorCount) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[35]
+	mi := &file_report_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4022,7 +4105,7 @@ func (x *NetErrorCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetErrorCount.ProtoReflect.Descriptor instead.
 func (*NetErrorCount) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{35}
+	return file_report_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *NetErrorCount) GetKind() string {
@@ -4086,7 +4169,7 @@ type LocksReport struct {
 
 func (x *LocksReport) Reset() {
 	*x = LocksReport{}
-	mi := &file_report_proto_msgTypes[36]
+	mi := &file_report_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4098,7 +4181,7 @@ func (x *LocksReport) String() string {
 func (*LocksReport) ProtoMessage() {}
 
 func (x *LocksReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[36]
+	mi := &file_report_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4111,7 +4194,7 @@ func (x *LocksReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocksReport.ProtoReflect.Descriptor instead.
 func (*LocksReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{36}
+	return file_report_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *LocksReport) GetReadings() uint32 {
@@ -4200,7 +4283,7 @@ type LockSummary struct {
 
 func (x *LockSummary) Reset() {
 	*x = LockSummary{}
-	mi := &file_report_proto_msgTypes[37]
+	mi := &file_report_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4212,7 +4295,7 @@ func (x *LockSummary) String() string {
 func (*LockSummary) ProtoMessage() {}
 
 func (x *LockSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[37]
+	mi := &file_report_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4225,7 +4308,7 @@ func (x *LockSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockSummary.ProtoReflect.Descriptor instead.
 func (*LockSummary) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{37}
+	return file_report_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *LockSummary) GetUaddr() uint64 {
@@ -4297,7 +4380,7 @@ type SignalsReport struct {
 
 func (x *SignalsReport) Reset() {
 	*x = SignalsReport{}
-	mi := &file_report_proto_msgTypes[38]
+	mi := &file_report_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4309,7 +4392,7 @@ func (x *SignalsReport) String() string {
 func (*SignalsReport) ProtoMessage() {}
 
 func (x *SignalsReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[38]
+	mi := &file_report_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4322,7 +4405,7 @@ func (x *SignalsReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalsReport.ProtoReflect.Descriptor instead.
 func (*SignalsReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{38}
+	return file_report_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *SignalsReport) GetTotal() uint64 {
@@ -4360,7 +4443,7 @@ type SignalCount struct {
 
 func (x *SignalCount) Reset() {
 	*x = SignalCount{}
-	mi := &file_report_proto_msgTypes[39]
+	mi := &file_report_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4372,7 +4455,7 @@ func (x *SignalCount) String() string {
 func (*SignalCount) ProtoMessage() {}
 
 func (x *SignalCount) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[39]
+	mi := &file_report_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4385,7 +4468,7 @@ func (x *SignalCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalCount.ProtoReflect.Descriptor instead.
 func (*SignalCount) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{39}
+	return file_report_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *SignalCount) GetSignal() string {
@@ -4445,7 +4528,7 @@ type LifecycleReport struct {
 
 func (x *LifecycleReport) Reset() {
 	*x = LifecycleReport{}
-	mi := &file_report_proto_msgTypes[40]
+	mi := &file_report_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4457,7 +4540,7 @@ func (x *LifecycleReport) String() string {
 func (*LifecycleReport) ProtoMessage() {}
 
 func (x *LifecycleReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[40]
+	mi := &file_report_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4470,7 +4553,7 @@ func (x *LifecycleReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LifecycleReport.ProtoReflect.Descriptor instead.
 func (*LifecycleReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{40}
+	return file_report_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *LifecycleReport) GetForks() uint64 {
@@ -4576,7 +4659,7 @@ type CommandRun struct {
 
 func (x *CommandRun) Reset() {
 	*x = CommandRun{}
-	mi := &file_report_proto_msgTypes[41]
+	mi := &file_report_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4588,7 +4671,7 @@ func (x *CommandRun) String() string {
 func (*CommandRun) ProtoMessage() {}
 
 func (x *CommandRun) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[41]
+	mi := &file_report_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4601,7 +4684,7 @@ func (x *CommandRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandRun.ProtoReflect.Descriptor instead.
 func (*CommandRun) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{41}
+	return file_report_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *CommandRun) GetPid() int32 {
@@ -4638,7 +4721,7 @@ type ProcessExit struct {
 
 func (x *ProcessExit) Reset() {
 	*x = ProcessExit{}
-	mi := &file_report_proto_msgTypes[42]
+	mi := &file_report_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4650,7 +4733,7 @@ func (x *ProcessExit) String() string {
 func (*ProcessExit) ProtoMessage() {}
 
 func (x *ProcessExit) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[42]
+	mi := &file_report_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4663,7 +4746,7 @@ func (x *ProcessExit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessExit.ProtoReflect.Descriptor instead.
 func (*ProcessExit) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{42}
+	return file_report_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ProcessExit) GetTsUnixNano() int64 {
@@ -4705,7 +4788,7 @@ type ExecCount struct {
 
 func (x *ExecCount) Reset() {
 	*x = ExecCount{}
-	mi := &file_report_proto_msgTypes[43]
+	mi := &file_report_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4717,7 +4800,7 @@ func (x *ExecCount) String() string {
 func (*ExecCount) ProtoMessage() {}
 
 func (x *ExecCount) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[43]
+	mi := &file_report_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4730,7 +4813,7 @@ func (x *ExecCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecCount.ProtoReflect.Descriptor instead.
 func (*ExecCount) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{43}
+	return file_report_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ExecCount) GetFilename() string {
@@ -4763,7 +4846,7 @@ type SecurityReport struct {
 
 func (x *SecurityReport) Reset() {
 	*x = SecurityReport{}
-	mi := &file_report_proto_msgTypes[44]
+	mi := &file_report_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4775,7 +4858,7 @@ func (x *SecurityReport) String() string {
 func (*SecurityReport) ProtoMessage() {}
 
 func (x *SecurityReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[44]
+	mi := &file_report_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4788,7 +4871,7 @@ func (x *SecurityReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecurityReport.ProtoReflect.Descriptor instead.
 func (*SecurityReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{44}
+	return file_report_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *SecurityReport) GetExecMaps() uint64 {
@@ -4851,7 +4934,7 @@ type SecurityCount struct {
 
 func (x *SecurityCount) Reset() {
 	*x = SecurityCount{}
-	mi := &file_report_proto_msgTypes[45]
+	mi := &file_report_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4863,7 +4946,7 @@ func (x *SecurityCount) String() string {
 func (*SecurityCount) ProtoMessage() {}
 
 func (x *SecurityCount) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[45]
+	mi := &file_report_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4876,7 +4959,7 @@ func (x *SecurityCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecurityCount.ProtoReflect.Descriptor instead.
 func (*SecurityCount) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{45}
+	return file_report_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *SecurityCount) GetKind() string {
@@ -4960,7 +5043,7 @@ type FdReport struct {
 
 func (x *FdReport) Reset() {
 	*x = FdReport{}
-	mi := &file_report_proto_msgTypes[46]
+	mi := &file_report_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4972,7 +5055,7 @@ func (x *FdReport) String() string {
 func (*FdReport) ProtoMessage() {}
 
 func (x *FdReport) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[46]
+	mi := &file_report_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4985,7 +5068,7 @@ func (x *FdReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FdReport.ProtoReflect.Descriptor instead.
 func (*FdReport) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{46}
+	return file_report_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *FdReport) GetReadings() uint32 {
@@ -5048,7 +5131,7 @@ type FdTypeCount struct {
 
 func (x *FdTypeCount) Reset() {
 	*x = FdTypeCount{}
-	mi := &file_report_proto_msgTypes[47]
+	mi := &file_report_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5060,7 +5143,7 @@ func (x *FdTypeCount) String() string {
 func (*FdTypeCount) ProtoMessage() {}
 
 func (x *FdTypeCount) ProtoReflect() protoreflect.Message {
-	mi := &file_report_proto_msgTypes[47]
+	mi := &file_report_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5073,7 +5156,7 @@ func (x *FdTypeCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FdTypeCount.ProtoReflect.Descriptor instead.
 func (*FdTypeCount) Descriptor() ([]byte, []int) {
-	return file_report_proto_rawDescGZIP(), []int{47}
+	return file_report_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *FdTypeCount) GetType() string {
@@ -5094,7 +5177,7 @@ var File_report_proto protoreflect.FileDescriptor
 
 const file_report_proto_rawDesc = "" +
 	"\n" +
-	"\freport.proto\x12\aptop.v1\x1a\vevent.proto\x1a\rservice.proto\"\x91\f\n" +
+	"\freport.proto\x12\aptop.v1\x1a\vevent.proto\x1a\rservice.proto\"\xd0\f\n" +
 	"\rCaptureReport\x12+\n" +
 	"\x06target\x18\x01 \x01(\v2\x13.ptop.v1.TargetInfoR\x06target\x12.\n" +
 	"\x06window\x18\x02 \x01(\v2\x16.ptop.v1.CaptureWindowR\x06window\x12=\n" +
@@ -5128,7 +5211,8 @@ const file_report_proto_rawDesc = "" +
 	"\bresolver\x18\x1c \x01(\v2\x17.ptop.v1.ResolverReportR\bresolver\x12*\n" +
 	"\astartup\x18\x1d \x01(\v2\x10.ptop.v1.StartupR\astartup\x12C\n" +
 	"\x0etls_handshakes\x18\x1e \x01(\v2\x1c.ptop.v1.TlsHandshakesReportR\rtlsHandshakes\x12I\n" +
-	"\x10tls_verification\x18\x1f \x01(\v2\x1e.ptop.v1.TlsVerificationReportR\x0ftlsVerification\"\xda\x01\n" +
+	"\x10tls_verification\x18\x1f \x01(\v2\x1e.ptop.v1.TlsVerificationReportR\x0ftlsVerification\x12=\n" +
+	"\fpacket_drops\x18  \x01(\v2\x1a.ptop.v1.PacketDropsReportR\vpacketDrops\"\xda\x01\n" +
 	"\rCaptureWindow\x12&\n" +
 	"\x0fstart_unix_nano\x18\x01 \x01(\x03R\rstartUnixNano\x12\"\n" +
 	"\rend_unix_nano\x18\x02 \x01(\x03R\vendUnixNano\x12!\n" +
@@ -5302,6 +5386,11 @@ const file_report_proto_rawDesc = "" +
 	"\fomitted_rows\x18\x04 \x01(\rR\vomittedRows\x12.\n" +
 	"\x13omitted_row_queries\x18\x05 \x01(\x04R\x11omittedRowQueries\x12-\n" +
 	"\x12truncated_readings\x18\x06 \x01(\rR\x11truncatedReadings\"\xa3\x01\n" +
+	"\x11PacketDropsReport\x12\x1a\n" +
+	"\breadings\x18\x01 \x01(\rR\breadings\x12\x17\n" +
+	"\aspan_ms\x18\x02 \x01(\x04R\x06spanMs\x12*\n" +
+	"\x05drops\x18\x03 \x01(\v2\x14.ptop.v1.PacketDropsR\x05drops\x12-\n" +
+	"\x12truncated_readings\x18\x04 \x01(\rR\x11truncatedReadings\"\xa3\x01\n" +
 	"\x0eResolverReport\x12\x1a\n" +
 	"\breadings\x18\x01 \x01(\rR\breadings\x12\x17\n" +
 	"\aspan_ms\x18\x02 \x01(\x04R\x06spanMs\x12-\n" +
@@ -5608,7 +5697,7 @@ func file_report_proto_rawDescGZIP() []byte {
 }
 
 var file_report_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_report_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
+var file_report_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
 var file_report_proto_goTypes = []any{
 	(WindowEnd)(0),                // 0: ptop.v1.WindowEnd
 	(*CaptureReport)(nil),         // 1: ptop.v1.CaptureReport
@@ -5632,197 +5721,201 @@ var file_report_proto_goTypes = []any{
 	(*TlsSuite)(nil),              // 19: ptop.v1.TlsSuite
 	(*TlsVerificationReport)(nil), // 20: ptop.v1.TlsVerificationReport
 	(*DnsReport)(nil),             // 21: ptop.v1.DnsReport
-	(*ResolverReport)(nil),        // 22: ptop.v1.ResolverReport
-	(*OffCpuReasonSummary)(nil),   // 23: ptop.v1.OffCpuReasonSummary
-	(*ThreadSummary)(nil),         // 24: ptop.v1.ThreadSummary
-	(*MemoryReport)(nil),          // 25: ptop.v1.MemoryReport
-	(*HeapReport)(nil),            // 26: ptop.v1.HeapReport
-	(*SyscallsReport)(nil),        // 27: ptop.v1.SyscallsReport
-	(*SyscallErrorsReport)(nil),   // 28: ptop.v1.SyscallErrorsReport
-	(*IoReport)(nil),              // 29: ptop.v1.IoReport
-	(*IoFile)(nil),                // 30: ptop.v1.IoFile
-	(*FsEventsReport)(nil),        // 31: ptop.v1.FsEventsReport
-	(*FsEventCount)(nil),          // 32: ptop.v1.FsEventCount
-	(*NetworkReport)(nil),         // 33: ptop.v1.NetworkReport
-	(*PeerHealthReport)(nil),      // 34: ptop.v1.PeerHealthReport
-	(*AcceptPortReport)(nil),      // 35: ptop.v1.AcceptPortReport
-	(*NetErrorCount)(nil),         // 36: ptop.v1.NetErrorCount
-	(*LocksReport)(nil),           // 37: ptop.v1.LocksReport
-	(*LockSummary)(nil),           // 38: ptop.v1.LockSummary
-	(*SignalsReport)(nil),         // 39: ptop.v1.SignalsReport
-	(*SignalCount)(nil),           // 40: ptop.v1.SignalCount
-	(*LifecycleReport)(nil),       // 41: ptop.v1.LifecycleReport
-	(*CommandRun)(nil),            // 42: ptop.v1.CommandRun
-	(*ProcessExit)(nil),           // 43: ptop.v1.ProcessExit
-	(*ExecCount)(nil),             // 44: ptop.v1.ExecCount
-	(*SecurityReport)(nil),        // 45: ptop.v1.SecurityReport
-	(*SecurityCount)(nil),         // 46: ptop.v1.SecurityCount
-	(*FdReport)(nil),              // 47: ptop.v1.FdReport
-	(*FdTypeCount)(nil),           // 48: ptop.v1.FdTypeCount
-	nil,                           // 49: ptop.v1.NetworkReport.SkippedRunsEntry
-	(*TargetInfo)(nil),            // 50: ptop.v1.TargetInfo
-	(*ProcContext)(nil),           // 51: ptop.v1.ProcContext
-	(*CollectorShed)(nil),         // 52: ptop.v1.CollectorShed
-	(*LoadedModules)(nil),         // 53: ptop.v1.LoadedModules
-	(*Startup)(nil),               // 54: ptop.v1.Startup
-	(*ProbeInfo)(nil),             // 55: ptop.v1.ProbeInfo
-	(*CpuThrottling)(nil),         // 56: ptop.v1.CpuThrottling
-	(*CgroupLimits)(nil),          // 57: ptop.v1.CgroupLimits
-	(*TrampolineSyscalls)(nil),    // 58: ptop.v1.TrampolineSyscalls
-	(*CpuSite)(nil),               // 59: ptop.v1.CpuSite
-	(StackScope)(0),               // 60: ptop.v1.StackScope
-	(*SymbolStateCounts)(nil),     // 61: ptop.v1.SymbolStateCounts
-	(*StackEndCounts)(nil),        // 62: ptop.v1.StackEndCounts
-	(*OffCpuSite)(nil),            // 63: ptop.v1.OffCpuSite
-	(*Waits)(nil),                 // 64: ptop.v1.Waits
-	(*ConfigReads)(nil),           // 65: ptop.v1.ConfigReads
-	(*TlsDestination)(nil),        // 66: ptop.v1.TlsDestination
-	(*DataClassCount)(nil),        // 67: ptop.v1.DataClassCount
-	(*TlsHandshakes)(nil),         // 68: ptop.v1.TlsHandshakes
-	(TlsRole)(0),                  // 69: ptop.v1.TlsRole
-	(*TlsParam)(nil),              // 70: ptop.v1.TlsParam
-	(*TlsVerification)(nil),       // 71: ptop.v1.TlsVerification
-	(*Dns)(nil),                   // 72: ptop.v1.Dns
-	(*Resolver)(nil),              // 73: ptop.v1.Resolver
-	(OffCpuReason)(0),             // 74: ptop.v1.OffCpuReason
-	(*HeapCallSite)(nil),          // 75: ptop.v1.HeapCallSite
-	(*SyscallStat)(nil),           // 76: ptop.v1.SyscallStat
-	(*SyscallErrorStat)(nil),      // 77: ptop.v1.SyscallErrorStat
-	(*LatencyBucket)(nil),         // 78: ptop.v1.LatencyBucket
-	(*IoRingLost)(nil),            // 79: ptop.v1.IoRingLost
-	(*NetConn)(nil),               // 80: ptop.v1.NetConn
-	(*PeerIdleHistogram)(nil),     // 81: ptop.v1.PeerIdleHistogram
-	(ConnOrigin)(0),               // 82: ptop.v1.ConnOrigin
-	(ConnNameState)(0),            // 83: ptop.v1.ConnNameState
-	(*StackFrame)(nil),            // 84: ptop.v1.StackFrame
-	(StackEnd)(0),                 // 85: ptop.v1.StackEnd
-	(SignalSender)(0),             // 86: ptop.v1.SignalSender
-	(*OomKillEvent)(nil),          // 87: ptop.v1.OomKillEvent
-	(*ExitStatus)(nil),            // 88: ptop.v1.ExitStatus
+	(*PacketDropsReport)(nil),     // 22: ptop.v1.PacketDropsReport
+	(*ResolverReport)(nil),        // 23: ptop.v1.ResolverReport
+	(*OffCpuReasonSummary)(nil),   // 24: ptop.v1.OffCpuReasonSummary
+	(*ThreadSummary)(nil),         // 25: ptop.v1.ThreadSummary
+	(*MemoryReport)(nil),          // 26: ptop.v1.MemoryReport
+	(*HeapReport)(nil),            // 27: ptop.v1.HeapReport
+	(*SyscallsReport)(nil),        // 28: ptop.v1.SyscallsReport
+	(*SyscallErrorsReport)(nil),   // 29: ptop.v1.SyscallErrorsReport
+	(*IoReport)(nil),              // 30: ptop.v1.IoReport
+	(*IoFile)(nil),                // 31: ptop.v1.IoFile
+	(*FsEventsReport)(nil),        // 32: ptop.v1.FsEventsReport
+	(*FsEventCount)(nil),          // 33: ptop.v1.FsEventCount
+	(*NetworkReport)(nil),         // 34: ptop.v1.NetworkReport
+	(*PeerHealthReport)(nil),      // 35: ptop.v1.PeerHealthReport
+	(*AcceptPortReport)(nil),      // 36: ptop.v1.AcceptPortReport
+	(*NetErrorCount)(nil),         // 37: ptop.v1.NetErrorCount
+	(*LocksReport)(nil),           // 38: ptop.v1.LocksReport
+	(*LockSummary)(nil),           // 39: ptop.v1.LockSummary
+	(*SignalsReport)(nil),         // 40: ptop.v1.SignalsReport
+	(*SignalCount)(nil),           // 41: ptop.v1.SignalCount
+	(*LifecycleReport)(nil),       // 42: ptop.v1.LifecycleReport
+	(*CommandRun)(nil),            // 43: ptop.v1.CommandRun
+	(*ProcessExit)(nil),           // 44: ptop.v1.ProcessExit
+	(*ExecCount)(nil),             // 45: ptop.v1.ExecCount
+	(*SecurityReport)(nil),        // 46: ptop.v1.SecurityReport
+	(*SecurityCount)(nil),         // 47: ptop.v1.SecurityCount
+	(*FdReport)(nil),              // 48: ptop.v1.FdReport
+	(*FdTypeCount)(nil),           // 49: ptop.v1.FdTypeCount
+	nil,                           // 50: ptop.v1.NetworkReport.SkippedRunsEntry
+	(*TargetInfo)(nil),            // 51: ptop.v1.TargetInfo
+	(*ProcContext)(nil),           // 52: ptop.v1.ProcContext
+	(*CollectorShed)(nil),         // 53: ptop.v1.CollectorShed
+	(*LoadedModules)(nil),         // 54: ptop.v1.LoadedModules
+	(*Startup)(nil),               // 55: ptop.v1.Startup
+	(*ProbeInfo)(nil),             // 56: ptop.v1.ProbeInfo
+	(*CpuThrottling)(nil),         // 57: ptop.v1.CpuThrottling
+	(*CgroupLimits)(nil),          // 58: ptop.v1.CgroupLimits
+	(*TrampolineSyscalls)(nil),    // 59: ptop.v1.TrampolineSyscalls
+	(*CpuSite)(nil),               // 60: ptop.v1.CpuSite
+	(StackScope)(0),               // 61: ptop.v1.StackScope
+	(*SymbolStateCounts)(nil),     // 62: ptop.v1.SymbolStateCounts
+	(*StackEndCounts)(nil),        // 63: ptop.v1.StackEndCounts
+	(*OffCpuSite)(nil),            // 64: ptop.v1.OffCpuSite
+	(*Waits)(nil),                 // 65: ptop.v1.Waits
+	(*ConfigReads)(nil),           // 66: ptop.v1.ConfigReads
+	(*TlsDestination)(nil),        // 67: ptop.v1.TlsDestination
+	(*DataClassCount)(nil),        // 68: ptop.v1.DataClassCount
+	(*TlsHandshakes)(nil),         // 69: ptop.v1.TlsHandshakes
+	(TlsRole)(0),                  // 70: ptop.v1.TlsRole
+	(*TlsParam)(nil),              // 71: ptop.v1.TlsParam
+	(*TlsVerification)(nil),       // 72: ptop.v1.TlsVerification
+	(*Dns)(nil),                   // 73: ptop.v1.Dns
+	(*PacketDrops)(nil),           // 74: ptop.v1.PacketDrops
+	(*Resolver)(nil),              // 75: ptop.v1.Resolver
+	(OffCpuReason)(0),             // 76: ptop.v1.OffCpuReason
+	(*HeapCallSite)(nil),          // 77: ptop.v1.HeapCallSite
+	(*SyscallStat)(nil),           // 78: ptop.v1.SyscallStat
+	(*SyscallErrorStat)(nil),      // 79: ptop.v1.SyscallErrorStat
+	(*LatencyBucket)(nil),         // 80: ptop.v1.LatencyBucket
+	(*IoRingLost)(nil),            // 81: ptop.v1.IoRingLost
+	(*NetConn)(nil),               // 82: ptop.v1.NetConn
+	(*PeerIdleHistogram)(nil),     // 83: ptop.v1.PeerIdleHistogram
+	(ConnOrigin)(0),               // 84: ptop.v1.ConnOrigin
+	(ConnNameState)(0),            // 85: ptop.v1.ConnNameState
+	(*StackFrame)(nil),            // 86: ptop.v1.StackFrame
+	(StackEnd)(0),                 // 87: ptop.v1.StackEnd
+	(SignalSender)(0),             // 88: ptop.v1.SignalSender
+	(*OomKillEvent)(nil),          // 89: ptop.v1.OomKillEvent
+	(*ExitStatus)(nil),            // 90: ptop.v1.ExitStatus
 }
 var file_report_proto_depIdxs = []int32{
-	50,  // 0: ptop.v1.CaptureReport.target:type_name -> ptop.v1.TargetInfo
+	51,  // 0: ptop.v1.CaptureReport.target:type_name -> ptop.v1.TargetInfo
 	2,   // 1: ptop.v1.CaptureReport.window:type_name -> ptop.v1.CaptureWindow
 	3,   // 2: ptop.v1.CaptureReport.probe_changes:type_name -> ptop.v1.ProbeTransition
-	51,  // 3: ptop.v1.CaptureReport.context:type_name -> ptop.v1.ProcContext
+	52,  // 3: ptop.v1.CaptureReport.context:type_name -> ptop.v1.ProcContext
 	6,   // 4: ptop.v1.CaptureReport.host:type_name -> ptop.v1.HostReport
 	9,   // 5: ptop.v1.CaptureReport.cost:type_name -> ptop.v1.CostReport
 	11,  // 6: ptop.v1.CaptureReport.cpu:type_name -> ptop.v1.CpuReport
 	12,  // 7: ptop.v1.CaptureReport.cpu_profile:type_name -> ptop.v1.CpuProfileReport
 	13,  // 8: ptop.v1.CaptureReport.threads:type_name -> ptop.v1.ThreadsReport
-	25,  // 9: ptop.v1.CaptureReport.memory:type_name -> ptop.v1.MemoryReport
-	26,  // 10: ptop.v1.CaptureReport.heap:type_name -> ptop.v1.HeapReport
-	27,  // 11: ptop.v1.CaptureReport.syscalls:type_name -> ptop.v1.SyscallsReport
-	29,  // 12: ptop.v1.CaptureReport.io:type_name -> ptop.v1.IoReport
-	33,  // 13: ptop.v1.CaptureReport.network:type_name -> ptop.v1.NetworkReport
-	37,  // 14: ptop.v1.CaptureReport.locks:type_name -> ptop.v1.LocksReport
-	39,  // 15: ptop.v1.CaptureReport.signals:type_name -> ptop.v1.SignalsReport
-	41,  // 16: ptop.v1.CaptureReport.lifecycle:type_name -> ptop.v1.LifecycleReport
-	45,  // 17: ptop.v1.CaptureReport.security:type_name -> ptop.v1.SecurityReport
-	47,  // 18: ptop.v1.CaptureReport.fds:type_name -> ptop.v1.FdReport
-	52,  // 19: ptop.v1.CaptureReport.shed:type_name -> ptop.v1.CollectorShed
+	26,  // 9: ptop.v1.CaptureReport.memory:type_name -> ptop.v1.MemoryReport
+	27,  // 10: ptop.v1.CaptureReport.heap:type_name -> ptop.v1.HeapReport
+	28,  // 11: ptop.v1.CaptureReport.syscalls:type_name -> ptop.v1.SyscallsReport
+	30,  // 12: ptop.v1.CaptureReport.io:type_name -> ptop.v1.IoReport
+	34,  // 13: ptop.v1.CaptureReport.network:type_name -> ptop.v1.NetworkReport
+	38,  // 14: ptop.v1.CaptureReport.locks:type_name -> ptop.v1.LocksReport
+	40,  // 15: ptop.v1.CaptureReport.signals:type_name -> ptop.v1.SignalsReport
+	42,  // 16: ptop.v1.CaptureReport.lifecycle:type_name -> ptop.v1.LifecycleReport
+	46,  // 17: ptop.v1.CaptureReport.security:type_name -> ptop.v1.SecurityReport
+	48,  // 18: ptop.v1.CaptureReport.fds:type_name -> ptop.v1.FdReport
+	53,  // 19: ptop.v1.CaptureReport.shed:type_name -> ptop.v1.CollectorShed
 	14,  // 20: ptop.v1.CaptureReport.off_cpu:type_name -> ptop.v1.OffCpuReport
 	15,  // 21: ptop.v1.CaptureReport.waits:type_name -> ptop.v1.WaitsReport
 	16,  // 22: ptop.v1.CaptureReport.config_reads:type_name -> ptop.v1.ConfigReadsReport
-	42,  // 23: ptop.v1.CaptureReport.command:type_name -> ptop.v1.CommandRun
+	43,  // 23: ptop.v1.CaptureReport.command:type_name -> ptop.v1.CommandRun
 	17,  // 24: ptop.v1.CaptureReport.tls_classify:type_name -> ptop.v1.TlsClassifyReport
-	53,  // 25: ptop.v1.CaptureReport.modules:type_name -> ptop.v1.LoadedModules
+	54,  // 25: ptop.v1.CaptureReport.modules:type_name -> ptop.v1.LoadedModules
 	21,  // 26: ptop.v1.CaptureReport.dns:type_name -> ptop.v1.DnsReport
-	22,  // 27: ptop.v1.CaptureReport.resolver:type_name -> ptop.v1.ResolverReport
-	54,  // 28: ptop.v1.CaptureReport.startup:type_name -> ptop.v1.Startup
+	23,  // 27: ptop.v1.CaptureReport.resolver:type_name -> ptop.v1.ResolverReport
+	55,  // 28: ptop.v1.CaptureReport.startup:type_name -> ptop.v1.Startup
 	18,  // 29: ptop.v1.CaptureReport.tls_handshakes:type_name -> ptop.v1.TlsHandshakesReport
 	20,  // 30: ptop.v1.CaptureReport.tls_verification:type_name -> ptop.v1.TlsVerificationReport
-	0,   // 31: ptop.v1.CaptureWindow.end:type_name -> ptop.v1.WindowEnd
-	55,  // 32: ptop.v1.ProbeTransition.probe:type_name -> ptop.v1.ProbeInfo
-	4,   // 33: ptop.v1.HostReport.steal_pct:type_name -> ptop.v1.Distribution
-	56,  // 34: ptop.v1.HostReport.throttling:type_name -> ptop.v1.CpuThrottling
-	7,   // 35: ptop.v1.HostReport.pressure:type_name -> ptop.v1.PressureReport
-	57,  // 36: ptop.v1.HostReport.limits:type_name -> ptop.v1.CgroupLimits
-	4,   // 37: ptop.v1.HostReport.pace_loop_ns:type_name -> ptop.v1.Distribution
-	4,   // 38: ptop.v1.HostReport.pace_syscall_ns:type_name -> ptop.v1.Distribution
-	8,   // 39: ptop.v1.PressureReport.cpu:type_name -> ptop.v1.StallTime
-	8,   // 40: ptop.v1.PressureReport.memory:type_name -> ptop.v1.StallTime
-	8,   // 41: ptop.v1.PressureReport.io:type_name -> ptop.v1.StallTime
-	4,   // 42: ptop.v1.CostReport.ptop_cpu_pct:type_name -> ptop.v1.Distribution
-	10,  // 43: ptop.v1.CostReport.probes:type_name -> ptop.v1.ProbeCostReport
-	58,  // 44: ptop.v1.CostReport.trampoline_syscalls:type_name -> ptop.v1.TrampolineSyscalls
-	4,   // 45: ptop.v1.ProbeCostReport.estimate_pct:type_name -> ptop.v1.Distribution
-	4,   // 46: ptop.v1.ProbeCostReport.target_share_pct:type_name -> ptop.v1.Distribution
-	4,   // 47: ptop.v1.CpuReport.usage_pct:type_name -> ptop.v1.Distribution
-	59,  // 48: ptop.v1.CpuProfileReport.sites:type_name -> ptop.v1.CpuSite
-	60,  // 49: ptop.v1.CpuProfileReport.stack_scope:type_name -> ptop.v1.StackScope
-	61,  // 50: ptop.v1.CpuProfileReport.leaf_states:type_name -> ptop.v1.SymbolStateCounts
-	62,  // 51: ptop.v1.CpuProfileReport.stack_ends:type_name -> ptop.v1.StackEndCounts
-	4,   // 52: ptop.v1.ThreadsReport.count:type_name -> ptop.v1.Distribution
-	24,  // 53: ptop.v1.ThreadsReport.threads:type_name -> ptop.v1.ThreadSummary
-	5,   // 54: ptop.v1.ThreadsReport.runq_latency:type_name -> ptop.v1.LatencyHistogram
-	5,   // 55: ptop.v1.ThreadsReport.go_pauses:type_name -> ptop.v1.LatencyHistogram
-	5,   // 56: ptop.v1.ThreadsReport.jvm_safepoints:type_name -> ptop.v1.LatencyHistogram
-	5,   // 57: ptop.v1.ThreadsReport.jvm_gc_pauses:type_name -> ptop.v1.LatencyHistogram
-	4,   // 58: ptop.v1.OffCpuReport.threads:type_name -> ptop.v1.Distribution
-	23,  // 59: ptop.v1.OffCpuReport.reasons:type_name -> ptop.v1.OffCpuReasonSummary
-	63,  // 60: ptop.v1.OffCpuReport.sites:type_name -> ptop.v1.OffCpuSite
-	64,  // 61: ptop.v1.WaitsReport.last:type_name -> ptop.v1.Waits
-	65,  // 62: ptop.v1.ConfigReadsReport.last:type_name -> ptop.v1.ConfigReads
-	66,  // 63: ptop.v1.TlsClassifyReport.destinations:type_name -> ptop.v1.TlsDestination
-	67,  // 64: ptop.v1.TlsClassifyReport.totals:type_name -> ptop.v1.DataClassCount
-	68,  // 65: ptop.v1.TlsHandshakesReport.handshakes:type_name -> ptop.v1.TlsHandshakes
-	19,  // 66: ptop.v1.TlsHandshakesReport.suites:type_name -> ptop.v1.TlsSuite
-	69,  // 67: ptop.v1.TlsSuite.role:type_name -> ptop.v1.TlsRole
-	70,  // 68: ptop.v1.TlsSuite.version:type_name -> ptop.v1.TlsParam
-	70,  // 69: ptop.v1.TlsSuite.cipher:type_name -> ptop.v1.TlsParam
-	70,  // 70: ptop.v1.TlsSuite.group:type_name -> ptop.v1.TlsParam
-	71,  // 71: ptop.v1.TlsVerificationReport.verification:type_name -> ptop.v1.TlsVerification
-	72,  // 72: ptop.v1.DnsReport.dns:type_name -> ptop.v1.Dns
-	73,  // 73: ptop.v1.ResolverReport.resolver:type_name -> ptop.v1.Resolver
-	74,  // 74: ptop.v1.OffCpuReasonSummary.reason:type_name -> ptop.v1.OffCpuReason
-	5,   // 75: ptop.v1.OffCpuReasonSummary.waits:type_name -> ptop.v1.LatencyHistogram
-	4,   // 76: ptop.v1.MemoryReport.rss_bytes:type_name -> ptop.v1.Distribution
-	4,   // 77: ptop.v1.MemoryReport.heap_bytes:type_name -> ptop.v1.Distribution
-	4,   // 78: ptop.v1.MemoryReport.anon_bytes:type_name -> ptop.v1.Distribution
-	4,   // 79: ptop.v1.MemoryReport.data_bytes:type_name -> ptop.v1.Distribution
-	4,   // 80: ptop.v1.HeapReport.live_heap_bytes:type_name -> ptop.v1.Distribution
-	75,  // 81: ptop.v1.HeapReport.sites:type_name -> ptop.v1.HeapCallSite
-	76,  // 82: ptop.v1.SyscallsReport.syscalls:type_name -> ptop.v1.SyscallStat
-	28,  // 83: ptop.v1.SyscallsReport.failures:type_name -> ptop.v1.SyscallErrorsReport
-	77,  // 84: ptop.v1.SyscallErrorsReport.errors:type_name -> ptop.v1.SyscallErrorStat
-	30,  // 85: ptop.v1.IoReport.files:type_name -> ptop.v1.IoFile
-	78,  // 86: ptop.v1.IoReport.latency_buckets:type_name -> ptop.v1.LatencyBucket
-	4,   // 87: ptop.v1.IoReport.read_bytes_per_s:type_name -> ptop.v1.Distribution
-	4,   // 88: ptop.v1.IoReport.write_bytes_per_s:type_name -> ptop.v1.Distribution
-	4,   // 89: ptop.v1.IoReport.io_wait_pct:type_name -> ptop.v1.Distribution
-	31,  // 90: ptop.v1.IoReport.fs:type_name -> ptop.v1.FsEventsReport
-	79,  // 91: ptop.v1.IoReport.ring_lost:type_name -> ptop.v1.IoRingLost
-	32,  // 92: ptop.v1.FsEventsReport.events:type_name -> ptop.v1.FsEventCount
-	80,  // 93: ptop.v1.NetworkReport.conns:type_name -> ptop.v1.NetConn
-	36,  // 94: ptop.v1.NetworkReport.error_counts:type_name -> ptop.v1.NetErrorCount
-	81,  // 95: ptop.v1.NetworkReport.peer_idle:type_name -> ptop.v1.PeerIdleHistogram
-	49,  // 96: ptop.v1.NetworkReport.skipped_runs:type_name -> ptop.v1.NetworkReport.SkippedRunsEntry
-	34,  // 97: ptop.v1.NetworkReport.peer_health:type_name -> ptop.v1.PeerHealthReport
-	35,  // 98: ptop.v1.NetworkReport.accept_ports:type_name -> ptop.v1.AcceptPortReport
-	80,  // 99: ptop.v1.NetworkReport.window_stalls:type_name -> ptop.v1.NetConn
-	82,  // 100: ptop.v1.PeerHealthReport.origin:type_name -> ptop.v1.ConnOrigin
-	83,  // 101: ptop.v1.NetErrorCount.name_state:type_name -> ptop.v1.ConnNameState
-	38,  // 102: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
-	84,  // 103: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
-	85,  // 104: ptop.v1.LockSummary.stack_end:type_name -> ptop.v1.StackEnd
-	40,  // 105: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
-	86,  // 106: ptop.v1.SignalCount.sender:type_name -> ptop.v1.SignalSender
-	44,  // 107: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
-	43,  // 108: ptop.v1.LifecycleReport.process_exit_list:type_name -> ptop.v1.ProcessExit
-	87,  // 109: ptop.v1.LifecycleReport.oom_kills:type_name -> ptop.v1.OomKillEvent
-	88,  // 110: ptop.v1.CommandRun.exit:type_name -> ptop.v1.ExitStatus
-	88,  // 111: ptop.v1.ProcessExit.exit:type_name -> ptop.v1.ExitStatus
-	46,  // 112: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
-	84,  // 113: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
-	85,  // 114: ptop.v1.SecurityCount.stack_end:type_name -> ptop.v1.StackEnd
-	4,   // 115: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
-	48,  // 116: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
-	117, // [117:117] is the sub-list for method output_type
-	117, // [117:117] is the sub-list for method input_type
-	117, // [117:117] is the sub-list for extension type_name
-	117, // [117:117] is the sub-list for extension extendee
-	0,   // [0:117] is the sub-list for field type_name
+	22,  // 31: ptop.v1.CaptureReport.packet_drops:type_name -> ptop.v1.PacketDropsReport
+	0,   // 32: ptop.v1.CaptureWindow.end:type_name -> ptop.v1.WindowEnd
+	56,  // 33: ptop.v1.ProbeTransition.probe:type_name -> ptop.v1.ProbeInfo
+	4,   // 34: ptop.v1.HostReport.steal_pct:type_name -> ptop.v1.Distribution
+	57,  // 35: ptop.v1.HostReport.throttling:type_name -> ptop.v1.CpuThrottling
+	7,   // 36: ptop.v1.HostReport.pressure:type_name -> ptop.v1.PressureReport
+	58,  // 37: ptop.v1.HostReport.limits:type_name -> ptop.v1.CgroupLimits
+	4,   // 38: ptop.v1.HostReport.pace_loop_ns:type_name -> ptop.v1.Distribution
+	4,   // 39: ptop.v1.HostReport.pace_syscall_ns:type_name -> ptop.v1.Distribution
+	8,   // 40: ptop.v1.PressureReport.cpu:type_name -> ptop.v1.StallTime
+	8,   // 41: ptop.v1.PressureReport.memory:type_name -> ptop.v1.StallTime
+	8,   // 42: ptop.v1.PressureReport.io:type_name -> ptop.v1.StallTime
+	4,   // 43: ptop.v1.CostReport.ptop_cpu_pct:type_name -> ptop.v1.Distribution
+	10,  // 44: ptop.v1.CostReport.probes:type_name -> ptop.v1.ProbeCostReport
+	59,  // 45: ptop.v1.CostReport.trampoline_syscalls:type_name -> ptop.v1.TrampolineSyscalls
+	4,   // 46: ptop.v1.ProbeCostReport.estimate_pct:type_name -> ptop.v1.Distribution
+	4,   // 47: ptop.v1.ProbeCostReport.target_share_pct:type_name -> ptop.v1.Distribution
+	4,   // 48: ptop.v1.CpuReport.usage_pct:type_name -> ptop.v1.Distribution
+	60,  // 49: ptop.v1.CpuProfileReport.sites:type_name -> ptop.v1.CpuSite
+	61,  // 50: ptop.v1.CpuProfileReport.stack_scope:type_name -> ptop.v1.StackScope
+	62,  // 51: ptop.v1.CpuProfileReport.leaf_states:type_name -> ptop.v1.SymbolStateCounts
+	63,  // 52: ptop.v1.CpuProfileReport.stack_ends:type_name -> ptop.v1.StackEndCounts
+	4,   // 53: ptop.v1.ThreadsReport.count:type_name -> ptop.v1.Distribution
+	25,  // 54: ptop.v1.ThreadsReport.threads:type_name -> ptop.v1.ThreadSummary
+	5,   // 55: ptop.v1.ThreadsReport.runq_latency:type_name -> ptop.v1.LatencyHistogram
+	5,   // 56: ptop.v1.ThreadsReport.go_pauses:type_name -> ptop.v1.LatencyHistogram
+	5,   // 57: ptop.v1.ThreadsReport.jvm_safepoints:type_name -> ptop.v1.LatencyHistogram
+	5,   // 58: ptop.v1.ThreadsReport.jvm_gc_pauses:type_name -> ptop.v1.LatencyHistogram
+	4,   // 59: ptop.v1.OffCpuReport.threads:type_name -> ptop.v1.Distribution
+	24,  // 60: ptop.v1.OffCpuReport.reasons:type_name -> ptop.v1.OffCpuReasonSummary
+	64,  // 61: ptop.v1.OffCpuReport.sites:type_name -> ptop.v1.OffCpuSite
+	65,  // 62: ptop.v1.WaitsReport.last:type_name -> ptop.v1.Waits
+	66,  // 63: ptop.v1.ConfigReadsReport.last:type_name -> ptop.v1.ConfigReads
+	67,  // 64: ptop.v1.TlsClassifyReport.destinations:type_name -> ptop.v1.TlsDestination
+	68,  // 65: ptop.v1.TlsClassifyReport.totals:type_name -> ptop.v1.DataClassCount
+	69,  // 66: ptop.v1.TlsHandshakesReport.handshakes:type_name -> ptop.v1.TlsHandshakes
+	19,  // 67: ptop.v1.TlsHandshakesReport.suites:type_name -> ptop.v1.TlsSuite
+	70,  // 68: ptop.v1.TlsSuite.role:type_name -> ptop.v1.TlsRole
+	71,  // 69: ptop.v1.TlsSuite.version:type_name -> ptop.v1.TlsParam
+	71,  // 70: ptop.v1.TlsSuite.cipher:type_name -> ptop.v1.TlsParam
+	71,  // 71: ptop.v1.TlsSuite.group:type_name -> ptop.v1.TlsParam
+	72,  // 72: ptop.v1.TlsVerificationReport.verification:type_name -> ptop.v1.TlsVerification
+	73,  // 73: ptop.v1.DnsReport.dns:type_name -> ptop.v1.Dns
+	74,  // 74: ptop.v1.PacketDropsReport.drops:type_name -> ptop.v1.PacketDrops
+	75,  // 75: ptop.v1.ResolverReport.resolver:type_name -> ptop.v1.Resolver
+	76,  // 76: ptop.v1.OffCpuReasonSummary.reason:type_name -> ptop.v1.OffCpuReason
+	5,   // 77: ptop.v1.OffCpuReasonSummary.waits:type_name -> ptop.v1.LatencyHistogram
+	4,   // 78: ptop.v1.MemoryReport.rss_bytes:type_name -> ptop.v1.Distribution
+	4,   // 79: ptop.v1.MemoryReport.heap_bytes:type_name -> ptop.v1.Distribution
+	4,   // 80: ptop.v1.MemoryReport.anon_bytes:type_name -> ptop.v1.Distribution
+	4,   // 81: ptop.v1.MemoryReport.data_bytes:type_name -> ptop.v1.Distribution
+	4,   // 82: ptop.v1.HeapReport.live_heap_bytes:type_name -> ptop.v1.Distribution
+	77,  // 83: ptop.v1.HeapReport.sites:type_name -> ptop.v1.HeapCallSite
+	78,  // 84: ptop.v1.SyscallsReport.syscalls:type_name -> ptop.v1.SyscallStat
+	29,  // 85: ptop.v1.SyscallsReport.failures:type_name -> ptop.v1.SyscallErrorsReport
+	79,  // 86: ptop.v1.SyscallErrorsReport.errors:type_name -> ptop.v1.SyscallErrorStat
+	31,  // 87: ptop.v1.IoReport.files:type_name -> ptop.v1.IoFile
+	80,  // 88: ptop.v1.IoReport.latency_buckets:type_name -> ptop.v1.LatencyBucket
+	4,   // 89: ptop.v1.IoReport.read_bytes_per_s:type_name -> ptop.v1.Distribution
+	4,   // 90: ptop.v1.IoReport.write_bytes_per_s:type_name -> ptop.v1.Distribution
+	4,   // 91: ptop.v1.IoReport.io_wait_pct:type_name -> ptop.v1.Distribution
+	32,  // 92: ptop.v1.IoReport.fs:type_name -> ptop.v1.FsEventsReport
+	81,  // 93: ptop.v1.IoReport.ring_lost:type_name -> ptop.v1.IoRingLost
+	33,  // 94: ptop.v1.FsEventsReport.events:type_name -> ptop.v1.FsEventCount
+	82,  // 95: ptop.v1.NetworkReport.conns:type_name -> ptop.v1.NetConn
+	37,  // 96: ptop.v1.NetworkReport.error_counts:type_name -> ptop.v1.NetErrorCount
+	83,  // 97: ptop.v1.NetworkReport.peer_idle:type_name -> ptop.v1.PeerIdleHistogram
+	50,  // 98: ptop.v1.NetworkReport.skipped_runs:type_name -> ptop.v1.NetworkReport.SkippedRunsEntry
+	35,  // 99: ptop.v1.NetworkReport.peer_health:type_name -> ptop.v1.PeerHealthReport
+	36,  // 100: ptop.v1.NetworkReport.accept_ports:type_name -> ptop.v1.AcceptPortReport
+	82,  // 101: ptop.v1.NetworkReport.window_stalls:type_name -> ptop.v1.NetConn
+	84,  // 102: ptop.v1.PeerHealthReport.origin:type_name -> ptop.v1.ConnOrigin
+	85,  // 103: ptop.v1.NetErrorCount.name_state:type_name -> ptop.v1.ConnNameState
+	39,  // 104: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
+	86,  // 105: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
+	87,  // 106: ptop.v1.LockSummary.stack_end:type_name -> ptop.v1.StackEnd
+	41,  // 107: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
+	88,  // 108: ptop.v1.SignalCount.sender:type_name -> ptop.v1.SignalSender
+	45,  // 109: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
+	44,  // 110: ptop.v1.LifecycleReport.process_exit_list:type_name -> ptop.v1.ProcessExit
+	89,  // 111: ptop.v1.LifecycleReport.oom_kills:type_name -> ptop.v1.OomKillEvent
+	90,  // 112: ptop.v1.CommandRun.exit:type_name -> ptop.v1.ExitStatus
+	90,  // 113: ptop.v1.ProcessExit.exit:type_name -> ptop.v1.ExitStatus
+	47,  // 114: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
+	86,  // 115: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
+	87,  // 116: ptop.v1.SecurityCount.stack_end:type_name -> ptop.v1.StackEnd
+	4,   // 117: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
+	49,  // 118: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
+	119, // [119:119] is the sub-list for method output_type
+	119, // [119:119] is the sub-list for method input_type
+	119, // [119:119] is the sub-list for extension type_name
+	119, // [119:119] is the sub-list for extension extendee
+	0,   // [0:119] is the sub-list for field type_name
 }
 
 func init() { file_report_proto_init() }
@@ -5835,19 +5928,19 @@ func file_report_proto_init() {
 	file_report_proto_msgTypes[7].OneofWrappers = []any{}
 	file_report_proto_msgTypes[16].OneofWrappers = []any{}
 	file_report_proto_msgTypes[18].OneofWrappers = []any{}
-	file_report_proto_msgTypes[26].OneofWrappers = []any{}
-	file_report_proto_msgTypes[32].OneofWrappers = []any{}
+	file_report_proto_msgTypes[27].OneofWrappers = []any{}
 	file_report_proto_msgTypes[33].OneofWrappers = []any{}
-	file_report_proto_msgTypes[40].OneofWrappers = []any{}
+	file_report_proto_msgTypes[34].OneofWrappers = []any{}
 	file_report_proto_msgTypes[41].OneofWrappers = []any{}
-	file_report_proto_msgTypes[46].OneofWrappers = []any{}
+	file_report_proto_msgTypes[42].OneofWrappers = []any{}
+	file_report_proto_msgTypes[47].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_report_proto_rawDesc), len(file_report_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   49,
+			NumMessages:   50,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

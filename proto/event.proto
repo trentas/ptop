@@ -190,6 +190,7 @@ message Event {
     Resolver resolver = 47; // #217 — the names the target asked its resolver for, cumulative, every second
     Startup startup = 48; // #243 — a command's start, once, when its window ends
     TlsHandshakes tls_handshakes = 49; // #215 — how the target negotiated TLS, by peer and by what was agreed, cumulative, every second; never a byte of a record
+    PacketDrops packet_drops = 51; // #232 — the target's packets that the kernel threw away, and why, cumulative, every second
     TlsVerification tls_verification = 50; // #215 — whether its TLS clients verify the certificate, cumulative, every second
   }
 }
@@ -2894,4 +2895,62 @@ message StartupLost {
   uint64 dependencies = 2; // connects to, and waits on, an address past the table
   uint64 milestones = 3; // the phase before went on
   uint64 listens = 4; // a connection there did not end the window
+}
+
+// PacketDrops is the target's packets that the kernel threw away, and why, cumulative
+// since the attach (#232). It is of its TCP and UDP sockets. A frame that a driver or XDP
+// dropped was never a packet, and is in no count.
+message PacketDrops {
+  repeated PacketDropRow rows = 1; // those with a cause first, then the most first
+  // The target's packets that had no room for a row: in none. With a cause, and without.
+  uint64 lost = 2;
+  uint64 freed_lost = 3;
+  // The whole machine's packets that were not looked at, as a CPU dropped too many of
+  // them: one in 16 stood for the rest, and a row that has one has estimated.
+  uint64 left_out = 4;
+  uint64 freed_left_out = 5;
+  // The target's ports and addresses there was no room for: a packet of one is
+  // UNATTRIBUTED, or in no count.
+  uint64 untracked_sockets = 6;
+  uint64 skipped_runs = 7; // of the probe's programs, by the kernel: each a packet or a socket
+}
+
+// PacketDropRole is what a dropped packet had to do with the target.
+enum PacketDropRole {
+  PACKET_DROP_ROLE_UNSPECIFIED = 0;
+  PACKET_DROP_ROLE_RECEIVED = 1; // it was for the target
+  PACKET_DROP_ROLE_SENT = 2; // the target sent it
+  // It was in the target's network namespace, had no socket, and was from and to none
+  // that is known to be the target's. It can be anyone's.
+  PACKET_DROP_ROLE_UNATTRIBUTED = 3;
+}
+
+message PacketDropRow {
+  PacketDropRole role = 1;
+  // The kernel let go of them and gave no cause: "not_specified", "queue_purge". A
+  // connection that closes well does so too, so they are not losses. An older kernel says
+  // no more of some that are.
+  bool freed = 2;
+  // The running kernel's own name for it, in small letters ("netfilter_drop",
+  // "no_socket"). A number: one that its type information does not name.
+  string reason = 3;
+  string function = 4; // the kernel's, that dropped them. Empty: not known
+  string protocol = 5; // "tcp", "udp"; of UNATTRIBUTED any other
+  uint64 count = 6;
+  // For how many count stands, where a flood was looked at in part. Absent: count is all.
+  optional uint64 estimated = 7;
+  // The other ends that had the most. None of what is freed or UNATTRIBUTED.
+  repeated PacketDropPeer peers = 8;
+  uint32 total_peers = 9;
+  uint64 omitted_peer_drops = 10; // of count, those of the peers not listed
+  uint64 peer_unknown = 11; // of count, those whose other end had no room
+}
+
+message PacketDropPeer {
+  string address = 1;
+  // The port that was asked for: the peer's, or with own_port the target's. 0: not read.
+  uint32 port = 2;
+  bool own_port = 3;
+  uint64 count = 4;
+  optional uint64 estimated = 5; // as the row's
 }

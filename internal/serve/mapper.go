@@ -342,6 +342,10 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
 		ev.Payload = &pb.Event_TlsVerification{TlsVerification: toTLSVerification(x)}
+	case collector.PacketDrops:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_NETWORK
+		ev.Payload = &pb.Event_PacketDrops{PacketDrops: toPacketDrops(x)}
 	case collector.Resolver:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
@@ -668,6 +672,27 @@ func toTLSVerification(x collector.TLSVerification) *pb.TlsVerification {
 				site.Stack = append(site.Stack, stackFrame(f))
 			}
 			row.Sites = append(row.Sites, site)
+		}
+		out.Rows = append(out.Rows, row)
+	}
+	return out
+}
+
+func toPacketDrops(x collector.PacketDrops) *pb.PacketDrops {
+	out := &pb.PacketDrops{Lost: x.Lost, FreedLost: x.FreedLost, LeftOut: x.LeftOut, FreedLeftOut: x.FreedLeftOut,
+		UntrackedSockets: x.UntrackedSockets, SkippedRuns: x.SkippedRuns}
+	inPart := func(count, estimated uint64) *uint64 {
+		if estimated == count {
+			return nil
+		}
+		return &estimated
+	}
+	for _, r := range x.Rows {
+		row := &pb.PacketDropRow{Role: pb.PacketDropRole(r.Role), Freed: r.Freed, Reason: r.Reason, Function: r.Function, Protocol: r.Protocol,
+			Count: r.Count, Estimated: inPart(r.Count, r.Estimated), TotalPeers: uint32(r.TotalPeers), OmittedPeerDrops: r.OmittedPeerDrops, PeerUnknown: r.PeerUnknown}
+		for _, p := range r.Peers {
+			row.Peers = append(row.Peers, &pb.PacketDropPeer{Address: p.Address, Port: uint32(p.Port), OwnPort: p.OwnPort,
+				Count: p.Count, Estimated: inPart(p.Count, p.Estimated)})
 		}
 		out.Rows = append(out.Rows, row)
 	}

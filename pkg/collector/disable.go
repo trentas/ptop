@@ -75,6 +75,8 @@ const (
 	// getaddrinfo, and Go's dialer (#217). Its own uprobes, unsupported on a
 	// target with neither.
 	SubsystemResolver = "resolver"
+	// SubsystemDrops is the target's packets that the kernel threw away (#232).
+	SubsystemDrops = "drops"
 	// SubsystemStartup is a command's start, from its exec to the first
 	// connection it takes (#243): `ptop -- <command>` alone.
 	SubsystemStartup = "startup"
@@ -99,6 +101,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemWaits:  true, SubsystemModules: true, SubsystemDNS: true, SubsystemTLSMeta: true, SubsystemTLSVerify: true,
 	SubsystemResolver: true,
 	SubsystemStartup:  true,
+	SubsystemDrops:    true,
 }
 
 // ParseDisable turns a comma-separated subsystem list into the set

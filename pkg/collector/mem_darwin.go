@@ -47,8 +47,8 @@ func (c *MemCollector) Start(pid int) error {
 	return nil
 }
 
-func (c *MemCollector) Stop()                          { close(c.stop) }
-func (c *MemCollector) Subscribe() <-chan interface{}  { return c.ch }
+func (c *MemCollector) Stop()                         { close(c.stop) }
+func (c *MemCollector) Subscribe() <-chan interface{} { return c.ch }
 
 func (c *MemCollector) loop() {
 	t := time.NewTicker(1 * time.Second)

@@ -289,11 +289,11 @@ func ProcPidThreadInfo(pid int, tid uint64) (LPThreadInfo, error) {
 
 // Thread run states (from <mach/thread_info.h>).
 const (
-	ThreadStateRunning        = 1 // currently on CPU
-	ThreadStateStopped        = 2
-	ThreadStateWaiting        = 3 // blocked, interruptible
+	ThreadStateRunning         = 1 // currently on CPU
+	ThreadStateStopped         = 2
+	ThreadStateWaiting         = 3 // blocked, interruptible
 	ThreadStateUninterruptible = 4
-	ThreadStateHalted         = 5
+	ThreadStateHalted          = 5
 )
 
 // ─── FD list (PROC_PIDLISTFDS) ───────────────────────────────────────────────
@@ -397,10 +397,10 @@ func FDPipeInfo(pid int, fd int32) (LPPipeFDInfo, error) {
 // For TCP/UDP, LocalAddr and RemoteAddr are populated as "host:port" strings.
 // For UNIX domain sockets, the path lives in LocalAddr.
 type LPSocketFDInfo struct {
-	Family     int32  // AF_INET=2, AF_INET6=30, AF_UNIX=1
-	SockType   int32  // SOCK_STREAM=1, SOCK_DGRAM=2
-	Protocol   int32  // IPPROTO_TCP=6, IPPROTO_UDP=17
-	TCPState   int32  // 0=CLOSED, 1=LISTEN, 2=SYN_SENT, 4=ESTABLISHED, etc — only valid when SockType=STREAM
+	Family     int32 // AF_INET=2, AF_INET6=30, AF_UNIX=1
+	SockType   int32 // SOCK_STREAM=1, SOCK_DGRAM=2
+	Protocol   int32 // IPPROTO_TCP=6, IPPROTO_UDP=17
+	TCPState   int32 // 0=CLOSED, 1=LISTEN, 2=SYN_SENT, 4=ESTABLISHED, etc — only valid when SockType=STREAM
 	LocalAddr  string
 	RemoteAddr string
 

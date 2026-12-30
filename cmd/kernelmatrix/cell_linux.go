@@ -82,6 +82,13 @@ var probeCases = []probeCase{
 		r, ok := v.(collector.Resolver)
 		return ok && r.Go && any1(r.Names, func(n collector.ResolverName) bool { return n.Name == "localhost" })
 	}},
+	{"drops", collector.SubsystemDrops, "go", nil, func(v any) bool {
+		d, _ := v.(collector.PacketDrops)
+		return any1(d.Rows, func(r collector.PacketDropRow) bool {
+			return r.Role == collector.PacketDropSent && r.Reason == "no_socket" && r.Protocol == "udp" &&
+				any1(r.Peers, func(p collector.PacketDropPeer) bool { return p.Port == matrixClosed })
+		})
+	}},
 	{"tlsmeta", collector.SubsystemTLSMeta, "go", nil, func(v any) bool {
 		h, _ := v.(collector.TLSHandshakes)
 		return any1(h.Rows, func(r collector.TLSHandshakeRow) bool {

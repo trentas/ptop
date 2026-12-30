@@ -8,12 +8,12 @@ import (
 
 // renderSyscallsView (F2) — assets/mockup.jsx → SyscallView
 //
-//   ┌── Syscall Frequency (2/3) ────────────┬── Event Stream (1/3) ───┐
-//   │ name   ▇▇▇▇▇▇▇▇  count  err  avg  pct │ 12:34:56 SYS read fd=3  │
-//   │ ...                                   │ ...                     │
-//   ├── Failed Calls ───────────────────────┤                         │
-//   │ ! sendmsg ECONNRESET socket    3  …   │                         │
-//   └───────────────────────────────────────┴─────────────────────────┘
+//	┌── Syscall Frequency (2/3) ────────────┬── Event Stream (1/3) ───┐
+//	│ name   ▇▇▇▇▇▇▇▇  count  err  avg  pct │ 12:34:56 SYS read fd=3  │
+//	│ ...                                   │ ...                     │
+//	├── Failed Calls ───────────────────────┤                         │
+//	│ ! sendmsg ECONNRESET socket    3  …   │                         │
+//	└───────────────────────────────────────┴─────────────────────────┘
 func renderSyscallsView(m Model, w, h int) string {
 	if w < minTerminalWidth || h < minContentHeight {
 		return MutedStyle.Render("(terminal too small)")

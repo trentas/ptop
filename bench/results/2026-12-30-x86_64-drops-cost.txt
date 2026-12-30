@@ -1,0 +1,47 @@
+What counting a target's dropped packets costs (#232)
+2026-12-30, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5
+
+One program on skb:kfree_skb, which runs for every packet dropped and for every one let go of,
+of any process, and kprobes on what opens a socket. The loads are of bench/nodeload, on one CPU:
+a datagram to a port of loopback that nobody has open (drop); a TCP connection on loopback,
+accepted and closed (conn); one to a port nobody listens on (refused). Three arms: no ptop;
+`ptop --pid` of a process that sleeps, so the load is another's (other); `ptop --cgroup` of the
+load's own (target), which has both ends of its connections. Both with `--probes drops`. Six
+rounds of the three, in an order that turns, and in each three runs of 200,000 drop, 15,000 conn
+and 60,000 refused. The host was 4% busy as it began. The CPU time of an operation, in ns, of
+the 18 runs.
+
+load      arm      min    q1  median    q3
+drop      none     693   705     737   786
+drop      other    695   699     723   736
+drop      target   696   706     727   814
+conn      none    5770  5904    6187  6403
+conn      other   6417  6519    6882  6966
+conn      target  6699  6909    8022  9099
+refused   none    3091  3109    3322  3436
+refused   other   3319  3370    3571  3653
+refused   target  3579  3690    3985  4583
+
+What a drop costs in a flood is under the noise of these runs. The arms with a connection drift
+upwards within a run, so the minimum is what is quoted.
+
+The programs by the kernel's statistics (bench/probecost), whose timing is in the ns/run. The
+second load is 100 datagrams and a pause of 10ms, over and over: all are counted whole.
+arm     load                 program                  runs/s    ns/run   % of a core
+other   a flood              handle_drops             563396        61        3.450%
+other   below the sampling   handle_drops               5050       227        0.115%
+target  a flood              handle_drops             534934        65        3.474%
+target  below the sampling   handle_drops               5000       232        0.116%
+other   conn                 handle_drops_connect     107902       189        2.043%
+other   conn                 handle_drops_accept      107901       214        2.313%
+target  conn                 handle_drops_connect      90262       767        6.922%
+target  conn                 handle_drops_accept       90262       503        4.536%
+
+ptop's own CPU time, from /proc/<pid>/stat, of `ptop --pid --for` with this probe alone, on a
+target that sleeps. The target's sockets are read again every 5s; the last line is with that
+bounded to 1% of the time, as it is now. The host was busy for the last two (load average 21).
+sockets open    read again                  CPU time      of a core
+0               every 5s                    50ms in 15s       0.3%
+20,000          every 5s                   870ms in 15s       5.8%
+0               1% of the time at most     150ms in 35s       0.4%
+20,000          1% of the time at most     560ms in 35s       1.6%

@@ -12,13 +12,13 @@ import (
 
 // renderIOView (F5) — assets/mockup.jsx → IOView
 //
-//   ┌── Throughput (large left) ──┐  ┌── I/O Stats ────┐
-//   │ dual sparkline              │  │ Total read ...  │
-//   ├── Top Files ────────────────┤  ├── Anomalies ────┤
-//   │ db /data/db   88KB ...      │  │ ⚠ fsyncs high   │
-//   ├── Latency Distribution ─────┤  ├── I/O Events ───┤
-//   │ <0.1ms ▇▇  42 / 28          │  │ 12:34 IO read … │
-//   └─────────────────────────────┘  └─────────────────┘
+//	┌── Throughput (large left) ──┐  ┌── I/O Stats ────┐
+//	│ dual sparkline              │  │ Total read ...  │
+//	├── Top Files ────────────────┤  ├── Anomalies ────┤
+//	│ db /data/db   88KB ...      │  │ ⚠ fsyncs high   │
+//	├── Latency Distribution ─────┤  ├── I/O Events ───┤
+//	│ <0.1ms ▇▇  42 / 28          │  │ 12:34 IO read … │
+//	└─────────────────────────────┘  └─────────────────┘
 func renderIOView(m Model, w, h int) string {
 	if w < minTerminalWidth || h < minContentHeight {
 		return MutedStyle.Render("(terminal too small)")

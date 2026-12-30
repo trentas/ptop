@@ -306,37 +306,15 @@ func (c *NetworkEBPFCollector) bootstrapFromProc(atAttach bool) seedReport {
 	if c.tracer == nil || c.pid <= 0 {
 		return rep
 	}
-	fds, err := os.ReadDir(fmt.Sprintf("/proc/%d/fd", c.pid))
+	infos, sockets, resolved, err := targetSockets(c.pid, c.resolver)
 	if err != nil {
 		rep.fdErr = err
 		return rep
 	}
-	// Collect inodes of the process's socket FDs.
-	inodes := make(map[uint64]struct{}, 16)
-	for _, e := range fds {
-		link, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", c.pid, e.Name()))
-		if err != nil {
-			continue
-		}
-		if inode, ok := extractSocketInode(link); ok && inode != 0 {
-			inodes[inode] = struct{}{}
-		}
-	}
-	rep.sockets = len(inodes)
-	if len(inodes) == 0 {
-		c.syncListeners(nil, atAttach)
-		return rep
-	}
-	// Resolve via SocketResolver. The resolver has a 2s cache, but we call it
-	// once here — forces a refresh if stale.
+	rep.sockets, rep.resolved = sockets, resolved
 	var conns []SocketInfo
 	var listeners []netEndpoint
-	for inode := range inodes {
-		info, ok := c.resolver.Resolve(inode)
-		if !ok {
-			continue
-		}
-		rep.resolved++
+	for _, info := range infos {
 		if info.Family != "TCP" || info.StateNum == 0 {
 			continue
 		}

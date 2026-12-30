@@ -39,6 +39,7 @@ var compiledObjects = map[string][]byte{
 	"syscalls.bpf.o":  syscallsBPFObj,
 	"threads.bpf.o":   threadsBPFObj,
 	"dns.bpf.o":       dnsBPFObj,
+	"drops.bpf.o":     dropsBPFObj,
 	"resolver.bpf.o":  resolverBPFObj,
 	"startup.bpf.o":   startupBPFObj,
 	"tlsmeta.bpf.o":   tlsMetaBPFObj,

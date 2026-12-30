@@ -378,6 +378,84 @@ the branch attached to one target at once, on a loaded host):
 - the target's rate under either arm does not separate beyond the host's
   noise.
 
+### The packets of the target's that the kernel threw away (#232)
+
+The same event as node mode's (`node.md`, "The packets the kernel dropped, and why"), with the
+same two kinds and the same sampling (`drop.bpf.h`): a loss with the kernel's reason, and what
+it lets go of with none. What differs is whose a packet is. Node mode asks for its pod. Here the
+question is one process, and the event cannot answer: it runs in softirq, where `current` is
+whoever was interrupted, and most packets have no socket left, or never had one.
+
+- **What the target did before is the evidence.** Its sockets are learned in its own context,
+  once in the life of each, never per packet: `tcp_connect` (the port is chosen by then),
+  `security_sock_graft` (accepted), `inet_csk_listen_start` and `udp_lib_get_port` (the port is
+  there as they return). A packet is the target's when its addresses are of one of these.
+  kprobes, not fentry: arm64 has none before 6.4.
+- **Those older than the capture** come from `/proc/<pid>/fd` and `/proc/<pid>/net/{tcp,udp}`,
+  at the start and every 5 seconds, or for 1% of the time where that is longer (20,000 sockets
+  take 0.3s). That also finds a socket the target was handed. Without it
+  a server that ptop is attached to has no drops at all. A cgroup or a tree has no one process
+  to read, and says so in the probe's detail.
+- **For the target, or from it.** `RECEIVED` is asked first. With both ends the target's a
+  packet is counted once, as received.
+- **The port told is the one that was asked for:** the peer's when the target connected, its own
+  (`own_port`) when it listens. The other would make a row of each connection.
+- **`UNATTRIBUTED` is a line of its own:** in the target's network namespace, with no socket, and
+  of no address that is known to be the target's. It can be anyone's in the namespace, and it has
+  no address told. One that has another process's socket is that one's, and in no count. Before
+  6.11 the event does not say which socket a received packet was for, so another's full buffer
+  is unattributed there.
+- **A packet can be dropped in another namespace,** as a pod's in the machine's, where a network
+  policy is enforced: there is only its address, so the target's are kept, but for loopback's.
+- **A port outlives its socket,** since a packet can come after. The next process to have it
+  takes the target's claim away.
+- **A listener that several processes accept from:** a connection is of the one that accepted it.
+- **UDP ports the kernel chose** are kept apart with the connections, in an LRU of 32,768: a
+  program that asks DNS has a new one a question, and they would fill the 2,048 of the others.
+- **No room is said:** past 2,048 rows a packet is counted without its other end
+  (`peer_unknown`), past 512 more it is in `lost`. A port or an address with no room is in
+  `untracked_sockets`.
+
+**Unsupported before 5.17,** but for the 5.15 that have the reason: without one a loss and a
+closed connection are the same event.
+
+Not told:
+- sockets other than TCP and UDP: raw, ICMP, SCTP, MPTCP's own;
+- a UDP port of the target's that it closed and another process took with `SO_REUSEADDR` or
+  `SO_REUSEPORT`: two can have it at once, and it stays the target's;
+- a packet with no socket yet to a port that the target shares is the target's, whoever would
+  have had it;
+- two containers with the same address: a packet dropped outside both goes to the target;
+- a connection older than 32,768 newer ones;
+- which end chose the port of a UDP socket older than the capture that is connected to nobody:
+  its own is told, where the peer's would be of one opened since;
+- what node mode does not tell either: XDP and driver drops, a dataplane's own reason.
+
+**Cost:** 227ns a packet counted whole, 0.1% of a core at 5,000 a second. In a flood 61ns, 3.5%
+of a core at 560,000 a second. A connection that opens and is accepted costs 0.6µs when neither
+end is the target's and 0.9µs when both are, of 5.8µs without ptop. ptop itself takes 0.4% of a
+core, and 1.6% with 20,000 sockets open
+([raw data](../../bench/results/2026-12-30-x86_64-drops-cost.txt)).
+
+The `drops` case has two processes in one network namespace, the target and another. It counts
+datagrams and connections to closed ports, over IPv6 too; a full buffer each way, against what
+the reader says it missed, its socket older than the capture and since; a rule in the namespace
+and one of the machine's, against the rules' own counters; a listener both accept from; a port
+the target had and the other has now; 200 connections that all work; a flood; no room. Only the
+7.3 kernel here has nftables and veth. 5.10 is graded for saying it cannot tell. Each rule
+undone fails it:
+- `/proc` not read: the older reader has none, nor the listener, nor the rule of the machine's;
+- the address not kept: 0 of the machine's 17;
+- a shared listener's connections all the target's: 4 of 2;
+- the port of the wrong end, or what it accepts not learned: the connection it accepted is
+  under no port that is known. What it listens on not learned: 0 to the newer listener;
+- a claim not taken away: the other's 196 datagrams, and its 2 connections, are the target's;
+- another's socket not told from none, or the receiving one not read: 196 more are nobody's;
+- the namespace not asked: the machine's own are nobody's too;
+- the peer of an IPv6 connection not read: 0 of 9;
+- a peer told of what is let go of: 200 for connections that worked;
+- what had no other end not said, or what had no room at all: 0.
+
 ### Which side stopped reading (#229)
 
 A connection stalls the same way from either end when one side stops

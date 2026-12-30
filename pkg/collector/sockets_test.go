@@ -44,9 +44,9 @@ func TestParsePortStr(t *testing.T) {
 
 func TestExtractSocketInode(t *testing.T) {
 	cases := []struct {
-		link    string
-		want    uint64
-		wantOk  bool
+		link   string
+		want   uint64
+		wantOk bool
 	}{
 		{"socket:[12345]", 12345, true},
 		{"socket:[0]", 0, true},

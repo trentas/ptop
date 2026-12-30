@@ -1,7 +1,6 @@
 package node
 
 import (
-	"fmt"
 	"net/netip"
 	"slices"
 	"time"
@@ -156,13 +155,7 @@ func isIP(protocol uint16) bool { return protocol == 0x0800 || protocol == 0x86D
 func dropped(d bpf.NodeDropCount) *pb.NodePacketDrop {
 	out := &pb.NodePacketDrop{
 		Reason: utf8(d.Reason), Function: utf8(d.Function), Received: d.Received, Port: uint32(d.Port), EndsOmitted: d.EndsLeft,
-		Protocol: map[uint16]string{0: "", 0x0800: "ipv4", 0x86DD: "ipv6", 0x0806: "arp"}[d.Protocol],
-	}
-	switch {
-	case isIP(d.Protocol) && (d.From.IsValid() || d.EndsLeft && d.Transport != 0):
-		out.Protocol = protoName(d.Transport)
-	case out.Protocol == "" && d.Protocol != 0:
-		out.Protocol = fmt.Sprintf("%#04x", d.Protocol)
+		Protocol: bpf.DropProtocol(d.Protocol, d.Transport),
 	}
 	if d.From.IsValid() {
 		out.From, out.To = d.From.String(), d.To.String()

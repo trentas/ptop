@@ -1001,6 +1001,8 @@ closes costs under 1% more
 ([raw data](../../bench/results/2026-12-30-x86_64-node-drops-cost.txt)). What the hook costs is
 known apart, so a flood that is the cost takes it off, and with it only what goes before it.
 
+For one process: `network.md`, "The packets of the target's that the kernel threw away".
+
 The `nodedrops` case has two pods with network namespaces of their own. It counts datagrams to a
 closed port, a reader with a full buffer (against what the socket says it missed), a rule in the
 pod, one of the machine's between the pods, one from an address of nobody's here to a pod and to

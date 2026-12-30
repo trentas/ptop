@@ -67,4 +67,3 @@ func buildTabs(m Model, labels []string, padding int) string {
 	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, pieces...)
 }
-

@@ -162,6 +162,9 @@ type LifecycleLostMsg collector.LifecycleLost
 type DNSMsg collector.DNS
 type ResolverMsg collector.Resolver
 
+// PacketDropsMsg is the target's packets that the kernel threw away (#232).
+type PacketDropsMsg collector.PacketDrops
+
 // TLSHandshakesMsg is how the target negotiates TLS, TLSVerificationMsg whether
 // its clients verify the certificate (#215). Both cumulative.
 type TLSHandshakesMsg collector.TLSHandshakes
@@ -253,8 +256,9 @@ type Model struct {
 	showPeers bool
 
 	// F8 (#331): view_dns.go.
-	DNSTrail trail[collector.DNS]
-	Resolver *collector.Resolver // nil: no reading yet
+	DNSTrail    trail[collector.DNS]
+	Resolver    *collector.Resolver    // nil: no reading yet
+	PacketDrops *collector.PacketDrops // nil: no reading yet
 
 	// F8's other half (#332): view_tls.go.
 	TLSTrail  trail[collector.TLSHandshakes]
@@ -356,6 +360,7 @@ type Model struct {
 	offCPUSource    string
 	dnsSource       string
 	resolverSource  string
+	dropsSource     string
 	tlsMetaSource   string
 	tlsVerifySource string
 	waitsSource     string
@@ -455,6 +460,7 @@ func NewModel(cfg Config) Model {
 	m.offCPUSource = m.collectors.Sources.OffCPU
 	m.dnsSource = m.collectors.Sources.DNS
 	m.resolverSource = m.collectors.Sources.Resolver
+	m.dropsSource = m.collectors.Sources.Drops
 	m.tlsMetaSource = m.collectors.Sources.TLSMeta
 	m.tlsVerifySource = m.collectors.Sources.TLSVerify
 	m.waitsSource = m.collectors.Sources.Waits
@@ -839,6 +845,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case TLSVerificationMsg:
 		t := collector.TLSVerification(v)
 		m.TLSVerify = &t
+		return m, m.waitBus()
+
+	case PacketDropsMsg:
+		d := collector.PacketDrops(v)
+		m.PacketDrops = &d
 		return m, m.waitBus()
 
 	case ResolverMsg:
@@ -1820,6 +1831,8 @@ func busMsg(v interface{}) tea.Msg {
 		return LifecycleLostMsg(t)
 	case collector.DNS:
 		return DNSMsg(t)
+	case collector.PacketDrops:
+		return PacketDropsMsg(t)
 	case collector.Resolver:
 		return ResolverMsg(t)
 	case collector.TLSHandshakes:
@@ -1974,6 +1987,8 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.dnsSource, m.DNSTrail = "", trail[collector.DNS]{}
 	case collector.SubsystemModules:
 		m.modulesSource, m.Modules = "", nil
+	case collector.SubsystemDrops:
+		m.dropsSource, m.PacketDrops = "", nil
 	case collector.SubsystemResolver:
 		m.resolverSource, m.Resolver = "", nil
 	case collector.SubsystemTLSMeta:

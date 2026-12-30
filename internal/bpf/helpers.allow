@@ -259,6 +259,17 @@ nodedrop.bpf.o  bpf_map_update_elem
 nodedrop.bpf.o  bpf_probe_read_kernel
 nodedrop.bpf.o  bpf_snprintf
 
+drops.bpf.o     bpf_current_task_under_cgroup
+drops.bpf.o     bpf_get_current_pid_tgid
+drops.bpf.o     bpf_get_ns_current_pid_tgid
+drops.bpf.o     bpf_get_prandom_u32
+drops.bpf.o     bpf_ktime_get_ns
+drops.bpf.o     bpf_map_delete_elem
+drops.bpf.o     bpf_map_lookup_elem
+drops.bpf.o     bpf_map_update_elem
+drops.bpf.o     bpf_probe_read_kernel
+drops.bpf.o     bpf_snprintf
+
 nodedns.bpf.o   bpf_get_current_cgroup_id
 nodedns.bpf.o   bpf_get_current_pid_tgid
 nodedns.bpf.o   bpf_get_prandom_u32

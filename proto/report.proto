@@ -107,6 +107,9 @@ message CaptureReport {
   // Whether the TLS clients of the window verified who answered (#215). Absent when
   // the tlsverify probe did not run: 0 unchecked in it is a measurement.
   TlsVerificationReport tls_verification = 31;
+  // The target's packets that the kernel threw away in the window (#232). Absent when the
+  // drops probe did not run: no row in it is a measurement.
+  PacketDropsReport packet_drops = 32;
 }
 
 // WindowEnd is how a capture window ended.
@@ -431,6 +434,18 @@ message DnsReport {
   // Readings whose names or zones the collector had already cut. While 0, every
   // name's and zone's figures are exact.
   uint32 truncated_readings = 6;
+}
+
+// PacketDropsReport is the packets the kernel threw away over the window (#232): the last
+// reading less the first.
+message PacketDropsReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  // Every count as PacketDrops has it, over the span.
+  PacketDrops drops = 3;
+  // Readings whose peers the collector had already cut. While 0, every peer's count is
+  // exact.
+  uint32 truncated_readings = 4;
 }
 
 // ResolverReport is the resolver's calls of the span (#217): the last reading

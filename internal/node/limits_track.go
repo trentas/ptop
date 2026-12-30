@@ -7,8 +7,8 @@ import (
 	"io/fs"
 	"net/netip"
 	"slices"
-	"strconv"
 
+	"github.com/trentas/ptop/internal/bpf"
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
 
@@ -242,18 +242,4 @@ func (l *limitReader) whoTracks(into *limitReading) {
 	by.consume(into.rows[at])
 }
 
-func protoName(p uint8) string {
-	switch p {
-	case 1:
-		return "icmp"
-	case tcpProto:
-		return "tcp"
-	case 17:
-		return "udp"
-	case 58:
-		return "icmpv6"
-	case 132:
-		return "sctp"
-	}
-	return strconv.Itoa(int(p))
-}
+func protoName(p uint8) string { return bpf.TransportName(p) }
