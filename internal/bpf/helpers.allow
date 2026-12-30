@@ -257,6 +257,7 @@ nodedrop.bpf.o  bpf_ktime_get_ns
 nodedrop.bpf.o  bpf_map_lookup_elem
 nodedrop.bpf.o  bpf_map_update_elem
 nodedrop.bpf.o  bpf_probe_read_kernel
+nodedrop.bpf.o  bpf_snprintf
 
 nodedns.bpf.o   bpf_get_current_cgroup_id
 nodedns.bpf.o   bpf_get_current_pid_tgid

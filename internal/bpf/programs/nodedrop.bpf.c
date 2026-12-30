@@ -268,3 +268,28 @@ int handle_node_drop(__u64 *ctx)
     cost_end(0, t0);
     return 0;
 }
+
+// What ptop asks for the name of: the kernel's table of symbols takes 0.2s of a CPU to
+// read, and it can look one up itself.
+struct drop_place {
+    __u64 at;
+    char name[96]; // "nft_do_chain [nf_tables]"
+};
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, struct drop_place);
+} drop_place SEC(".maps");
+
+SEC("syscall")
+int name_node_drop_place(void *ctx)
+{
+    static const char fmt[] = "%ps";
+    __u32 zero = 0;
+    struct drop_place *p = bpf_map_lookup_elem(&drop_place, &zero);
+    if (!p)
+        return 1;
+    __u64 at = p->at;
+    return bpf_snprintf(p->name, sizeof(p->name), fmt, &at, sizeof(at)) < 0;
+}

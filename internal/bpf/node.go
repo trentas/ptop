@@ -500,9 +500,6 @@ func (t *NodeTracer) openDrops(view kernelView) (attached bool) {
 			return false
 		}
 		if err = t.Attach(NodeHookDrops); err == nil {
-			if d.text.hidden() {
-				t.Gaps = append(t.Gaps, "the kernel hides its addresses (CAP_SYSLOG): in which function a packet was dropped is not known")
-			}
 			return true
 		}
 	}

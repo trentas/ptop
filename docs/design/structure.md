@@ -140,7 +140,7 @@ ptop/
 │   │   ├── nodedisk.go            its disk writes: a collection of its own, read in batches (#240)
 │   │   ├── nodedisk_spec.go       the counts' key and names (build-tag-free)
 │   │   ├── nodedrop.go            its dropped packets: a collection of its own, read in batches (#232)
-│   │   ├── nodedrop_spec.go       the counts' key, the reasons by the kernel's BTF, the functions by kallsyms (build-tag-free)
+│   │   ├── nodedrop_spec.go       the counts' key, the reasons by the kernel's BTF, the functions' names (build-tag-free)
 │   │   ├── runtime.go             what another process's programs have run for: a capture's cost (#235)
 │   │   └── *_stub.go              stubs for non-Linux / no-ebpf builds
 │   ├── oom/                       whose limit an OOM kill enforced, from memory.events.local; global only on evidence: the lifecycle collector's and node mode's (#241, #265, #234)

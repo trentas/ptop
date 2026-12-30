@@ -179,7 +179,7 @@ func checkNodeDrops(g *grader, _ int) {
 		return
 	}
 	nextInterval()
-	from := time.Now()
+	from, spent := time.Now(), ownCPU()
 	if _, ok := tell(0, "to 127.0.0.1 7200 1 %d", drClosed); !ok {
 		return
 	}
@@ -213,6 +213,7 @@ func checkNodeDrops(g *grader, _ int) {
 	if s == nil {
 		return
 	}
+	spent = ownCPU() - spent
 	mine, theirs := failCount(s.Workloads[0], drop), failCount(s.Workloads[1], drop)
 	if mine.Absence == pb.NodeCountAbsence_NODE_COUNT_ABSENCE_UNSUPPORTED_KERNEL {
 		g.check(axis, "a kernel that gives no reason is said to give none, and no count is made of it",
@@ -220,6 +221,9 @@ func checkNodeDrops(g *grader, _ int) {
 			"UNSUPPORTED_KERNEL, where its event has no reason", failSay(mine)+", of "+format)
 		return
 	}
+
+	// Reading the kernel's symbols for the function's name takes twice this.
+	g.check(axis, "ptop's own CPU for it all, the names of new functions with it", spent < 100*time.Millisecond, "under 100ms", spent.String())
 
 	var events []*pb.NodeEvent
 	err = rec.Dump(context.Background(), &pb.DumpRequest{From: timestamppb.New(from), Kinds: []pb.NodeEventKind{drop, freed}}, func(r *pb.DumpResponse) error {
