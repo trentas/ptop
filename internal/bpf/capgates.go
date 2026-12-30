@@ -278,7 +278,8 @@ var ebpfCollectors = []struct {
 	{"tls", attachUprobe | attachTracepoint, false},
 	// Node mode (#214): no target, and no --disable name. A kprobe on
 	// commit_creds and tp_btf on cgroup_mkdir beside its tracepoints. A task_file
-	// iterator reads the inotify counts when they are asked for (#231).
+	// iterator reads the inotify counts when they are asked for (#231), and another the
+	// deleted files that are held open (#240).
 	{NodeProbe, attachTracepoint | attachKprobe | attachRawTP | attachIter, false},
 }
 

@@ -50,6 +50,7 @@ const (
 // mountPoint is a line of a mount table.
 type mountPoint struct {
 	device, root, point, fs string
+	options                 string // the filesystem's own
 }
 
 // mountPoints are a table's. Its paths have spaces and the like in octal.
@@ -68,7 +69,7 @@ func mountPoints(table []byte) (out []mountPoint) {
 		mount, sb, ok := strings.Cut(line, " - ")
 		f, s := strings.Fields(mount), strings.Fields(sb)
 		if ok && len(f) >= 6 && len(s) >= 1 {
-			out = append(out, mountPoint{device: f[2], root: plain(f[3]), point: plain(f[4]), fs: s[0]})
+			out = append(out, mountPoint{device: f[2], root: plain(f[3]), point: plain(f[4]), fs: s[0], options: plain(s[len(s)-1])})
 		}
 	}
 	return out
@@ -400,10 +401,14 @@ func (r *Recorder) ReadDisks(ctx context.Context, req *pb.ReadDisksRequest) (*pb
 			events = append(events, ev)
 		}
 	}
+	var mine func(*pb.NodeOwner) bool
 	named := r.named(&pb.SummarizeRequest{PodUids: req.PodUids, CgroupIds: req.CgroupIds}, events)
 	if len(named) > 0 {
+		mine = func(o *pb.NodeOwner) bool {
+			return slices.ContainsFunc(named, func(w *workload) bool { return w.matches(o) })
+		}
 		events = slices.DeleteFunc(events, func(ev *pb.NodeEvent) bool {
-			return !slices.ContainsFunc(named, func(w *workload) bool { return w.matches(ev.Owner) })
+			return !mine(ev.Owner)
 		})
 	}
 	top := int(req.Top)
@@ -411,6 +416,17 @@ func (r *Recorder) ReadDisks(ctx context.Context, req *pb.ReadDisksRequest) (*pb
 		top = defaultWriters
 	}
 	out.Filesystems = sumDisks(events, top)
+	now := r.clock.now()
+	r.levels.take(now, v.every, r.opts.RingAge, true)
+	to := v.to
+	if !to.Before(v.asked) { // up to now: as it is once the rest has been read
+		to = now
+	}
+	r.levels.held(out, now, top, r.owners.devices.named, r.owners, mine)
+	r.levels.into(out, v.from, to, v.every, r.owners.devices.named, r.owners, mine)
+	slices.SortStableFunc(out.Filesystems, func(a, b *pb.NodeDiskReading) int {
+		return cmp.Or(cmp.Compare(b.Bytes, a.Bytes), cmp.Compare(fullness(b.Level), fullness(a.Level)), cmp.Compare(a.Device, b.Device))
+	})
 	return outward(r.clock, out), nil
 }
 
@@ -490,6 +506,10 @@ func sumDisks(events []*pb.NodeEvent, top int) (out []*pb.NodeDiskReading) {
 		}
 	}
 	return out
+}
+
+func fullness(l *pb.NodeDiskLevel) float64 {
+	return float64(l.GetUsedBytes()) / float64(max(1, l.GetTotalBytes()))
 }
 
 var errDisksSummary = errors.New("the disk-write class has no counts: ReadDisks adds it up")

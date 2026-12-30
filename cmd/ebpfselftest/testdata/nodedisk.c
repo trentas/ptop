@@ -10,6 +10,8 @@
 //   map <path> <bytes>             a new file, through a shared mapping
 //   direct <path> <bytes>          a new file, past the page cache
 //   again <path> <times>           the first byte of one, over and over
+//   hold <path> <bytes>            a new file, deleted and left open
+//   release - 0                    closes those
 //   many <dir> <files> <per dir>   files of a page, in directories of so many
 #define _GNU_SOURCE
 #include <errno.h>
@@ -65,6 +67,7 @@ int main(void)
     fflush(stdout);
     char line[1024], what[16], path[768];
     long long before = written();
+    int held[8], nheld = 0;
     while (fgets(line, sizeof(line), stdin)) {
         long n = 0, m = 0;
         if (sscanf(line, "%15s %767s %ld %ld", what, path, &n, &m) < 3)
@@ -96,6 +99,16 @@ int main(void)
                 if (pwrite(fd, b, 1, 0) != 1)
                     fail("pwrite");
             close(fd);
+        } else if (!strcmp(what, "hold")) {
+            int fd = made(path, 0);
+            for (long at = 0; at < n; at += 1 << 20)
+                put(fd, b, 1 << 20);
+            if (unlink(path) || nheld == 8)
+                fail("unlink");
+            held[nheld++] = fd;
+        } else if (!strcmp(what, "release")) {
+            while (nheld > 0)
+                close(held[--nheld]);
         } else if (!strcmp(what, "many")) {
             char at[900];
             if (mkdir(path, 0755) && errno != EEXIST)

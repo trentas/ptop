@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -341,7 +342,80 @@ func checkNodeDisk(g *grader, _ int) {
 		}
 		g.check(axis, fmt.Sprintf("all that pod %d wrote, by the kernel's own count of its process", i+1), total[i] == 0 || got == want, fmt.Sprint(want), fmt.Sprint(got))
 	}
+	if !diskSelftestLevels(g, axis, rec, first, disk, []string{scratch, merged}, memory, func(format string, args ...any) bool { return do(a, format, args...) }, read) {
+		return
+	}
 	diskSelftestTables(g, axis, open, &rec, func(format string, args ...any) bool { return do(a, format, args...) }, func(from *timestamppb.Timestamp) *pb.ReadDisksResponse { return read(from, first) }, scratch)
+}
+
+// diskSelftestLevels grades how full the disk is, the volume in memory, and what deleted
+// files still take, against what the pod did and the kernel's own statfs.
+func diskSelftestLevels(g *grader, axis string, rec *node.Recorder, pod nodePod, disk string, dirs []string, memory string, do func(string, ...any) bool, read func(*timestamppb.Timestamp, ...nodePod) *pb.ReadDisksResponse) bool {
+	on := func(r *pb.ReadDisksResponse) *pb.NodeDiskReading {
+		for _, d := range r.GetFilesystems() {
+			if d.Mount == disk {
+				return d
+			}
+		}
+		return nil
+	}
+	now := func() (used int64) {
+		var st unix.Statfs_t
+		if unix.Statfs(disk, &st) != nil {
+			return -1
+		}
+		return int64(st.Blocks-st.Bfree) * st.Bsize
+	}
+	time.Sleep(failEvery + 1500*time.Millisecond) // a level taken in between, with nobody asking
+	from := timestamppb.Now()
+	const wrote, freed = 24 * oneMiB, 40 * oneMiB
+	if !do("write %s/new %d %d", dirs[0], wrote, oneMiB) {
+		return false
+	}
+	if err := os.Remove(filepath.Join(dirs[0], "a.bin")); err != nil {
+		g.broken(axis, "deleting a file", err)
+		return false
+	}
+	unix.Sync() // ext4 frees as its journal commits
+	r := read(from)
+	if r == nil {
+		return false
+	}
+	d := on(r)
+	grew := int64(d.GetLevel().GetUsedBytes()) - int64(d.GetLevelBefore().GetUsedBytes())
+	g.check(axis, "a disk grew by what was written less what was freed, within 1 MiB", d.GetLevelBefore() != nil && math.Abs(float64(grew-(wrote-freed))) < oneMiB,
+		fmt.Sprint(wrote-freed), fmt.Sprintf("%d, from %d", grew, d.GetLevelBefore().GetUsedBytes()))
+	want := now()
+	g.check(axis, "  and it is as full as statfs says, within 1 MiB", math.Abs(float64(int64(d.GetLevel().GetUsedBytes())-want)) < oneMiB, fmt.Sprint(want), fmt.Sprint(d.GetLevel().GetUsedBytes()))
+	saw := ""
+	for _, v := range r.MemoryVolumes {
+		saw += fmt.Sprintf("%s of %s, %d of %d; ", v.Volume, v.Owner.GetPodUid(), v.Level.GetUsedBytes(), v.Level.GetTotalBytes())
+	}
+	mem := fmt.Sprintf("memory of %s, %d of %d; ", pod.uid, 32*oneMiB, 64*oneMiB)
+	g.check(axis, "a scratch volume in memory is told apart, with what is in it", saw == mem, mem, saw)
+
+	const inScratch, inLayer = 7 * oneMiB, 3 * oneMiB
+	if !do("hold %s/gone %d", dirs[0], inScratch) || !do("hold %s/gone-too %d", dirs[1], inLayer) || !do("hold %s/gone %d", memory, oneMiB) {
+		return false
+	}
+	unix.Sync()
+	held := func(r *pb.ReadDisksResponse) (s string) {
+		for _, d := range r.GetFilesystems() {
+			for _, u := range d.Unlinked {
+				s += fmt.Sprintf("%s %s of %s %d by %d; ", d.Mount, filepath.Base(u.Path), u.Owner.GetPodUid(), u.Bytes, u.Processes)
+			}
+		}
+		return s
+	}
+	r = read(from, pod)
+	want1 := fmt.Sprintf("%s gone of %s %d by 1; %s gone-too of %s %d by 1; ", disk, pod.uid, inScratch, disk, pod.uid, inLayer)
+	g.check(axis, "deleted files that a pod holds open, one in its own layer, and none of memory", held(r) == want1 && on(r).GetUnlinkedBytes() == inScratch+inLayer && r.UnlinkedAt != nil, want1, held(r)+strings.Join(r.GetGaps(), "; "))
+	if !do("release %s %d", "-", 0) {
+		return false
+	}
+	r = read(from, pod)
+	g.check(axis, "  and none once they are closed", r != nil && held(r) == "", "", held(r))
+	return true
 }
 
 // find1 is the row of a service of the machine's.
