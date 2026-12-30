@@ -88,6 +88,14 @@ type Collector interface {
 - Collectors must **never panic in steady state**. Errors go to stderr
   and the goroutine continues (or exits cleanly via `Stop`).
 
+**A tracer that is closed, or never had a ring, answers `io.EOF` and nothing
+else.** A read loop takes any other error for a bad record and reads on. Seven
+tracers dropped their ring on `Close`, and a reader that was between two records
+at that moment then read "tracer not initialized" for ever: one core, until ptop
+exited, for a target `--serve` had let go of or the TUI had moved on from. `Close`
+keeps the ring now (closing it twice is harmless), and the `stopped` selftest case
+stops a collector twenty times with records coming in.
+
 ### Source priority per subsystem
 
 For each subsystem the model tries sources in this order, taking the first

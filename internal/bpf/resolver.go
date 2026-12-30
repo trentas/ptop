@@ -209,7 +209,7 @@ var ErrResolverIdle = os.ErrDeadlineExceeded
 // interrupted.
 func (t *ResolverTracer) ReadRaw(rec *ringbuf.Record) error {
 	if t == nil || t.rb == nil {
-		return errors.New("tracer not initialized")
+		return io.EOF // nothing to read, now or later: a reader loops on any other error
 	}
 	err := t.rb.ReadInto(rec)
 	if errors.Is(err, os.ErrDeadlineExceeded) {

@@ -155,7 +155,7 @@ func OpenSecurityTracer(target Target) (*SecurityTracer, error) {
 func (t *SecurityTracer) Next() (SecurityRecord, error) {
 	var rec SecurityRecord
 	if t == nil || t.rb == nil {
-		return rec, errors.New("tracer not initialized")
+		return rec, io.EOF // nothing to read, now or later: a reader loops on any other error
 	}
 	r, err := t.rb.Read()
 	if err != nil {
@@ -209,8 +209,7 @@ func (t *SecurityTracer) Close() error {
 	}
 	t.copies.close()
 	if t.rb != nil {
-		_ = t.rb.Close()
-		t.rb = nil
+		_ = t.rb.Close() // and kept: its reader may be between two records
 	}
 	for _, l := range t.links {
 		_ = l.Close()

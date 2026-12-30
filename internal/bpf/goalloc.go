@@ -299,7 +299,7 @@ func goMallocFileOffset(path string) (uint64, bool, *symbol.Module, error) {
 func (t *GoAllocTracer) Next() (GoAllocEvent, error) {
 	var ev GoAllocEvent
 	if t == nil || t.rb == nil {
-		return ev, errors.New("tracer not initialized")
+		return ev, io.EOF // nothing to read, now or later: a reader loops on any other error
 	}
 	rec, err := t.rb.Read()
 	if err != nil {
@@ -357,8 +357,7 @@ func (t *GoAllocTracer) Close() error {
 		return nil
 	}
 	if t.rb != nil {
-		_ = t.rb.Close()
-		t.rb = nil
+		_ = t.rb.Close() // and kept: its reader may be between two records
 	}
 	for _, l := range t.links {
 		_ = l.Close()

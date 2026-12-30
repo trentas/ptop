@@ -129,7 +129,7 @@ func globalPID(pid int) int {
 func (t *SignalTracer) Next() (SignalRecord, error) {
 	var rec SignalRecord
 	if t == nil || t.rb == nil {
-		return rec, errors.New("tracer not initialized")
+		return rec, io.EOF // nothing to read, now or later: a reader loops on any other error
 	}
 	r, err := t.rb.Read()
 	if err != nil {
@@ -153,8 +153,7 @@ func (t *SignalTracer) Close() error {
 	}
 	// Close the reader first so a blocked Next unblocks with io.EOF.
 	if t.rb != nil {
-		_ = t.rb.Close()
-		t.rb = nil
+		_ = t.rb.Close() // and kept: its reader may be between two records
 	}
 	for _, l := range t.links {
 		_ = l.Close()

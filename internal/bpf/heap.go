@@ -236,7 +236,7 @@ func OpenHeapTracer(pid int) (*HeapTracer, error) {
 func (t *HeapTracer) Next() (HeapEvent, error) {
 	var ev HeapEvent
 	if t == nil || t.rb == nil {
-		return ev, errors.New("tracer not initialized")
+		return ev, io.EOF // nothing to read, now or later: a reader loops on any other error
 	}
 	rec, err := t.rb.Read()
 	if err != nil {
@@ -361,8 +361,7 @@ func (t *HeapTracer) Close() error {
 	}
 	t.copies.close()
 	if t.rb != nil {
-		_ = t.rb.Close()
-		t.rb = nil
+		_ = t.rb.Close() // and kept: its reader may be between two records
 	}
 	for _, l := range t.links {
 		_ = l.Close()
