@@ -1,0 +1,29 @@
+What the writes a full disk refuses cost in node mode, where none is refused (#240)
+2026-12-29, x86_64 VM (KVM), 4 CPUs, kernel 7.3.10, Go 1.27.5
+
+Six fexit programs run for every write, fsync, fallocate and open on the machine. The loads
+are of bench/nodeload: a byte written to /dev/null (write), the cheapest write there is; a
+file on a tmpfs opened and closed (open); a small file made, written and removed there
+(files). Three arms: no ptop, ptop of main before these hooks, and ptop with them, as `ptop
+--node --node-max-cpu 1000 --node-max-memory 1024`. Six rounds of the three, in an order that
+turns, and in each six runs of 1,000,000 write, 500,000 open and 60,000 files, on one CPU. The
+host's load average was 1.7 to 2.9, on 16 CPUs. The CPU time of an operation, in ns, of the 36
+runs.
+
+load   arm              min    q1  median    q3
+write  none              83    83      83    84
+write  before            83    83      84    84
+write  with the hooks    97    98      98   101
+open   none             431   433     435   444
+open   before           452   456     458   466
+open   with the hooks   475   477     479   491
+files  none            2769  2829    2840  2884
+files  before          2834  2889    2912  2928
+files  with the hooks  2886  2952    2967  3054
+
+The programs by the kernel's statistics (bench/probecost), under the first load and the second.
+Its timing is in the ns/run, so the difference above is the better figure for a call.
+program                   type        runs/s    ns/run   % of a core
+handle_node_write         Tracing    7704125        19       14.999%
+handle_node_open          Tracing    1748431        20        3.572%
+handle_node_fd_refused    Tracing    1749193        20        3.576%   (#231, on in both arms)
