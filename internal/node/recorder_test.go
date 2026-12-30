@@ -171,6 +171,10 @@ func (f *fake) NextDNS() (bpf.NodeDNSEvent, error) {
 		return bpf.NodeDNSEvent{}, bpf.ErrNodeDNSIdle
 	}
 }
+func (f *fake) HasDropReason(name string) bool {
+	return name == "netfilter_drop" || name == "no_socket"
+}
+
 func (f *fake) DropsLeftOut() map[bpf.NodeKind]uint64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -53,6 +53,7 @@ type source interface {
 	NextDNS() (bpf.NodeDNSEvent, error)
 	DNSLeftOut() uint64
 	DropsLeftOut() map[bpf.NodeKind]uint64
+	HasDropReason(string) bool
 	Flush() error
 	Lost() map[bpf.NodeKind]uint64
 	Skipped() map[bpf.NodeHook]uint64

@@ -26,6 +26,7 @@ const (
 	tConnect  = pb.NodeTriggerKind_NODE_TRIGGER_KIND_CONNECT_FAILURE
 	tReset    = pb.NodeTriggerKind_NODE_TRIGGER_KIND_RESET_RECEIVED
 	tOverflow = pb.NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW
+	tDrop     = pb.NodeTriggerKind_NODE_TRIGGER_KIND_PACKET_DROP
 )
 
 // podTrigger is a trigger on plantPod's pod, whose window ends at once.
@@ -120,6 +121,11 @@ func TestCheckTriggerRefusals(t *testing.T) {
 		{"", func(t *pb.NodeTrigger) { t.Kind, t.ExitCause = tOverflow, 0 }}, // any port
 		{"INVALID_PARAMETER", func(t *pb.NodeTrigger) { t.Kind, t.ExitCause, t.ListenPort = tOverflow, 0, 65536 }},
 		{"UNEXPECTED_PARAMETER", func(t *pb.NodeTrigger) { t.ListenPort = 80 }},
+		{"", func(t *pb.NodeTrigger) { t.Kind, t.ExitCause = tDrop, 0 }}, // any reason
+		{"", func(t *pb.NodeTrigger) { t.Kind, t.ExitCause, t.DropReason = tDrop, 0, "netfilter_drop" }},
+		{"INVALID_PARAMETER", func(t *pb.NodeTrigger) { t.Kind, t.ExitCause, t.DropReason = tDrop, 0, "queue_purge" }},
+		{"INVALID_PARAMETER", func(t *pb.NodeTrigger) { t.Kind, t.ExitCause, t.DropReason = tDrop, 0, "not_specified" }},
+		{"UNEXPECTED_PARAMETER", func(t *pb.NodeTrigger) { t.DropReason = "netfilter_drop" }},
 		{"MISSING_SCOPE", func(t *pb.NodeTrigger) { t.Scope = nil }},
 		{"MISSING_SCOPE", func(t *pb.NodeTrigger) { t.Scope = &pb.NodeTrigger_CgroupId{} }},
 		{"MISSING_TTL", func(t *pb.NodeTrigger) { t.TtlSeconds = 0 }},
@@ -185,6 +191,8 @@ func TestEachConditionFiresOnItsOwnEvent(t *testing.T) {
 		{"reset SYN", podTrigger(tReset, func(t *pb.NodeTrigger) { t.ResetPhase = pb.NodeResetPhase_NODE_RESET_PHASE_HANDSHAKE })},
 		{"overflow", podTrigger(tOverflow, nil)},
 		{"overflow of 80", podTrigger(tOverflow, func(t *pb.NodeTrigger) { t.ListenPort = 80 })},
+		{"drop", podTrigger(tDrop, nil)},
+		{"drop by a rule", podTrigger(tDrop, func(t *pb.NodeTrigger) { t.DropReason = "netfilter_drop" })},
 	} {
 		c.t.MaxFires = 100
 		names[arm(t, r, c.t)] = c.name
@@ -195,6 +203,7 @@ func TestEachConditionFiresOnItsOwnEvent(t *testing.T) {
 		return func() {
 			now := sinceBoot()
 			a := failed(kind, cgroup, 3, now, now)
+			a.Drop.Reason = map[int32]string{1: "netfilter_drop", 2: "no_socket"}[n]
 			a.Errno, a.Handshake, a.Listener.Port = n, kind == bpf.NodeConnectFailure, uint16(n)
 			f.mu.Lock()
 			f.aggs = append(f.aggs, a)
@@ -231,6 +240,10 @@ func TestEachConditionFiresOnItsOwnEvent(t *testing.T) {
 		{"a full queue", count(bpf.NodeAcceptOverflow, 9, 80), "overflow, overflow of 80"},
 		{"another port's", count(bpf.NodeAcceptOverflow, 9, 81), "overflow"},
 		{"another workload's", count(bpf.NodeAcceptOverflow, 10, 80), ""},
+		{"a packet dropped by a rule", count(bpf.NodePacketDrop, 9, 1), "drop, drop by a rule"},
+		{"one for nobody", count(bpf.NodePacketDrop, 9, 2), "drop"},
+		{"another workload's packet", count(bpf.NodePacketDrop, 10, 1), ""},
+		{"one let go of", count(bpf.NodePacketFreed, 9, 1), ""},
 		{"a late handshake", count(bpf.NodeHandshakeLate, 9, 80), ""},
 	} {
 		c.do()

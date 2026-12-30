@@ -57,6 +57,7 @@ var supportedTriggers = []pb.NodeTriggerKind{
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_PACKET_DROP,
 }
 
 func unsupportedTriggers() (out []pb.NodeTriggerKind) {
@@ -72,6 +73,9 @@ func unsupportedTriggers() (out []pb.NodeTriggerKind) {
 func triggerName(k pb.NodeTriggerKind) string {
 	return strings.ToLower(strings.TrimPrefix(k.String(), "NODE_TRIGGER_KIND_"))
 }
+
+// noCause are the reasons of PACKET_FREED.
+var noCause = []string{"not_specified", "queue_purge"}
 
 // recordedSignals are the ones node.bpf.c records.
 var recordedSignals = []string{
@@ -247,6 +251,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR:   {"syscall_errno", "syscall_family"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW: {"listen_port"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR:      {"limit", "limit_percent"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_PACKET_DROP:     {"drop_reason"},
 	}[t.Kind]
 	exitSignal := t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT && t.ExitCause == pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL
 	for _, p := range []struct {
@@ -267,15 +272,18 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		{"listen_port", t.ListenPort != 0, t.ListenPort <= 65535},
 		{"limit", t.Limit != 0, slices.Contains(limitResources, t.Limit)},
 		{"limit_percent", t.LimitPercent != 0, t.LimitPercent <= 100},
+		{"drop_reason", t.DropReason != "", !slices.Contains(noCause, t.DropReason)},
 	} {
 		wanted := slices.Contains(takes, p.name)
 		switch {
-		case wanted && !p.set && p.name != "listen_port":
+		case wanted && !p.set && p.name != "listen_port" && p.name != "drop_reason":
 			return refuse("MISSING_PARAMETER", "%s needs %s", name, p.name)
 		case p.set && !wanted && !(p.name == "signal" && exitSignal):
 			return refuse("UNEXPECTED_PARAMETER", "%s takes no %s", name, p.name)
 		case p.set && !p.known && p.name == "signal":
 			return refuse("INVALID_PARAMETER", "signal %q is not recorded; those that are: %s", t.Signal, strings.Join(recordedSignals, ", "))
+		case p.set && !p.known && p.name == "drop_reason":
+			return refuse("INVALID_PARAMETER", "%s says no cause: the kernel lets go of packets with it that are not lost (PACKET_FREED)", t.DropReason)
 		case p.set && !p.known:
 			return refuse("INVALID_PARAMETER", "%s has no such value", p.name)
 		}
@@ -328,6 +336,11 @@ func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeE
 		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_ACCEPT_OVERFLOW},
 			func(ev *pb.NodeEvent) bool {
 				return t.ListenPort == 0 || ev.GetInbound().GetLocalPort() == t.ListenPort
+			}
+	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_PACKET_DROP:
+		return []pb.NodeEventKind{packetDrop},
+			func(ev *pb.NodeEvent) bool {
+				return t.DropReason == "" || ev.GetPacketDrop().GetReason() == t.DropReason
 			}
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR:
 		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR}, syscallFailed(t)
@@ -396,6 +409,10 @@ func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
 	if why != whole {
 		r.takeBack()
 		return 0, refuse("UNSUPPORTED_KERNEL", "%s", detail)
+	}
+	if t.DropReason != "" && !r.src.HasDropReason(t.DropReason) {
+		r.takeBack()
+		return 0, refuse("INVALID_PARAMETER", "this kernel drops no packet for a reason %q", t.DropReason)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

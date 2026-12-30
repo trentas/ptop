@@ -52,6 +52,11 @@ func TestDropReasonsAreTheKernelsOwn(t *testing.T) {
 			t.Errorf("%#x: %s, want %s", n, got, want)
 		}
 	}
+	for name, want := range map[string]bool{"no_socket": true, "ovs_drop_explicit": true, "200": true, "3": false, "0x10007": true, "netfilter_dorp": false, "": false} {
+		if got := d.has(name); got != want {
+			t.Errorf("has %q: %v", name, got)
+		}
+	}
 	was := asked
 	if d.name(1<<16 | 8); asked != was {
 		t.Error("a module that is not there is looked for at every reason")

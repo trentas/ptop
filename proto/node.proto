@@ -1061,9 +1061,12 @@ enum NodeTriggerKind {
   // One that is near as the trigger is armed fires at once. It fires again only
   // after a look found it below. Refused, INVALID_PARAMETER, where there is none.
   NODE_TRIGGER_KIND_LIMIT_NEAR = 12; // limit, limit_percent
-  // No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
+  // The kernel dropped a packet of the scope's, for a reason it gives: PACKET_DROP, and
+  // never PACKET_FREED. One known only to be the pod's does not fire a trigger on the
+  // cgroup of one of its containers.
+  NODE_TRIGGER_KIND_PACKET_DROP = 11; // drop_reason, or any
+  // No ptop evaluates this yet. Arming one is refused, UNSUPPORTED.
   NODE_TRIGGER_KIND_LATENCY_ABOVE = 10;
-  NODE_TRIGGER_KIND_PACKET_DROP = 11;
 }
 
 enum NodeExitCause {
@@ -1155,6 +1158,9 @@ message NodeTrigger {
   uint32 listen_port = 23; // 0: any
   NodeLimitResource limit = 24;
   uint32 limit_percent = 25; // 1 to 100
+  // As NodePacketDrop.reason has it ("netfilter_drop"). Empty: any. One the running
+  // kernel does not have is refused, INVALID_PARAMETER.
+  string drop_reason = 26;
 }
 
 // NodeTriggerCapture asks for a capture as the trigger fires: of the process,

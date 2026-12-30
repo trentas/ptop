@@ -927,9 +927,12 @@ const (
 	// One that is near as the trigger is armed fires at once. It fires again only
 	// after a look found it below. Refused, INVALID_PARAMETER, where there is none.
 	NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR NodeTriggerKind = 12 // limit, limit_percent
-	// No ptop evaluates these yet. Arming one is refused, UNSUPPORTED.
+	// The kernel dropped a packet of the scope's, for a reason it gives: PACKET_DROP, and
+	// never PACKET_FREED. One known only to be the pod's does not fire a trigger on the
+	// cgroup of one of its containers.
+	NodeTriggerKind_NODE_TRIGGER_KIND_PACKET_DROP NodeTriggerKind = 11 // drop_reason, or any
+	// No ptop evaluates this yet. Arming one is refused, UNSUPPORTED.
 	NodeTriggerKind_NODE_TRIGGER_KIND_LATENCY_ABOVE NodeTriggerKind = 10
-	NodeTriggerKind_NODE_TRIGGER_KIND_PACKET_DROP   NodeTriggerKind = 11
 )
 
 // Enum value maps for NodeTriggerKind.
@@ -948,8 +951,8 @@ var (
 		6:  "NODE_TRIGGER_KIND_SYSCALL_ERROR",
 		7:  "NODE_TRIGGER_KIND_ACCEPT_OVERFLOW",
 		12: "NODE_TRIGGER_KIND_LIMIT_NEAR",
-		10: "NODE_TRIGGER_KIND_LATENCY_ABOVE",
 		11: "NODE_TRIGGER_KIND_PACKET_DROP",
+		10: "NODE_TRIGGER_KIND_LATENCY_ABOVE",
 	}
 	NodeTriggerKind_value = map[string]int32{
 		"NODE_TRIGGER_KIND_UNSPECIFIED":     0,
@@ -965,8 +968,8 @@ var (
 		"NODE_TRIGGER_KIND_SYSCALL_ERROR":   6,
 		"NODE_TRIGGER_KIND_ACCEPT_OVERFLOW": 7,
 		"NODE_TRIGGER_KIND_LIMIT_NEAR":      12,
-		"NODE_TRIGGER_KIND_LATENCY_ABOVE":   10,
 		"NODE_TRIGGER_KIND_PACKET_DROP":     11,
+		"NODE_TRIGGER_KIND_LATENCY_ABOVE":   10,
 	}
 )
 
@@ -6857,8 +6860,11 @@ type NodeTrigger struct {
 	ListenPort       uint32              `protobuf:"varint,23,opt,name=listen_port,json=listenPort,proto3" json:"listen_port,omitempty"` // 0: any
 	Limit            NodeLimitResource   `protobuf:"varint,24,opt,name=limit,proto3,enum=ptop.v1.NodeLimitResource" json:"limit,omitempty"`
 	LimitPercent     uint32              `protobuf:"varint,25,opt,name=limit_percent,json=limitPercent,proto3" json:"limit_percent,omitempty"` // 1 to 100
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// As NodePacketDrop.reason has it ("netfilter_drop"). Empty: any. One the running
+	// kernel does not have is refused, INVALID_PARAMETER.
+	DropReason    string `protobuf:"bytes,26,opt,name=drop_reason,json=dropReason,proto3" json:"drop_reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NodeTrigger) Reset() {
@@ -7077,6 +7083,13 @@ func (x *NodeTrigger) GetLimitPercent() uint32 {
 		return x.LimitPercent
 	}
 	return 0
+}
+
+func (x *NodeTrigger) GetDropReason() string {
+	if x != nil {
+		return x.DropReason
+	}
+	return ""
 }
 
 type isNodeTrigger_Scope interface {
@@ -9036,7 +9049,7 @@ const file_node_proto_rawDesc = "" +
 	"\x04last\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x04last\"U\n" +
 	"\x12NodeConfigReplaced\x12\x16\n" +
 	"\x06volume\x18\x01 \x01(\tR\x06volume\x12'\n" +
-	"\x04kind\x18\x02 \x01(\x0e2\x13.ptop.v1.ConfigKindR\x04kind\"\xae\t\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x13.ptop.v1.ConfigKindR\x04kind\"\xcf\t\n" +
 	"\vNodeTrigger\x12,\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x18.ptop.v1.NodeTriggerKindR\x04kind\x12\x1d\n" +
 	"\tcgroup_id\x18\x02 \x01(\x04H\x00R\bcgroupId\x12\x19\n" +
@@ -9070,7 +9083,9 @@ const file_node_proto_rawDesc = "" +
 	"\vlisten_port\x18\x17 \x01(\rR\n" +
 	"listenPort\x120\n" +
 	"\x05limit\x18\x18 \x01(\x0e2\x1a.ptop.v1.NodeLimitResourceR\x05limit\x12#\n" +
-	"\rlimit_percent\x18\x19 \x01(\rR\flimitPercentB\a\n" +
+	"\rlimit_percent\x18\x19 \x01(\rR\flimitPercent\x12\x1f\n" +
+	"\vdrop_reason\x18\x1a \x01(\tR\n" +
+	"dropReasonB\a\n" +
 	"\x05scopeB\x13\n" +
 	"\x11_cooldown_secondsB\x0e\n" +
 	"\f_pre_secondsB\x0f\n" +
@@ -9329,10 +9344,10 @@ const file_node_proto_rawDesc = "" +
 	"\x1eNODE_TRIGGER_KIND_BLOCKED_WAIT\x10\t\x12#\n" +
 	"\x1fNODE_TRIGGER_KIND_SYSCALL_ERROR\x10\x06\x12%\n" +
 	"!NODE_TRIGGER_KIND_ACCEPT_OVERFLOW\x10\a\x12 \n" +
-	"\x1cNODE_TRIGGER_KIND_LIMIT_NEAR\x10\f\x12#\n" +
+	"\x1cNODE_TRIGGER_KIND_LIMIT_NEAR\x10\f\x12!\n" +
+	"\x1dNODE_TRIGGER_KIND_PACKET_DROP\x10\v\x12#\n" +
 	"\x1fNODE_TRIGGER_KIND_LATENCY_ABOVE\x10\n" +
-	"\x12!\n" +
-	"\x1dNODE_TRIGGER_KIND_PACKET_DROP\x10\v*\x9b\x01\n" +
+	"*\x9b\x01\n" +
 	"\rNodeExitCause\x12\x1f\n" +
 	"\x1bNODE_EXIT_CAUSE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13NODE_EXIT_CAUSE_ANY\x10\x01\x12\x1a\n" +
