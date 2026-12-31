@@ -54,6 +54,10 @@ func (n fakeNetns) sockets(states uint32, each func(tcpSocket)) error {
 	return n.err
 }
 
+func (n fakeNetns) roundTrips(each func(tcpSocket)) error {
+	return n.sockets(1<<1|1<<tcpListen, each)
+}
+
 func (n fakeNetns) conntrack(each func([]byte)) error {
 	for _, b := range n.stats {
 		each(b)

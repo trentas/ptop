@@ -152,6 +152,7 @@ func seq(parts ...any) asm.Instructions {
 // Each way the proof can be wrong, and each shape it has to accept.
 func TestUserReadProof(t *testing.T) {
 	loadPorts := asm.LoadMapPtr(asm.R1, 0).WithReference(portFilterName)
+	loadNew := asm.LoadMapPtr(asm.R1, 0).WithReference(containerFilterName)
 	hash := &ebpf.MapSpec{Type: ebpf.Hash, KeySize: 8, ValueSize: 8, MaxEntries: 1}
 	array := &ebpf.MapSpec{Type: ebpf.Array, KeySize: 4, ValueSize: 8, MaxEntries: 1}
 	filteredWrite := seq(filter, ifMissed, loadStash, update, exit)
@@ -204,6 +205,21 @@ func TestUserReadProof(t *testing.T) {
 			"w": seq(loadPorts, update, exit),
 			"r": seq(loadPorts, lookup, asm.JEq.Imm(asm.R0, 0, "out"), readUser, exit),
 		}, nil, false},
+		// ...or the map of the containers with no exec yet, which one program fills (#243).
+		{"a hit in the new containers", map[string]asm.Instructions{
+			containerFilterWriter: seq(loadNew, update, exit),
+			"r":                   seq(loadNew, lookup, asm.JEq.Imm(asm.R0, 0, "out"), readUser, exit),
+		}, nil, true},
+		{"new containers another program writes", map[string]asm.Instructions{
+			containerFilterWriter: seq(loadNew, update, exit), "w": seq(loadNew, update, exit),
+			"r": seq(loadNew, lookup, asm.JEq.Imm(asm.R0, 0, "out"), readUser, exit),
+		}, nil, false},
+		{"a stash that a hit in itself adds to", map[string]asm.Instructions{
+			"w": filteredWrite, "w2": seq(loadStash, lookup, asm.JEq.Imm(asm.R0, 0, "out"), loadStash, update, exit), "r": stashedRead,
+		}, hash, true},
+		{"one that a miss in itself adds to", map[string]asm.Instructions{
+			"w": filteredWrite, "w2": seq(loadStash, lookup, asm.JNE.Imm(asm.R0, 0, "out"), loadStash, update, exit), "r": stashedRead,
+		}, hash, false},
 		{"a stash of a stash", map[string]asm.Instructions{
 			"w":  filteredWrite,
 			"w2": seq(loadStash, lookup, asm.JEq.Imm(asm.R0, 0, "out"), asm.LoadMapPtr(asm.R1, 0).WithReference("second"), update, exit),
@@ -216,7 +232,7 @@ func TestUserReadProof(t *testing.T) {
 				spec.Maps["stash"] = c.stash
 				spec.Maps["second"] = hash
 			}
-			spec.Maps[treeMapName], spec.Maps[portFilterName] = hash, hash
+			spec.Maps[treeMapName], spec.Maps[portFilterName], spec.Maps[containerFilterName] = hash, hash, hash
 			for n, insns := range c.progs {
 				spec.Programs[n] = prog(insns...)
 			}

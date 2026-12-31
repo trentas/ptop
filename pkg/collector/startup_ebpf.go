@@ -55,6 +55,10 @@ func (c *StartupEBPFCollector) start(t bpf.Target) error {
 		return err
 	}
 	c.tracer = tracer
+	// The command is ptop's child, and has its mounts.
+	if err := tracer.SetPathClasses(PathClassesOf(os.Getpid())); err != nil {
+		fmt.Fprintf(os.Stderr, "[ptop] startup: %v\n", err)
+	}
 	c.wg.Add(1)
 	go c.loop()
 	return nil

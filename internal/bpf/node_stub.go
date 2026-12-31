@@ -13,8 +13,8 @@ type NodeTracer struct{ Gaps []string }
 
 // NodeOptions is what a NodeTracer watches.
 type NodeOptions struct {
-	Core, Failures, Syscalls, Disk bool
-	AggInterval                    time.Duration
+	Core, Failures, Syscalls, Disk, Startup bool
+	AggInterval                             time.Duration
 }
 
 func OpenNodeTracer(NodeOptions) (*NodeTracer, error) {

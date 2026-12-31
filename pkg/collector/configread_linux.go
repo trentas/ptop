@@ -41,6 +41,18 @@ func readMountTables(pid int) (target []mountEntry, hosts [][]mountEntry, err er
 	return parseMountinfo(data), hosts, nil
 }
 
+// PathClassesOf is the prefixes that class the paths of a process (#242, #243), to one of
+// bpf's PathClass*: the system directories, its kubelet volumes, and "/" for the rest where
+// its mounts could be read. pid 0 is nobody's: the system directories alone.
+func PathClassesOf(pid int) map[string]uint8 {
+	if pid > 0 {
+		if target, hosts, err := readMountTables(pid); err == nil {
+			return pathClassEntries(volumePoints(target, hosts), true)
+		}
+	}
+	return pathClassEntries(nil, false)
+}
+
 // rescan adds the volumes mounted since the last scan. One already watched
 // keeps its counts.
 func (w *configWatch) rescan(now time.Time) {

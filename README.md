@@ -234,7 +234,9 @@ sudo ./bin/ptop --pid <PID> --debuginfod                  # servers from $DEBUGI
 > a timer, on the network (by address), on the disk, or on something else (a
 > lock, a poll, a child…). The categories of a phase add up to its threads'
 > lives in it. Each dependency has its attempts, what became of them, the
-> retries, and the time waited on it. The first accept is a handshake the kernel
+> retries, and the time waited on it. Its files are told by the class of their path
+> (the system's directories, a kubelet volume, other), never by name: the opens,
+> the bytes read, and the opens that failed by errno. The first accept is a handshake the kernel
 > completed on the command's listener, what a client sees: not that the program
 > is ready. A connection of the program's to itself does not count, and is
 > reported. Without one, `no_accept` says whether nothing listened or nobody
@@ -605,7 +607,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a glibc mutex, musl's errorcheck, recursive and robust ones, a priority-inheritance one; musl's default mutex records none), and folds the owners into deadlocks and the roots of convoys. A second iterator walks the target's fds (6.1+): each TCP socket with the kernel's stamps of the last data each way and the last ACK, so a thread blocked on a socket names its peer, and a connection waiting on an answer is listed whether or not a thread waits on it. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
 - `tlsmeta.bpf.c` — the TLS handshakes the target makes, on `raw_syscalls` (#215): the handshake, alert and `change_cipher_spec` records of its TCP sockets, up to where a direction is encrypted, and never an application data record. An HTTP request's method is compared in the kernel and not copied. Needs the kernel's BTF
 - `tlsverify.bpf.c` — whether the target's TLS clients verify the server's certificate (#215): uprobes on `SSL_do_handshake`, `SSL_get_verify_result` and `SSL_free` of the libssl mapped into it, and on the entry of Go's `crypto/tls.(*Conn).clientHandshake`. Reads the library's setting and samples the stack. Runs beside `tlsmeta`, which finds the socket. The Go lane needs `bpf_task_pt_regs` (5.15). Pid mode only
-- `startup.bpf.c` — a command's start (#243): each thread's time from its fork, at `sched_switch` and `sched_wakeup`, divided at the milestones in the kernel; connects and what became of them; the first connection a listener takes. Needs `bpf_task_pt_regs` (5.15) and the kernel's BTF
+- `startup.bpf.c` — a command's start, or under `--node` each new container's (#243): each thread's time from its fork, at `sched_switch` and `sched_wakeup`, divided at the milestones in the kernel; connects and what became of them; files opened and read, by the class of their path; the first connection a listener takes. Needs `bpf_task_pt_regs` (5.15) and the kernel's BTF
 - `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, and of an answer to A or AAAA its records, for the names of connections (#217). Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
 - `drops.bpf.c` — the target's packets that the kernel threw away, and why (#232): `skb:kfree_skb`, with the target's ports and connections learned as it opens them
 - `dbclient.bpf.c` — how long each PostgreSQL and MySQL server the target asks takes to answer (#230): the protocol from the first bytes of a connection, compared in the kernel and never copied out; `tcp_sendmsg`, `tcp:tcp_rcv_space_adjust` and the socket's state
@@ -1228,7 +1230,7 @@ envelope):
 | `THREAD` | `Waits` | the threads blocked right now, at least 5s long: what each waits on (lock, condition, socket, poll, disk, sleep, fault), how long (exact, or since the attach and flagged), its stack; the locks they wait on and who holds each, or why that is unknown; deadlocks; and where each chain of owners ends, with the threads behind it. A thread blocked on a TCP socket carries its peer and how long since each side last spoke; the connections waiting on an answer are listed, sent without reply (acknowledged by the peer's kernel or not) or received without reply, longest first, whether or not a thread waits on them (a snapshot, every second) (#244) |
 | `THREAD` | `OffCpu` | where the threads' asleep time went: by reason (lock, disk, net, poll, sleep, fault, other) with a histogram each, and by call site; the reasons add up to the threads' asleep time, a futex wait's site is the lock probe's, `partial` when a stack was lost (cumulative) (#228) |
 | `PROCESS` | `LoadedModules` | every file the target has mapped executable, with its build-id, its package, whether it was replaced on disk, and when it was loaded or unloaded (the whole list on each change and every minute, pid mode, no eBPF) (#290) |
-| `PROCESS` | `Startup` | a command's start, with `-- <command>` alone: its milestones, each thread's time between them by category and by address, its dependencies' attempts and retries, and why it ended (once, when the window ends) (#243) |
+| `PROCESS` | `Startup` | a command's start, with `-- <command>` alone: its milestones, each thread's time between them by category and by address, its dependencies' attempts and retries, the files it opened and read by class of path, and why it ended (once, when the window ends) (#243) |
 | `PROCESS` | `CaptureCost` | the heap probe's estimated cost to the target and ptop's own CPU, every second, with the estimate's basis (#154) |
 | `PROCESS` | `HostSample` | host steal per second; the target cgroup's limits re-read (#153), its CPU throttling and its PSI for cpu, memory and io (#151); the host's pace (#273) |
 | `PROCESS` | `ProcLifecycleEvent` | exec lineage: fork/exec/exit across the descendant subtree |
@@ -1295,6 +1297,16 @@ turn dirty, whatever wrote them, so it is in units of 4 KiB; `O_DIRECT` is not s
 scratch volume in memory, which is on no disk. Beside that it says how full each disk is and
 was as the window began, what is in each scratch volume in memory, and which deleted files
 are still held open, by whom, and how much of the disk they keep.
+
+**Why a rollout is slow** (#243) is `ReadStartups`, with `startups` added to `--events`: for
+each new container, how long it took from its first exec to the first connection it got, to
+its exit, or to `--startup-window` (2m); where its threads' time went in between; and what it
+turned to, with the attempts, the refusals and the retries of each address, and the files it
+opened, read and missed, by class of path. It has the last 8
+starts of a pod. 32 are followed at once, and the ones that found no room are counted. While
+a container starts, every switch of a thread on the machine costs some 125 to 175ns more,
+and nothing once none does. A first connection to a pod is mostly the kubelet's probe: it does not
+say that the pod is ready. Needs Linux 5.15.
 
 Each event says whose it is: a pod (namespace, name and uid), a container, or
 the host, from the cgroup it ran in. Where that cannot be told it says
@@ -1365,7 +1377,13 @@ fires when a thread has waited so many seconds for a lock, a disk or a peer, or 
 request has had no reply for as long; idle pools, polls and servers between
 requests do not fire it (kernel 6.1 or later). `limit_near` fires when a ceiling that
 binds the workload is so many percent full: any of those `ReadLimits` tells, its own
-or one above it. When it happens ptop:
+or one above it. `latency_above` fires when something the workload talks to is so many
+milliseconds away or slower: a peer, by the kernel's own round trip of the connections in
+use (`peer_rtt`), or a PostgreSQL or MySQL server, by how long it takes to answer
+(`db_client`). The second runs programs at every TCP send and read of the machine for as
+long as it is armed, so it has to be asked for with `enable_collectors`. A reset can be
+told by what came before it: a connection that had been idle for so long
+(`after_idle`). When it happens ptop:
 
 - keeps the window around it, which the ring would otherwise overwrite: the
   workload's events from a minute before to ten seconds after, by default;
@@ -1384,10 +1402,8 @@ one within the default 160 MiB: raise `--node-max-memory` to about 240, or make
 the rings smaller.
 
 Sixteen armed triggers add under 1µs of ptop's CPU to each failure
-([raw data](bench/results/2026-12-24-aarch64-node-triggers-cost.txt)). The other
-conditions of #235 (latency and more) are
-refused as unsupported until node mode records what they need. Triggers live in
-memory: after a restart, arm them again.
+([raw data](bench/results/2026-12-24-aarch64-node-triggers-cost.txt)). Triggers live
+in memory: after a restart, arm them again.
 
 What it costs, measured
 ([the core](bench/results/2026-12-24-aarch64-node-mode-cost.txt),

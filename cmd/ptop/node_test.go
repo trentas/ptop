@@ -10,7 +10,7 @@ import (
 func TestCheckNodeFlags(t *testing.T) {
 	good := nodeFlags{
 		on: true, events: node.DefaultClasses, ringBytes: node.DefaultRingBytes, failureRingBytes: node.DefaultFailureRingBytes, ringAge: time.Minute,
-		maxCPU: node.DefaultMaxCPUPct, maxMemory: node.DefaultMaxMemoryBytes >> 20,
+		maxCPU: node.DefaultMaxCPUPct, maxMemory: node.DefaultMaxMemoryBytes >> 20, startupWindow: time.Minute,
 	}
 	with := func(change func(*nodeFlags)) nodeFlags { n := good; change(&n); return n }
 	for _, c := range []struct {

@@ -198,7 +198,8 @@ func (g *governor) observe(now time.Time, pct float64, dt time.Duration) (level 
 		g.over = 0
 	}
 	switch burst := g.MaxCPUPct * (burstReadings * g.Every).Seconds(); {
-	case (g.over >= hardReadings || g.debt > g.mark+burst) && g.level < g.units && g.spare != nil && g.spare():
+	case (g.over >= hardReadings || g.debt > g.mark+burst) && g.spare != nil && g.spare():
+		// Asked with no unit left to shed too: it may be all that is watched.
 		// What it leaves behind is not the recording's.
 		g.mark, g.over = g.debt, 0
 	case g.over >= hardReadings && g.level < g.units:

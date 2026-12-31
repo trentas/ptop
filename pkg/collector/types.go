@@ -2264,6 +2264,8 @@ type Startup struct {
 	Dependencies        []StartupDependency // by Waited, then Connecting
 	OmittedDependencies int
 
+	Files []StartupFiles // the classes it turned to: system, volume, other, unclassified
+
 	NoAccept StartupNoAccept // why there is no first accept; 0 where there is one
 	Exit     *ExitStatus     // with StartupExited
 
@@ -2378,4 +2380,21 @@ type StartupDependency struct {
 }
 
 // StartupLost is what found no room.
-type StartupLost struct{ Threads, Dependencies, Milestones, Listens uint64 }
+type StartupLost struct{ Threads, Dependencies, Milestones, Listens, Files uint64 }
+
+// StartupFiles is what a start did with the files of one class of path: "system", in the
+// system's directories; "volume", in a kubelet volume it mounts; "other"; and
+// "unclassified": by a relative path, before the mounts were read, or opened before the
+// start.
+type StartupFiles struct {
+	Class  string
+	Opens  uint64 // that opened, directories and devices too
+	Read   uint64 // bytes, by read and its kin from regular files: not what a mapping brought in
+	Failed []StartupOpenFailure
+}
+
+// StartupOpenFailure is the opens that one error ended.
+type StartupOpenFailure struct {
+	Errno string // "ENOENT"
+	Opens uint64
+}

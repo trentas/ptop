@@ -34,6 +34,7 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
@@ -63,6 +64,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -151,6 +153,7 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
@@ -180,6 +183,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -268,6 +272,7 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
@@ -297,6 +302,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -385,6 +391,7 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
@@ -414,6 +421,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -502,6 +510,7 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
@@ -531,6 +540,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -619,6 +629,7 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
@@ -648,6 +659,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -736,6 +748,7 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
@@ -765,6 +778,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -853,6 +867,7 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
+tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
@@ -882,6 +897,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole

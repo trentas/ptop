@@ -57,6 +57,15 @@ func (linuxNetns) read(path string) ([]byte, error) { return os.ReadFile("/proc/
 // one answer: the kernel walks the sockets of every namespace for each. One with
 // none of its own is not asked for.
 func (v linuxNetns) sockets(states uint32, each func(tcpSocket)) error {
+	return v.inetDiag(states, 0, each)
+}
+
+func (v linuxNetns) roundTrips(each func(tcpSocket)) error {
+	const established, closeWait = 1 << 1, 1 << 8
+	return v.inetDiag(established|closeWait|1<<tcpListen, 1<<(inetDiagInfo-1), each)
+}
+
+func (v linuxNetns) inetDiag(states uint32, with uint8, each func(tcpSocket)) error {
 	v4, err := v.read("thread-self/net/sockstat")
 	v6, _ := v.read("thread-self/net/sockstat6") // there is none without IPv6
 	if err == nil && tcpSockets(string(v4)) == 0 && tcpSockets(string(v6)) == 0 {
@@ -64,6 +73,7 @@ func (v linuxNetns) sockets(states uint32, each func(tcpSocket)) error {
 	}
 	const getSock = 18          // TCPDIAG_GETSOCK
 	req := make([]byte, 4+48+8) // struct inet_diag_req
+	req[3] = with
 	binary.NativeEndian.PutUint32(req[4+48:], states)
 	return v.dump(unix.NETLINK_SOCK_DIAG, getSock, req, func(b []byte) {
 		if s, ok := parseSocket(b); ok {

@@ -467,12 +467,11 @@ A client arms a condition on one pod or cgroup (`Arm`), and when it happens
 ptop keeps the window around it and may capture the process. It adds no hook:
 conditions are evaluated on the events node mode reads anyway.
 
-- **A closed set, and a refusal has a name.** Thirteen kinds are evaluated:
-  `node_event`, `throttled`, `blocked_wait` and `limit_near` (all below), `exit`,
-  `signal_received`, `oom_kill`, `connect_failure`, `reset_received`,
-  `dns_failure`, `syscall_error`, `accept_overflow`, `packet_drop`. The rest
-  of the issue's table is in the enum and refused, `UNSUPPORTED`; `ListTriggers`
-  lists both.
+- **A closed set, and a refusal has a name.** All fourteen kinds of the issue's table are
+  evaluated: `node_event`, `throttled`, `blocked_wait`, `latency_above` and `limit_near`
+  (all below), `exit`, `signal_received`, `oom_kill`, `connect_failure`, `reset_received`,
+  `dns_failure`, `syscall_error`, `accept_overflow`, `packet_drop`. One that a later
+  ptop's enum has is refused, `UNSUPPORTED`; `ListTriggers` lists both.
   - A refusal is a gRPC status with an `ErrorInfo` whose reason is one of
     `ArmResponse`'s.
   - A field this ptop does not know is refused (`UNKNOWN_FIELD`), read from the
@@ -559,6 +558,41 @@ conditions are evaluated on the events node mode reads anyway.
     armed, and later counted as `unread_processes`. The status has the last look.
   - It needs 6.1 (an iterator scoped to a process), cgroup v2 and the host's pid
     namespace, and is refused without them.
+- **`latency_above` is looked for, once a second** (`latency.go`): what a workload talks to
+  is slow.
+  - `peer_rtt` is the kernel's smoothed round trip of each connection (`tcp_info`), from
+    inet_diag in the workload's network namespaces, so it has no hook. A connection counts
+    only where bytes were acknowledged since the look before: on one that is quiet the figure
+    is as old as its last word. By peer, or by the listener's port and the client's address.
+    A peer that holds its ACKs back has that in it, 40ms and more.
+  - `db_client` is the probe of #230 on the workload's cgroup, for as long as the trigger is
+    armed. Its programs run at every TCP send and read of the machine, so it is refused
+    without `enable_collectors`, `COLLECTOR_OFF`. It is the mean of ten seconds of answers,
+    five at least, or one request that has waited for as long. The login's exchanges are in
+    the mean.
+  - **One peer fires once,** and again only after a look found it below. A quiet one stays as
+    it was told.
+  - One dump of each namespace serves every `peer_rtt` trigger, and one walk of `/proc` finds
+    the namespaces: 10ms of ptop's CPU a look with 100 connections, 30ms with 10,000.
+  - An exchange over loopback, two sends and two reads, costs 80ns more with a `db_client`
+    armed on another workload, and 230 to 280ns more within its own
+    ([raw data](../../bench/results/2026-12-31-x86_64-node-latency-cost.txt)).
+  - What the database's programs cost is timed by the kernel in one second of ten, and paid as
+    a capture's: over the budget they go before any kind of event does. The trigger then says
+    `SHED`, and they are tried again after the cooldown, twice as long each time. Their maps
+    have to fit the memory budget.
+  - A look that takes `d` is followed by the next 100 × `d` later, as `blocked_wait`'s.
+- **`reset_received` tells the silence before it** (`after_idle`), by what the socket still has
+  as it is closed. `packets_out` is 0 by then, and the sequence numbers are not.
+  - A send that was not acknowledged: from the last ACK until `first_tx_mstamp`, when that
+    flight began. `lsndtime` moves with each repeat, and a peer that was gone for a while
+    would read as a silence.
+  - Nothing in flight: since the last byte either way.
+  - A send that was acknowledged, and a reset soon after: how long the silence before it was
+    is known only up to the last byte received, and other sends may have been in between. With
+    a second or more there it is not known, and fires nothing.
+  - An ACK of a keepalive ends the silence before a send, as far as the socket tells.
+  - The figures are in ticks, so the loader measures one, as `dbclient`'s does.
 - **A class that is off is lent.** With `enable_collectors` the failure class is
   turned on for the trigger and off again once no trigger is left. Without it
   the trigger is refused, `COLLECTOR_OFF`. The failed syscalls' class (#242) is lent
@@ -580,6 +614,19 @@ otherwise.
 
 Then a pod that burns a CPU at a limit of 0.2 fires `throttled`, one that sleeps
 under the same limit does not, and one with no limit is refused.
+
+The `noderesets` case has eight connections of a pod end in a reset, each in its own way. A
+peer forgets one with `TCP_REPAIR`, which tells the other end nothing, and is made deaf by a
+socket filter. The `nodelatency` case holds the packets to one address back by 40ms, and has
+databases that take as long as they are told. A second pod has the same triggers and only near
+peers.
+Undone one at a time, each of these fails a case: the ACK that ends a silence, the first
+transmission and not the last, the sequence numbers as the sign of a send in flight, the
+silence that is not known, the measured tick; one fire a peer, the look below that makes it
+news again, the listener's port, whose connection it is, the request that waits, the
+pod's own cgroup, the programs' charge to the budget, and their going first. That a
+connection must have had something acknowledged, that the database's figures begin as the
+trigger is armed, and the five exchanges, fail the unit tests alone.
 
 The `nodewaits` case arms `blocked_wait` for `any` on six pods. Threads behind a
 mutex, a thread reading the rest of a reply, one reading a reply that does not come,
@@ -1378,3 +1425,71 @@ use, and 5.10 and 5.15 had no pids controller either. Each rule undone fails it:
 A kernel that attaches a fexit program once (`kernel-compat.md`) could not have these back
 after a shed. `nodebudget` on 5.10 is what tells: with no copy loaded, the refused
 descriptors and all that comes back after them stay off.
+
+### The start of each new container (#243)
+
+A rollout is slow, and by the time somebody looks the pods are up. `--events startups`
+follows every container from its first exec, and `ReadStartups` has the last ones: the
+`Startup` document a command's report has (`capture.md`), with whose it is and when. It is
+off by default, and no class of events: it has no ring, and no part in a dump.
+
+- **One probe for both** (`startup.bpf.c`). It has 32 windows, and a command is window 0.
+  A window's id is its slot in the low five bits, and ptop frees a slot by adding 32 to
+  its id. What a program on another CPU still writes for the last start then has an id no
+  window has, and is in nobody's document.
+- **A container is a new cgroup named like one:** 64 hex digits, with `.scope` after them
+  or not (`names_container`). ptop reads the whole path once the window ends, for the owner.
+  Its first exec opens the window: runc's, crun's and `docker --init`'s own programs run
+  before they are in the cgroup, or are the container's first process.
+- **Only a cgroup's making and an exec are watched all the time.** What follows a tree runs
+  at every switch of the machine, so it is attached when a container's cgroup is made, and
+  detached once none has started for 30 seconds. A cgroup that has had no exec for a minute
+  holds it no longer.
+- **The volumes are read as the window opens** (`mounts`): the exec wakes ptop, which reads
+  the first process's mounts and gives the slot its prefixes. What was opened before that by
+  a path outside the system's directories is `unclassified`. The slot is part of the key,
+  since two containers mount different things at one path.
+- **A start that is not followed is counted,** with why: no window was free, or nothing was
+  attached yet. The second is a container that runs within a few hundred microseconds of
+  its cgroup. A runtime takes tens of milliseconds between the two. With `following` not
+  asked, such a start had a document that was short of its first children.
+- **A pod's `pause` is no start,** and is counted apart. It is told by the command's name.
+- **It is the first thing the budget lets go** (`startups.spare`), with the database
+  triggers and before any event. Its programs are timed one second in ten (`charge`). It
+  comes back after the cooldown, twice as long each time, and `sheds` has when it was off.
+- **Bounded:** 8 starts a pod, 256 in all, the oldest out first and counted (`forgotten`).
+- **The cost** ([raw data](../../bench/results/2026-12-31-x86_64-node-startup-cost.txt)):
+  125 to 175ns for each switch of any process while a container starts, with the wakeup and
+  the two calls that came with it, and nothing told from noise when none does. Fifty
+  starting at once cost 10ms of CPU in all, and took 1.6% longer. With the files counted
+  ([raw data](../../bench/results/2026-12-31-x86_64-startup-files-cost.txt)) they cost 13 to
+  14ms, the others pay the same, and the maps are 8.1 MiB.
+- **What it cannot say:**
+  - That a pod is ready. The first connection to one is the kubelet's probe as a rule.
+  - The starts before ptop's, or while the budget had it off.
+  - A container made inside one that is still starting: it is part of that start.
+  - A container more than 12 cgroups deep, or a runtime whose processes are not the
+    machine's (gVisor, Kata).
+  - A container that first runs 10 minutes after it was made: it is in no count.
+  - Before 5.15 it is off, and the probe's detail says so (`bpf_task_pt_regs`).
+
+**The user-read guard** (`helperguard.go`) knows a second filter for it: a hit in `su_new`,
+the containers with no exec yet, which only `startup_container` writes. The rest follow from
+`su_threads`, as for a command.
+
+The verifier of 5.15 to 6.12 refused the program that reads the cgroup's name, and 7.3's did
+not: clang had turned an index into a negative offset. So the kernel matrix's `node` row has
+a container's start among what it must see.
+
+The selftest's `nodestartup` runs `startup`'s server in a container, under that case's own
+checks, while others start beside it. It plants:
+- a container that runs, and forks four times, as soon as its cgroup is made;
+- a worker in a cgroup below its container's, that exits with 3; one nobody connects to, up
+  to its deadline; a pod's pause; a service with a name as long as a container's; an exec in
+  a container that has started;
+- 40 at once, of which 32 are followed and 8 counted, and then one more in a used window,
+  with the names the cgroupfs driver gives.
+
+28 of 28 on 5.15, 6.1, 6.12 and 7.3 (x86_64). Of 15 rules undone, 14 fail it. The check of
+the first container is of a race, and fails in two runs of three. What no check of it sees
+is a program of another CPU that writes after its window was freed (`window_of`'s id).

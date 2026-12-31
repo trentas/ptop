@@ -13294,8 +13294,11 @@ type Startup struct {
 	Lost *StartupLost `protobuf:"bytes,14,opt,name=lost,proto3" json:"lost,omitempty"`
 	// Two documents compare their categories only under one version.
 	CategoriesVersion uint32 `protobuf:"varint,15,opt,name=categories_version,json=categoriesVersion,proto3" json:"categories_version,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// What it did with files, by the class of their path: at most one of each. Empty is no
+	// file opened and none read. Files opened and read through io_uring are in no count.
+	Files         []*StartupFiles `protobuf:"bytes,16,rep,name=files,proto3" json:"files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Startup) Reset() {
@@ -13433,6 +13436,143 @@ func (x *Startup) GetCategoriesVersion() uint32 {
 	return 0
 }
 
+func (x *Startup) GetFiles() []*StartupFiles {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+// StartupFiles is the files of one class. A path is classed as the call passed it, and is
+// not given.
+type StartupFiles struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "system": in the system's directories (/usr, /etc, /proc and the like); "volume": in a
+	// kubelet volume it mounts, one mounted in those too; "other"; "unclassified": opened by a
+	// relative path, or before its mounts were read, which under --node takes the first
+	// milliseconds; or read here and opened before the start.
+	PathClass string `protobuf:"bytes,1,opt,name=path_class,json=pathClass,proto3" json:"path_class,omitempty"`
+	Opens     uint64 `protobuf:"varint,2,opt,name=opens,proto3" json:"opens,omitempty"` // that opened: directories and devices too
+	// By read, pread and readv from regular files. What a mapping brought in, a library as a
+	// rule, is not in it, nor what sendfile or a copy in the kernel moved.
+	ReadBytes     uint64                `protobuf:"varint,3,opt,name=read_bytes,json=readBytes,proto3" json:"read_bytes,omitempty"`
+	Failed        []*StartupOpenFailure `protobuf:"bytes,4,rep,name=failed,proto3" json:"failed,omitempty"` // the most first
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartupFiles) Reset() {
+	*x = StartupFiles{}
+	mi := &file_event_proto_msgTypes[110]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartupFiles) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartupFiles) ProtoMessage() {}
+
+func (x *StartupFiles) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[110]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartupFiles.ProtoReflect.Descriptor instead.
+func (*StartupFiles) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{110}
+}
+
+func (x *StartupFiles) GetPathClass() string {
+	if x != nil {
+		return x.PathClass
+	}
+	return ""
+}
+
+func (x *StartupFiles) GetOpens() uint64 {
+	if x != nil {
+		return x.Opens
+	}
+	return 0
+}
+
+func (x *StartupFiles) GetReadBytes() uint64 {
+	if x != nil {
+		return x.ReadBytes
+	}
+	return 0
+}
+
+func (x *StartupFiles) GetFailed() []*StartupOpenFailure {
+	if x != nil {
+		return x.Failed
+	}
+	return nil
+}
+
+// StartupOpenFailure is the opens that ended in one error. One that a signal's handler
+// ended (EINTR) is not told.
+type StartupOpenFailure struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Errno         string                 `protobuf:"bytes,1,opt,name=errno,proto3" json:"errno,omitempty"` // "ENOENT"
+	Opens         uint64                 `protobuf:"varint,2,opt,name=opens,proto3" json:"opens,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartupOpenFailure) Reset() {
+	*x = StartupOpenFailure{}
+	mi := &file_event_proto_msgTypes[111]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartupOpenFailure) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartupOpenFailure) ProtoMessage() {}
+
+func (x *StartupOpenFailure) ProtoReflect() protoreflect.Message {
+	mi := &file_event_proto_msgTypes[111]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartupOpenFailure.ProtoReflect.Descriptor instead.
+func (*StartupOpenFailure) Descriptor() ([]byte, []int) {
+	return file_event_proto_rawDescGZIP(), []int{111}
+}
+
+func (x *StartupOpenFailure) GetErrno() string {
+	if x != nil {
+		return x.Errno
+	}
+	return ""
+}
+
+func (x *StartupOpenFailure) GetOpens() uint64 {
+	if x != nil {
+		return x.Opens
+	}
+	return 0
+}
+
 type StartupMilestone struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Kind     StartupMilestoneKind   `protobuf:"varint,1,opt,name=kind,proto3,enum=ptop.v1.StartupMilestoneKind" json:"kind,omitempty"`
@@ -13449,7 +13589,7 @@ type StartupMilestone struct {
 
 func (x *StartupMilestone) Reset() {
 	*x = StartupMilestone{}
-	mi := &file_event_proto_msgTypes[110]
+	mi := &file_event_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13461,7 +13601,7 @@ func (x *StartupMilestone) String() string {
 func (*StartupMilestone) ProtoMessage() {}
 
 func (x *StartupMilestone) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[110]
+	mi := &file_event_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13474,7 +13614,7 @@ func (x *StartupMilestone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartupMilestone.ProtoReflect.Descriptor instead.
 func (*StartupMilestone) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{110}
+	return file_event_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *StartupMilestone) GetKind() StartupMilestoneKind {
@@ -13526,7 +13666,7 @@ type StartupPhase struct {
 
 func (x *StartupPhase) Reset() {
 	*x = StartupPhase{}
-	mi := &file_event_proto_msgTypes[111]
+	mi := &file_event_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13538,7 +13678,7 @@ func (x *StartupPhase) String() string {
 func (*StartupPhase) ProtoMessage() {}
 
 func (x *StartupPhase) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[111]
+	mi := &file_event_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13551,7 +13691,7 @@ func (x *StartupPhase) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartupPhase.ProtoReflect.Descriptor instead.
 func (*StartupPhase) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{111}
+	return file_event_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *StartupPhase) GetMilestone() uint32 {
@@ -13592,7 +13732,7 @@ type StartupPeerWait struct {
 
 func (x *StartupPeerWait) Reset() {
 	*x = StartupPeerWait{}
-	mi := &file_event_proto_msgTypes[112]
+	mi := &file_event_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13604,7 +13744,7 @@ func (x *StartupPeerWait) String() string {
 func (*StartupPeerWait) ProtoMessage() {}
 
 func (x *StartupPeerWait) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[112]
+	mi := &file_event_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13617,7 +13757,7 @@ func (x *StartupPeerWait) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartupPeerWait.ProtoReflect.Descriptor instead.
 func (*StartupPeerWait) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{112}
+	return file_event_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *StartupPeerWait) GetAddress() string {
@@ -13657,7 +13797,7 @@ type StartupTime struct {
 
 func (x *StartupTime) Reset() {
 	*x = StartupTime{}
-	mi := &file_event_proto_msgTypes[113]
+	mi := &file_event_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13669,7 +13809,7 @@ func (x *StartupTime) String() string {
 func (*StartupTime) ProtoMessage() {}
 
 func (x *StartupTime) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[113]
+	mi := &file_event_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13682,7 +13822,7 @@ func (x *StartupTime) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartupTime.ProtoReflect.Descriptor instead.
 func (*StartupTime) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{113}
+	return file_event_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *StartupTime) GetOnCpuNs() uint64 {
@@ -13766,7 +13906,7 @@ type StartupOther struct {
 
 func (x *StartupOther) Reset() {
 	*x = StartupOther{}
-	mi := &file_event_proto_msgTypes[114]
+	mi := &file_event_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13778,7 +13918,7 @@ func (x *StartupOther) String() string {
 func (*StartupOther) ProtoMessage() {}
 
 func (x *StartupOther) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[114]
+	mi := &file_event_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13791,7 +13931,7 @@ func (x *StartupOther) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartupOther.ProtoReflect.Descriptor instead.
 func (*StartupOther) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{114}
+	return file_event_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *StartupOther) GetLockNs() uint64 {
@@ -13872,7 +14012,7 @@ type StartupDependency struct {
 
 func (x *StartupDependency) Reset() {
 	*x = StartupDependency{}
-	mi := &file_event_proto_msgTypes[115]
+	mi := &file_event_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13884,7 +14024,7 @@ func (x *StartupDependency) String() string {
 func (*StartupDependency) ProtoMessage() {}
 
 func (x *StartupDependency) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[115]
+	mi := &file_event_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13897,7 +14037,7 @@ func (x *StartupDependency) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartupDependency.ProtoReflect.Descriptor instead.
 func (*StartupDependency) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{115}
+	return file_event_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *StartupDependency) GetAddress() string {
@@ -14011,13 +14151,14 @@ type StartupLost struct {
 	Dependencies  uint64                 `protobuf:"varint,2,opt,name=dependencies,proto3" json:"dependencies,omitempty"` // connects to, and waits on, an address past the table
 	Milestones    uint64                 `protobuf:"varint,3,opt,name=milestones,proto3" json:"milestones,omitempty"`     // the phase before went on
 	Listens       uint64                 `protobuf:"varint,4,opt,name=listens,proto3" json:"listens,omitempty"`           // a connection there did not end the window
+	Files         uint64                 `protobuf:"varint,5,opt,name=files,proto3" json:"files,omitempty"`               // opens and reads of a class and an errno past the table
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StartupLost) Reset() {
 	*x = StartupLost{}
-	mi := &file_event_proto_msgTypes[116]
+	mi := &file_event_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14029,7 +14170,7 @@ func (x *StartupLost) String() string {
 func (*StartupLost) ProtoMessage() {}
 
 func (x *StartupLost) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[116]
+	mi := &file_event_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14042,7 +14183,7 @@ func (x *StartupLost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartupLost.ProtoReflect.Descriptor instead.
 func (*StartupLost) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{116}
+	return file_event_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *StartupLost) GetThreads() uint64 {
@@ -14073,6 +14214,13 @@ func (x *StartupLost) GetListens() uint64 {
 	return 0
 }
 
+func (x *StartupLost) GetFiles() uint64 {
+	if x != nil {
+		return x.Files
+	}
+	return 0
+}
+
 // PacketDrops is the target's packets that the kernel threw away, and why, cumulative
 // since the attach (#232). It is of its TCP and UDP sockets. A frame that a driver or XDP
 // dropped was never a packet, and is in no count.
@@ -14096,7 +14244,7 @@ type PacketDrops struct {
 
 func (x *PacketDrops) Reset() {
 	*x = PacketDrops{}
-	mi := &file_event_proto_msgTypes[117]
+	mi := &file_event_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14108,7 +14256,7 @@ func (x *PacketDrops) String() string {
 func (*PacketDrops) ProtoMessage() {}
 
 func (x *PacketDrops) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[117]
+	mi := &file_event_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14121,7 +14269,7 @@ func (x *PacketDrops) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketDrops.ProtoReflect.Descriptor instead.
 func (*PacketDrops) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{117}
+	return file_event_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *PacketDrops) GetRows() []*PacketDropRow {
@@ -14199,7 +14347,7 @@ type PacketDropRow struct {
 
 func (x *PacketDropRow) Reset() {
 	*x = PacketDropRow{}
-	mi := &file_event_proto_msgTypes[118]
+	mi := &file_event_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14211,7 +14359,7 @@ func (x *PacketDropRow) String() string {
 func (*PacketDropRow) ProtoMessage() {}
 
 func (x *PacketDropRow) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[118]
+	mi := &file_event_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14224,7 +14372,7 @@ func (x *PacketDropRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketDropRow.ProtoReflect.Descriptor instead.
 func (*PacketDropRow) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{118}
+	return file_event_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *PacketDropRow) GetRole() PacketDropRole {
@@ -14318,7 +14466,7 @@ type PacketDropPeer struct {
 
 func (x *PacketDropPeer) Reset() {
 	*x = PacketDropPeer{}
-	mi := &file_event_proto_msgTypes[119]
+	mi := &file_event_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14330,7 +14478,7 @@ func (x *PacketDropPeer) String() string {
 func (*PacketDropPeer) ProtoMessage() {}
 
 func (x *PacketDropPeer) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[119]
+	mi := &file_event_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14343,7 +14491,7 @@ func (x *PacketDropPeer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketDropPeer.ProtoReflect.Descriptor instead.
 func (*PacketDropPeer) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{119}
+	return file_event_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *PacketDropPeer) GetAddress() string {
@@ -14397,7 +14545,7 @@ type DbClients struct {
 
 func (x *DbClients) Reset() {
 	*x = DbClients{}
-	mi := &file_event_proto_msgTypes[120]
+	mi := &file_event_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14409,7 +14557,7 @@ func (x *DbClients) String() string {
 func (*DbClients) ProtoMessage() {}
 
 func (x *DbClients) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[120]
+	mi := &file_event_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14422,7 +14570,7 @@ func (x *DbClients) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DbClients.ProtoReflect.Descriptor instead.
 func (*DbClients) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{120}
+	return file_event_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *DbClients) GetPeers() []*DbClientPeer {
@@ -14516,7 +14664,7 @@ type DbClientPeer struct {
 
 func (x *DbClientPeer) Reset() {
 	*x = DbClientPeer{}
-	mi := &file_event_proto_msgTypes[121]
+	mi := &file_event_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14528,7 +14676,7 @@ func (x *DbClientPeer) String() string {
 func (*DbClientPeer) ProtoMessage() {}
 
 func (x *DbClientPeer) ProtoReflect() protoreflect.Message {
-	mi := &file_event_proto_msgTypes[121]
+	mi := &file_event_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14541,7 +14689,7 @@ func (x *DbClientPeer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DbClientPeer.ProtoReflect.Descriptor instead.
 func (*DbClientPeer) Descriptor() ([]byte, []int) {
-	return file_event_proto_rawDescGZIP(), []int{121}
+	return file_event_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *DbClientPeer) GetAddress() string {
@@ -15764,7 +15912,7 @@ const file_event_proto_rawDesc = "" +
 	"\fResolverName\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x04R\x05count\x12\x16\n" +
-	"\x06failed\x18\x03 \x01(\x04R\x06failed\"\x89\x05\n" +
+	"\x06failed\x18\x03 \x01(\x04R\x06failed\"\xb6\x05\n" +
 	"\aStartup\x12%\n" +
 	"\x03end\x18\x01 \x01(\x0e2\x13.ptop.v1.StartupEndR\x03end\x12\x1f\n" +
 	"\vduration_ns\x18\x02 \x01(\x04R\n" +
@@ -15784,7 +15932,18 @@ const file_event_proto_rawDesc = "" +
 	"\x05execs\x18\f \x01(\x04R\x05execs\x12)\n" +
 	"\x10self_connections\x18\r \x01(\x04R\x0fselfConnections\x12(\n" +
 	"\x04lost\x18\x0e \x01(\v2\x14.ptop.v1.StartupLostR\x04lost\x12-\n" +
-	"\x12categories_version\x18\x0f \x01(\rR\x11categoriesVersion\"\xa9\x01\n" +
+	"\x12categories_version\x18\x0f \x01(\rR\x11categoriesVersion\x12+\n" +
+	"\x05files\x18\x10 \x03(\v2\x15.ptop.v1.StartupFilesR\x05files\"\x97\x01\n" +
+	"\fStartupFiles\x12\x1d\n" +
+	"\n" +
+	"path_class\x18\x01 \x01(\tR\tpathClass\x12\x14\n" +
+	"\x05opens\x18\x02 \x01(\x04R\x05opens\x12\x1d\n" +
+	"\n" +
+	"read_bytes\x18\x03 \x01(\x04R\treadBytes\x123\n" +
+	"\x06failed\x18\x04 \x03(\v2\x1b.ptop.v1.StartupOpenFailureR\x06failed\"@\n" +
+	"\x12StartupOpenFailure\x12\x14\n" +
+	"\x05errno\x18\x01 \x01(\tR\x05errno\x12\x14\n" +
+	"\x05opens\x18\x02 \x01(\x04R\x05opens\"\xa9\x01\n" +
 	"\x10StartupMilestone\x121\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1d.ptop.v1.StartupMilestoneKindR\x04kind\x12\x1b\n" +
 	"\toffset_ns\x18\x02 \x01(\x04R\boffsetNs\x12\x15\n" +
@@ -15838,14 +15997,15 @@ const file_event_proto_rawDesc = "" +
 	"\n" +
 	"connect_ns\x18\r \x01(\x04R\tconnectNs\x12\x1b\n" +
 	"\twaited_ns\x18\x0e \x01(\x04R\bwaitedNs\x12&\n" +
-	"\x0ffirst_offset_ns\x18\x0f \x01(\x04R\rfirstOffsetNs\"\x85\x01\n" +
+	"\x0ffirst_offset_ns\x18\x0f \x01(\x04R\rfirstOffsetNs\"\x9b\x01\n" +
 	"\vStartupLost\x12\x18\n" +
 	"\athreads\x18\x01 \x01(\x04R\athreads\x12\"\n" +
 	"\fdependencies\x18\x02 \x01(\x04R\fdependencies\x12\x1e\n" +
 	"\n" +
 	"milestones\x18\x03 \x01(\x04R\n" +
 	"milestones\x12\x18\n" +
-	"\alistens\x18\x04 \x01(\x04R\alistens\"\xfd\x01\n" +
+	"\alistens\x18\x04 \x01(\x04R\alistens\x12\x14\n" +
+	"\x05files\x18\x05 \x01(\x04R\x05files\"\xfd\x01\n" +
 	"\vPacketDrops\x12*\n" +
 	"\x04rows\x18\x01 \x03(\v2\x16.ptop.v1.PacketDropRowR\x04rows\x12\x12\n" +
 	"\x04lost\x18\x02 \x01(\x04R\x04lost\x12\x1d\n" +
@@ -16154,7 +16314,7 @@ func file_event_proto_rawDescGZIP() []byte {
 }
 
 var file_event_proto_enumTypes = make([]protoimpl.EnumInfo, 30)
-var file_event_proto_msgTypes = make([]protoimpl.MessageInfo, 123)
+var file_event_proto_msgTypes = make([]protoimpl.MessageInfo, 125)
 var file_event_proto_goTypes = []any{
 	(Category)(0),               // 0: ptop.v1.Category
 	(SymbolState)(0),            // 1: ptop.v1.SymbolState
@@ -16296,19 +16456,21 @@ var file_event_proto_goTypes = []any{
 	(*ResolverDials)(nil),       // 137: ptop.v1.ResolverDials
 	(*ResolverName)(nil),        // 138: ptop.v1.ResolverName
 	(*Startup)(nil),             // 139: ptop.v1.Startup
-	(*StartupMilestone)(nil),    // 140: ptop.v1.StartupMilestone
-	(*StartupPhase)(nil),        // 141: ptop.v1.StartupPhase
-	(*StartupPeerWait)(nil),     // 142: ptop.v1.StartupPeerWait
-	(*StartupTime)(nil),         // 143: ptop.v1.StartupTime
-	(*StartupOther)(nil),        // 144: ptop.v1.StartupOther
-	(*StartupDependency)(nil),   // 145: ptop.v1.StartupDependency
-	(*StartupLost)(nil),         // 146: ptop.v1.StartupLost
-	(*PacketDrops)(nil),         // 147: ptop.v1.PacketDrops
-	(*PacketDropRow)(nil),       // 148: ptop.v1.PacketDropRow
-	(*PacketDropPeer)(nil),      // 149: ptop.v1.PacketDropPeer
-	(*DbClients)(nil),           // 150: ptop.v1.DbClients
-	(*DbClientPeer)(nil),        // 151: ptop.v1.DbClientPeer
-	nil,                         // 152: ptop.v1.NetThroughputSample.SkippedRunsEntry
+	(*StartupFiles)(nil),        // 140: ptop.v1.StartupFiles
+	(*StartupOpenFailure)(nil),  // 141: ptop.v1.StartupOpenFailure
+	(*StartupMilestone)(nil),    // 142: ptop.v1.StartupMilestone
+	(*StartupPhase)(nil),        // 143: ptop.v1.StartupPhase
+	(*StartupPeerWait)(nil),     // 144: ptop.v1.StartupPeerWait
+	(*StartupTime)(nil),         // 145: ptop.v1.StartupTime
+	(*StartupOther)(nil),        // 146: ptop.v1.StartupOther
+	(*StartupDependency)(nil),   // 147: ptop.v1.StartupDependency
+	(*StartupLost)(nil),         // 148: ptop.v1.StartupLost
+	(*PacketDrops)(nil),         // 149: ptop.v1.PacketDrops
+	(*PacketDropRow)(nil),       // 150: ptop.v1.PacketDropRow
+	(*PacketDropPeer)(nil),      // 151: ptop.v1.PacketDropPeer
+	(*DbClients)(nil),           // 152: ptop.v1.DbClients
+	(*DbClientPeer)(nil),        // 153: ptop.v1.DbClientPeer
+	nil,                         // 154: ptop.v1.NetThroughputSample.SkippedRunsEntry
 }
 var file_event_proto_depIdxs = []int32{
 	1,   // 0: ptop.v1.StackFrame.state:type_name -> ptop.v1.SymbolState
@@ -16354,8 +16516,8 @@ var file_event_proto_depIdxs = []int32{
 	134, // 40: ptop.v1.Event.resolver:type_name -> ptop.v1.Resolver
 	139, // 41: ptop.v1.Event.startup:type_name -> ptop.v1.Startup
 	126, // 42: ptop.v1.Event.tls_handshakes:type_name -> ptop.v1.TlsHandshakes
-	147, // 43: ptop.v1.Event.packet_drops:type_name -> ptop.v1.PacketDrops
-	150, // 44: ptop.v1.Event.db_clients:type_name -> ptop.v1.DbClients
+	149, // 43: ptop.v1.Event.packet_drops:type_name -> ptop.v1.PacketDrops
+	152, // 44: ptop.v1.Event.db_clients:type_name -> ptop.v1.DbClients
 	129, // 45: ptop.v1.Event.tls_verification:type_name -> ptop.v1.TlsVerification
 	1,   // 46: ptop.v1.CpuSite.state:type_name -> ptop.v1.SymbolState
 	31,  // 47: ptop.v1.CpuSite.stack:type_name -> ptop.v1.StackFrame
@@ -16372,7 +16534,7 @@ var file_event_proto_depIdxs = []int32{
 	5,   // 58: ptop.v1.NetConn.name_state:type_name -> ptop.v1.ConnNameState
 	42,  // 59: ptop.v1.NetworkSnapshot.conns:type_name -> ptop.v1.NetConn
 	47,  // 60: ptop.v1.NetThroughputSample.peer_idle:type_name -> ptop.v1.PeerIdleHistogram
-	152, // 61: ptop.v1.NetThroughputSample.skipped_runs:type_name -> ptop.v1.NetThroughputSample.SkippedRunsEntry
+	154, // 61: ptop.v1.NetThroughputSample.skipped_runs:type_name -> ptop.v1.NetThroughputSample.SkippedRunsEntry
 	45,  // 62: ptop.v1.NetThroughputSample.peer_health:type_name -> ptop.v1.PeerHealth
 	46,  // 63: ptop.v1.NetThroughputSample.accept_ports:type_name -> ptop.v1.AcceptPort
 	6,   // 64: ptop.v1.PeerHealth.origin:type_name -> ptop.v1.ConnOrigin
@@ -16479,27 +16641,29 @@ var file_event_proto_depIdxs = []int32{
 	138, // 165: ptop.v1.Resolver.names:type_name -> ptop.v1.ResolverName
 	136, // 166: ptop.v1.ResolverLookups.failures:type_name -> ptop.v1.ResolverFailure
 	25,  // 167: ptop.v1.Startup.end:type_name -> ptop.v1.StartupEnd
-	140, // 168: ptop.v1.Startup.milestones:type_name -> ptop.v1.StartupMilestone
-	141, // 169: ptop.v1.Startup.phases:type_name -> ptop.v1.StartupPhase
-	143, // 170: ptop.v1.Startup.total:type_name -> ptop.v1.StartupTime
-	145, // 171: ptop.v1.Startup.dependencies:type_name -> ptop.v1.StartupDependency
+	142, // 168: ptop.v1.Startup.milestones:type_name -> ptop.v1.StartupMilestone
+	143, // 169: ptop.v1.Startup.phases:type_name -> ptop.v1.StartupPhase
+	145, // 170: ptop.v1.Startup.total:type_name -> ptop.v1.StartupTime
+	147, // 171: ptop.v1.Startup.dependencies:type_name -> ptop.v1.StartupDependency
 	26,  // 172: ptop.v1.Startup.no_accept:type_name -> ptop.v1.StartupNoAccept
 	98,  // 173: ptop.v1.Startup.exit:type_name -> ptop.v1.ExitStatus
-	146, // 174: ptop.v1.Startup.lost:type_name -> ptop.v1.StartupLost
-	27,  // 175: ptop.v1.StartupMilestone.kind:type_name -> ptop.v1.StartupMilestoneKind
-	143, // 176: ptop.v1.StartupPhase.time:type_name -> ptop.v1.StartupTime
-	142, // 177: ptop.v1.StartupPhase.peers:type_name -> ptop.v1.StartupPeerWait
-	144, // 178: ptop.v1.StartupTime.other:type_name -> ptop.v1.StartupOther
-	148, // 179: ptop.v1.PacketDrops.rows:type_name -> ptop.v1.PacketDropRow
-	28,  // 180: ptop.v1.PacketDropRow.role:type_name -> ptop.v1.PacketDropRole
-	149, // 181: ptop.v1.PacketDropRow.peers:type_name -> ptop.v1.PacketDropPeer
-	151, // 182: ptop.v1.DbClients.peers:type_name -> ptop.v1.DbClientPeer
-	29,  // 183: ptop.v1.DbClientPeer.detected_by:type_name -> ptop.v1.DbDetectedBy
-	184, // [184:184] is the sub-list for method output_type
-	184, // [184:184] is the sub-list for method input_type
-	184, // [184:184] is the sub-list for extension type_name
-	184, // [184:184] is the sub-list for extension extendee
-	0,   // [0:184] is the sub-list for field type_name
+	148, // 174: ptop.v1.Startup.lost:type_name -> ptop.v1.StartupLost
+	140, // 175: ptop.v1.Startup.files:type_name -> ptop.v1.StartupFiles
+	141, // 176: ptop.v1.StartupFiles.failed:type_name -> ptop.v1.StartupOpenFailure
+	27,  // 177: ptop.v1.StartupMilestone.kind:type_name -> ptop.v1.StartupMilestoneKind
+	145, // 178: ptop.v1.StartupPhase.time:type_name -> ptop.v1.StartupTime
+	144, // 179: ptop.v1.StartupPhase.peers:type_name -> ptop.v1.StartupPeerWait
+	146, // 180: ptop.v1.StartupTime.other:type_name -> ptop.v1.StartupOther
+	150, // 181: ptop.v1.PacketDrops.rows:type_name -> ptop.v1.PacketDropRow
+	28,  // 182: ptop.v1.PacketDropRow.role:type_name -> ptop.v1.PacketDropRole
+	151, // 183: ptop.v1.PacketDropRow.peers:type_name -> ptop.v1.PacketDropPeer
+	153, // 184: ptop.v1.DbClients.peers:type_name -> ptop.v1.DbClientPeer
+	29,  // 185: ptop.v1.DbClientPeer.detected_by:type_name -> ptop.v1.DbDetectedBy
+	186, // [186:186] is the sub-list for method output_type
+	186, // [186:186] is the sub-list for method input_type
+	186, // [186:186] is the sub-list for extension type_name
+	186, // [186:186] is the sub-list for extension extendee
+	0,   // [0:186] is the sub-list for field type_name
 }
 
 func init() { file_event_proto_init() }
@@ -16574,16 +16738,16 @@ func file_event_proto_init() {
 	file_event_proto_msgTypes[97].OneofWrappers = []any{}
 	file_event_proto_msgTypes[104].OneofWrappers = []any{}
 	file_event_proto_msgTypes[107].OneofWrappers = []any{}
-	file_event_proto_msgTypes[110].OneofWrappers = []any{}
-	file_event_proto_msgTypes[118].OneofWrappers = []any{}
-	file_event_proto_msgTypes[119].OneofWrappers = []any{}
+	file_event_proto_msgTypes[112].OneofWrappers = []any{}
+	file_event_proto_msgTypes[120].OneofWrappers = []any{}
+	file_event_proto_msgTypes[121].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_event_proto_rawDesc), len(file_event_proto_rawDesc)),
 			NumEnums:      30,
-			NumMessages:   123,
+			NumMessages:   125,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

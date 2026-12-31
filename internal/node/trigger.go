@@ -58,6 +58,7 @@ var supportedTriggers = []pb.NodeTriggerKind{
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR,
 	pb.NodeTriggerKind_NODE_TRIGGER_KIND_PACKET_DROP,
+	pb.NodeTriggerKind_NODE_TRIGGER_KIND_LATENCY_ABOVE,
 }
 
 func unsupportedTriggers() (out []pb.NodeTriggerKind) {
@@ -107,6 +108,9 @@ type armed struct {
 	scan        *pb.NodeWaitScan           // its last look
 	near        map[string]bool            // of a limit_near one: the ceilings a fire told of; armMu guards it
 	nearScan    *pb.NodeLimitScan          // its last look
+	latency     *latencyWatch              // of a latency_above one; armMu guards it
+	latencyScan *pb.NodeLatencyScan        // its last look
+	dbOff       string                     // why its programs are off, "" while they are on; mu guards it
 }
 
 func (a *armed) exhausted() bool { return a.fires >= a.t.MaxFires }
@@ -252,6 +256,7 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_ACCEPT_OVERFLOW: {"listen_port"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR:      {"limit", "limit_percent"},
 		pb.NodeTriggerKind_NODE_TRIGGER_KIND_PACKET_DROP:     {"drop_reason"},
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_LATENCY_ABOVE:   {"latency_axis", "latency_ms"},
 	}[t.Kind]
 	exitSignal := t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_EXIT && t.ExitCause == pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL
 	for _, p := range []struct {
@@ -272,6 +277,8 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		{"listen_port", t.ListenPort != 0, t.ListenPort <= 65535},
 		{"limit", t.Limit != 0, slices.Contains(limitResources, t.Limit)},
 		{"limit_percent", t.LimitPercent != 0, t.LimitPercent <= 100},
+		{"latency_axis", t.LatencyAxis != 0, pb.NodeLatencyAxis_name[int32(t.LatencyAxis)] != ""},
+		{"latency_ms", t.LatencyMs != 0, t.LatencyMs <= maxLatencyMs},
 		{"drop_reason", t.DropReason != "", !slices.Contains(noCause, t.DropReason)},
 	} {
 		wanted := slices.Contains(takes, p.name)
@@ -287,9 +294,6 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 		case p.set && !p.known:
 			return refuse("INVALID_PARAMETER", "%s has no such value", p.name)
 		}
-	}
-	if t.ResetPhase == pb.NodeResetPhase_NODE_RESET_PHASE_AFTER_IDLE {
-		return refuse("UNSUPPORTED", "node mode does not time a connection's silence, so after_idle is not told from established")
 	}
 	return nil
 }
@@ -345,8 +349,8 @@ func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeE
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_SYSCALL_ERROR:
 		return []pb.NodeEventKind{pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR}, syscallFailed(t)
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_THROTTLED, pb.NodeTriggerKind_NODE_TRIGGER_KIND_BLOCKED_WAIT,
-		pb.NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR:
-		return nil, nil // no event: watchThrottled, watchBlocked and watchNear measure them
+		pb.NodeTriggerKind_NODE_TRIGGER_KIND_LIMIT_NEAR, pb.NodeTriggerKind_NODE_TRIGGER_KIND_LATENCY_ABOVE:
+		return nil, nil // no event: watchThrottled, watchBlocked, watchNear and watchLatency measure them
 	case pb.NodeTriggerKind_NODE_TRIGGER_KIND_NODE_EVENT:
 		return []pb.NodeEventKind{nodeEvent}, func(ev *pb.NodeEvent) bool { return ev.GetHostEvent().GetClass() == t.HostClass }
 	}
@@ -355,7 +359,11 @@ func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeE
 	if t.ResetPhase == pb.NodeResetPhase_NODE_RESET_PHASE_HANDSHAKE {
 		kind = pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE
 	}
-	return []pb.NodeEventKind{kind}, func(ev *pb.NodeEvent) bool { return ev.GetConnectionFailure().GetReason() == "reset" }
+	idle := t.ResetPhase == pb.NodeResetPhase_NODE_RESET_PHASE_AFTER_IDLE
+	return []pb.NodeEventKind{kind}, func(ev *pb.NodeEvent) bool {
+		f := ev.GetConnectionFailure()
+		return f.GetReason() == "reset" && (!idle || f.GetAfterIdle())
+	}
 }
 
 // Arm starts waiting for a condition.
@@ -413,6 +421,11 @@ func (r *Recorder) Arm(req *pb.ArmRequest) (uint64, error) {
 	if t.DropReason != "" && !r.src.HasDropReason(t.DropReason) {
 		r.takeBack()
 		return 0, refuse("INVALID_PARAMETER", "this kernel drops no packet for a reason %q", t.DropReason)
+	}
+	if t.Kind == pb.NodeTriggerKind_NODE_TRIGGER_KIND_LATENCY_ABOVE { // last: it loads programs
+		if no := r.checkLatency(a); no != nil {
+			return 0, no
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -487,9 +500,19 @@ func (r *Recorder) dropExpired(now time.Time) {
 func (r *Recorder) removeArmed(gone func(*armed) bool) bool {
 	r.mu.Lock()
 	n := len(r.armed)
-	r.armed = slices.DeleteFunc(r.armed, gone)
+	var went []*armed
+	r.armed = slices.DeleteFunc(r.armed, func(a *armed) bool {
+		if !gone(a) {
+			return false
+		}
+		went = append(went, a)
+		return true
+	})
 	removed := len(r.armed) < n
 	r.mu.Unlock()
+	for _, a := range went {
+		r.closeDB(a.latency, "")
+	}
 	if removed {
 		r.takeBack()
 		r.dropScanner()
@@ -512,7 +535,10 @@ func (r *Recorder) ListTriggers() *pb.ListTriggersResponse {
 	for _, a := range r.armed {
 		s := &pb.NodeTriggerStatus{
 			TriggerId: a.id, Trigger: a.t, ArmedAt: timestamppb.New(a.at), ExpiresAt: timestamppb.New(a.expires),
-			Fires: a.fires, Exhausted: a.exhausted(), WaitScan: a.scan, LimitScan: a.nearScan,
+			Fires: a.fires, Exhausted: a.exhausted(), WaitScan: a.scan, LimitScan: a.nearScan, LatencyScan: a.latencyScan,
+		}
+		if a.dbOff != "" && !a.exhausted() {
+			s.NotWatched, s.NotWatchedDetail = wasShed, a.dbOff
 		}
 		if why, detail := r.untold(a, missing); why != whole {
 			s.NotWatched, s.NotWatchedDetail = why, detail
