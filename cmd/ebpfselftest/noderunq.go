@@ -91,10 +91,10 @@ func checkNodeRunq(g *grader, _ int) {
 	defer func() { _ = rec.Close() }()
 	read := func(from time.Time, p nodePod) (*pb.ReadInterferenceResponse, *pb.NodeRunQueue) {
 		res := rec.ReadInterference(&pb.ReadInterferenceRequest{From: timestamppb.New(from), PodUids: []string{p.uid}})
-		if len(res.RunQueues) == 0 {
+		if len(res.Held) == 0 {
 			return res, &pb.NodeRunQueue{}
 		}
-		return res, res.RunQueues[0]
+		return res, res.Held[0].RunQueue
 	}
 	if res, _ := read(time.Now(), nodePod{uid: "none"}); res.NotWatched != 0 {
 		broken("watch the waits", fmt.Errorf("%s", res.NotWatchedDetail))

@@ -331,9 +331,9 @@ func (w *waiter) add(row *runqRow) {
 	}
 }
 
-func (w *waiter) wire(top int) *pb.NodeRunQueue {
+func (w *waiter) wire(top int) *pb.NodeHeld {
 	out := &pb.NodeRunQueue{
-		Owner: w.owner, Waits: w.Count, WaitNs: w.Ns, LongWaitNs: w.Long,
+		Waits: w.Count, WaitNs: w.Ns, LongWaitNs: w.Long,
 		QuotaNs: w.quota, OwnNs: w.own, UnattributedNs: w.unknown, OtherOccupantsNs: w.rest,
 	}
 	last := len(w.Hist)
@@ -357,7 +357,7 @@ func (w *waiter) wire(top int) *pb.NodeRunQueue {
 			out.OtherOccupantsNs += o.ns
 		}
 	}
-	return out
+	return &pb.NodeHeld{Owner: w.owner, RunQueue: out}
 }
 
 // ReadInterference adds up a window's waits, by who waited.
@@ -426,10 +426,10 @@ func (r *Recorder) ReadInterference(req *pb.ReadInterferenceRequest) *pb.ReadInt
 	top, occupants := cmp.Or(int(req.Top), defaultWaiters), cmp.Or(int(req.Occupants), defaultOccupants)
 	for i, w := range all {
 		if i >= top {
-			out.OmittedRunQueues = uint32(len(all) - top)
+			out.OmittedHeld = uint32(len(all) - top)
 			break
 		}
-		out.RunQueues = append(out.RunQueues, w.wire(occupants))
+		out.Held = append(out.Held, w.wire(occupants))
 	}
 	return outward(r.clock, out)
 }

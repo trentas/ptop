@@ -68,10 +68,10 @@ func TestInterferenceAddsUp(t *testing.T) {
 	f.next = map[uint64]*bpf.NodeRunq{7: runqOf(5e6, map[uint64]uint64{9: 5e6})}
 	f.lost = bpf.NodeRunqLost{FalseMarks: 5, Waits: 1}
 	res := r.ReadInterference(&pb.ReadInterferenceRequest{Occupants: 1})
-	if len(res.RunQueues) != 2 || res.RunQueues[0].Owner.CgroupId != 7 {
-		t.Fatalf("the most held up is not the first: %v", res.RunQueues)
+	if len(res.Held) != 2 || res.Held[0].Owner.CgroupId != 7 {
+		t.Fatalf("the most held up is not the first: %v", res.Held)
 	}
-	q := res.RunQueues[0]
+	q := res.Held[0].RunQueue
 	if q.Waits != 2 || q.WaitNs != 15e6 || q.LongWaitNs != 15e6 || q.QuotaNs != 1e6 || q.OwnNs != 1e6 || q.UnattributedNs != 1e6 {
 		t.Errorf("the waits of both intervals: %v", q)
 	}
@@ -85,10 +85,10 @@ func TestInterferenceAddsUp(t *testing.T) {
 	if l := res.Losses; l.AsleepWaits != 5 || l.Waits != 1 || !res.OccupantsWhole {
 		t.Errorf("losses %v, whole %v", l, res.OccupantsWhole)
 	}
-	if res = r.ReadInterference(&pb.ReadInterferenceRequest{Top: 1, CgroupIds: []uint64{8}}); len(res.RunQueues) != 1 || res.RunQueues[0].Owner.CgroupId != 8 {
-		t.Errorf("one was asked for: %v", res.RunQueues)
+	if res = r.ReadInterference(&pb.ReadInterferenceRequest{Top: 1, CgroupIds: []uint64{8}}); len(res.Held) != 1 || res.Held[0].Owner.CgroupId != 8 {
+		t.Errorf("one was asked for: %v", res.Held)
 	}
-	if res = r.ReadInterference(&pb.ReadInterferenceRequest{To: timestamppb.New(r.started.Add(-time.Hour))}); len(res.RunQueues) != 0 || res.From != nil || res.OccupantsWhole {
+	if res = r.ReadInterference(&pb.ReadInterferenceRequest{To: timestamppb.New(r.started.Add(-time.Hour))}); len(res.Held) != 0 || res.From != nil || res.OccupantsWhole {
 		t.Errorf("a window before it all: %v", res)
 	}
 }
@@ -119,7 +119,7 @@ func TestInterferenceSheds(t *testing.T) {
 	f := (*made)[0]
 	f.next = map[uint64]*bpf.NodeRunq{7: runqOf(3e6, nil)}
 	res := read()
-	if f.who || f.closed || res.OccupantsWhole || res.NotWatched != 0 || len(res.Sheds) != 1 || len(res.RunQueues) != 1 {
+	if f.who || f.closed || res.OccupantsWhole || res.NotWatched != 0 || len(res.Sheds) != 1 || len(res.Held) != 1 {
 		t.Errorf("who ran goes, and the waits stay: %v", res)
 	}
 	if !s.spare() {
@@ -132,8 +132,8 @@ func TestInterferenceSheds(t *testing.T) {
 	if res = read(); !f.closed || s.mapped() != 0 || res.NotWatched != wasShed || len(res.Sheds) != 2 || res.Sheds[0].To == nil || res.Sheds[1].To != nil {
 		t.Errorf("the waits go: closed %v, %v", f.closed, res)
 	}
-	if len(res.RunQueues) != 1 {
-		t.Errorf("what was counted before is lost: %v", res.RunQueues)
+	if len(res.Held) != 1 {
+		t.Errorf("what was counted before is lost: %v", res.Held)
 	}
 	s.step(now.Add(time.Minute)) // the second shed doubled the cooldown
 	if len(*made) != 1 {

@@ -135,7 +135,7 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 		}
 	}
 	// Any cgroup's: a machine that has run anything has had something wait for a CPU.
-	if res := rec.ReadInterference(&pb.ReadInterferenceRequest{}); len(res.RunQueues) == 0 {
+	if res := rec.ReadInterference(&pb.ReadInterferenceRequest{}); len(res.Held) == 0 {
 		missing["a wait for a CPU"] = true
 	}
 	row.Event = kernelmatrix.EventSeen
