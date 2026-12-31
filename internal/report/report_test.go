@@ -557,6 +557,31 @@ func TestNetworkInbound(t *testing.T) {
 	}
 }
 
+// A connection's backlog is of its last send: the report has the last reading's,
+// with its age, and nothing for a connection that sent nothing (#249).
+func TestNetworkBacklog(t *testing.T) {
+	conn := func(local string, tx uint64, notsent *uint64) *pb.NetConn {
+		c := &pb.NetConn{Type: "TCP", Local: local, Remote: "10.0.0.1:5432", TxBytes: tx, NotsentBytes: notsent}
+		if notsent != nil {
+			c.WmemQueuedBytes, c.NotsentAgeMs = proto.Uint64(*notsent+500), proto.Float64(40)
+		}
+		return c
+	}
+	r := build(t, Config{TopN: 5}, probes(collector.SubsystemNetwork),
+		ev(0, &pb.NetworkSnapshot{Conns: []*pb.NetConn{conn("a", 10, proto.Uint64(9000)), conn("b", 0, nil)}}),
+		ev(1, &pb.NetworkSnapshot{Conns: []*pb.NetConn{conn("a", 90, proto.Uint64(70)), conn("b", 0, nil)}})).GetNetwork()
+	got := map[string]*pb.NetConn{}
+	for _, c := range r.GetConns() {
+		got[c.GetLocal()] = c
+	}
+	if a := got["a"]; a.GetNotsentBytes() != 70 || a.GetWmemQueuedBytes() != 570 || a.GetNotsentAgeMs() != 40 || a.GetTxBytes() != 80 {
+		t.Errorf("a = %v, want 70 not sent and 570 queued, 40ms old", a)
+	}
+	if b := got["b"]; b == nil || b.NotsentBytes != nil || b.NotsentAgeMs != nil {
+		t.Errorf("b = %v, want no backlog", b)
+	}
+}
+
 // Which side stopped reading (#229). A peer's wait is a difference of ticks,
 // read at the last tick measured; a row's is a difference of its own; and the
 // stalls are the connections a zero window held at the last reading.

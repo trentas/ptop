@@ -38,8 +38,9 @@ const (
 // listening endpoints (seenOnListener, see listensOn), and unknown when not.
 //
 // sock is the socket iterator's record for the connection, nil where there is
-// none, and tickNs the kernel's tick, 0 until measured (netWindowsOf).
-func netConnFromRow(s bpf.NetSnapshot, preexisting, seenOnListener bool, sock *bpf.NetSock, tickNs float64) (NetConn, bool) {
+// none, and tickNs the kernel's tick, 0 until measured (netWindowsOf). nowNs is
+// CLOCK_MONOTONIC after the rows were read, which the backlog's age is to.
+func netConnFromRow(s bpf.NetSnapshot, preexisting, seenOnListener bool, sock *bpf.NetSock, tickNs float64, nowNs uint64) (NetConn, bool) {
 	if s.State == tcpStateCLOSE || s.State == tcpStateLISTEN {
 		return NetConn{}, false
 	}
@@ -66,7 +67,21 @@ func netConnFromRow(s bpf.NetSnapshot, preexisting, seenOnListener bool, sock *b
 		nc.SRTTMs, nc.SRTTMeasured = float64(s.SRTTUs)/1e3, true
 	}
 	nc.NetWindows = netWindowsOf(s, sock, tickNs)
+	if s.BacklogNs != 0 {
+		nc.SendBacklog = SendBacklog{BacklogRead: true, NotSentBytes: uint64(s.NotSent), WmemQueuedBytes: uint64(s.WmemQueued)}
+		if nowNs > s.BacklogNs {
+			nc.BacklogAgeMs = float64(nowNs-s.BacklogNs) / 1e6
+		}
+	}
 	return nc, true
+}
+
+// backlogCaveat says which side of a send the backlog is of, by byte lane (#249).
+func backlogCaveat(lane string) string {
+	if lane == bpf.NetByteLaneKprobe {
+		return "a connection's notsent_bytes is what a send found before it, not what it left"
+	}
+	return "a connection's notsent_bytes is what a send left behind it, its own bytes included"
 }
 
 // netWindowsOf is a connection's windows and queues (#229), from the socket

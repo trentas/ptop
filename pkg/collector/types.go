@@ -301,6 +301,31 @@ type NetConn struct {
 	// NetWindows is the socket's windows and queues at the reading (#229),
 	// and the time its data waited on the peer's window.
 	NetWindows
+	// SendBacklog is what the connection held back at the target's last send.
+	SendBacklog
+}
+
+// SendBacklog is what a connection had written and not sent at the target's
+// last send on it, or at a retransmit since (#249): what a small request waits
+// behind when a large one was written before it. BacklogRead says it was read:
+// not before the target's first send since the attach. eBPF lane only.
+//
+// NetWindows.UnsentBytes is the same count at the reading, every 500ms, which
+// a burst comes and goes between. This one is of the send, and has its age.
+//
+// Which side of the send it is of is the byte lane's: what the send left
+// behind it where the bytes come from sock:sock_send_length (6.4+), what it
+// found before it at the kprobe on tcp_sendmsg. The probe's caveat says which.
+type SendBacklog struct {
+	BacklogRead bool
+	// NotSentBytes is tcp_info's notsent_bytes. WmemQueuedBytes is the memory of
+	// everything queued to send, what is not acknowledged included, with the
+	// kernel's own overhead: sk_wmem_queued, the w of ss -m.
+	NotSentBytes    uint64
+	WmemQueuedBytes uint64
+	// BacklogAgeMs is how long before the reading it was read. A connection
+	// whose target stopped writing keeps its last value, and this grows.
+	BacklogAgeMs float64
 }
 
 // NetWindows is which side of a connection stopped reading (#229). The socket

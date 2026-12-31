@@ -329,6 +329,44 @@ veth pair, and a scan of 1,500 ports. Passed on 7.3 (x86_64). Each rule undone f
   client's place unknown;
 - what had no row not counted: 1,024 of 1,500; a cgroup of no known namespace: 0, not absent.
 
+### What a send waited behind (#249)
+
+A small request written after a large one waits in the kernel until the large one has gone. No
+call blocks, nothing is lost, no error is seen. `NetConn` has what the socket held back at the
+target's last send:
+- `notsent_bytes`: `write_seq - snd_nxt`, `tcp_info`'s own.
+- `wmem_queued_bytes`: `sk_wmem_queued`, everything queued, what is not acknowledged included. It
+  is memory, with the kernel's overhead, and so more than the bytes.
+- `notsent_age_ms`: how long before the reading. A target that stopped writing because it is stuck
+  leaves its last value, and only the age says so.
+
+- **`unsent_bytes` (#229) is the same count at another time:** at each reading, every 500ms, from
+  the iterator. A burst comes and goes between two readings, and a send finds it. This one also
+  works in cgroup mode and before 6.1.
+- **Each byte lane has its own side of the send**, and the probe's caveat says which.
+  `sock_send_length` fires when the send returned: what it left, its own bytes included. The kprobe
+  on `tcp_sendmsg` is on its entry: what it found. Neither is computed from the other, since a send
+  transmits while it runs.
+- **Read again at each retransmit** (`tcp_retransmit_skb`), where a target that stopped writing has
+  no send to read it at. A SYN that is repeated reads 0.
+- **Absent before the first of either since the attach**, not 0.
+- `snd_nxt` is read before `write_seq`: it never passes it, so the difference is not negative.
+
+It is on the stream and in `--for`, where it is the last reading's. It is not on F3. Not told: the
+largest backlog of a window, and how long a byte waited. macOS keeps its send-buffer occupancy in
+`tx_bytes`, which is not a byte count there.
+
+**Cost:** 28ns a send ([raw data](../../bench/results/2026-12-31-x86_64-send-backlog-cost.txt)).
+
+The `sendbacklog` case has a peer that reads nothing. The target fills its window, and writes 1,000
+bytes more: its own `TCP_INFO` and `SO_MEMINFO` before that write and after it are the two answers.
+A probe on each lane is graded at once, the kprobes' by mislaying a tracepoint. The peer talks, and
+the value ages all the same. A second connection drops its acknowledgements, a third is answered, a
+fourth is never written to. The socket's `TCP_NOTSENT_LOWAT` is raised: a host may set it to
+128 KiB (`tcp_notsent_lowat`), and the write then waits for the peer. Passed on 7.3 (x86_64). Each
+rule undone fails it: no reading at a retransmit; one at each receive; the age not computed; the
+value 0 with no send; one caveat for both lanes.
+
 ### Each peer's connections (#229)
 
 A dependency that got slow, and a client pool that stopped reusing its

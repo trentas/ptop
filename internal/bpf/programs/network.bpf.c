@@ -315,6 +315,7 @@ struct sock___ptop {
     __u16 sk_protocol;
     __u32 sk_ack_backlog;     // a listener's connections nobody accepted yet
     __u32 sk_max_ack_backlog; // and how many it takes
+    int sk_wmem_queued;       // the memory of what is queued to send (#249)
 } __attribute__((preserve_access_index));
 
 // The tail of what the user has written into a TCP socket (#236), the kernel's
@@ -455,6 +456,13 @@ struct net_val {
     // #217: the process that called connect(); 0 when this program did not see
     // the call.
     __u32 tgid;
+    // #249: what the socket held back at the target's last send, or at a
+    // retransmit since: the bytes written and not sent, tcp_info's
+    // notsent_bytes, and the memory queued to send. backlog_ns: when it was
+    // read; 0 never.
+    __u32 notsent;
+    __u64 backlog_ns;
+    __u32 wmem_queued;
     __u32 _pad;
 };
 
@@ -1528,6 +1536,24 @@ listener:
     return 0;
 }
 
+// note_backlog keeps what the socket has not sent (#249). Read from the send
+// itself, it is one thing on each byte lane: what the send left behind it at
+// the tracepoint, which fires when the send returned; what it found before it
+// at the kprobe, on its entry. The send can transmit while it runs, so neither
+// is computed from the other.
+static __always_inline void note_backlog(const void *sk, struct net_val *v, __u64 now)
+{
+    const struct tcp_sock___ptop *tp = sk;
+    int wmem = BPF_CORE_READ((const struct sock___ptop *)sk, sk_wmem_queued);
+    // snd_nxt never passes write_seq, so read first it cannot be ahead of it.
+    __u32 nxt = BPF_CORE_READ(tp, snd_nxt);
+    int notsent = (int)(BPF_CORE_READ(tp, write_seq) - nxt);
+
+    v->notsent = notsent > 0 ? notsent : 0;
+    v->wmem_queued = wmem > 0 ? wmem : 0;
+    v->backlog_ns = now;
+}
+
 // add_bytes credits I/O the target did on `sk`. The caller has already checked
 // is_net_target(), so an unknown socket is adopted here: the target reading or
 // writing it is evidence 2 — which is how a server's accepted connections
@@ -1558,8 +1584,10 @@ static __always_inline void add_bytes(const void *sk, __u64 bytes, int is_tx, in
         conn_sample(sk, v, &k, now);
     // Where the send left the socket. At a kprobe on the send's entry it has
     // not happened yet, and the tail tells nothing: unknown.
-    if (is_tx)
+    if (is_tx) {
         v->tx_seq = returned ? write_seq_of(sk) : 0;
+        note_backlog(sk, v, now);
+    }
 }
 
 // sock_send_length / sock_recv_length fire for every socket family, after the
@@ -1662,9 +1690,12 @@ int handle_tcp_retransmit(__u64 *ctx)
         return 0;
     const void *sk = (const void *)ctx[0];
     struct net_key k;
-    struct net_val *v = error_row(sk, &k, bpf_ktime_get_ns());
+    __u64 now = bpf_ktime_get_ns();
+    struct net_val *v = error_row(sk, &k, now);
     if (!v)
         return 0;
+    // A target that stopped writing has no send to read it at.
+    note_backlog(sk, v, now);
     // Increment as a statement, then read the field back: the BPF target
     // rejects using the XADD return value as an rvalue ("Invalid usage of the
     // XADD return value") on the default cpu. The read may race a concurrent

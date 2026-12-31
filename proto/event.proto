@@ -592,6 +592,26 @@ message NetConn {
   // The times need the kernel's tick, which ptop measures; each is ABSENT
   // until it is known.
   optional double rwnd_limited_ms = 19;
+
+  // What the connection had written and not sent at the target's last send on
+  // it, or at a retransmit since (#249): what a small request waits behind when
+  // a large one was written before it. ABSENT before the target's first send
+  // since the attach, and on a lane with no such reading.
+  //
+  // unsent_bytes is the same count at the reading, every 500ms, which a burst
+  // comes and goes between; this one is of the send, and is read in cgroup mode
+  // and before 6.1 too. notsent_bytes is what the send LEFT behind it, its own
+  // bytes included, where the bytes come from sock:sock_send_length (6.4+), and
+  // what it FOUND before it at the kprobe on tcp_sendmsg. The probe's detail
+  // says which.
+  //
+  // wmem_queued_bytes: the memory of everything queued to send, what is not
+  // acknowledged included, with the kernel's own overhead (sk_wmem_queued).
+  // notsent_age_ms: how long before the reading both were read. A target that
+  // stopped writing leaves its last value, and this grows.
+  optional uint64 notsent_bytes = 22;
+  optional uint64 wmem_queued_bytes = 23;
+  optional double notsent_age_ms = 24;
 }
 
 // ConnOrigin is who opened a connection: the target, with connect(), or the

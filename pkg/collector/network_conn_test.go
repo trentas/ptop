@@ -20,12 +20,12 @@ func v4row(saddr string, sport uint16, daddr string, dport uint16, state uint32)
 // more.
 func TestNetConnFromRowDropsListenersAndClosed(t *testing.T) {
 	for _, st := range []uint32{tcpStateLISTEN, tcpStateCLOSE} {
-		if nc, ok := netConnFromRow(v4row("0.0.0.0", 8080, "0.0.0.0", 0, st), false, false, nil, 0); ok {
+		if nc, ok := netConnFromRow(v4row("0.0.0.0", 8080, "0.0.0.0", 0, st), false, false, nil, 0, 0); ok {
 			t.Errorf("state %s published as %+v, want no row", mapTCPState(st), nc)
 		}
 	}
 	for _, st := range []uint32{tcpStateESTABLISHED, tcpStateSYN_SENT, tcpStateCLOSE_WAIT, tcpStateTIME_WAIT} {
-		if _, ok := netConnFromRow(v4row("10.0.0.9", 40000, "10.0.0.1", 443, st), false, false, nil, 0); !ok {
+		if _, ok := netConnFromRow(v4row("10.0.0.9", 40000, "10.0.0.1", 443, st), false, false, nil, 0, 0); !ok {
 			t.Errorf("state %s dropped, want a row", mapTCPState(st))
 		}
 	}
@@ -54,7 +54,7 @@ func TestNetConnFromRowOrigin(t *testing.T) {
 	} {
 		s := v4row("10.0.0.9", 8080, "10.0.0.1", 51000, tcpStateESTABLISHED)
 		s.Origin, s.TxBytes, s.RxBytes = tc.origin, tc.tx, tc.rx
-		nc, ok := netConnFromRow(s, false, tc.seenOnListener, nil, 0)
+		nc, ok := netConnFromRow(s, false, tc.seenOnListener, nil, 0, 0)
 		if !ok {
 			t.Fatalf("%s: no row", tc.name)
 		}
@@ -67,8 +67,8 @@ func TestNetConnFromRowOrigin(t *testing.T) {
 // Two connections to one peer differ in their own endpoint, and the eBPF lane
 // knows no fd (#195).
 func TestNetConnFromRowIdentity(t *testing.T) {
-	a, _ := netConnFromRow(v4row("10.0.0.9", 40000, "10.0.0.1", 5432, tcpStateESTABLISHED), false, false, nil, 0)
-	b, _ := netConnFromRow(v4row("10.0.0.9", 40001, "10.0.0.1", 5432, tcpStateESTABLISHED), false, false, nil, 0)
+	a, _ := netConnFromRow(v4row("10.0.0.9", 40000, "10.0.0.1", 5432, tcpStateESTABLISHED), false, false, nil, 0, 0)
+	b, _ := netConnFromRow(v4row("10.0.0.9", 40001, "10.0.0.1", 5432, tcpStateESTABLISHED), false, false, nil, 0, 0)
 	if a.Remote != b.Remote || a.Local == b.Local {
 		t.Errorf("local %s / %s to %s / %s: want one remote and two locals", a.Local, b.Local, a.Remote, b.Remote)
 	}
@@ -80,7 +80,7 @@ func TestNetConnFromRowIdentity(t *testing.T) {
 	}
 	v6 := bpf.NetSnapshot{Family: 10, State: tcpStateESTABLISHED,
 		SAddr: net.ParseIP("fd00::9"), SPort: 40000, DAddr: net.ParseIP("fd00::1"), DPort: 443}
-	if c, _ := netConnFromRow(v6, false, false, nil, 0); c.Local != "[fd00::9]:40000" || c.Remote != "[fd00::1]:443" {
+	if c, _ := netConnFromRow(v6, false, false, nil, 0, 0); c.Local != "[fd00::9]:40000" || c.Remote != "[fd00::1]:443" {
 		t.Errorf("IPv6 endpoints %s → %s", c.Local, c.Remote)
 	}
 }
@@ -186,5 +186,22 @@ func TestNetWindowsOf(t *testing.T) {
 	// No iterator: the row's own count, and no window.
 	if w := netWindowsOf(row, nil, tick); w.WindowsRead || !w.RwndMeasured || w.RwndLimitedMs != 200 {
 		t.Errorf("no iterator: %+v, want the row's 50 ticks and no window", w)
+	}
+}
+
+// The backlog of the last send, dated; a row with no send has none, not 0 (#249).
+func TestSendBacklog(t *testing.T) {
+	s := v4row("10.0.0.9", 40000, "10.0.0.1", 5432, tcpStateESTABLISHED)
+	if c, _ := netConnFromRow(s, false, false, nil, 0, 9e9); c.BacklogRead {
+		t.Errorf("no send: %+v", c.SendBacklog)
+	}
+	s.BacklogNs, s.NotSent, s.WmemQueued = 7e9, 100, 900
+	want := SendBacklog{BacklogRead: true, NotSentBytes: 100, WmemQueuedBytes: 900, BacklogAgeMs: 2000}
+	if c, _ := netConnFromRow(s, false, false, nil, 0, 9e9); c.SendBacklog != want {
+		t.Errorf("= %+v, want %+v", c.SendBacklog, want)
+	}
+	// A send while the rows were read is no older than the reading.
+	if c, _ := netConnFromRow(s, false, false, nil, 0, 6e9); c.BacklogAgeMs != 0 || !c.BacklogRead {
+		t.Errorf("read after the clock: %+v", c.SendBacklog)
 	}
 }

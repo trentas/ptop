@@ -34,6 +34,9 @@ type NetSnapshot struct {
 	RwndJ, RwndSeen   uint32
 	Sampled           bool
 	SampleNs, SampleJ uint64
+
+	NotSent, WmemQueued uint32
+	BacklogNs           uint64
 }
 
 type NetConnKey struct {

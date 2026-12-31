@@ -97,6 +97,10 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 				conns[i].SrttMs = proto.Float64(c.SRTTMs)
 			}
 			netWindowsPB(conns[i], c.NetWindows)
+			if b := c.SendBacklog; b.BacklogRead {
+				conns[i].NotsentBytes, conns[i].WmemQueuedBytes = proto.Uint64(b.NotSentBytes), proto.Uint64(b.WmemQueuedBytes)
+				conns[i].NotsentAgeMs = proto.Float64(b.BacklogAgeMs)
+			}
 			if c.RTTMeasured {
 				conns[i].LatencyMs = proto.Float64(c.LatencyMs)
 			}

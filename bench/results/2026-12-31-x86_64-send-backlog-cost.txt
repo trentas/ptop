@@ -1,0 +1,18 @@
+What reading a connection's send backlog costs (#249)
+2026-12-31, x86_64, 16 CPUs, kernel 7.3.10, Go 1.27.5
+
+Three fields of the socket (sk_wmem_queued, snd_nxt, write_seq) at each of the target's sends,
+kept in the connection's row with the time. The target is a C loop on two CPUs: a 1-byte request
+and response on one loopback connection, the most sends a second for the least work in each.
+before: a1bf6aa. after: the same with the backlog. `ptop --pid <target> --probes network`, one at
+a time, six rounds in alternating order, the kernel's own statistics over 2s (bench/probecost).
+The host was not quiet: its load average was 13 as it began. ns/run:
+
+program              arm      mean   the six runs, in order of size
+handle_send_length   before   65.7   58 60 65 67 71 73
+handle_send_length   after    94.0   82 87 87 91 104 113
+handle_recv_length   before   98.3   94 97 98 99 99 103
+handle_recv_length   after   112.0   101 105 112 113 116 125
+
+28ns a send. The receive's program does not read the backlog and is 14ns up too, in the same
+rounds: so much of a difference is the host's, or the longer row's.

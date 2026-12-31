@@ -4081,8 +4081,27 @@ type NetConn struct {
 	// The times need the kernel's tick, which ptop measures; each is ABSENT
 	// until it is known.
 	RwndLimitedMs *float64 `protobuf:"fixed64,19,opt,name=rwnd_limited_ms,json=rwndLimitedMs,proto3,oneof" json:"rwnd_limited_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// What the connection had written and not sent at the target's last send on
+	// it, or at a retransmit since (#249): what a small request waits behind when
+	// a large one was written before it. ABSENT before the target's first send
+	// since the attach, and on a lane with no such reading.
+	//
+	// unsent_bytes is the same count at the reading, every 500ms, which a burst
+	// comes and goes between; this one is of the send, and is read in cgroup mode
+	// and before 6.1 too. notsent_bytes is what the send LEFT behind it, its own
+	// bytes included, where the bytes come from sock:sock_send_length (6.4+), and
+	// what it FOUND before it at the kprobe on tcp_sendmsg. The probe's detail
+	// says which.
+	//
+	// wmem_queued_bytes: the memory of everything queued to send, what is not
+	// acknowledged included, with the kernel's own overhead (sk_wmem_queued).
+	// notsent_age_ms: how long before the reading both were read. A target that
+	// stopped writing leaves its last value, and this grows.
+	NotsentBytes    *uint64  `protobuf:"varint,22,opt,name=notsent_bytes,json=notsentBytes,proto3,oneof" json:"notsent_bytes,omitempty"`
+	WmemQueuedBytes *uint64  `protobuf:"varint,23,opt,name=wmem_queued_bytes,json=wmemQueuedBytes,proto3,oneof" json:"wmem_queued_bytes,omitempty"`
+	NotsentAgeMs    *float64 `protobuf:"fixed64,24,opt,name=notsent_age_ms,json=notsentAgeMs,proto3,oneof" json:"notsent_age_ms,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *NetConn) Reset() {
@@ -4258,6 +4277,27 @@ func (x *NetConn) GetSendWaitMs() float64 {
 func (x *NetConn) GetRwndLimitedMs() float64 {
 	if x != nil && x.RwndLimitedMs != nil {
 		return *x.RwndLimitedMs
+	}
+	return 0
+}
+
+func (x *NetConn) GetNotsentBytes() uint64 {
+	if x != nil && x.NotsentBytes != nil {
+		return *x.NotsentBytes
+	}
+	return 0
+}
+
+func (x *NetConn) GetWmemQueuedBytes() uint64 {
+	if x != nil && x.WmemQueuedBytes != nil {
+		return *x.WmemQueuedBytes
+	}
+	return 0
+}
+
+func (x *NetConn) GetNotsentAgeMs() float64 {
+	if x != nil && x.NotsentAgeMs != nil {
+		return *x.NotsentAgeMs
 	}
 	return 0
 }
@@ -15161,7 +15201,7 @@ const file_event_proto_rawDesc = "" +
 	"\x0ffirst_unix_nano\x18\t \x01(\x03R\rfirstUnixNano\x12$\n" +
 	"\x0elast_unix_nano\x18\n" +
 	" \x01(\x03R\flastUnixNano\x12!\n" +
-	"\fnetwork_kind\x18\v \x01(\tR\vnetworkKind\"\xcd\x06\n" +
+	"\fnetwork_kind\x18\v \x01(\tR\vnetworkKind\"\x8e\b\n" +
 	"\aNetConn\x12\x13\n" +
 	"\x02fd\x18\x01 \x01(\x05H\x00R\x02fd\x88\x01\x01\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x16\n" +
@@ -15190,7 +15230,11 @@ const file_event_proto_rawDesc = "" +
 	"recvFullMs\x88\x01\x01\x12%\n" +
 	"\fsend_wait_ms\x18\x12 \x01(\x01H\bR\n" +
 	"sendWaitMs\x88\x01\x01\x12+\n" +
-	"\x0frwnd_limited_ms\x18\x13 \x01(\x01H\tR\rrwndLimitedMs\x88\x01\x01B\x05\n" +
+	"\x0frwnd_limited_ms\x18\x13 \x01(\x01H\tR\rrwndLimitedMs\x88\x01\x01\x12(\n" +
+	"\rnotsent_bytes\x18\x16 \x01(\x04H\n" +
+	"R\fnotsentBytes\x88\x01\x01\x12/\n" +
+	"\x11wmem_queued_bytes\x18\x17 \x01(\x04H\vR\x0fwmemQueuedBytes\x88\x01\x01\x12)\n" +
+	"\x0enotsent_age_ms\x18\x18 \x01(\x01H\fR\fnotsentAgeMs\x88\x01\x01B\x05\n" +
 	"\x03_fdB\r\n" +
 	"\v_latency_msB\n" +
 	"\n" +
@@ -15201,7 +15245,10 @@ const file_event_proto_rawDesc = "" +
 	"\f_send_windowB\x0f\n" +
 	"\r_recv_full_msB\x0f\n" +
 	"\r_send_wait_msB\x12\n" +
-	"\x10_rwnd_limited_ms\"9\n" +
+	"\x10_rwnd_limited_msB\x10\n" +
+	"\x0e_notsent_bytesB\x14\n" +
+	"\x12_wmem_queued_bytesB\x11\n" +
+	"\x0f_notsent_age_ms\"9\n" +
 	"\x0fNetworkSnapshot\x12&\n" +
 	"\x05conns\x18\x01 \x03(\v2\x10.ptop.v1.NetConnR\x05conns\"\xfe\x05\n" +
 	"\x13NetThroughputSample\x12\x19\n" +

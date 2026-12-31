@@ -185,11 +185,11 @@ func (c *NetworkEBPFCollector) start(t bpf.Target, pid int) error {
 	} else {
 		c.caveat = cgroupSeedCaveat
 	}
-	if tracer.SocketsErr != "" {
-		if c.caveat != "" {
+	for _, s := range []string{tracer.SocketsErr, backlogCaveat(tracer.ByteLane)} {
+		if s != "" && c.caveat != "" {
 			c.caveat += "; "
 		}
-		c.caveat += tracer.SocketsErr
+		c.caveat += s
 	}
 	go c.publishLoop()
 	// Drain net-error events. tracer is passed explicitly (not read from the
@@ -388,6 +388,7 @@ func (c *NetworkEBPFCollector) snapshot() ([]NetConn, NetThroughputSample) {
 		return nil, NetThroughputSample{}
 	}
 	snaps, err := c.tracer.Stats()
+	nowNs := monotonicNs()
 	if err != nil {
 		return nil, NetThroughputSample{}
 	}
@@ -491,7 +492,7 @@ func (c *NetworkEBPFCollector) snapshot() ([]NetConn, NetThroughputSample) {
 		s := snaps[i]
 		_, pre := c.preexisting[s.Key]
 		_, onListener := c.onListener[s.Key]
-		if nc, ok := netConnFromRow(s, pre, onListener, socks[s.Key], tickNs); ok {
+		if nc, ok := netConnFromRow(s, pre, onListener, socks[s.Key], tickNs, nowNs); ok {
 			nc.Names, nc.NameState = c.label(&s)
 			out = append(out, nc)
 		}

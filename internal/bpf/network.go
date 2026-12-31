@@ -63,7 +63,12 @@ type NetConnVal struct {
 	RwndJ    uint32
 	// #217: the process that called connect(); 0 when it was not seen.
 	TGID uint32
-	_    uint32
+	// #249: what was written and not sent, and the memory queued to send, at
+	// the last send or a retransmit since, and when; 0 never.
+	NotSent    uint32
+	BacklogNs  uint64
+	WmemQueued uint32
+	_          uint32
 }
 
 // Flags on a net_val — must match NET_F_* in programs/network.bpf.c.
@@ -135,6 +140,11 @@ type NetSnapshot struct {
 	RwndJ, RwndSeen   uint32
 	Sampled           bool
 	SampleNs, SampleJ uint64
+	// What the target wrote and the kernel had not sent, and the memory it
+	// queued to send, at BacklogNs (CLOCK_MONOTONIC): the target's last send, or
+	// a retransmit since (#249). BacklogNs 0: neither was seen since the attach.
+	NotSent, WmemQueued uint32
+	BacklogNs           uint64
 }
 
 // NetTracer loads network.bpf.o, attaches the sock:inet_sock_set_state
@@ -211,18 +221,6 @@ func IgnoreResetReasonForSelftest() (restore func()) {
 	ignoreResetReason.Store(true)
 	return func() { ignoreResetReason.Store(false) }
 }
-
-// The two ways the tracer can count bytes.
-const (
-	// NetByteLaneTracepoint is sock:sock_{send,recv}_length (6.4+): the exact
-	// count sock_{send,recv}msg returned, at a point the compiler cannot remove.
-	NetByteLaneTracepoint = "sock_send_length/sock_recv_length tracepoints"
-	// NetByteLaneKprobe is the lane for older kernels: kprobes on tcp_sendmsg
-	// (the requested size) and tcp_cleanup_rbuf. The second one is an inlining
-	// candidate — on a 7.2 kernel its call inside tcp_recvmsg was inlined and
-	// the kprobe never saw a received byte.
-	NetByteLaneKprobe = "tcp_sendmsg/tcp_cleanup_rbuf kprobes"
-)
 
 // forceNetKprobeLane makes the tracer skip the tracepoint lane, so the kprobe
 // lane can be exercised on a kernel that has both. Set at build time only
@@ -664,6 +662,10 @@ func (t *NetTracer) Stats() ([]NetSnapshot, error) {
 			Sampled:      v.Flags&netFlagSampled != 0,
 			SampleNs:     v.SampleNs,
 			SampleJ:      v.SampleJ,
+
+			NotSent:    v.NotSent,
+			WmemQueued: v.WmemQueued,
+			BacklogNs:  v.BacklogNs,
 		})
 	}
 	if err := iter.Err(); err != nil {

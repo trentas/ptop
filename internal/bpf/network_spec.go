@@ -6,6 +6,18 @@ import (
 	"github.com/cilium/ebpf/btf"
 )
 
+// The two ways the tracer can count bytes.
+const (
+	// NetByteLaneTracepoint is sock:sock_{send,recv}_length (6.4+): the exact
+	// count sock_{send,recv}msg returned, at a point the compiler cannot remove.
+	NetByteLaneTracepoint = "sock_send_length/sock_recv_length tracepoints"
+	// NetByteLaneKprobe is the lane for older kernels: kprobes on tcp_sendmsg
+	// (the requested size) and tcp_cleanup_rbuf. The second one is an inlining
+	// candidate — on a 7.2 kernel its call inside tcp_recvmsg was inlined and
+	// the kprobe never saw a received byte.
+	NetByteLaneKprobe = "tcp_sendmsg/tcp_cleanup_rbuf kprobes"
+)
+
 // Who opened a connection, as the network program records it (#195).
 // Build-tag-free: the collector converts the tracer's rows in both builds.
 
