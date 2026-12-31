@@ -130,3 +130,10 @@ func (s *nodeRecorderService) ReadDisks(ctx context.Context, req *pb.ReadDisksRe
 	}
 	return s.rec.ReadDisks(ctx, req)
 }
+
+func (s *nodeRecorderService) ReadFlows(ctx context.Context, req *pb.ReadFlowsRequest) (*pb.ReadFlowsResponse, error) {
+	if err := node.CheckFlows(req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return s.rec.ReadFlows(ctx, req)
+}

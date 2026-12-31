@@ -17,7 +17,7 @@ trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$D"' EXIT
 cc -O2 -static -o "$D/nodeload" "$HERE/nodeload.c"
 cd "$D"
 oncpu() { cat /proc/$1/task/*/schedstat | awk '{s += $1} END {print s + 0}'; }
-declare -A N=([exec]=30000 [conn]=400000 [fail]=30000 [refused]=400000 [signal]=2000000 [rename]=3000000 [call]=20000000 [callfail]=20000000 [fd]=8000000 [dirty]=5000000 [files]=300000 [write]=60000000 [open]=10000000)
+declare -A N=([exec]=30000 [conn]=400000 [send]=1000000 [fail]=30000 [refused]=400000 [signal]=2000000 [rename]=3000000 [call]=20000000 [callfail]=20000000 [fd]=8000000 [dirty]=5000000 [files]=300000 [write]=60000000 [open]=10000000)
 printf '%-8s %-3s %-7s %9s %9s %12s %10s\n' load "" arm "cpu ns/op" ops/s "ptop % core" "ptop RSS"
 for load in $LOADS; do
 	for round in 1 2 3 4 5; do

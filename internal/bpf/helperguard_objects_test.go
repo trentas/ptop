@@ -35,6 +35,7 @@ var compiledObjects = map[string][]byte{
 	"nodesyscall.bpf.o": nodeSyscallBPFObj,
 	"nodedisk.bpf.o":    nodeDiskBPFObj,
 	"nodedrop.bpf.o":    nodeDropBPFObj,
+	"nodeflow.bpf.o":    nodeFlowBPFObj,
 
 	"syscalls.bpf.o":  syscallsBPFObj,
 	"threads.bpf.o":   threadsBPFObj,

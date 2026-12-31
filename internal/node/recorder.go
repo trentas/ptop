@@ -32,6 +32,7 @@ const (
 	DefaultFailureRingBytes = 16 << 20
 	DefaultSyscallRingBytes = 8 << 20
 	DefaultDiskRingBytes    = 4 << 20
+	DefaultFlowRingBytes    = 16 << 20
 	DefaultRingAge          = 15 * time.Minute
 
 	// countedSettle is how long after an interval its counts are taken: a run
@@ -68,6 +69,8 @@ type source interface {
 	WatchFailures(on bool)
 	WatchSyscalls(on bool)
 	DiskWrites(done time.Duration, wanted bool) (ended, open []bpf.NodeDiskWrite, err error)
+	Flows(done time.Duration, wanted bool) (ended, open []bpf.NodeFlow, err error)
+	FlowTranslations() string
 	SyscallArgs() bool
 	Cost() (bpf.NodeCost, error)
 	MapBytes() uint64
@@ -81,6 +84,7 @@ type Options struct {
 	FailureRingBytes int
 	SyscallRingBytes int // the failed syscalls'
 	DiskRingBytes    int // the disk writes'
+	FlowRingBytes    int
 	RingAge          time.Duration
 	Budget           Budget
 	// MaxTriggers is how many may be armed at once. 0: DefaultMaxTriggers;
@@ -120,6 +124,7 @@ type Recorder struct {
 	closing sync.Once
 	aggErr  sync.Once
 	diskErr sync.Once
+	flowErr sync.Once
 
 	limitMu sync.Mutex // one reading of the limits at a time
 	limits  *limitReader
@@ -209,6 +214,11 @@ func (o Options) TotalRingBytes() (n int) {
 			n += DefaultDiskRingBytes
 		}
 	}
+	if o.Watch.Flows {
+		if n += o.FlowRingBytes; o.FlowRingBytes == 0 {
+			n += DefaultFlowRingBytes
+		}
+	}
 	return n
 }
 
@@ -234,7 +244,7 @@ func (l loss) touches(k pb.NodeEventKind) bool {
 
 // watched is what is recorded: with no class named, the default ones.
 func watched(w bpf.NodeOptions) bpf.NodeOptions {
-	if !w.Core && !w.Failures && !w.Syscalls && !w.Disk {
+	if !w.Core && !w.Failures && !w.Syscalls && !w.Disk && !w.Flows {
 		w.Core, w.Failures, w.Disk = true, true, true
 	}
 	return w
@@ -271,6 +281,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	}
 	if opts.DiskRingBytes <= 0 {
 		opts.DiskRingBytes = DefaultDiskRingBytes
+	}
+	if opts.FlowRingBytes <= 0 {
+		opts.FlowRingBytes = DefaultFlowRingBytes
 	}
 	if opts.RingAge <= 0 {
 		opts.RingAge = DefaultRingAge
@@ -349,6 +362,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.Watch.Disk {
 		r.rings[disks] = r.countedRing(disks, now)
 	}
+	if opts.Watch.Flows {
+		r.rings[flows] = r.countedRing(flows, now)
+	}
 	if len(missed) > 0 {
 		r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
 	}
@@ -371,6 +387,8 @@ func (r *Recorder) countedRing(class pb.NodeEventClass, since time.Time) *ring {
 		size = r.opts.SyscallRingBytes
 	case disks:
 		size = r.opts.DiskRingBytes
+	case flows:
+		size = r.opts.FlowRingBytes
 	}
 	// Counted failures are filed by their last one, once their interval is
 	// over.
@@ -526,6 +544,7 @@ func (r *Recorder) watchLosses() {
 			r.mu.Unlock()
 			ended, open := r.readCounted(watched, calls, false)
 			r.readDisks(false)
+			r.readFlows(false)
 			disk := r.rings[disks] != nil
 			r.mu.Lock()
 			r.takeCounted(ended, open, false)

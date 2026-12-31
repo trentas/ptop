@@ -36,6 +36,9 @@ func CheckSummary(req *pb.SummarizeRequest) error {
 		if c == disks {
 			return errDisksSummary
 		}
+		if c == flows {
+			return errFlowsSummary
+		}
 		if !slices.Contains(allClasses, c) {
 			return fmt.Errorf("unknown event class %d", int32(c))
 		}
@@ -263,7 +266,7 @@ func (r *Recorder) named(req *pb.SummarizeRequest, events []*pb.NodeEvent) (out 
 func (r *Recorder) Summarize(ctx context.Context, req *pb.SummarizeRequest) (*pb.SummarizeResponse, error) {
 	defer r.answering()()
 	wants := func(c pb.NodeEventClass) bool {
-		return c != disks && (len(req.Classes) == 0 || slices.Contains(req.Classes, c))
+		return c != disks && c != flows && (len(req.Classes) == 0 || slices.Contains(req.Classes, c))
 	}
 	of := slices.DeleteFunc(slices.Clone(allClasses), func(c pb.NodeEventClass) bool { return !wants(c) })
 	v, err := r.window(ctx, r.asked(req.From, req.To), of, nil)

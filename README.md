@@ -1296,6 +1296,15 @@ scratch volume in memory, which is on no disk. Beside that it says how full each
 was as the window began, what is in each scratch volume in memory, and which deleted files
 are still held open, by whom, and how much of the disk they keep.
 
+**Who talks to whom** (#222) is `ReadFlows`, of a class that is off unless
+`--events security-core,failure,disk-writes,flows` asks for it. For a window, by workload: the
+TCP connections it opened and accepted, and the bytes each way, by peer. A connection to a
+Service's address has the backend it went to beside it, where the node's netfilter (kube-proxy)
+translated it: `POST_NAT`, or `SOCKET` where nothing did, or `UNRESOLVED` where that may have
+been missed. A workload that is named and talked to nobody has zeros, which are a measurement
+where `absence` is unspecified. The bytes are the payload, from the kernel's own sockets, so
+nothing runs at a send, a read or a packet. UDP, and so QUIC, is not in it.
+
 Each event says whose it is: a pod (namespace, name and uid), a container, or
 the host, from the cgroup it ran in. Where that cannot be told it says
 `UNRESOLVED`, never a guess, and the dump's header counts those.

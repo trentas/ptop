@@ -15,15 +15,17 @@ const (
 	ClassFailure      = "failure"
 	ClassSyscalls     = "syscall-errors"
 	ClassDisks        = "disk-writes"
+	ClassFlows        = "flows"
 )
 
 // DefaultClasses is what --events is when it is not given. ClassSyscalls costs
-// every syscall of the machine something, and is asked for.
+// every syscall of the machine something, and ClassFlows says who talks to whom: both
+// are asked for.
 const DefaultClasses = ClassSecurityCore + "," + ClassFailure + "," + ClassDisks
 
 // KnownClasses lists the classes --events takes.
 func KnownClasses() string {
-	return ClassSecurityCore + ", " + ClassFailure + ", " + ClassDisks + ", " + ClassSyscalls
+	return ClassSecurityCore + ", " + ClassFailure + ", " + ClassDisks + ", " + ClassSyscalls + ", " + ClassFlows
 }
 
 // ParseClasses reads an --events list, and refuses one that names anything
@@ -40,6 +42,8 @@ func ParseClasses(spec string) (bpf.NodeOptions, error) {
 			out.Syscalls = true
 		case ClassDisks:
 			out.Disk = true
+		case ClassFlows:
+			out.Flows = true
 		default:
 			return out, fmt.Errorf("unknown event class %q (known: %s)", c, KnownClasses())
 		}
@@ -52,12 +56,14 @@ const (
 	failures = pb.NodeEventClass_NODE_EVENT_CLASS_FAILURE
 	syscalls = pb.NodeEventClass_NODE_EVENT_CLASS_SYSCALL_ERROR
 	disks    = pb.NodeEventClass_NODE_EVENT_CLASS_DISK_WRITE
+	flows    = pb.NodeEventClass_NODE_EVENT_CLASS_FLOW
 )
 
 // classNames are --events'.
-var classNames = map[pb.NodeEventClass]string{core: ClassSecurityCore, failures: ClassFailure, syscalls: ClassSyscalls, disks: ClassDisks}
+var classNames = map[pb.NodeEventClass]string{core: ClassSecurityCore, failures: ClassFailure, syscalls: ClassSyscalls, disks: ClassDisks, flows: ClassFlows}
 
-// allClasses in the order a summary has them. The disk writes are ReadDisks'.
+// allClasses in the order a summary has them. The disk writes are ReadDisks',
+// and the flows ReadFlows'.
 var allClasses = []pb.NodeEventClass{core, failures, syscalls}
 
 // classesOf are the classes of the kinds that ok takes.
@@ -124,6 +130,7 @@ var kinds = []kindInfo{
 	{pb.NodeEventKind_NODE_EVENT_KIND_CONFIG_REPLACED, failures, bpf.NodeHookConfig, bpf.NodeConfigReplaced, false},
 	{pb.NodeEventKind_NODE_EVENT_KIND_SYSCALL_ERROR, syscalls, bpf.NodeHookSyscalls, bpf.NodeSyscallError, false},
 	{diskWrite, disks, bpf.NodeHookDisk, bpf.NodeDiskWritten, false},
+	{flowKind, flows, bpf.NodeHookFlows, bpf.NodeFlowCounted, false},
 }
 
 func kindOf(k pb.NodeEventKind) (kindInfo, bool) {

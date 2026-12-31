@@ -14,6 +14,7 @@ fexit      udpv6_recvmsg               node       used   partial: a call site in
 fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     __nf_conntrack_confirm      node       used   refused: nf_conntrack is not loaded
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -38,6 +39,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
+tp_btf     sock:inet_sock_set_state    node       used   whole
 tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -131,6 +133,7 @@ fexit      udpv6_recvmsg               node       used   partial: a call site in
 fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     __nf_conntrack_confirm      node       used   refused: nf_conntrack is not loaded
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -155,6 +158,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
+tp_btf     sock:inet_sock_set_state    node       used   whole
 tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -248,6 +252,7 @@ fexit      udpv6_recvmsg               node       used   partial: a call site in
 fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     __nf_conntrack_confirm      node       used   refused: nf_conntrack is not loaded
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -272,6 +277,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
+tp_btf     sock:inet_sock_set_state    node       used   whole
 tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -365,6 +371,7 @@ fexit      udpv6_recvmsg               node       used   partial: a call site in
 fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     __nf_conntrack_confirm      node       used   refused: nf_conntrack is not loaded
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -389,6 +396,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
 tp_btf     skb:kfree_skb               node       used   refused: its prototype has 2 argument(s), and the program reads reason as argument 3
+tp_btf     sock:inet_sock_set_state    node       used   whole
 tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -482,6 +490,7 @@ fexit      udpv6_recvmsg               node       used   partial: a call site in
 fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     __nf_conntrack_confirm      node       used   refused: nf_conntrack is not loaded
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -506,6 +515,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
+tp_btf     sock:inet_sock_set_state    node       used   whole
 tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -599,6 +609,7 @@ fexit      udpv6_recvmsg               node       used   partial: a call site in
 fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     __nf_conntrack_confirm      node       used   refused: nf_conntrack is not loaded
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -623,6 +634,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
+tp_btf     sock:inet_sock_set_state    node       used   whole
 tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -716,6 +728,7 @@ fexit      udpv6_recvmsg               node       used   partial: a call site in
 fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     __nf_conntrack_confirm      node       used   refused: nf_conntrack is not loaded
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -740,6 +753,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
+tp_btf     sock:inet_sock_set_state    node       used   whole
 tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
@@ -833,6 +847,7 @@ fexit      udpv6_recvmsg               node       used   partial: a call site in
 fexit      vfs_fallocate               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_write                   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      vfs_writev                  node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     __nf_conntrack_confirm      node       used   refused: nf_conntrack is not loaded
 kprobe     commit_creds                node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     d_move                      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     do_adjtimex                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -857,6 +872,7 @@ tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     signal:signal_generate      node       used   whole
 tp_btf     skb:kfree_skb               drops      used   whole
 tp_btf     skb:kfree_skb               node       used   whole
+tp_btf     sock:inet_sock_set_state    node       used   whole
 tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
