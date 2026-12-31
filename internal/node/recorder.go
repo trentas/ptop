@@ -103,6 +103,7 @@ type Options struct {
 	waits   func() (waitScanner, error) // tests: the waits of a workload's threads
 	db      func(cgroup string) (dbTracer, error)
 	starts  func(limit time.Duration) (startupTracer, error)
+	runq    func() (t runqTracer, noQuota string, err error)
 	addrs   addrReader // tests: the machine's addresses
 }
 
@@ -189,7 +190,8 @@ type Recorder struct {
 	dbOpen  int
 	dbDrop  bool // the budget asks for them
 
-	startups *startups // nil: not asked for (#243)
+	startups     *startups     // nil: not asked for (#243)
+	interference *interference // the same (#238)
 }
 
 // shed is a time a unit was off. A zero to: it still is.
@@ -249,7 +251,7 @@ func (l loss) touches(k pb.NodeEventKind) bool {
 
 // watched is what is recorded: with no class named, the default ones.
 func watched(w bpf.NodeOptions) bpf.NodeOptions {
-	if !w.Core && !w.Failures && !w.Syscalls && !w.Disk && !w.Startup {
+	if !w.Core && !w.Failures && !w.Syscalls && !w.Disk && !w.Startup && !w.Interference {
 		w.Core, w.Failures, w.Disk = true, true, true
 	}
 	return w
@@ -324,6 +326,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.starts == nil {
 		opts.starts = openStartupTracer
 	}
+	if opts.runq == nil {
+		opts.runq = openRunqTracer
+	}
 	if opts.db == nil {
 		opts.db = openDBTracer
 	}
@@ -392,6 +397,16 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 		}
 		r.wg.Add(1)
 		go r.startups.watch()
+	}
+	if opts.Watch.Interference {
+		r.interference = &interference{r: r}
+		r.interference.open()
+		if off := r.interference.off; off != "" {
+			r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
+			r.probe.Detail = strings.TrimPrefix(r.probe.Detail+"; no wait for a CPU is seen: "+off, "; ")
+		}
+		r.wg.Add(1)
+		go r.interference.watch()
 	}
 	go r.govern()
 	return r

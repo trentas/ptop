@@ -45,6 +45,9 @@ type NodeOptions struct {
 	// Startup: the start of each new container (#243). NodeStartupTracer's, and not this
 	// probe's.
 	Startup bool
+	// Interference: how long each workload waits for a CPU, and who has it (#238).
+	// NodeRunqTracer's, and not this probe's.
+	Interference bool
 	// AggInterval is how long failures are counted together. 0: 10s.
 	AggInterval time.Duration
 }

@@ -17,16 +17,18 @@ const (
 	ClassDisks        = "disk-writes"
 	// Not a class of events: the start of each new container, which ReadStartups has (#243).
 	ClassStartups = "startups"
+	// Nor this: who holds up whom, which ReadInterference has (#238).
+	ClassInterference = "interference"
 )
 
 // DefaultClasses is what --events is when it is not given. ClassSyscalls costs
-// every syscall of the machine something, and ClassStartups every switch of a thread for as
-// long as a container is starting. They are asked for.
+// every syscall of the machine something, ClassInterference every switch of a thread, and
+// ClassStartups the same for as long as a container is starting. They are asked for.
 const DefaultClasses = ClassSecurityCore + "," + ClassFailure + "," + ClassDisks
 
 // KnownClasses lists the classes --events takes.
 func KnownClasses() string {
-	return ClassSecurityCore + ", " + ClassFailure + ", " + ClassDisks + ", " + ClassSyscalls + ", " + ClassStartups
+	return ClassSecurityCore + ", " + ClassFailure + ", " + ClassDisks + ", " + ClassSyscalls + ", " + ClassStartups + ", " + ClassInterference
 }
 
 // ParseClasses reads an --events list, and refuses one that names anything
@@ -45,6 +47,8 @@ func ParseClasses(spec string) (bpf.NodeOptions, error) {
 			out.Disk = true
 		case ClassStartups:
 			out.Startup = true
+		case ClassInterference:
+			out.Interference = true
 		default:
 			return out, fmt.Errorf("unknown event class %q (known: %s)", c, KnownClasses())
 		}

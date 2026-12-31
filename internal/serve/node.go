@@ -135,6 +135,13 @@ func (s *nodeRecorderService) ReadStartups(_ context.Context, req *pb.ReadStartu
 	return out, nil
 }
 
+func (s *nodeRecorderService) ReadInterference(_ context.Context, req *pb.ReadInterferenceRequest) (*pb.ReadInterferenceResponse, error) {
+	if err := node.CheckInterference(req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return s.rec.ReadInterference(req), nil
+}
+
 func (s *nodeRecorderService) ReadDisks(ctx context.Context, req *pb.ReadDisksRequest) (*pb.ReadDisksResponse, error) {
 	if err := node.CheckDisks(req); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())

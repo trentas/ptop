@@ -166,7 +166,7 @@ func (r *Recorder) spent() spent {
 	c, err := r.src.Cost()
 	s.records = r.records + r.dns.records.Load()
 	cap := r.captureSpent()
-	s.capture, s.captureRSS = cap.cpu+cap.programs+r.dbSpent, cap.rss+r.dbBytes+r.startups.mapped()
+	s.capture, s.captureRSS = cap.cpu+cap.programs+r.dbSpent, cap.rss+r.dbBytes+r.startups.mapped()+r.interference.mapped()
 	r.mu.Unlock()
 	cpu, rss, ok := r.opts.self()
 	s.programs, s.own, s.ptop, s.rss, s.failed = c.Ns, c.Own, cpu, rss, err != nil || !ok
