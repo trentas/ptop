@@ -40,7 +40,7 @@ type startupTracer interface {
 }
 
 func openStartupTracer(limit time.Duration) (startupTracer, error) {
-	t, err := bpf.OpenNodeStartupTracer(limit)
+	t, err := bpf.OpenNodeStartupTracer(limit, collector.PathClassesOf)
 	if err != nil { // not a nil pointer in an interface
 		return nil, err
 	}

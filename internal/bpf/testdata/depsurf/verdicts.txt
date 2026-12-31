@@ -64,6 +64,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -182,6 +183,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -300,6 +302,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -418,6 +421,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -536,6 +540,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -654,6 +659,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -772,6 +778,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
@@ -890,6 +897,7 @@ tracepoint raw_syscalls:sys_exit       dns        used   whole
 tracepoint raw_syscalls:sys_exit       futex      used   whole
 tracepoint raw_syscalls:sys_exit       io         used   whole
 tracepoint raw_syscalls:sys_exit       node       used   whole
+tracepoint raw_syscalls:sys_exit       startup    used   whole
 tracepoint raw_syscalls:sys_exit       syscalls   used   whole
 tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole

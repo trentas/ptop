@@ -115,7 +115,7 @@ func startupDocument(r bpf.StartupReading, limit time.Duration, table []string, 
 		Execs:           w.Execs,
 		SelfConnections: w.SelfAccepts,
 		Lost: StartupLost{
-			Threads: w.LostThreads, Dependencies: w.LostPeers, Milestones: w.LostMarks, Listens: w.LostListens,
+			Threads: w.LostThreads, Dependencies: w.LostPeers, Milestones: w.LostMarks, Listens: w.LostListens, Files: w.LostFiles,
 		},
 	}
 
@@ -192,6 +192,8 @@ func startupDocument(r bpf.StartupReading, limit time.Duration, table []string, 
 		d.Dependencies = append(d.Dependencies, e.StartupDependency)
 	}
 
+	d.Files = startupFiles(r.Files)
+
 	last := StartupMilestone{Offset: d.Duration}
 	switch w.EndWhy {
 	case bpf.StartupEndAccept:
@@ -210,4 +212,30 @@ func startupDocument(r bpf.StartupReading, limit time.Duration, table []string, 
 		d.NoAccept = StartupNoConnection
 	}
 	return d
+}
+
+// startupFiles is the opens and the bytes by class of path.
+func startupFiles(rows map[bpf.StartupFile]bpf.StartupFileCount) (out []StartupFiles) {
+	for _, class := range []uint8{bpf.PathClassSystem, bpf.PathClassVolume, bpf.PathClassOther, bpf.PathClassUnclassified} {
+		f := StartupFiles{Class: bpf.PathClassName(class)}
+		seen := false
+		for k, n := range rows {
+			if k.Class != class {
+				continue
+			}
+			seen = true
+			if k.Err == 0 {
+				f.Opens, f.Read = n.Opens, n.Bytes
+			} else {
+				f.Failed = append(f.Failed, StartupOpenFailure{Errno: errnoName(int(k.Err)), Opens: n.Opens})
+			}
+		}
+		slices.SortFunc(f.Failed, func(a, b StartupOpenFailure) int {
+			return cmp.Or(cmp.Compare(b.Opens, a.Opens), cmp.Compare(a.Errno, b.Errno))
+		})
+		if seen {
+			out = append(out, f)
+		}
+	}
+	return out
 }

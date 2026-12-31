@@ -12,8 +12,8 @@
 # bpf_probe_read_user and bpf_probe_read_user_str read a process's memory.
 # They are listed for io (the paths a call passed), syscalls (a failed path
 # call's path, #242), dns and nodedns (the header and the question of a message
-# on port 53, #237), startup (the one fd a poll waits on, and the port a
-# message is sent to, #243), tls (the plaintext), tlsmeta (a TLS handshake's own
+# on port 53, #237), startup (the one fd a poll waits on, the port a
+# message is sent to, and the path an open names, #243), tls (the plaintext), tlsmeta (a TLS handshake's own
 # records, never one that carries application data, #215), tlsverify (two fields
 # of a TLS library's own objects, and the stack they were reached from, #215), and cpuprof, futex, heap, offcpu
 # and security (the top of the stack, which ptop unwinds and never sends on,
@@ -214,6 +214,7 @@ startup.bpf.o   bpf_map_update_elem
 startup.bpf.o   bpf_probe_read_kernel
 startup.bpf.o   bpf_probe_read_kernel_str
 startup.bpf.o   bpf_probe_read_user
+startup.bpf.o   bpf_probe_read_user_str
 startup.bpf.o   bpf_ringbuf_output
 startup.bpf.o   bpf_task_pt_regs
 

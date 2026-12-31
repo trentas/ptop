@@ -98,6 +98,13 @@ func checkNodeStartup(g *grader, _ int) {
 		return
 	}
 
+	files, err := newStartFiles(dir)
+	if err != nil {
+		broken("the files a start turns to", err)
+		return
+	}
+	defer files.done()
+
 	base := fmt.Sprintf("/sys/fs/cgroup/ptop-selftest-nodestartup-%d", os.Getpid())
 	defer removeCgroups(base)
 	made := 0
@@ -283,6 +290,29 @@ func checkNodeStartup(g *grader, _ int) {
 	g.check(axis, "a pod's pause, a service, and a second exec are no starts; the pause is counted",
 		ours == 4 && m.PodSandboxes == 1 && m.NoWindow == 0,
 		"4, 1 pause", fmt.Sprintf("%d, %d pause", ours, m.PodSandboxes))
+
+	// ── files ──
+	// In the second window: the first is another's, which is over before the files are read.
+	brief, err1 := pod()
+	reads, err2 := pod()
+	if err := errors.Join(err1, err2); err != nil {
+		broken("a container that reads files", err)
+		return
+	}
+	defer reads.rmdir()
+	defer brief.rmdir()
+	time.Sleep(startSettle)
+	if c, _, err := in(brief.dir(), "/bin/sleep", "0.05"); err != nil {
+		broken("a brief container", err)
+		return
+	} else {
+		defer func() { _ = c.Wait() }()
+	}
+	if c, out, err := in(reads.dir(), files.bin, files.vol, files.app); err != nil || c.Wait() != nil {
+		broken("a container that reads files", fmt.Errorf("%v: %s", err, out))
+		return
+	}
+	gradeStartFiles(g, axis, "a container", of(reads.uid))
 
 	// ── more than there are windows ──
 	var pods []nodePod

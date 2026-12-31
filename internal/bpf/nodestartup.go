@@ -39,10 +39,15 @@ type NodeStartupTracer struct {
 	rb    *ringbuf.Reader
 	made  chan struct{}
 	idle  time.Time // since when nothing starts; zero: something does
+
+	classes func(pid int) map[string]uint8
+	system  map[string]uint8            // every window's
+	paths   map[uint32]map[string]uint8 // a window's own beside them, by slot
 }
 
-// OpenNodeStartupTracer follows each start for limit at most.
-func OpenNodeStartupTracer(limit time.Duration) (*NodeStartupTracer, error) {
+// OpenNodeStartupTracer follows each start for limit at most. classes has the prefixes the
+// paths of a process are classed by (PathClass*), and of pid 0 the ones everybody has.
+func OpenNodeStartupTracer(limit time.Duration, classes func(pid int) map[string]uint8) (*NodeStartupTracer, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("startup window of %v", limit)
 	}
@@ -64,14 +69,14 @@ func OpenNodeStartupTracer(limit time.Duration) (*NodeStartupTracer, error) {
 	if err := errors.Join(spec.Variables["limit_ns"].Set(uint64(limit)), spec.Variables["node_wide"].Set(uint32(1))); err != nil {
 		return nil, fmt.Errorf("startup: %w", err)
 	}
-	for name, n := range map[string]uint32{"su_marks": StartupMarks * StartupSlots, "su_waits": 4096, "su_peers": 4096, "su_listen": 2048, "su_once": 2048} {
+	for name, n := range map[string]uint32{"su_marks": StartupMarks * StartupSlots, "su_waits": 4096, "su_peers": 4096, "su_listen": 2048, "su_once": 2048, "su_files": 4096} {
 		spec.Maps[name].MaxEntries = n
 	}
 	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{Cache: view.cache})
 	if err != nil {
 		return nil, fmt.Errorf("load startup collection: %w", needsTaskPtRegs(err))
 	}
-	t := &NodeStartupTracer{coll: coll, limit: uint64(limit), made: make(chan struct{}, 1)}
+	t := &NodeStartupTracer{coll: coll, limit: uint64(limit), made: make(chan struct{}, 1), classes: classes, system: classes(0), paths: map[uint32]map[string]uint8{}}
 	fail := func(err error) (*NodeStartupTracer, error) {
 		_ = t.Close()
 		return nil, err
@@ -79,6 +84,9 @@ func OpenNodeStartupTracer(limit time.Duration) (*NodeStartupTracer, error) {
 	for slot := range uint32(StartupSlots) {
 		if err := coll.Maps["su_window"].Put(slot, StartupWindow{ID: startupFirst + slot}); err != nil {
 			return fail(fmt.Errorf("startup: a window's slot: %w", err))
+		}
+		if err := writeStartupPaths(coll, slot, t.system); err != nil {
+			return fail(fmt.Errorf("startup: %w", err))
 		}
 	}
 	if t.rb, err = ringbuf.NewReader(coll.Maps["su_made"]); err != nil {
@@ -113,8 +121,8 @@ func (t *NodeStartupTracer) wait(rb *ringbuf.Reader) {
 	}
 }
 
-// Made tells that a container was made: Poll is to be called at once, so that its start is
-// followed from its exec.
+// Made tells that a container was made, or that its start began: Poll is to be called at
+// once, so that the start is followed from its exec, and its volumes are known.
 func (t *NodeStartupTracer) Made() <-chan struct{} { return t.made }
 
 // Poll attaches the programs that follow a tree when a container is starting, detaches them
@@ -157,12 +165,14 @@ func (t *NodeStartupTracer) Poll(now time.Time) (ended []NodeStart, open int, er
 		}
 		if end := w.end(mono, t.limit); end == 0 || mono < end+uint64(startupSettle) {
 			open++
+			err = errors.Join(err, t.mounts(slot, w))
 			continue
 		}
 		ws = append(ws, w)
 	}
 	slices.SortFunc(ws, func(a, b StartupWindow) int { return int(int64(a.MarkNs[0]) - int64(b.MarkNs[0])) })
 	for _, w := range ws {
+		t.unmount(w.ID % StartupSlots)
 		r, e := readStartup(t.coll, w, w.end(mono, t.limit), true)
 		if e != nil {
 			err = errors.Join(err, e)
@@ -171,6 +181,27 @@ func (t *NodeStartupTracer) Poll(now time.Time) (ended []NodeStart, open int, er
 		ended = append(ended, NodeStart{CgroupID: w.CgroupID, Ago: time.Duration(mono - w.MarkNs[0]), Reading: r})
 	}
 	return ended, open, err
+}
+
+// mounts gives an open window the classes of its container's volumes, once. Its first opens
+// are over by then, and those outside the system directories are of no class.
+func (t *NodeStartupTracer) mounts(slot uint32, w StartupWindow) error {
+	if _, done := t.paths[slot]; done || w.Root == 0 {
+		return nil
+	}
+	own := t.classes(int(w.Root))
+	for prefix := range t.system {
+		delete(own, prefix)
+	}
+	t.paths[slot] = own
+	return writeStartupPaths(t.coll, slot, own)
+}
+
+func (t *NodeStartupTracer) unmount(slot uint32) {
+	for prefix := range t.paths[slot] {
+		_ = t.coll.Maps["su_paths"].Delete(startupPath(slot, prefix)) // absent: it had no room
+	}
+	delete(t.paths, slot)
 }
 
 func (t *NodeStartupTracer) follow() (err error) {

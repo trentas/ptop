@@ -2784,6 +2784,31 @@ message Startup {
   StartupLost lost = 14;
   // Two documents compare their categories only under one version.
   uint32 categories_version = 15;
+  // What it did with files, by the class of their path: at most one of each. Empty is no
+  // file opened and none read. Files opened and read through io_uring are in no count.
+  repeated StartupFiles files = 16;
+}
+
+// StartupFiles is the files of one class. A path is classed as the call passed it, and is
+// not given.
+message StartupFiles {
+  // "system": in the system's directories (/usr, /etc, /proc and the like); "volume": in a
+  // kubelet volume it mounts, one mounted in those too; "other"; "unclassified": opened by a
+  // relative path, or before its mounts were read, which under --node takes the first
+  // milliseconds; or read here and opened before the start.
+  string path_class = 1;
+  uint64 opens = 2; // that opened: directories and devices too
+  // By read, pread and readv from regular files. What a mapping brought in, a library as a
+  // rule, is not in it, nor what sendfile or a copy in the kernel moved.
+  uint64 read_bytes = 3;
+  repeated StartupOpenFailure failed = 4; // the most first
+}
+
+// StartupOpenFailure is the opens that ended in one error. One that a signal's handler
+// ended (EINTR) is not told.
+message StartupOpenFailure {
+  string errno = 1; // "ENOENT"
+  uint64 opens = 2;
 }
 
 enum StartupEnd {
@@ -2896,6 +2921,7 @@ message StartupLost {
   uint64 dependencies = 2; // connects to, and waits on, an address past the table
   uint64 milestones = 3; // the phase before went on
   uint64 listens = 4; // a connection there did not end the window
+  uint64 files = 5; // opens and reads of a class and an errno past the table
 }
 
 // PacketDrops is the target's packets that the kernel threw away, and why, cumulative

@@ -82,6 +82,7 @@ type StartupWindow struct {
 	LostPeers   uint64
 	LostMarks   uint64
 	LostListens uint64
+	LostFiles   uint64
 	CgroupID    uint64 // under --node: the container's
 	ID          uint32
 	_           uint32
@@ -165,6 +166,51 @@ type startupThread struct {
 	Class OffCPUClass
 	Peer  StartupPeerKey
 	Win   uint32
+	Arg   uint64
+	Call  uint32
+	_     uint32
+}
+
+// startupFileKey mirrors `struct su_file_key`.
+type startupFileKey struct {
+	Win   uint32
+	Err   uint16
+	Class uint8
+	_     uint8
+}
+
+// StartupFile is a class of path (PathClass*), and what an open of it came to: an errno, or
+// 0. Bytes read are with the 0.
+type StartupFile struct {
+	Class uint8
+	Err   uint16
+}
+
+// StartupFileCount mirrors `struct su_file_row`.
+type StartupFileCount struct{ Opens, Bytes uint64 }
+
+// startupOpen mirrors `struct su_open`.
+type startupOpen struct {
+	Ino   uint64
+	Win   uint32
+	Class uint32
+}
+
+// startupPathLen is SU_PATH_LEN.
+const startupPathLen = 252
+
+// startupPathKey mirrors `struct su_path_key`.
+type startupPathKey struct {
+	PrefixLen uint32
+	Slot      uint32
+	Path      [startupPathLen]byte
+}
+
+// startupPath is the trie's key of a prefix.
+func startupPath(slot uint32, prefix string) startupPathKey {
+	k := startupPathKey{PrefixLen: 32 + 8*uint32(len(prefix)), Slot: slot}
+	copy(k.Path[:], prefix)
+	return k
 }
 
 // startupSock mirrors `struct su_sock`.
@@ -206,6 +252,7 @@ type StartupReading struct {
 	Unclassified StartupPhases
 	Waits        map[OffCPUClass]StartupPhases
 	Peers        map[StartupPeerKey]StartupPeer
+	Files        map[StartupFile]StartupFileCount
 }
 
 // addOpen adds the interval a thread was in when the window ended.

@@ -92,6 +92,34 @@ func OpenStartupTracer(target Target, limit time.Duration) (*StartupTracer, erro
 	return t, nil
 }
 
+// SetPathClasses gives the start the prefixes its files' paths are classed by, as
+// SyscallTracer's does. They are the command's to be: it has not begun.
+func (t *StartupTracer) SetPathClasses(classes map[string]uint8) error {
+	return writeStartupPaths(t.coll, 0, classes)
+}
+
+// writeStartupPaths gives a slot's window its prefixes. "/" goes last, and only if the rest
+// had room: with a volume missing, its files would be told as others.
+func writeStartupPaths(coll *ebpf.Collection, slot uint32, classes map[string]uint8) error {
+	var errs []error
+	put := func(prefix string, class uint8) {
+		if len(prefix) >= startupPathLen {
+			errs = append(errs, fmt.Errorf("a path class prefix of %d bytes", len(prefix)))
+		} else if err := coll.Maps["su_paths"].Put(startupPath(slot, prefix), uint32(class)); err != nil {
+			errs = append(errs, fmt.Errorf("a path class prefix: %w", err))
+		}
+	}
+	for prefix, class := range classes {
+		if prefix != "/" {
+			put(prefix, class)
+		}
+	}
+	if class, ok := classes["/"]; ok && len(errs) == 0 {
+		put("/", class)
+	}
+	return errors.Join(errs...)
+}
+
 type startupHook struct{ group, event, prog string }
 
 var (
@@ -102,6 +130,7 @@ var (
 		{"sched", "sched_switch", "startup_switch"},
 		{"sched", "sched_wakeup", "startup_wakeup"},
 		{"sock", "inet_sock_set_state", "startup_sock"},
+		{"raw_syscalls", "sys_exit", "startup_sys_exit"},
 		{"raw_syscalls", "sys_enter", "startup_sys_enter"},
 	}
 )
@@ -124,7 +153,7 @@ func attachStartup(coll *ebpf.Collection, hooks []startupHook) (links []link.Lin
 // readStartup is what the maps have of the window w, which ended at end. With free it is
 // taken out of them, and the slot is another window's.
 func readStartup(coll *ebpf.Collection, w StartupWindow, end uint64, free bool) (StartupReading, error) {
-	r := StartupReading{Window: w, EndNs: end, Waits: map[OffCPUClass]StartupPhases{}, Peers: map[StartupPeerKey]StartupPeer{}}
+	r := StartupReading{Window: w, EndNs: end, Waits: map[OffCPUClass]StartupPhases{}, Peers: map[StartupPeerKey]StartupPeer{}, Files: map[StartupFile]StartupFileCount{}}
 	marks := map[uint32]StartupMark{}
 	slot := w.ID % StartupSlots
 	var cpus []startupTime
@@ -145,6 +174,12 @@ func readStartup(coll *ebpf.Collection, w StartupWindow, end uint64, free bool) 
 		ofWindow(coll, "su_peers", free, func(k startupWinPeer, v StartupPeer) bool {
 			if k.Win == w.ID {
 				r.Peers[k.Peer] = v
+			}
+			return k.Win == w.ID
+		}),
+		ofWindow(coll, "su_files", free, func(k startupFileKey, v StartupFileCount) bool {
+			if k.Win == w.ID {
+				r.Files[StartupFile{Class: k.Class, Err: k.Err}] = v
 			}
 			return k.Win == w.ID
 		}),
@@ -181,6 +216,7 @@ func readStartup(coll *ebpf.Collection, w StartupWindow, end uint64, free bool) 
 	return r, errors.Join(err,
 		ofWindow(coll, "su_listen", true, win),
 		ofWindow(coll, "su_self", true, win),
+		ofWindow(coll, "su_open", true, func(_ uint64, o startupOpen) bool { return o.Win == w.ID }),
 		ofWindow(coll, "su_once", true, func(k startupOnce, _ uint8) bool { return k.Win == w.ID }),
 		coll.Maps["su_time"].Put(slot, make([]startupTime, len(cpus))),
 		coll.Maps["su_window"].Put(slot, StartupWindow{ID: w.ID + StartupSlots}),

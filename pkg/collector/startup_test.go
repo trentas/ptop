@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -138,5 +139,23 @@ func TestStartupNeedsACommand(t *testing.T) {
 	}
 	if _, ok := treeUnsupported()[SubsystemStartup]; ok {
 		t.Error("a command's tree says it has no startup")
+	}
+}
+
+func TestStartupFiles(t *testing.T) {
+	got := startupFiles(map[bpf.StartupFile]bpf.StartupFileCount{
+		{Class: bpf.PathClassVolume}:               {Opens: 3, Bytes: 100},
+		{Class: bpf.PathClassVolume, Err: 13}:      {Opens: 1},
+		{Class: bpf.PathClassVolume, Err: 2}:       {Opens: 5},
+		{Class: bpf.PathClassOther, Err: 2}:        {Opens: 4},
+		{Class: bpf.PathClassUnclassified, Err: 0}: {Bytes: 7},
+	})
+	want := []StartupFiles{
+		{Class: "volume", Opens: 3, Read: 100, Failed: []StartupOpenFailure{{"ENOENT", 5}, {"EACCES", 1}}},
+		{Class: "other", Failed: []StartupOpenFailure{{"ENOENT", 4}}},
+		{Class: "unclassified", Read: 7}, // opened before the start
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
 	}
 }

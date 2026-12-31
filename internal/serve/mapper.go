@@ -1291,9 +1291,16 @@ func StartupPB(x collector.Startup) *pb.Startup {
 		Threads: x.Threads, Execs: x.Execs, SelfConnections: x.SelfConnections,
 		Lost: &pb.StartupLost{
 			Threads: x.Lost.Threads, Dependencies: x.Lost.Dependencies,
-			Milestones: x.Lost.Milestones, Listens: x.Lost.Listens,
+			Milestones: x.Lost.Milestones, Listens: x.Lost.Listens, Files: x.Lost.Files,
 		},
 		CategoriesVersion: collector.StartupCategoriesVersion,
+	}
+	for _, f := range x.Files {
+		p := &pb.StartupFiles{PathClass: f.Class, Opens: f.Opens, ReadBytes: f.Read}
+		for _, e := range f.Failed {
+			p.Failed = append(p.Failed, &pb.StartupOpenFailure{Errno: e.Errno, Opens: e.Opens})
+		}
+		out.Files = append(out.Files, p)
 	}
 	for _, m := range x.Milestones {
 		p := &pb.StartupMilestone{Kind: pb.StartupMilestoneKind(m.Kind), OffsetNs: uint64(m.Offset), Comm: m.Comm, Port: uint32(m.Port)}

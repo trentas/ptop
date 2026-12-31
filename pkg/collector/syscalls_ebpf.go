@@ -70,14 +70,7 @@ func (c *SyscallsEBPFCollector) start(t bpf.Target) error {
 // one mount table.
 func (c *SyscallsEBPFCollector) writePathClasses(now time.Time) {
 	c.pathsRead = now
-	var vols []string
-	read := false
-	if c.pid > 0 {
-		if target, hosts, err := readMountTables(c.pid); err == nil {
-			vols, read = volumePoints(target, hosts), true
-		}
-	}
-	if err := c.tracer.SetPathClasses(pathClassEntries(vols, read)); err != nil {
+	if err := c.tracer.SetPathClasses(PathClassesOf(c.pid)); err != nil {
 		fmt.Fprintf(os.Stderr, "syscalls eBPF: path classes: %v\n", err)
 	}
 }

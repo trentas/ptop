@@ -12,14 +12,17 @@ func TestStartupLayouts(t *testing.T) {
 		got, want uintptr
 	}{
 		{"su_mark", unsafe.Sizeof(StartupMark{}), 40},
-		{"su_window", unsafe.Sizeof(StartupWindow{}), 240},
+		{"su_window", unsafe.Sizeof(StartupWindow{}), 248},
 		{"su_peer_key", unsafe.Sizeof(StartupPeerKey{}), 20},
 		{"su_peer", unsafe.Sizeof(StartupPeer{}), 224},
-		{"su_thread", unsafe.Sizeof(startupThread{}), 40},
+		{"su_thread", unsafe.Sizeof(startupThread{}), 56},
 		{"su_time", unsafe.Sizeof(startupTime{}), 384},
 		{"su_sock", unsafe.Sizeof(startupSock{}), 40},
 		{"su_win_peer", unsafe.Sizeof(startupWinPeer{}), 24},
 		{"su_endpoint", unsafe.Sizeof(startupEndpoint{}), 24},
+		{"su_file_key", unsafe.Sizeof(startupFileKey{}), 8},
+		{"su_open", unsafe.Sizeof(startupOpen{}), 16},
+		{"su_path_key", unsafe.Sizeof(startupPathKey{}), 260},
 		{"su_counts", unsafe.Sizeof(NodeStartupCounts{}), 32},
 	} {
 		if c.got != c.want {
@@ -60,5 +63,13 @@ func TestStartupSpreadAndOpenIntervals(t *testing.T) {
 	r.addConnecting(startupSock{StartNs: 400, Peer: StartupPeerKey{Port: 2}})
 	if got := r.Peers[db].ConnectNs; got != 600 || len(r.Peers) != 1 {
 		t.Errorf("connecting: %d, want 600; %d rows", got, len(r.Peers))
+	}
+}
+
+// A prefix is one slot's: the slot is in the key before it, and in its length.
+func TestStartupPath(t *testing.T) {
+	k := startupPath(3, "/etc/")
+	if k.PrefixLen != 32+40 || k.Slot != 3 || string(k.Path[:6]) != "/etc/\x00" {
+		t.Errorf("prefix %d, slot %d, path %q", k.PrefixLen, k.Slot, k.Path[:6])
 	}
 }

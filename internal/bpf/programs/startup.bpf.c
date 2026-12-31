@@ -10,7 +10,8 @@
 //   sched/sched_switch, sched_wakeup → each thread's time, by what it was
 //   sock/inet_sock_set_state   → connects and what became of each; listeners;
 //                                the first connection one of them takes
-//   raw_syscalls/sys_enter     → the first message sent to port 53
+//   raw_syscalls/sys_enter     → the first message sent to port 53; a file's open or read
+//   raw_syscalls/sys_exit      → what became of it, by the class of the file's path
 //
 // The tree is su_threads: every thread, by its global tid, from the root's
 // exec down each fork. So the scheduler's programs, which run for every task on
@@ -44,6 +45,9 @@
 //   su_listen      HASH         the tree's listening endpoints
 //   su_self        LRU          the local ends of the connections it opened
 //   su_once        HASH         what happens once: claimed with BPF_NOEXIST
+//   su_files       HASH         opens and bytes read, by the path's class and errno
+//   su_open        LRU          a file the tree opened → its path's class
+//   su_paths       LPM_TRIE     path prefix → class, by slot; ptop writes it
 //   su_new         HASH         a container with no exec yet → when it was made
 //   su_slots       HASH         the slots taken: claimed with BPF_NOEXIST
 //   su_counts      ARRAY[1]     the containers' starts that no window followed
@@ -54,6 +58,8 @@
 #include <bpf/bpf_core_read.h>
 #include <bpf/bpf_endian.h>
 #include <bpf/bpf_tracing.h>
+#include "compat.bpf.h"
+#include "restart.bpf.h"
 #include "target.bpf.h"
 #include "waitclass.bpf.h"
 
@@ -142,6 +148,7 @@ struct su_window {
     __u64 lost_peers;        // no room: connects, and waits, of a new address
     __u64 lost_marks;        // no room: the phase before goes on
     __u64 lost_listens;      // no room: a connection there does not end the window
+    __u64 lost_files;        // no room: opens, and reads, of a new class or errno
     __u64 cgroup_id;         // under --node: the container's
     __u32 id;                // written by ptop as it frees the slot
     __u32 _pad2;
@@ -159,6 +166,9 @@ struct su_thread {
     __u32 cls; // SU_ASLEEP: on what
     struct su_peer_key peer;
     __u32 win;
+    __u64 arg;  // of the call it is in: a path's address, or the fd it reads
+    __u32 call; // its number and 1; 0: none that is about a file
+    __u32 _pad;
 };
 
 struct su_wait_key {
@@ -174,6 +184,31 @@ struct su_win_peer {
 struct su_once_key {
     __u32 win;
     __u32 what;
+};
+
+struct su_file_key {
+    __u32 win;
+    __u16 err; // 0: it opened
+    __u8  cls;
+    __u8  _pad;
+};
+
+struct su_file_row {
+    __u64 opens;
+    __u64 bytes;
+};
+
+struct su_open {
+    __u64 ino;
+    __u32 win;
+    __u32 cls;
+};
+
+#define SU_PATH_LEN 252 // with the slot before it, the largest key an LPM trie takes
+struct su_path_key {
+    __u32 prefixlen; // in bits, the slot's among them
+    __u32 slot;
+    __u8  path[SU_PATH_LEN];
 };
 
 struct su_counts {
@@ -314,6 +349,35 @@ struct {
     __type(value, __u8);
     __uint(max_entries, 512);
 } su_once SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, struct su_file_key);
+    __type(value, struct su_file_row);
+    __uint(max_entries, 256);
+} su_files SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, __u64); // the struct file's address
+    __type(value, struct su_open);
+    __uint(max_entries, 16384);
+} su_open SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_LPM_TRIE);
+    __type(key, struct su_path_key);
+    __type(value, __u32);
+    __uint(max_entries, 4096);
+    __uint(map_flags, BPF_F_NO_PREALLOC);
+} su_paths SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+    __type(key, __u32);
+    __type(value, struct su_path_key);
+    __uint(max_entries, 1);
+} su_path SEC(".maps");
 
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
@@ -477,6 +541,12 @@ struct su_sys_enter_args {
     unsigned long long _pad;
     long id;
     unsigned long args[6];
+};
+
+struct su_sys_exit_args {
+    unsigned long long _pad;
+    long id;
+    long ret;
 };
 
 static __always_inline struct su_window *window_of(__u32 id)
@@ -745,6 +815,7 @@ made:
             return;
         w->cgroup_id = cgroup;
         begin(w, pid, now);
+        bpf_ringbuf_output(&su_made, &cgroup, sizeof(cgroup), 0); // its mounts are to be read
         return;
     }
     ATOMIC_ADD(&c->no_slot, 1);
@@ -1055,12 +1126,52 @@ struct su_sockaddr {
     __be16 port;
 };
 
+// path_arg_of is the argument that has the path nr opens, or -1.
+static __always_inline int path_arg_of(long nr)
+{
+    switch (nr) {
+#ifdef __NR_open
+    case __NR_open:
+    case __NR_creat:
+        return 0;
+#endif
+    case __NR_openat:
+#ifdef __NR_openat2
+    case __NR_openat2:
+#endif
+        return 1;
+    }
+    return -1;
+}
+
+static __always_inline int reads_fd(long nr)
+{
+    return nr == __NR_read || nr == __NR_pread64 || nr == __NR_readv || nr == __NR_preadv || nr == __NR_preadv2;
+}
+
 // The first message to port 53, by a socket connected there or by the address
-// the call names. What it asks is the dns probe's (#237).
+// the call names. What it asks is the dns probe's (#237). And the open or the read of a
+// file, for its exit, which has no arguments.
 SEC("tracepoint/raw_syscalls/sys_enter")
 int startup_sys_enter(struct su_sys_enter_args *ctx)
 {
     long nr = ctx->id;
+    int path = path_arg_of(nr);
+    if (path >= 0 || reads_fd(nr)) {
+        __u32 tid = (__u32)bpf_get_current_pid_tgid();
+        struct su_thread *t = bpf_map_lookup_elem(&su_threads, &tid);
+        if (!t || in_compat_call())
+            return 0;
+        // Two loads, or clang computes the field's address, which the verifier refuses up to
+        // 6.12.
+        __u64 first = ctx->args[0];
+        barrier_var(first);
+        __u64 second = ctx->args[1];
+        barrier_var(second);
+        t->arg = path == 1 ? second : first;
+        t->call = (__u32)nr + 1;
+        return 0;
+    }
     switch (nr) {
     case __NR_sendto:
     case __NR_sendmsg:
@@ -1103,6 +1214,79 @@ int startup_sys_enter(struct su_sys_enter_args *ctx)
     }
     if (port == SU_DNS_PORT && once(w, SU_ONCE_DNS))
         mark(w, SU_MARK_DNS, 0, now);
+    return 0;
+}
+
+// path_class_of is the class of a path by the longest prefix of it that ptop gave the
+// window (#242), as the call passed it. 0: a relative one, or one no prefix covers.
+static __always_inline __u32 path_class_of(struct su_window *w, __u64 uptr)
+{
+    __u32 zero = 0;
+    struct su_path_key *k = bpf_map_lookup_elem(&su_path, &zero);
+    if (!k || !uptr)
+        return 0;
+    long n = bpf_probe_read_user_str(k->path, sizeof(k->path), (const void *)uptr);
+    if (n <= 1)
+        return 0;
+    k->slot = w->id & (SU_SLOTS - 1);
+    k->prefixlen = 32 + (__u32)(n - 1) * 8;
+    __u32 *cls = bpf_map_lookup_elem(&su_paths, k);
+    return cls ? *cls : 0;
+}
+
+// The files a start turns to: each open that ended, and the bytes read of a regular file.
+// An open that a signal stopped is entered again, and is counted then.
+SEC("tracepoint/raw_syscalls/sys_exit")
+int startup_sys_exit(struct su_sys_exit_args *ctx)
+{
+    long nr = ctx->id, ret = ctx->ret;
+    int opens = path_arg_of(nr) >= 0;
+    if (!opens && !reads_fd(nr))
+        return 0;
+    __u32 tid = (__u32)bpf_get_current_pid_tgid();
+    struct su_thread *t = bpf_map_lookup_elem(&su_threads, &tid);
+    if (!t || t->call != (__u32)nr + 1 || ret_restarts(ret))
+        return 0;
+    t->call = 0;
+    struct su_window *w = window_of(t->win);
+    if (!w || !is_open(w, bpf_ktime_get_ns()))
+        return 0;
+    struct su_file_key k = {.win = w->id};
+    if (opens)
+        k.cls = path_class_of(w, t->arg);
+    if (opens && ret < 0) {
+        k.err = -ret;
+    } else {
+        if (!opens && ret <= 0)
+            return 0;
+        struct file___ptop *f = fd_file(opens ? ret : (int)t->arg);
+        if (file_class(f) == FD_CLASS_FILE) {
+            __u64 key = (__u64)(unsigned long)f, ino = BPF_CORE_READ(f, f_inode, i_ino);
+            if (opens) {
+                struct su_open o = {.ino = ino, .win = w->id, .cls = k.cls};
+                bpf_map_update_elem(&su_open, &key, &o, BPF_ANY);
+            } else {
+                // One opened before the start, or by another tree, is of no class.
+                struct su_open *o = bpf_map_lookup_elem(&su_open, &key);
+                if (o && o->win == w->id && o->ino == ino)
+                    k.cls = o->cls;
+            }
+        } else if (!opens) {
+            return 0;
+        }
+    }
+    struct su_file_row *row = bpf_map_lookup_elem(&su_files, &k);
+    if (!row) {
+        struct su_file_row none = {};
+        bpf_map_update_elem(&su_files, &k, &none, BPF_NOEXIST);
+        row = bpf_map_lookup_elem(&su_files, &k);
+    }
+    if (!row)
+        ATOMIC_ADD(&w->lost_files, 1);
+    else if (opens)
+        ATOMIC_ADD(&row->opens, 1);
+    else
+        ATOMIC_ADD(&row->bytes, ret);
     return 0;
 }
 

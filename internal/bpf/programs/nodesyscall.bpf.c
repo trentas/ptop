@@ -18,6 +18,7 @@
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_core_read.h>
+#include "compat.bpf.h"
 #include "restart.bpf.h"
 #include "fdfile.bpf.h"
 #include "syscallerr.bpf.h"
@@ -75,26 +76,16 @@ const volatile __u32 has_task_pt_regs = 0;
 #if defined(__TARGET_ARCH_arm64)
 struct pt_regs___serr { __u64 orig_x0; } __attribute__((preserve_access_index));
 #define FIRST_ARG(r) BPF_CORE_READ(r, orig_x0) // the result has replaced x0
-#define COMPAT_BIT (1UL << 22)                 // TIF_32BIT
-struct thread_info___serr { unsigned long flags; } __attribute__((preserve_access_index));
-#define COMPAT_WORD thread_info.flags
 #else
 struct pt_regs___serr { unsigned long di; } __attribute__((preserve_access_index));
 #define FIRST_ARG(r) BPF_CORE_READ(r, di)
-#define COMPAT_BIT 0x0002UL                    // TS_COMPAT
-struct thread_info___serr { __u32 status; } __attribute__((preserve_access_index));
-#define COMPAT_WORD thread_info.status
 #endif
-struct task_struct___serr { struct thread_info___serr thread_info; } __attribute__((preserve_access_index));
 
 // what fills in the call, but for its errno.
 static __always_inline void what(struct serr_key *k, __u32 nr)
 {
-    struct task_struct___serr *task = (void *)bpf_get_current_task();
     k->nr = nr;
-    // A 32-bit program numbers its calls by another table, and so does a 64-bit
-    // one that enters by int 0x80.
-    if (BPF_CORE_READ(task, COMPAT_WORD) & COMPAT_BIT) {
+    if (in_compat_call()) {
         k->flags = SERR_COMPAT;
         return;
     }
