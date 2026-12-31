@@ -167,7 +167,7 @@ func TestInterferenceSheds(t *testing.T) {
 	if s.spare() {
 		t.Error("there is no more to give up")
 	}
-	if res = read(); !f.closed || s.mapped() != 1<<19 || res.NotWatched != wasShed || len(res.Sheds) != 3 || res.Sheds[1].To == nil || res.Sheds[2].To != nil {
+	if res = read(); !f.closed || s.mapped() != 1<<19 || res.NotWatched != wasShed || len(res.Sheds) != 3 || res.Sheds[0].To != nil || res.Sheds[1].To != nil || res.Sheds[2].To != nil {
 		t.Errorf("the waits go: closed %v, %v", f.closed, res)
 	}
 	if len(res.Held) != 1 {
@@ -178,7 +178,7 @@ func TestInterferenceSheds(t *testing.T) {
 		t.Fatal("back too soon")
 	}
 	s.step(now.Add(4 * time.Minute))
-	if res = read(); len(*made) != 2 || res.NotWatched != 0 || res.Sheds[2].To == nil || !stalls.softirq || res.SoftirqNotTold != "" {
+	if res = read(); len(*made) != 2 || res.NotWatched != 0 || res.Sheds[0].To == nil || res.Sheds[1].To == nil || res.Sheds[2].To == nil || !stalls.softirq || res.SoftirqNotTold != "" {
 		t.Errorf("not back: %v", res)
 	}
 }

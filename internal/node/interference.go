@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/trentas/ptop/internal/bpf"
@@ -255,7 +256,6 @@ func (s *interference) step(now time.Time) {
 		b := s.r.opts.Budget
 		s.wait = min(max(2*s.wait, b.Cooldown), maxBackoff*b.Cooldown)
 		s.again = now.Add(s.wait)
-		s.endShed(now)
 		s.sheds = append(s.sheds, &pb.NodeShed{From: timestamppb.New(now), Reason: pb.NodeShedReason_NODE_SHED_REASON_BUDGET, Interference: runqSheds[want].part})
 		if n := len(s.sheds) - startsMost; n > 0 {
 			s.sheds = s.sheds[n:]
@@ -295,17 +295,21 @@ func (s *interference) step(now time.Time) {
 			s.say(s.stalls.Softirq(true))
 		}
 		s.partial = s.src == nil
-		s.endShed(now)
+		s.endSheds(now)
 		s.mu.Unlock()
 		s.level.Store(runqWhole)
 		s.want.Store(runqWhole)
 	}
 }
 
-// endShed closes the open one. The caller holds mu.
-func (s *interference) endShed(now time.Time) {
-	if n := len(s.sheds); n > 0 && s.sheds[n-1].To == nil {
-		s.sheds[n-1].To = timestamppb.New(now)
+// endSheds closes the open ones: all of it comes back at once. The caller holds mu.
+func (s *interference) endSheds(now time.Time) {
+	for i, shed := range s.sheds {
+		if shed.To == nil { // an answer may hold it
+			shed = proto.Clone(shed).(*pb.NodeShed)
+			shed.To = timestamppb.New(now)
+			s.sheds[i] = shed
+		}
 	}
 }
 
