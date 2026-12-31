@@ -1317,6 +1317,14 @@ type LockEntry struct {
 	StackCopies uint64
 }
 
+// LockTotals is what the []LockEntry published right after it was cut from
+// (#393), as FDLimit goes with the []FDEntry after it.
+type LockTotals struct {
+	Locks            int    // futex words with a wait or a wake since the attach, listed or not
+	OmittedWaits     uint64 // LockEntry.Waiters of those not listed
+	OmittedWaitDelta uint64 // their WaitDelta: 0 when every lock waited on in the window is listed
+}
+
 // ─── I/O ─────────────────────────────────────────────────────────────────────
 
 // IOWaitSample is the time the process's threads spent blocked on synchronous

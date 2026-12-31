@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
 
@@ -46,6 +47,14 @@ type Hub struct {
 	fdLimitMu sync.Mutex
 	fdLimit   *collector.FDLimit
 
+	// lockTotals is what the next lock snapshot was cut from (#393), as fdLimit is
+	// the next fd snapshot's.
+	lockTotals atomic.Pointer[collector.LockTotals]
+
+	// listCap is how many entries a reading's lists carry, for the handshake
+	// (#393); 0 without a Set.
+	listCap uint32
+
 	// shedSrc is the running collectors, read for what they shed (#272); nil
 	// when the hub has no Set.
 	shedSrc   shedSource
@@ -68,8 +77,11 @@ func NewHub(target Target, buildID string, set *collector.Set) *Hub {
 		sinks:   make(map[Sink]struct{}),
 		shedSrc: shedSourceOf(set),
 	}
-	if set != nil && set.Modules != nil {
-		h.modules = set.Modules.Loaded
+	if set != nil {
+		h.listCap = uint32(set.ListCap)
+		if set.Modules != nil {
+			h.modules = set.Modules.Loaded
+		}
 	}
 	return h
 }
@@ -105,10 +117,11 @@ func (h *Hub) targetInfo() *pb.TargetInfo {
 				Membership: h.target.Membership(),
 				Command:    h.target.Command,
 			},
-			Probes: probes,
-			Ptop:   h.build,
-			Host:   h.host,
-			Limits: targetLimits(h.target),
+			Probes:  probes,
+			Ptop:    h.build,
+			Host:    h.host,
+			Limits:  targetLimits(h.target),
+			ListCap: h.listCap,
 		}
 	}
 	if h.target.IsCgroup() {
@@ -120,6 +133,7 @@ func (h *Hub) targetInfo() *pb.TargetInfo {
 			Ptop:       h.build,
 			Host:       h.host,
 			Limits:     targetLimits(h.target),
+			ListCap:    h.listCap,
 		}
 	}
 	return &pb.TargetInfo{
@@ -131,6 +145,7 @@ func (h *Hub) targetInfo() *pb.TargetInfo {
 		Host:        h.host,
 		Limits:      targetLimits(h.target),
 		Modules:     h.loadedModules(),
+		ListCap:     h.listCap,
 	}
 }
 
@@ -262,9 +277,19 @@ func (h *Hub) handle(v interface{}) {
 		h.fdLimitMu.Unlock()
 		return
 	}
+	if t, ok := v.(collector.LockTotals); ok {
+		h.lockTotals.Store(&t)
+		return
+	}
 	if ev := toEvent(h.target.PID, h.buildID, v); ev != nil {
 		if fds := ev.GetFds(); fds != nil {
 			h.attachFDLimit(fds)
+		}
+		if l := ev.GetLocks(); l != nil {
+			if t := h.lockTotals.Swap(nil); t != nil {
+				l.TotalLocks, l.OmittedWaits, l.OmittedWaitDelta =
+					proto.Uint32(uint32(t.Locks)), proto.Uint64(t.OmittedWaits), proto.Uint64(t.OmittedWaitDelta)
+			}
 		}
 		h.stampIdent(ev)
 		h.broadcast(ev)

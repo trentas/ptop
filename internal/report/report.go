@@ -53,8 +53,8 @@ type Config struct {
 	// TopN is the most entries any list carries. 0 takes DefaultTopN.
 	TopN int
 	// ListCap is the collectors' SetConfig.ListCap: how many locks one reading
-	// carries. The lock list says nothing of what it cut, so a reading that
-	// long counts as truncated. 0 takes collector.DefaultListCap.
+	// carries. A lock list that does not say what it cut counts as truncated
+	// when it is that long. 0 takes collector.DefaultListCap.
 	ListCap int
 }
 
@@ -2145,8 +2145,12 @@ type lockAgg struct {
 
 func (a *lockAgg) add(ts int64, s *pb.LockSnapshot, listCap int) {
 	base := a.span.add(ts)
-	if len(s.GetLocks()) >= listCap {
-		a.truncated++ // the list does not say what it cut, so assume it did
+	cut := len(s.GetLocks()) >= listCap // assumed, of a list that does not say
+	if s.TotalLocks != nil {
+		cut = int(s.GetTotalLocks()) > len(s.GetLocks())
+	}
+	if cut {
+		a.truncated++
 	}
 	if a.rows == nil {
 		a.rows = make(map[uint64]*lockRow)

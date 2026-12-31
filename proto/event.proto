@@ -2178,7 +2178,20 @@ message LockEntry {
   uint64 stack_copies = 11;
 }
 message LockSnapshot {
+  // Ranked by wait_delta, then waiters, and cut at the list cap
+  // (TargetInfo.list_cap).
   repeated LockEntry locks = 1;
+  // Every futex word with a wait or a wake since the attach, and what those not
+  // listed have (#393): the sums of their waiters and of their wait_delta.
+  // With omitted_wait_delta 0, every lock waited on in this window is listed.
+  // The words listed change from one reading to the next, so omitted_waits can
+  // go down: do not difference it. The probe keeps 8192 pairs of a lock and a
+  // call site, and a lock past those is in none of these figures. Absent, all
+  // three, when unknown: a server older than the fields, or a reading that lost
+  // them on the way.
+  optional uint32 total_locks = 2;
+  optional uint64 omitted_waits = 3;
+  optional uint64 omitted_wait_delta = 4;
 }
 
 // ─── Kubelet volumes (#245) ─────────────────────────────────────────────────

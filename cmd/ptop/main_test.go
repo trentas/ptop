@@ -264,6 +264,33 @@ func TestCheckCaptureFlags(t *testing.T) {
 	}
 }
 
+// --list-cap (#393) is the stream's, and bounded both ways.
+func TestCheckListCapFlag(t *testing.T) {
+	for _, c := range []struct {
+		n     int
+		serve string
+		given bool
+		want  string // "" accepted
+	}{
+		{8, "", false, ""},
+		{8, "unix:///s", true, ""},
+		{64, "unix:///s", true, ""},
+		{64, "", true, "goes with --serve"},
+		{7, "unix:///s", true, "from 8 to 64"},
+		{65, "unix:///s", true, "from 8 to 64"},
+		{0, "unix:///s", true, "from 8 to 64"},
+	} {
+		err := checkListCapFlag(c.n, c.serve, map[string]bool{"list-cap": c.given})
+		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	list := map[string]bool{"list-cap": true}
+	if checkMCPFlags(true, list) == nil || checkCommandFlags(true, "r.json", false, time.Second, list) == nil {
+		t.Error("--list-cap went with --mcp or -- <command>")
+	}
+}
+
 func TestCaptureExitCode(t *testing.T) {
 	active := &pb.ProbeInfo{Name: "cpu", State: pb.ProbeState_PROBE_STATE_ACTIVE}
 	failed := &pb.ProbeInfo{Name: "heap", State: pb.ProbeState_PROBE_STATE_FAILED}

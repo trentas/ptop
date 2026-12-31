@@ -111,6 +111,21 @@ func TestRankLocks(t *testing.T) {
 	}
 }
 
+// #393: what the list leaves out, against what it was cut from.
+func TestLockTotals(t *testing.T) {
+	ranked := []LockEntry{{WaitDelta: 9, Waiters: 10}, {WaitDelta: 2, Waiters: 30}, {WaitDelta: 0, Waiters: 500}}
+	for listed, want := range map[int]LockTotals{
+		1: {Locks: 3, OmittedWaits: 530, OmittedWaitDelta: 2},
+		2: {Locks: 3, OmittedWaits: 500},
+		3: {Locks: 3},
+		8: {Locks: 3},
+	} {
+		if got := lockTotals(ranked, listed); got != want {
+			t.Errorf("%d listed: %+v, want %+v", listed, got, want)
+		}
+	}
+}
+
 func TestCountHot(t *testing.T) {
 	ranked := []LockEntry{{WaitDelta: 90}, {WaitDelta: 20}, {WaitDelta: 19}, {WaitDelta: 0}}
 	if got := countHot(ranked, 20); got != 2 {

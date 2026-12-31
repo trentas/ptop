@@ -128,6 +128,16 @@ message TargetInfo {
   // of probes says why. Later changes are LoadedModules events. A
   // CaptureReport carries it in its own modules section, not here.
   LoadedModules modules = 11;
+  // How many entries a list carries per reading at most (#393): the sites of
+  // CpuProfile, HeapSnapshot, OffCpu and LockSnapshot, the lists of Waits and
+  // of a Dns, Resolver, PacketDrops, Startup or ConfigVolume. DbClients lists
+  // 32 servers at least. `ptop --serve --list-cap` sets it.
+  //
+  // Each list says itself what it left out, but for Waits.roots: one as long
+  // as this may have been cut. A site under the cut in every reading is never
+  // named, however long a consumer listens. 0 from a server older than the
+  // field, whose lists were cut at 8.
+  uint32 list_cap = 12;
 }
 
 // HostInfo is the hardware class of the host. A field ptop could not read is

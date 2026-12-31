@@ -176,7 +176,10 @@ func (c *FutexEBPFCollector) loop() {
 		case <-poll.C:
 			c.drainCopies()
 		case <-t.C:
-			snap, hot := c.snapshot()
+			snap, hot, totals, ok := c.snapshot()
+			if ok {
+				publish(c.ch, totals)
+			}
 			publish(c.ch, snap)
 			// Timeline events: one per "hot" lock in the interval.
 			// Cap at 3 per tick to avoid flooding.
@@ -213,13 +216,14 @@ func (c *FutexEBPFCollector) drainCopies() {
 // computes the window delta vs the previous read and returns the top-N by
 // contention plus the "hot" list (those past the threshold for a timeline
 // event). Only the entries actually published get their call site symbolized.
-func (c *FutexEBPFCollector) snapshot() (snap []LockEntry, hot []LockEntry) {
+// ok is false when there was no reading.
+func (c *FutexEBPFCollector) snapshot() (snap, hot []LockEntry, totals LockTotals, ok bool) {
 	if c.tracer == nil {
-		return nil, nil
+		return nil, nil, LockTotals{}, false
 	}
 	stats, err := c.tracer.Stats()
 	if err != nil {
-		return nil, nil
+		return nil, nil, LockTotals{}, false
 	}
 
 	samples := make([]lockSample, 0, len(stats))
@@ -274,7 +278,7 @@ func (c *FutexEBPFCollector) snapshot() (snap []LockEntry, hot []LockEntry) {
 	}
 
 	snap = ranked[:min(c.listCap, len(ranked))]
-	return snap, ranked[:hotN]
+	return snap, ranked[:hotN], lockTotals(ranked, len(snap)), true
 }
 
 // attachSite fills e's call-site fields from its dominant contention stack.

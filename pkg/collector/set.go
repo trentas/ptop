@@ -94,10 +94,11 @@ type SetConfig struct {
 	// their protocol or their port (#230).
 	DBPeers []DBPeer
 
-	// ListCap is how many entries the CPU profile, the heap snapshot and the
-	// lock list carry per reading. 0 takes DefaultListCap.
+	// ListCap is how many entries a list carries per reading: the CPU, heap, off-CPU
+	// and lock sites, the blocked threads, and the names, peers and files of the
+	// others. 0 takes DefaultListCap. The database servers are 32 at least.
 	//
-	// The stream keeps those lists short, and each says what it cut. A consumer
+	// The stream keeps those lists short (--list-cap raises them, #393). A consumer
 	// that sums or differences many readings (the capture report, #156) needs
 	// them long: a site cut from one reading is missing from that reading's
 	// figure, and the sum is then a lower bound rather than a count.
@@ -172,6 +173,9 @@ type Sources struct {
 // that wires collector construction + lifecycle, so the TUI and the headless
 // gRPC server (#51) consume the same selection logic instead of duplicating it.
 type Set struct {
+	// ListCap is SetConfig.ListCap as it took effect, never 0 (#393).
+	ListCap int
+
 	FD                *FDCollector
 	CPUProc           *CPUCollector
 	CPUEBPF           *CPUEBPFCollector
@@ -250,7 +254,10 @@ func (s *Set) Probes() []ProbeStatus {
 // warnEBPFFailure; the corresponding /proc fallback is then attempted. Each
 // collector that fails to start is left nil.
 func NewSet(cfg SetConfig) *Set {
-	s := &Set{}
+	s := &Set{ListCap: cfg.ListCap}
+	if s.ListCap <= 0 {
+		s.ListCap = DefaultListCap
+	}
 	if cfg.Cgroup != "" || cfg.TreeMembers != nil {
 		s.startCgroup(cfg)
 		return s

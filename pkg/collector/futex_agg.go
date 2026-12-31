@@ -281,6 +281,16 @@ func rankLocks(entries []LockEntry, n int) []LockEntry {
 	return out
 }
 
+// lockTotals is what the first listed of ranked leave out.
+func lockTotals(ranked []LockEntry, listed int) LockTotals {
+	t := LockTotals{Locks: len(ranked)}
+	for _, e := range ranked[min(listed, len(ranked)):] {
+		t.OmittedWaits += e.Waiters
+		t.OmittedWaitDelta += e.WaitDelta
+	}
+	return t
+}
+
 // countHot returns how many of the ranked locks passed the contention
 // threshold for this window. rankLocks sorts by WaitDelta first, so those are
 // exactly the first countHot entries.

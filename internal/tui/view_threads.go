@@ -115,9 +115,12 @@ func renderLockGraph(m Model, w, h int) string {
 	}
 
 	n := minInt(len(m.LockGraph), h-1)
-	head := title
-	if n < len(m.LockGraph) {
-		head += fmt.Sprintf(" · %d of %d", n, len(m.LockGraph))
+	head, all := title, len(m.LockGraph)
+	if m.LockTotals != nil {
+		all = max(all, m.LockTotals.Locks)
+	}
+	if n < all {
+		head += fmt.Sprintf(" · %d of %d", n, all)
 	}
 	lines := []string{MutedStyle.Render(truncate(head, w))}
 	for _, e := range m.LockGraph[:n] {

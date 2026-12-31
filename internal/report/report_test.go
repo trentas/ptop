@@ -698,6 +698,20 @@ func TestLocksRankByWaitTime(t *testing.T) {
 	}
 }
 
+// A list that says what it was cut from is taken at its word (#393): one as long as
+// the cap may be whole, and a shorter one may not.
+func TestLocksTruncatedByTheirTotal(t *testing.T) {
+	two := func(total uint32) *pb.LockSnapshot {
+		return &pb.LockSnapshot{TotalLocks: &total, Locks: []*pb.LockEntry{{Uaddr: 1, Waiters: 1}, {Uaddr: 2, Waiters: 1}}}
+	}
+	for total, want := range map[uint32]uint32{2: 0, 3: 2} {
+		r := build(t, Config{ListCap: 2}, probes(), ev(0, two(total)), ev(1, two(total))).GetLocks()
+		if r.GetTruncatedReadings() != want {
+			t.Errorf("2 locks listed of %d: %d readings truncated, want %d", total, r.GetTruncatedReadings(), want)
+		}
+	}
+}
+
 func TestThreadsRankByOnCpuTime(t *testing.T) {
 	r := build(t, Config{TopN: 1}, probes(),
 		ev(0, &pb.ThreadSnapshot{Threads: []*pb.ThreadInfo{

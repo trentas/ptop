@@ -30,11 +30,10 @@ func NewDBClientEBPFCollector(peers []DBPeer) *DBClientEBPFCollector {
 	return &DBClientEBPFCollector{peers: peers, listCap: dbClientListCap, ch: make(chan interface{}, 8), stop: make(chan struct{})}
 }
 
-// SetListCap raises the servers listed (0: the default).
+// SetListCap raises the servers listed, and never lowers them: the default is
+// above DefaultListCap.
 func (c *DBClientEBPFCollector) SetListCap(n int) {
-	if n > 0 {
-		c.listCap = n
-	}
+	c.listCap = max(n, dbClientListCap)
 }
 
 func (c *DBClientEBPFCollector) Start(pid int) error { return c.start(bpf.TargetPID(pid)) }

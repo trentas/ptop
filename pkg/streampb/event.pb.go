@@ -10650,10 +10650,23 @@ func (x *LockEntry) GetStackCopies() uint64 {
 }
 
 type LockSnapshot struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Locks         []*LockEntry           `protobuf:"bytes,1,rep,name=locks,proto3" json:"locks,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Ranked by wait_delta, then waiters, and cut at the list cap
+	// (TargetInfo.list_cap).
+	Locks []*LockEntry `protobuf:"bytes,1,rep,name=locks,proto3" json:"locks,omitempty"`
+	// Every futex word with a wait or a wake since the attach, and what those not
+	// listed have (#393): the sums of their waiters and of their wait_delta.
+	// With omitted_wait_delta 0, every lock waited on in this window is listed.
+	// The words listed change from one reading to the next, so omitted_waits can
+	// go down: do not difference it. The probe keeps 8192 pairs of a lock and a
+	// call site, and a lock past those is in none of these figures. Absent, all
+	// three, when unknown: a server older than the fields, or a reading that lost
+	// them on the way.
+	TotalLocks       *uint32 `protobuf:"varint,2,opt,name=total_locks,json=totalLocks,proto3,oneof" json:"total_locks,omitempty"`
+	OmittedWaits     *uint64 `protobuf:"varint,3,opt,name=omitted_waits,json=omittedWaits,proto3,oneof" json:"omitted_waits,omitempty"`
+	OmittedWaitDelta *uint64 `protobuf:"varint,4,opt,name=omitted_wait_delta,json=omittedWaitDelta,proto3,oneof" json:"omitted_wait_delta,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *LockSnapshot) Reset() {
@@ -10691,6 +10704,27 @@ func (x *LockSnapshot) GetLocks() []*LockEntry {
 		return x.Locks
 	}
 	return nil
+}
+
+func (x *LockSnapshot) GetTotalLocks() uint32 {
+	if x != nil && x.TotalLocks != nil {
+		return *x.TotalLocks
+	}
+	return 0
+}
+
+func (x *LockSnapshot) GetOmittedWaits() uint64 {
+	if x != nil && x.OmittedWaits != nil {
+		return *x.OmittedWaits
+	}
+	return 0
+}
+
+func (x *LockSnapshot) GetOmittedWaitDelta() uint64 {
+	if x != nil && x.OmittedWaitDelta != nil {
+		return *x.OmittedWaitDelta
+	}
+	return 0
 }
 
 // Dns is the target's DNS on port 53, over UDP and TCP, cumulative since the
@@ -15513,9 +15547,16 @@ const file_event_proto_rawDesc = "" +
 	"\bstack_id\x18\t \x01(\x04R\astackId\x12.\n" +
 	"\tstack_end\x18\n" +
 	" \x01(\x0e2\x11.ptop.v1.StackEndR\bstackEnd\x12!\n" +
-	"\fstack_copies\x18\v \x01(\x04R\vstackCopies\"8\n" +
+	"\fstack_copies\x18\v \x01(\x04R\vstackCopies\"\xf4\x01\n" +
 	"\fLockSnapshot\x12(\n" +
-	"\x05locks\x18\x01 \x03(\v2\x12.ptop.v1.LockEntryR\x05locks\"\xaf\a\n" +
+	"\x05locks\x18\x01 \x03(\v2\x12.ptop.v1.LockEntryR\x05locks\x12$\n" +
+	"\vtotal_locks\x18\x02 \x01(\rH\x00R\n" +
+	"totalLocks\x88\x01\x01\x12(\n" +
+	"\romitted_waits\x18\x03 \x01(\x04H\x01R\fomittedWaits\x88\x01\x01\x121\n" +
+	"\x12omitted_wait_delta\x18\x04 \x01(\x04H\x02R\x10omittedWaitDelta\x88\x01\x01B\x0e\n" +
+	"\f_total_locksB\x10\n" +
+	"\x0e_omitted_waitsB\x15\n" +
+	"\x13_omitted_wait_delta\"\xaf\a\n" +
 	"\x03Dns\x12\x1d\n" +
 	"\n" +
 	"timeout_ns\x18\x01 \x01(\x04R\ttimeoutNs\x12\x18\n" +
@@ -16566,6 +16607,7 @@ func file_event_proto_init() {
 	file_event_proto_msgTypes[64].OneofWrappers = []any{}
 	file_event_proto_msgTypes[68].OneofWrappers = []any{}
 	file_event_proto_msgTypes[77].OneofWrappers = []any{}
+	file_event_proto_msgTypes[80].OneofWrappers = []any{}
 	file_event_proto_msgTypes[81].OneofWrappers = []any{}
 	file_event_proto_msgTypes[89].OneofWrappers = []any{}
 	file_event_proto_msgTypes[90].OneofWrappers = []any{}
