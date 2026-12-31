@@ -625,8 +625,8 @@ transmission and not the last, the sequence numbers as the sign of a send in fli
 silence that is not known, the measured tick; one fire a peer, the look below that makes it
 news again, the listener's port, whose connection it is, the request that waits, the
 pod's own cgroup, the programs' charge to the budget, and their going first. That a
-connection must have had something acknowledged, and that the database's figures begin as the
-trigger is armed, fail the unit tests alone.
+connection must have had something acknowledged, that the database's figures begin as the
+trigger is armed, and the five exchanges, fail the unit tests alone.
 
 The `nodewaits` case arms `blocked_wait` for `any` on six pods. Threads behind a
 mutex, a thread reading the rest of a reply, one reading a reply that does not come,
