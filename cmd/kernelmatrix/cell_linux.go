@@ -34,7 +34,7 @@ type probeCase struct {
 	seen      func(any) bool
 }
 
-// inQuota are the cases whose target runs in a cgroup with a CPU quota.
+// inQuota are the cases whose target runs in a cgroup with a CPU quota, where the kernel has them.
 var inQuota = map[string]bool{"cpudemand": true}
 
 var probeCases = []probeCase{
@@ -89,7 +89,7 @@ var probeCases = []probeCase{
 	// Before 6.1 there are no runnable threads, and the row's detail says so.
 	{"cpudemand", collector.SubsystemCPUDemand, "go", nil, func(v any) bool {
 		d, _ := v.(collector.CPUDemand)
-		return d.Aligned && !d.PeriodAssumed && d.PeakCores > 0 && (d.RunnableOff != "" ||
+		return (d.Aligned || d.QuotaCores == 0) && d.PeakCores > 0 && (d.RunnableOff != "" ||
 			d.Runnable != nil && any1(d.Runnable.Buckets, func(b collector.RunnableBucket) bool { return b.LeThreads > 0 }))
 	}},
 	{"drops", collector.SubsystemDrops, "go", nil, func(v any) bool {
@@ -286,9 +286,13 @@ func runCase(c probeCase, argv []string, wait time.Duration) (kernelmatrix.Row, 
 
 	if inQuota[c.name] {
 		dir := "/sys/fs/cgroup/ptop-matrix-quota"
-		if err := errors.Join(os.WriteFile("/sys/fs/cgroup/cgroup.subtree_control", []byte("+cpu"), 0), os.MkdirAll(dir, 0o755),
-			os.WriteFile(dir+"/cpu.max", []byte("800000 100000"), 0),
-			os.WriteFile(dir+"/cgroup.procs", []byte(strconv.Itoa(cmd.Process.Pid)), 0)); err != nil {
+		err := errors.Join(os.WriteFile("/sys/fs/cgroup/cgroup.subtree_control", []byte("+cpu"), 0), os.MkdirAll(dir, 0o755),
+			os.WriteFile(dir+"/cgroup.procs", []byte(strconv.Itoa(cmd.Process.Pid)), 0))
+		// The pinned kernels are built with no CFS_BANDWIDTH: no cpu.max, and no quota.
+		if _, no := os.Stat(dir + "/cpu.max"); no == nil {
+			err = errors.Join(err, os.WriteFile(dir+"/cpu.max", []byte("800000 100000"), 0))
+		}
+		if err != nil {
 			return row, fmt.Errorf("a cgroup with a quota: %w", err)
 		}
 	}

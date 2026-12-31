@@ -105,7 +105,8 @@ int cgroup_runnable(struct bpf_iter__cgroup___cd *ctx)
                 delayed = BPF_CORE_READ(rq, h_nr_delayed);
             rec.threads += n > delayed ? n - delayed : 0;
         }
-        if (BPF_CORE_READ(rq, throttle_count) > 0)
+        // Not in a kernel built with no CFS_BANDWIDTH, where nothing is throttled.
+        if (bpf_core_field_exists(rq->throttle_count) && BPF_CORE_READ(rq, throttle_count) > 0)
             rec.held_cpus++;
     }
 out:

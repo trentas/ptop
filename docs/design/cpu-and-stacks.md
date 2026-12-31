@@ -94,6 +94,8 @@ distribution of the CPU used in one period, in cores, for the target's cgroup.
     is `held`, in no bucket.
   - `task_group.cfs_rq` is a per-CPU pointer on 7.3, and an array of pointers before: the loader
     asks the kernel's BTF. `h_nr_running` counted sleeping threads on 6.12 and 6.13.
+  - A kernel built with no `CFS_BANDWIDTH`, as the matrix's are, has no `cpu.max` and no
+    `throttle_count`. The threads are counted there, and the period is `ASSUMED`.
 - **Unsupported, and said so:** cgroup v1 (hybrid too), the root cgroup, a command's tree with no
   cgroup of its own, a period under 10ms. With sched_ext the threads are not counted.
 
