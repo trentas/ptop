@@ -3676,8 +3676,9 @@ type NetworkReport struct {
 	PeerHealth        []*PeerHealthReport `protobuf:"bytes,17,rep,name=peer_health,json=peerHealth,proto3" json:"peer_health,omitempty"`
 	TotalPeerHealth   uint32              `protobuf:"varint,18,opt,name=total_peer_health,json=totalPeerHealth,proto3" json:"total_peer_health,omitempty"`
 	OmittedPeerOpened uint64              `protobuf:"varint,19,opt,name=omitted_peer_opened,json=omittedPeerOpened,proto3" json:"omitted_peer_opened,omitempty"`
-	// The connections the target accepted over the window, by local port,
-	// ranked by count; the ports past the cap in omitted_accepts.
+	// What came to each of the target's local ports over the window. Ranked by what
+	// never reached accept, then by the connections accepted; the ports past the
+	// cap in omitted_accepts, omitted_queue_full and omitted_late.
 	AcceptPorts    []*AcceptPortReport `protobuf:"bytes,20,rep,name=accept_ports,json=acceptPorts,proto3" json:"accept_ports,omitempty"`
 	OmittedAccepts uint64              `protobuf:"varint,21,opt,name=omitted_accepts,json=omittedAccepts,proto3" json:"omitted_accepts,omitempty"`
 	// Samples and accepts the kernel had no room for over the window.
@@ -3693,6 +3694,17 @@ type NetworkReport struct {
 	// count. total_window_stalls counts them uncut.
 	WindowStalls      []*NetConn `protobuf:"bytes,24,rep,name=window_stalls,json=windowStalls,proto3" json:"window_stalls,omitempty"`
 	TotalWindowStalls uint32     `protobuf:"varint,25,opt,name=total_window_stalls,json=totalWindowStalls,proto3" json:"total_window_stalls,omitempty"`
+	// The packets full accept queues dropped, and the late handshakes, of the ports
+	// past accept_ports' cap; and those the kernel had no room for (#236).
+	OmittedQueueFull uint64 `protobuf:"varint,26,opt,name=omitted_queue_full,json=omittedQueueFull,proto3" json:"omitted_queue_full,omitempty"`
+	OmittedLate      uint64 `protobuf:"varint,27,opt,name=omitted_late,json=omittedLate,proto3" json:"omitted_late,omitempty"`
+	InboundLost      uint64 `protobuf:"varint,28,opt,name=inbound_lost,json=inboundLost,proto3" json:"inbound_lost,omitempty"`
+	// The connects to a port nobody listened on, over the window: NoListener's
+	// counts differenced (#236). ABSENT when not measured. Its ports are ranked by
+	// whether the target had listened on them, then by count; those past the cap are
+	// in omitted_no_listener.
+	NoListener        *NoListener `protobuf:"bytes,29,opt,name=no_listener,json=noListener,proto3" json:"no_listener,omitempty"`
+	OmittedNoListener uint64      `protobuf:"varint,30,opt,name=omitted_no_listener,json=omittedNoListener,proto3" json:"omitted_no_listener,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -3902,6 +3914,41 @@ func (x *NetworkReport) GetTotalWindowStalls() uint32 {
 	return 0
 }
 
+func (x *NetworkReport) GetOmittedQueueFull() uint64 {
+	if x != nil {
+		return x.OmittedQueueFull
+	}
+	return 0
+}
+
+func (x *NetworkReport) GetOmittedLate() uint64 {
+	if x != nil {
+		return x.OmittedLate
+	}
+	return 0
+}
+
+func (x *NetworkReport) GetInboundLost() uint64 {
+	if x != nil {
+		return x.InboundLost
+	}
+	return 0
+}
+
+func (x *NetworkReport) GetNoListener() *NoListener {
+	if x != nil {
+		return x.NoListener
+	}
+	return nil
+}
+
+func (x *NetworkReport) GetOmittedNoListener() uint64 {
+	if x != nil {
+		return x.OmittedNoListener
+	}
+	return 0
+}
+
 // PeerHealthReport is one peer's connections over the window (#229),
 // PeerHealth's counters differenced. The histograms are PeerHealth's.
 type PeerHealthReport struct {
@@ -4084,13 +4131,19 @@ func (x *PeerHealthReport) GetTotalNames() uint32 {
 	return 0
 }
 
-// AcceptPortReport is the connections the target accepted on one local port
-// over the window (#229).
+// AcceptPortReport is what came to one local port over the window: AcceptPort's
+// counters differenced (#229, #236). late_completed can be more than late: a
+// handshake that was late before the window can complete in it.
 type AcceptPortReport struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Port          uint32                 `protobuf:"varint,1,opt,name=port,proto3" json:"port,omitempty"`
 	Accepted      uint64                 `protobuf:"varint,2,opt,name=accepted,proto3" json:"accepted,omitempty"`
 	AcceptedPerS  float64                `protobuf:"fixed64,3,opt,name=accepted_per_s,json=acceptedPerS,proto3" json:"accepted_per_s,omitempty"`
+	QueueFullSyn  *uint64                `protobuf:"varint,4,opt,name=queue_full_syn,json=queueFullSyn,proto3,oneof" json:"queue_full_syn,omitempty"`
+	QueueFullAck  *uint64                `protobuf:"varint,5,opt,name=queue_full_ack,json=queueFullAck,proto3,oneof" json:"queue_full_ack,omitempty"`
+	Late          *uint64                `protobuf:"varint,6,opt,name=late,proto3,oneof" json:"late,omitempty"`
+	LateAnswered  *uint64                `protobuf:"varint,7,opt,name=late_answered,json=lateAnswered,proto3,oneof" json:"late_answered,omitempty"`
+	LateCompleted *uint64                `protobuf:"varint,8,opt,name=late_completed,json=lateCompleted,proto3,oneof" json:"late_completed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4142,6 +4195,41 @@ func (x *AcceptPortReport) GetAccepted() uint64 {
 func (x *AcceptPortReport) GetAcceptedPerS() float64 {
 	if x != nil {
 		return x.AcceptedPerS
+	}
+	return 0
+}
+
+func (x *AcceptPortReport) GetQueueFullSyn() uint64 {
+	if x != nil && x.QueueFullSyn != nil {
+		return *x.QueueFullSyn
+	}
+	return 0
+}
+
+func (x *AcceptPortReport) GetQueueFullAck() uint64 {
+	if x != nil && x.QueueFullAck != nil {
+		return *x.QueueFullAck
+	}
+	return 0
+}
+
+func (x *AcceptPortReport) GetLate() uint64 {
+	if x != nil && x.Late != nil {
+		return *x.Late
+	}
+	return 0
+}
+
+func (x *AcceptPortReport) GetLateAnswered() uint64 {
+	if x != nil && x.LateAnswered != nil {
+		return *x.LateAnswered
+	}
+	return 0
+}
+
+func (x *AcceptPortReport) GetLateCompleted() uint64 {
+	if x != nil && x.LateCompleted != nil {
+		return *x.LateCompleted
 	}
 	return 0
 }
@@ -5598,7 +5686,8 @@ const file_report_proto_rawDesc = "" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x19\n" +
 	"\bnew_path\x18\x03 \x01(\tR\anewPath\x12\x10\n" +
 	"\x03err\x18\x04 \x01(\tR\x03err\x12\x14\n" +
-	"\x05count\x18\x05 \x01(\x04R\x05count\"\xa5\t\n" +
+	"\x05count\x18\x05 \x01(\x04R\x05count\"\xff\n" +
+	"\n" +
 	"\rNetworkReport\x12\x1a\n" +
 	"\breadings\x18\x01 \x01(\rR\breadings\x12\x17\n" +
 	"\aspan_ms\x18\x02 \x01(\x04R\x06spanMs\x12\x19\n" +
@@ -5627,7 +5716,13 @@ const file_report_proto_rawDesc = "" +
 	"\x10peer_health_lost\x18\x16 \x01(\x04R\x0epeerHealthLost\x12*\n" +
 	"\x11accept_ports_lost\x18\x17 \x01(\x04R\x0facceptPortsLost\x125\n" +
 	"\rwindow_stalls\x18\x18 \x03(\v2\x10.ptop.v1.NetConnR\fwindowStalls\x12.\n" +
-	"\x13total_window_stalls\x18\x19 \x01(\rR\x11totalWindowStalls\x1a>\n" +
+	"\x13total_window_stalls\x18\x19 \x01(\rR\x11totalWindowStalls\x12,\n" +
+	"\x12omitted_queue_full\x18\x1a \x01(\x04R\x10omittedQueueFull\x12!\n" +
+	"\fomitted_late\x18\x1b \x01(\x04R\vomittedLate\x12!\n" +
+	"\finbound_lost\x18\x1c \x01(\x04R\vinboundLost\x124\n" +
+	"\vno_listener\x18\x1d \x01(\v2\x13.ptop.v1.NoListenerR\n" +
+	"noListener\x12.\n" +
+	"\x13omitted_no_listener\x18\x1e \x01(\x04R\x11omittedNoListener\x1a>\n" +
 	"\x10SkippedRunsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01B\t\n" +
@@ -5656,11 +5751,21 @@ const file_report_proto_rawDesc = "" +
 	"totalNamesB\x12\n" +
 	"\x10_connect_mean_msB\x0e\n" +
 	"\f_rtt_mean_msB\x12\n" +
-	"\x10_rwnd_limited_ms\"h\n" +
+	"\x10_rwnd_limited_ms\"\x81\x03\n" +
 	"\x10AcceptPortReport\x12\x12\n" +
 	"\x04port\x18\x01 \x01(\rR\x04port\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\x04R\baccepted\x12$\n" +
-	"\x0eaccepted_per_s\x18\x03 \x01(\x01R\facceptedPerS\"\xb4\x01\n" +
+	"\x0eaccepted_per_s\x18\x03 \x01(\x01R\facceptedPerS\x12)\n" +
+	"\x0equeue_full_syn\x18\x04 \x01(\x04H\x00R\fqueueFullSyn\x88\x01\x01\x12)\n" +
+	"\x0equeue_full_ack\x18\x05 \x01(\x04H\x01R\fqueueFullAck\x88\x01\x01\x12\x17\n" +
+	"\x04late\x18\x06 \x01(\x04H\x02R\x04late\x88\x01\x01\x12(\n" +
+	"\rlate_answered\x18\a \x01(\x04H\x03R\flateAnswered\x88\x01\x01\x12*\n" +
+	"\x0elate_completed\x18\b \x01(\x04H\x04R\rlateCompleted\x88\x01\x01B\x11\n" +
+	"\x0f_queue_full_synB\x11\n" +
+	"\x0f_queue_full_ackB\a\n" +
+	"\x05_lateB\x10\n" +
+	"\x0e_late_answeredB\x11\n" +
+	"\x0f_late_completed\"\xb4\x01\n" +
 	"\rNetErrorCount\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06remote\x18\x02 \x01(\tR\x06remote\x12\x14\n" +
@@ -5875,13 +5980,14 @@ var file_report_proto_goTypes = []any{
 	(*IoRingLost)(nil),            // 83: ptop.v1.IoRingLost
 	(*NetConn)(nil),               // 84: ptop.v1.NetConn
 	(*PeerIdleHistogram)(nil),     // 85: ptop.v1.PeerIdleHistogram
-	(ConnOrigin)(0),               // 86: ptop.v1.ConnOrigin
-	(ConnNameState)(0),            // 87: ptop.v1.ConnNameState
-	(*StackFrame)(nil),            // 88: ptop.v1.StackFrame
-	(StackEnd)(0),                 // 89: ptop.v1.StackEnd
-	(SignalSender)(0),             // 90: ptop.v1.SignalSender
-	(*OomKillEvent)(nil),          // 91: ptop.v1.OomKillEvent
-	(*ExitStatus)(nil),            // 92: ptop.v1.ExitStatus
+	(*NoListener)(nil),            // 86: ptop.v1.NoListener
+	(ConnOrigin)(0),               // 87: ptop.v1.ConnOrigin
+	(ConnNameState)(0),            // 88: ptop.v1.ConnNameState
+	(*StackFrame)(nil),            // 89: ptop.v1.StackFrame
+	(StackEnd)(0),                 // 90: ptop.v1.StackEnd
+	(SignalSender)(0),             // 91: ptop.v1.SignalSender
+	(*OomKillEvent)(nil),          // 92: ptop.v1.OomKillEvent
+	(*ExitStatus)(nil),            // 93: ptop.v1.ExitStatus
 }
 var file_report_proto_depIdxs = []int32{
 	52,  // 0: ptop.v1.CaptureReport.target:type_name -> ptop.v1.TargetInfo
@@ -5988,28 +6094,29 @@ var file_report_proto_depIdxs = []int32{
 	36,  // 101: ptop.v1.NetworkReport.peer_health:type_name -> ptop.v1.PeerHealthReport
 	37,  // 102: ptop.v1.NetworkReport.accept_ports:type_name -> ptop.v1.AcceptPortReport
 	84,  // 103: ptop.v1.NetworkReport.window_stalls:type_name -> ptop.v1.NetConn
-	86,  // 104: ptop.v1.PeerHealthReport.origin:type_name -> ptop.v1.ConnOrigin
-	87,  // 105: ptop.v1.NetErrorCount.name_state:type_name -> ptop.v1.ConnNameState
-	40,  // 106: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
-	88,  // 107: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
-	89,  // 108: ptop.v1.LockSummary.stack_end:type_name -> ptop.v1.StackEnd
-	42,  // 109: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
-	90,  // 110: ptop.v1.SignalCount.sender:type_name -> ptop.v1.SignalSender
-	46,  // 111: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
-	45,  // 112: ptop.v1.LifecycleReport.process_exit_list:type_name -> ptop.v1.ProcessExit
-	91,  // 113: ptop.v1.LifecycleReport.oom_kills:type_name -> ptop.v1.OomKillEvent
-	92,  // 114: ptop.v1.CommandRun.exit:type_name -> ptop.v1.ExitStatus
-	92,  // 115: ptop.v1.ProcessExit.exit:type_name -> ptop.v1.ExitStatus
-	48,  // 116: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
-	88,  // 117: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
-	89,  // 118: ptop.v1.SecurityCount.stack_end:type_name -> ptop.v1.StackEnd
-	4,   // 119: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
-	50,  // 120: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
-	121, // [121:121] is the sub-list for method output_type
-	121, // [121:121] is the sub-list for method input_type
-	121, // [121:121] is the sub-list for extension type_name
-	121, // [121:121] is the sub-list for extension extendee
-	0,   // [0:121] is the sub-list for field type_name
+	86,  // 104: ptop.v1.NetworkReport.no_listener:type_name -> ptop.v1.NoListener
+	87,  // 105: ptop.v1.PeerHealthReport.origin:type_name -> ptop.v1.ConnOrigin
+	88,  // 106: ptop.v1.NetErrorCount.name_state:type_name -> ptop.v1.ConnNameState
+	40,  // 107: ptop.v1.LocksReport.locks:type_name -> ptop.v1.LockSummary
+	89,  // 108: ptop.v1.LockSummary.call_site:type_name -> ptop.v1.StackFrame
+	90,  // 109: ptop.v1.LockSummary.stack_end:type_name -> ptop.v1.StackEnd
+	42,  // 110: ptop.v1.SignalsReport.signals:type_name -> ptop.v1.SignalCount
+	91,  // 111: ptop.v1.SignalCount.sender:type_name -> ptop.v1.SignalSender
+	46,  // 112: ptop.v1.LifecycleReport.exec_files:type_name -> ptop.v1.ExecCount
+	45,  // 113: ptop.v1.LifecycleReport.process_exit_list:type_name -> ptop.v1.ProcessExit
+	92,  // 114: ptop.v1.LifecycleReport.oom_kills:type_name -> ptop.v1.OomKillEvent
+	93,  // 115: ptop.v1.CommandRun.exit:type_name -> ptop.v1.ExitStatus
+	93,  // 116: ptop.v1.ProcessExit.exit:type_name -> ptop.v1.ExitStatus
+	48,  // 117: ptop.v1.SecurityReport.events:type_name -> ptop.v1.SecurityCount
+	89,  // 118: ptop.v1.SecurityCount.call_site:type_name -> ptop.v1.StackFrame
+	90,  // 119: ptop.v1.SecurityCount.stack_end:type_name -> ptop.v1.StackEnd
+	4,   // 120: ptop.v1.FdReport.open:type_name -> ptop.v1.Distribution
+	50,  // 121: ptop.v1.FdReport.types:type_name -> ptop.v1.FdTypeCount
+	122, // [122:122] is the sub-list for method output_type
+	122, // [122:122] is the sub-list for method input_type
+	122, // [122:122] is the sub-list for extension type_name
+	122, // [122:122] is the sub-list for extension extendee
+	0,   // [0:122] is the sub-list for field type_name
 }
 
 func init() { file_report_proto_init() }
@@ -6025,6 +6132,7 @@ func file_report_proto_init() {
 	file_report_proto_msgTypes[28].OneofWrappers = []any{}
 	file_report_proto_msgTypes[34].OneofWrappers = []any{}
 	file_report_proto_msgTypes[35].OneofWrappers = []any{}
+	file_report_proto_msgTypes[36].OneofWrappers = []any{}
 	file_report_proto_msgTypes[42].OneofWrappers = []any{}
 	file_report_proto_msgTypes[43].OneofWrappers = []any{}
 	file_report_proto_msgTypes[48].OneofWrappers = []any{}

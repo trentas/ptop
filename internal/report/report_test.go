@@ -519,6 +519,44 @@ func TestNetworkPeerHealth(t *testing.T) {
 	}
 }
 
+// What never reached accept (#236): differenced, the ports with a failure before
+// the busy ones, absent where nobody measured it, and nothing cut uncounted.
+func TestNetworkInbound(t *testing.T) {
+	port := func(port uint32, accepted, syn, ack, late, completed uint64) *pb.AcceptPort {
+		return &pb.AcceptPort{Port: port, Accepted: accepted, QueueFullSyn: &syn, QueueFullAck: &ack, Late: &late, LateAnswered: proto.Uint64(0), LateCompleted: &completed}
+	}
+	refused := func(port uint32, listened bool, n uint64) *pb.NoListenerPort {
+		return &pb.NoListenerPort{Port: port, Client: pb.RefusedClient_REFUSED_CLIENT_OTHER, TargetListened: listened, Count: n}
+	}
+	r := build(t, Config{TopN: 2}, probes(collector.SubsystemNetwork),
+		ev(0, &pb.NetThroughputSample{InboundLost: 1,
+			AcceptPorts: []*pb.AcceptPort{port(8080, 1000, 5, 0, 2, 0), port(9090, 10, 0, 0, 0, 0)},
+			NoListener:  &pb.NoListener{Total: 12, Unkept: 2, Ports: []*pb.NoListenerPort{refused(22, false, 10)}}}),
+		ev(2, &pb.NetThroughputSample{InboundLost: 4,
+			AcceptPorts: []*pb.AcceptPort{port(8080, 9000, 5, 0, 2, 1), port(9090, 12, 3, 4, 1, 0), port(7070, 0, 1, 0, 0, 0), {Port: 6060, Accepted: 5}},
+			NoListener:  &pb.NoListener{Total: 52, Unkept: 5, Ports: []*pb.NoListenerPort{refused(22, false, 40), refused(80, true, 3), refused(23, false, 4)}}}),
+	).GetNetwork()
+	p := r.GetAcceptPorts()
+	if len(p) != 2 || p[0].GetPort() != 9090 || p[0].GetQueueFullSyn() != 3 || p[0].GetQueueFullAck() != 4 || p[0].GetLate() != 1 || p[0].GetAccepted() != 2 ||
+		p[1].GetPort() != 7070 || p[1].GetQueueFullSyn() != 1 {
+		t.Errorf("ports = %v, want 9090 then 7070, which failed, before 8080, which is busy", p)
+	}
+	if r.GetOmittedAccepts() != 8005 || r.GetOmittedQueueFull() != 0 || r.GetInboundLost() != 3 {
+		t.Errorf("omitted %d accepts and %d, lost %d, want 8005, 0, 3", r.GetOmittedAccepts(), r.GetOmittedQueueFull(), r.GetInboundLost())
+	}
+	n := r.GetNoListener()
+	if n.GetTotal() != 40 || n.GetUnkept() != 3 || len(n.GetPorts()) != 2 || n.GetPorts()[0].GetPort() != 80 || n.GetPorts()[1].GetCount() != 30 || r.GetOmittedNoListener() != 4 {
+		t.Errorf("no listener = %v, omitted %d, want 40, the target's port first, then 22 ×30, 4 omitted", n, r.GetOmittedNoListener())
+	}
+
+	// Not measured is absent, never 0.
+	r = build(t, Config{TopN: 5}, probes(collector.SubsystemNetwork), ev(0, &pb.NetThroughputSample{}),
+		ev(1, &pb.NetThroughputSample{AcceptPorts: []*pb.AcceptPort{{Port: 6060, Accepted: 5}}})).GetNetwork()
+	if r.NoListener != nil || len(r.GetAcceptPorts()) != 1 || r.GetAcceptPorts()[0].QueueFullSyn != nil || r.GetAcceptPorts()[0].Late != nil {
+		t.Errorf("unmeasured: %v, %v", r.NoListener, r.GetAcceptPorts())
+	}
+}
+
 // Which side stopped reading (#229). A peer's wait is a difference of ticks,
 // read at the last tick measured; a row's is a difference of its own; and the
 // stalls are the connections a zero window held at the last reading.

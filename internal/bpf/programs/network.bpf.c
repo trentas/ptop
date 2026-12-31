@@ -11,6 +11,8 @@
 //   tp_btf     tcp:tcp_retransmit_skb   → retransmit / timeout backoff (#56, #210)
 //   tp_btf     tcp:tcp_send_reset       → a reset the target's socket sent, and why (#236)
 //   tp_btf     tcp:tcp_retransmit_synack → a handshake the target's listener had to repeat (#236)
+//   kprobe     tcp_conn_request, tcp_v{4,6}_syn_recv_sock → a full accept queue (#236)
+//   kprobe     tcp_v{4,6}_send_reset    → a connect to a port nobody listens on (#236)
 //
 // OWNERSHIP IS DECIDED BY EVIDENCE, NEVER BY `current` IN SOFTIRQ (#135)
 //
@@ -178,6 +180,24 @@
 // endpoint is one of the target's listeners, which makes it accepted, as the
 // collector's rule for its row says (#195).
 //
+// WHAT NEVER REACHED ACCEPT (#236)
+//
+// Three ways a caller fails with no call of the target's to see it, counted by
+// local port beside the connections it did accept (accept_ports, no_listener):
+//
+//   - its listener's accept queue was full, and the kernel dropped the SYN or
+//     the handshake's last ACK. The kernel's own test (sk_acceptq_is_full) is
+//     made again at the entry of the functions that make it, as node mode does;
+//   - the handshake was late: its SYN-ACK was repeated. Counted at the first
+//     repeat, so once an attempt, and again when it completes after all: what
+//     is late and never completed is the incomplete ones;
+//   - nobody listened on the port. No socket exists, so nothing says the
+//     connect was for the target: it is counted for the network namespaces the
+//     target is in, with whether the target has listened on that port.
+//
+// All of it is softirq or a timer, so the listener is the target's by the same
+// evidence as a repeated SYN-ACK's.
+//
 // WHICH SIDE STOPPED READING (#229)
 //
 // A peer that stops reading fills its receive buffer and its window closes:
@@ -209,6 +229,7 @@
 #include <bpf/bpf_core_read.h>
 #include <bpf/bpf_endian.h>
 #include "target.bpf.h"
+#include "refused.bpf.h"
 
 char LICENSE[] SEC("license") = "GPL";
 
@@ -292,6 +313,8 @@ struct sock___ptop {
     int sk_err;
     __u16 sk_type;
     __u16 sk_protocol;
+    __u32 sk_ack_backlog;     // a listener's connections nobody accepted yet
+    __u32 sk_max_ack_backlog; // and how many it takes
 } __attribute__((preserve_access_index));
 
 // The tail of what the user has written into a TCP socket (#236), the kernel's
@@ -329,6 +352,14 @@ static __always_inline __u32 write_seq_of(const void *sk)
 struct request_sock___ptop {
     struct sock_common___ptop __req_common;
     __u8 num_retrans;
+} __attribute__((preserve_access_index));
+
+struct inet_request_sock___ptop {
+    __u16 acked : 1; // the client's ACK came, and made no connection
+} __attribute__((preserve_access_index));
+
+struct sk_buff___proto {
+    __u16 protocol;
 } __attribute__((preserve_access_index));
 
 // Layout of the sock:inet_sock_set_state tracepoint — stable since 4.16.
@@ -637,15 +668,74 @@ struct {
     __uint(max_entries, 1024);
 } peer_health SEC(".maps");
 
-// accept_ports: connections the target accepted, by its local port (#229),
-// cumulative. Counted when the program learns a socket was accepted, which is
-// when the target first touches it.
+// accept_ports: what came to each of the target's listening ports, cumulative.
+// accepted: the connections it accepted (#229), counted when the program learns
+// a socket was accepted, which is when the target first touches it. The rest is
+// what it never got to accept (#236): packets the full queue dropped, by which
+// one, and handshakes whose SYN-ACK was repeated, how many of those had the
+// client's ACK by then, and how many completed after.
+struct port_in {
+    __u64 accepted;
+    __u64 full_syn;
+    __u64 full_ack;
+    __u64 late;
+    __u64 late_answered;
+    __u64 late_completed;
+};
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __type(key, __u32);
-    __type(value, __u64);
+    __type(value, struct port_in);
     __uint(max_entries, 256);
 } accept_ports SEC(".maps");
+
+// no_listener: connects to a port nobody listened on, in the target's network
+// namespaces, cumulative (#236). listened: the target had listened on it.
+struct refused_key {
+    __u16 port;
+    __u8  client; // FROM_*
+    __u8  listened;
+};
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, struct refused_key);
+    __type(value, __u64);
+    __uint(max_entries, 1024);
+} no_listener SEC(".maps");
+
+// net_netns: the network namespaces the target is in, by inode. The collector
+// adds its process's, and the program those of the sockets it connects or
+// listens on: a cgroup has no one process to ask.
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, __u32);
+    __type(value, __u8);
+    __uint(max_entries, 64);
+} net_netns SEC(".maps");
+
+// listened: the ports the target has listened on since the capture began, those
+// it no longer does included. LRU: a flag, not a count.
+struct netns_port {
+    __u32 netns;
+    __u32 port;
+};
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, struct netns_port);
+    __type(value, __u8);
+    __uint(max_entries, 1024);
+} listened SEC(".maps");
+
+// The machine's own addresses, for where a refused client is.
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 16384);
+    __uint(map_flags, BPF_F_NO_PREALLOC);
+    __type(key, struct addr);
+    __type(value, __u8);
+} machine_addrs SEC(".maps");
+volatile __u32 addrs_known;   // machine_addrs has all of them
+volatile __u32 machine_netns; // the inode
 
 // net_stats counts what this program could not record (#133).
 //
@@ -664,6 +754,8 @@ struct net_stats {
     __u64 peer_idle_full; // #236: idle samples of a peer peer_idle had no room for
     __u64 peer_health_full; // #229: samples of a peer peer_health had no room for
     __u64 accept_ports_full; // #229: accepts of a port accept_ports had no room for
+    __u64 inbound_full;      // #236: the same, of what never reached accept
+    __u64 no_listener_full;  // #236: refused connects no_listener had no room for
 };
 
 struct {
@@ -826,15 +918,11 @@ static __always_inline __u32 count_bucket(__u64 n)
     return b < NET_HIST_BUCKETS ? b : NET_HIST_BUCKETS - 1;
 }
 
-static __always_inline void note_stat_full(int accepts)
+static __always_inline void note_health_full(void)
 {
     __u32 z = 0;
     struct net_stats *st = bpf_map_lookup_elem(&net_stats, &z);
-    if (!st)
-        return;
-    if (accepts)
-        st->accept_ports_full += 1;
-    else
+    if (st)
         st->peer_health_full += 1;
 }
 
@@ -854,25 +942,34 @@ static __always_inline struct peer_health *health_of(const struct net_key *k, in
     bpf_map_update_elem(&peer_health, &hk, &peer_health_zero, BPF_NOEXIST);
     h = bpf_map_lookup_elem(&peer_health, &hk);
     if (!h)
-        note_stat_full(0);
+        note_health_full();
     return h;
+}
+
+static const struct port_in port_in_zero;
+
+// port_of is a local port's record, created at zero and counted into (#251).
+static __always_inline struct port_in *port_of(__u32 port)
+{
+    struct port_in *p = bpf_map_lookup_elem(&accept_ports, &port);
+    if (p)
+        return p;
+    bpf_map_update_elem(&accept_ports, &port, &port_in_zero, BPF_NOEXIST);
+    return bpf_map_lookup_elem(&accept_ports, &port);
 }
 
 // note_accept counts a connection the target accepted, at its local port.
 static __always_inline void note_accept(const struct net_key *k)
 {
-    __u32 port = k->sport;
-    __u64 *n = bpf_map_lookup_elem(&accept_ports, &port);
-    if (!n) {
-        __u64 zero = 0;
-        bpf_map_update_elem(&accept_ports, &port, &zero, BPF_NOEXIST);
-        n = bpf_map_lookup_elem(&accept_ports, &port);
-        if (!n) {
-            note_stat_full(1);
-            return;
-        }
+    struct port_in *p = port_of(k->sport);
+    if (p) {
+        __sync_fetch_and_add(&p->accepted, 1);
+        return;
     }
-    __sync_fetch_and_add(n, 1);
+    __u32 z = 0;
+    struct net_stats *st = bpf_map_lookup_elem(&net_stats, &z);
+    if (st)
+        st->accept_ports_full += 1;
 }
 
 // listening_on says whether a connection's local endpoint is one the target
@@ -1314,6 +1411,16 @@ static __always_inline void closed(const void *sk, struct net_val *v, struct net
     emit_net_error(k, kind, v->retransmits, detail, idle, gap, err, 0, flags, v);
 }
 
+// note_netns keeps the network namespace of a socket the target connects or
+// listens on (#236).
+static __always_inline void note_netns(const void *sk)
+{
+    __u32 ns = BPF_CORE_READ((const struct sock___ptop *)sk, __sk_common.skc_net.net, ns.inum);
+    __u8 one = 1;
+    if (!bpf_map_lookup_elem(&net_netns, &ns))
+        bpf_map_update_elem(&net_netns, &ns, &one, BPF_ANY);
+}
+
 // note_listener adds or removes a listener of the target's in listen_eps, by
 // its key: its own port reads 0 at its CLOSE (listen_key_at), and the entry
 // of a listener on an ephemeral port was never removed.
@@ -1324,6 +1431,9 @@ static __always_inline void note_listener(const void *sk, const struct net_key *
     if (add) {
         __u8 one = 1;
         bpf_map_update_elem(&listen_eps, &lk, &one, BPF_ANY);
+        struct netns_port np = {.netns = lk.netns, .port = lk.port};
+        bpf_map_update_elem(&listened, &np, &one, BPF_ANY);
+        note_netns(sk);
     } else {
         bpf_map_delete_elem(&listen_eps, &lk);
     }
@@ -1353,6 +1463,7 @@ int handle_inet_set_state(struct sock_set_state_args *ctx)
                 return 0;
             struct connect_note cn = {.ts = now, .tgid = bpf_get_current_pid_tgid() >> 32};
             bpf_map_update_elem(&connecting, &skaddr, &cn, BPF_ANY);
+            note_netns(ctx->skaddr);
             return 0;
         }
         if (!key_from_ctx(ctx, &k))
@@ -1625,6 +1736,147 @@ int handle_send_reset(__u64 *ctx)
     return 0;
 }
 
+// target_listener says whether a listener is the target's: it listen()ed while
+// watched (sock_to_key), or its endpoint is in listen_eps.
+static __always_inline int target_listener(const void *sk)
+{
+    __u64 skaddr = (__u64)(unsigned long)sk;
+    if (bpf_map_lookup_elem(&sock_to_key, &skaddr))
+        return 1;
+    struct listen_key lk;
+    listen_key_of(sk, &lk);
+    return bpf_map_lookup_elem(&listen_eps, &lk) != 0;
+}
+
+// What never reached accept, for count_in_port.
+#define IN_FULL_SYN       0
+#define IN_FULL_ACK       1
+#define IN_LATE           2
+#define IN_LATE_ANSWERED  3
+#define IN_LATE_COMPLETED 4
+
+// count_in_port counts one at a listener's port (#236).
+static __always_inline void count_in_port(const void *listener, int what)
+{
+    struct port_in *p = port_of(BPF_CORE_READ((const struct sock___ptop *)listener, __sk_common.skc_num));
+    if (!p) {
+        __u32 z = 0;
+        struct net_stats *st = bpf_map_lookup_elem(&net_stats, &z);
+        if (st)
+            st->inbound_full += 1;
+        return;
+    }
+    switch (what) {
+    case IN_FULL_SYN:
+        __sync_fetch_and_add(&p->full_syn, 1);
+        break;
+    case IN_FULL_ACK:
+        __sync_fetch_and_add(&p->full_ack, 1);
+        break;
+    case IN_LATE_ANSWERED:
+        __sync_fetch_and_add(&p->late_answered, 1);
+        // fallthrough: an answered one is late too
+    case IN_LATE:
+        __sync_fetch_and_add(&p->late, 1);
+        break;
+    case IN_LATE_COMPLETED:
+        __sync_fetch_and_add(&p->late_completed, 1);
+        break;
+    }
+}
+
+// queue_full is the kernel's own test (sk_acceptq_is_full), made again at the
+// entry of the functions that make it: each then drops the packet. An accept()
+// between the two makes one of them wrong.
+static __always_inline int queue_full(const void *listener)
+{
+    const struct sock___ptop *sk = listener;
+    return BPF_CORE_READ(sk, sk_ack_backlog) > BPF_CORE_READ(sk, sk_max_ack_backlog);
+}
+
+// Every SYN to a listener, IPv4 and IPv6. The queue is asked before the owner:
+// on a healthy host it is never full, and the rest never runs.
+SEC("kprobe/tcp_conn_request")
+int BPF_KPROBE(handle_net_syn, const void *rsk_ops, const void *af_ops, const void *sk)
+{
+    if (queue_full(sk) && target_listener(sk))
+        count_in_port(sk, IN_FULL_SYN);
+    return 0;
+}
+
+// The handshake's last ACK, which makes the connection unless the queue is full.
+// One whose SYN-ACK had been repeated was counted late, and completes here.
+static __always_inline void last_ack(const void *sk, const struct request_sock___ptop *req)
+{
+    int full = queue_full(sk);
+    if (!full && !BPF_CORE_READ(req, num_retrans))
+        return;
+    if (target_listener(sk))
+        count_in_port(sk, full ? IN_FULL_ACK : IN_LATE_COMPLETED);
+}
+
+SEC("kprobe/tcp_v4_syn_recv_sock")
+int BPF_KPROBE(handle_net_ack, const void *sk, const void *skb, const struct request_sock___ptop *req)
+{
+    last_ack(sk, req);
+    return 0;
+}
+
+// An IPv4 client of an IPv6 listener goes through this one into the one above,
+// and is counted there.
+SEC("kprobe/tcp_v6_syn_recv_sock")
+int BPF_KPROBE(handle_net_ack6, const void *sk, const struct sk_buff___proto *skb,
+               const struct request_sock___ptop *req)
+{
+    if (BPF_CORE_READ(skb, protocol) != bpf_htons(0x0800)) // ETH_P_IP
+        last_ack(sk, req);
+    return 0;
+}
+
+// refused counts a connect to a port nobody listens on, in a network namespace of
+// the target's (#236).
+static __always_inline int refused(const void *sk, const struct sk_buff___in *skb, int v6)
+{
+    if (sk)
+        return 0;
+    struct netns_port np = {.netns = refused_netns(skb)};
+    if (!bpf_map_lookup_elem(&net_netns, &np.netns))
+        return 0;
+    struct addr ends[2] = {}; // from, to
+    if (!refused_syn(skb, v6, ends, &np.port))
+        return 0;
+    struct refused_key k = {.port = np.port};
+    k.client = client_of(&ends[0], &ends[1], np.netns, &machine_addrs, addrs_known, machine_netns);
+    k.listened = bpf_map_lookup_elem(&listened, &np) != 0;
+    __u64 *n = bpf_map_lookup_elem(&no_listener, &k);
+    if (!n) {
+        __u64 zero = 0;
+        bpf_map_update_elem(&no_listener, &k, &zero, BPF_NOEXIST);
+        n = bpf_map_lookup_elem(&no_listener, &k);
+    }
+    if (n) {
+        __sync_fetch_and_add(n, 1);
+        return 0;
+    }
+    __u32 z = 0;
+    struct net_stats *st = bpf_map_lookup_elem(&net_stats, &z);
+    if (st)
+        st->no_listener_full += 1;
+    return 0;
+}
+
+SEC("kprobe/tcp_v4_send_reset")
+int BPF_KPROBE(handle_net_refused, const void *sk, const struct sk_buff___in *skb)
+{
+    return refused(sk, skb, 0);
+}
+
+SEC("kprobe/tcp_v6_send_reset")
+int BPF_KPROBE(handle_net_refused6, const void *sk, const struct sk_buff___in *skb)
+{
+    return refused(sk, skb, 1);
+}
+
 // tcp:tcp_retransmit_synack(const struct sock *sk, const struct request_sock
 // *req) fires when a listener repeats its SYN-ACK to a client whose ACK has
 // not arrived, in a timer: `current` proves nothing. sk is the listener, the
@@ -1638,17 +1890,15 @@ int handle_synack_retransmit(__u64 *ctx)
     const struct request_sock___ptop *req = (const void *)ctx[1];
     if (!sk || !req)
         return 0;
-    __u64 skaddr = (__u64)(unsigned long)sk;
-    if (!bpf_map_lookup_elem(&sock_to_key, &skaddr)) {
-        struct listen_key lk;
-        listen_key_of(sk, &lk);
-        if (!bpf_map_lookup_elem(&listen_eps, &lk))
-            return 0;
-    }
+    if (!target_listener(sk))
+        return 0;
+    __u32 n = BPF_CORE_READ(req, num_retrans);
+    if (!n) // an attempt is late once, however often its SYN-ACK is repeated
+        count_in_port(sk, BPF_CORE_READ_BITFIELD_PROBED((const struct inet_request_sock___ptop *)(const void *)req, acked)
+                              ? IN_LATE_ANSWERED : IN_LATE);
     struct net_key k;
     if (!key_from_common(&req->__req_common, &k))
         return 0;
-    __u32 n = BPF_CORE_READ(req, num_retrans);
     emit_net_error(&k, NET_ERR_SYNACK_RETRANSMIT, n + 1, 0, NET_NS_UNKNOWN, NET_NS_UNKNOWN, 0, 0,
                    NET_EV_HANDSHAKE, 0);
     return 0;

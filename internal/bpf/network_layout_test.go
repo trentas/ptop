@@ -28,7 +28,11 @@ func TestNetworkMapsMatchTheGoLayouts(t *testing.T) {
 		{"net_stats", 4, unsafe.Sizeof(netStatsRaw{})},
 		{"peer_idle", unsafe.Sizeof(netPeerKey{}), unsafe.Sizeof(netPeerIdleRaw{})},
 		{"peer_health", unsafe.Sizeof(netHealthKey{}), unsafe.Sizeof(netPeerHealthRaw{})},
-		{"accept_ports", 4, 8},
+		{"accept_ports", 4, unsafe.Sizeof(netPortIn{})},
+		{"no_listener", unsafe.Sizeof(netRefusedKey{}), 8},
+		{"net_netns", 4, 1},
+		{"listened", unsafe.Sizeof(netNSPort{}), 1},
+		{"machine_addrs", 16, 1},
 		{"listen_eps", unsafe.Sizeof(netListenKey{}), 1},
 	} {
 		m := spec.Maps[tc.name]

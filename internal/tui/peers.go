@@ -300,11 +300,12 @@ func padLeft(s string, w int) string {
 }
 
 // acceptedLine counts the connections accepted in the window by local port, the
-// busiest port since the attach first. "" for a target that accepted none.
+// busiest port since the attach first, with what never got there where there was any
+// (#236). "" for a target that accepted none.
 func acceptedLine(first, last []collector.AcceptPort) string {
-	was := map[uint16]uint64{}
+	was := map[uint16]collector.AcceptPort{}
 	for _, p := range first {
-		was[p.Port] = p.Accepted
+		was[p.Port] = p
 	}
 	ports := append([]collector.AcceptPort(nil), last...)
 	sort.SliceStable(ports, func(i, j int) bool {
@@ -313,9 +314,27 @@ func acceptedLine(first, last []collector.AcceptPort) string {
 		}
 		return ports[i].Port < ports[j].Port
 	})
+	val := func(v *uint64) uint64 {
+		if v == nil {
+			return 0
+		}
+		return *v
+	}
 	var parts []string
 	for _, p := range ports {
-		parts = append(parts, fmt.Sprintf(":%d %s", p.Port, fmtCount(over(was[p.Port], p.Accepted))))
+		w := was[p.Port]
+		s := fmt.Sprintf(":%d %s", p.Port, fmtCount(over(w.Accepted, p.Accepted)))
+		var bad []string
+		if n := over(val(w.QueueFullSYN)+val(w.QueueFullACK), val(p.QueueFullSYN)+val(p.QueueFullACK)); n > 0 {
+			bad = append(bad, fmtCount(n)+" dropped, queue full")
+		}
+		if n := over(val(w.Late), val(p.Late)); n > 0 {
+			bad = append(bad, fmtCount(n)+" late")
+		}
+		if len(bad) > 0 {
+			s += " (" + strings.Join(bad, ", ") + ")"
+		}
+		parts = append(parts, s)
 	}
 	if len(parts) == 0 {
 		return ""
@@ -331,6 +350,9 @@ func (m Model) peersLostNote() string {
 	}
 	if n := m.NetThroughput.AcceptPortsLost; n > 0 {
 		parts = append(parts, fmt.Sprintf("%s accept%s not counted", fmtCount(n), plural(int(n))))
+	}
+	if n := m.NetThroughput.InboundLost; n > 0 {
+		parts = append(parts, fmt.Sprintf("%s failed before accept with no port kept", fmtCount(n)))
 	}
 	if s := m.connsLostNote(); s != "" {
 		parts = append(parts, s)

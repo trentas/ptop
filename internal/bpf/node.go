@@ -766,14 +766,20 @@ func (t *NodeTracer) Aggregates(done time.Duration, calls bool) (ended, open []N
 // they could not be read: a client that is not in the same namespace is then
 // NodeClientUnknown.
 func (t *NodeTracer) SetMachineAddrs(netns uint32, addrs []netip.Addr) error {
-	m := t.coll.Maps["node_addrs"]
+	return setMachineAddrs(t.coll, "node_addrs", netns, addrs)
+}
+
+// setMachineAddrs writes what refused.bpf.h's client_of asks: the map, and the
+// variables machine_netns and addrs_known.
+func setMachineAddrs(coll *ebpf.Collection, addrMap string, netns uint32, addrs []netip.Addr) error {
+	m := coll.Maps[addrMap]
 	want := map[[16]byte]bool{}
 	for _, a := range addrs {
 		if !a.IsLoopback() {
 			want[a.As16()] = true
 		}
 	}
-	err := t.coll.Variables["machine_netns"].Set(netns)
+	err := coll.Variables["machine_netns"].Set(netns)
 	var k [16]byte
 	var v uint8
 	var gone [][16]byte
@@ -795,7 +801,7 @@ func (t *NodeTracer) SetMachineAddrs(netns uint32, addrs []netip.Addr) error {
 	if addrs == nil || err != nil {
 		known = 0
 	}
-	return errors.Join(err, t.coll.Variables["addrs_known"].Set(known))
+	return errors.Join(err, coll.Variables["addrs_known"].Set(known))
 }
 
 // AggInterval is how long failures are counted together.

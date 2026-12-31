@@ -128,8 +128,8 @@ func (c *NetworkEBPFCollector) namePeers(peers []PeerHealth) {
 func (c *NetworkEBPFCollector) Caveat() string { return c.caveat }
 
 // CoverageGaps reports what the tracer attached and cannot see (#210): an
-// error event that did not attach, and the kprobe byte lane. Empty on a kernel
-// where every point it hooks is a tracepoint that attached.
+// error event that did not attach, the kprobe byte lane, and the kprobes behind
+// what never reached accept (#236), which no kernel is without.
 func (c *NetworkEBPFCollector) CoverageGaps() []string {
 	if c.tracer == nil {
 		return nil
@@ -176,7 +176,11 @@ func (c *NetworkEBPFCollector) start(t bpf.Target, pid int) error {
 	// The tables are the TARGET's — ptop may live in another network namespace,
 	// where its own /proc/net/tcp holds none of the target's sockets (#140).
 	c.resolver.ForPID(pid)
+	c.watchMachineAddrs()
 	if pid > 0 {
+		if ns, err := netnsInode(pid); err == nil {
+			_ = tracer.WatchNetns(ns)
+		}
 		c.caveat = c.bootstrapFromProc(true).caveat(pid)
 	} else {
 		c.caveat = cgroupSeedCaveat
@@ -214,6 +218,20 @@ func (c *NetworkEBPFCollector) syncListeners(listeners []netEndpoint, atAttach b
 	}
 }
 
+// watchMachineAddrs tells the program which addresses are the machine's, so that a
+// refused client at one of them is on it (#236). Those of pid 1's network
+// namespace. Unread, where a client is stays unknown.
+func (c *NetworkEBPFCollector) watchMachineAddrs() {
+	ns, err := netnsInode(1)
+	var addrs []netip.Addr
+	if err == nil {
+		if addrs, err = readLocalAddresses(1); err != nil {
+			addrs = nil
+		}
+	}
+	_ = c.tracer.SetMachineAddrs(ns, addrs)
+}
+
 // netnsInode is the inode of the target's network namespace, which the kernel
 // names a socket's namespace by (ns.inum).
 func netnsInode(pid int) (uint32, error) {
@@ -243,6 +261,7 @@ func (c *NetworkEBPFCollector) publishLoop() {
 	// neither moved a byte nor changed state — an accepted connection waiting
 	// for its first request — so fan_out counts them before they do.
 	const reseedEvery = 10 // 10 × 500ms = 5s
+	const addrsEvery = 60  // 30s: an address the machine takes in between reads as elsewhere
 	tick := 0
 	for {
 		select {
@@ -252,6 +271,9 @@ func (c *NetworkEBPFCollector) publishLoop() {
 			tick++
 			if tick%reseedEvery == 0 {
 				c.bootstrapFromProc(false)
+			}
+			if tick%addrsEvery == 0 {
+				c.watchMachineAddrs()
 			}
 			conns, tput := c.snapshot()
 			publish(c.ch, conns)
@@ -446,7 +468,13 @@ func (c *NetworkEBPFCollector) snapshot() ([]NetConn, NetThroughputSample) {
 		c.namePeers(tput.PeerHealth)
 	}
 	if raw, err := c.tracer.AcceptPorts(); err == nil {
-		tput.AcceptPorts = acceptPorts(raw)
+		tput.AcceptPorts = acceptPorts(raw, c.tracer.SeesFullQueue, c.tracer.SeesLate)
+	}
+	if n, err := c.tracer.InboundLost(); err == nil {
+		tput.InboundLost = n
+	}
+	if raw, unkept, known, err := c.tracer.NoListener(); err == nil && known {
+		tput.NoListener = noListener(raw, unkept)
 	}
 	if h, a, err := c.tracer.PeerHealthLost(); err == nil {
 		tput.PeerHealthLost, tput.AcceptPortsLost = h, a

@@ -713,8 +713,9 @@ message NetworkReport {
   repeated PeerHealthReport peer_health = 17;
   uint32 total_peer_health = 18;
   uint64 omitted_peer_opened = 19;
-  // The connections the target accepted over the window, by local port,
-  // ranked by count; the ports past the cap in omitted_accepts.
+  // What came to each of the target's local ports over the window. Ranked by what
+  // never reached accept, then by the connections accepted; the ports past the
+  // cap in omitted_accepts, omitted_queue_full and omitted_late.
   repeated AcceptPortReport accept_ports = 20;
   uint64 omitted_accepts = 21;
   // Samples and accepts the kernel had no room for over the window.
@@ -730,6 +731,17 @@ message NetworkReport {
   // count. total_window_stalls counts them uncut.
   repeated NetConn window_stalls = 24;
   uint32 total_window_stalls = 25;
+  // The packets full accept queues dropped, and the late handshakes, of the ports
+  // past accept_ports' cap; and those the kernel had no room for (#236).
+  uint64 omitted_queue_full = 26;
+  uint64 omitted_late = 27;
+  uint64 inbound_lost = 28;
+  // The connects to a port nobody listened on, over the window: NoListener's
+  // counts differenced (#236). ABSENT when not measured. Its ports are ranked by
+  // whether the target had listened on them, then by count; those past the cap are
+  // in omitted_no_listener.
+  NoListener no_listener = 29;
+  uint64 omitted_no_listener = 30;
 }
 
 // PeerHealthReport is one peer's connections over the window (#229),
@@ -762,12 +774,18 @@ message PeerHealthReport {
   uint32 total_names = 17;
 }
 
-// AcceptPortReport is the connections the target accepted on one local port
-// over the window (#229).
+// AcceptPortReport is what came to one local port over the window: AcceptPort's
+// counters differenced (#229, #236). late_completed can be more than late: a
+// handshake that was late before the window can complete in it.
 message AcceptPortReport {
   uint32 port = 1;
   uint64 accepted = 2;
   double accepted_per_s = 3;
+  optional uint64 queue_full_syn = 4;
+  optional uint64 queue_full_ack = 5;
+  optional uint64 late = 6;
+  optional uint64 late_answered = 7;
+  optional uint64 late_completed = 8;
 }
 
 // NetErrorCount is how often one kind of error happened with one peer, in one

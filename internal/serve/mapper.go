@@ -127,6 +127,8 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			AcceptPorts:        acceptPortsPB(x.AcceptPorts),
 			PeerHealthLost:     x.PeerHealthLost,
 			AcceptPortsLost:    x.AcceptPortsLost,
+			InboundLost:        x.InboundLost,
+			NoListener:         noListenerPB(x.NoListener),
 		}}
 		if x.TickNs > 0 {
 			ev.GetNetThroughput().TickNs = proto.Float64(x.TickNs)
@@ -1176,7 +1178,28 @@ func acceptPortsPB(in []collector.AcceptPort) []*pb.AcceptPort {
 	}
 	out := make([]*pb.AcceptPort, 0, len(in))
 	for _, a := range in {
-		out = append(out, &pb.AcceptPort{Port: uint32(a.Port), Accepted: a.Accepted})
+		out = append(out, &pb.AcceptPort{Port: uint32(a.Port), Accepted: a.Accepted,
+			QueueFullSyn: a.QueueFullSYN, QueueFullAck: a.QueueFullACK,
+			Late: a.Late, LateAnswered: a.LateAnswered, LateCompleted: a.LateCompleted})
+	}
+	return out
+}
+
+var refusedClients = map[string]pb.RefusedClient{
+	collector.ClientHost:   pb.RefusedClient_REFUSED_CLIENT_HOST,
+	collector.ClientItself: pb.RefusedClient_REFUSED_CLIENT_ITSELF,
+	collector.ClientOther:  pb.RefusedClient_REFUSED_CLIENT_OTHER,
+}
+
+// noListenerPB maps the connects nobody listened for (#236) onto the wire.
+func noListenerPB(in *collector.NoListener) *pb.NoListener {
+	if in == nil {
+		return nil
+	}
+	out := &pb.NoListener{Total: in.Total, Unkept: in.Unkept}
+	for _, p := range in.Ports {
+		out.Ports = append(out.Ports, &pb.NoListenerPort{Port: uint32(p.Port), Client: refusedClients[p.Client],
+			TargetListened: p.TargetListened, Count: p.Count})
 	}
 	return out
 }

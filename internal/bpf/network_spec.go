@@ -147,11 +147,28 @@ func (s NetSock) RwndRaw() uint32 {
 	return r
 }
 
-// NetAcceptPort is how many connections the target accepted on one local
-// port, cumulative since the attach (#229).
+// NetAcceptPort is what came to one of the target's local ports, cumulative
+// since the attach: the connections it accepted (#229), and what never reached
+// accept (#236): the packets a full accept queue dropped, SYNs and last ACKs,
+// and the handshakes whose SYN-ACK was repeated, those whose client's ACK had
+// come by then, and those that completed after. NetTracer.SeesFullQueue and
+// SeesLate say which of them are measured.
 type NetAcceptPort struct {
 	Port     uint16
 	Accepted uint64
+
+	FullSYN, FullACK                  uint64
+	Late, LateAnswered, LateCompleted uint64
+}
+
+// NetNoListener is the connects to one port nobody listened on, in the network
+// namespaces the target is in, cumulative since the attach (#236). Listened: the
+// target had listened on it since then.
+type NetNoListener struct {
+	Port     uint16
+	Client   NodeClient
+	Listened bool
+	Count    uint64
 }
 
 // NetListenEndpoint is a listening endpoint as /proc/<pid>/net/tcp{,6} shows

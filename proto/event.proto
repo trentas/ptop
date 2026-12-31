@@ -691,6 +691,48 @@ message NetThroughputSample {
   // CONFIG_HZ is in no file every kernel has. ABSENT until measured.
   // PeerHealth.rwnd_limited_ticks is in these ticks (#229).
   optional double tick_ns = 13;
+  // What never reached accept on a port the kernel had no room for (past 256),
+  // cumulative (#236): AcceptPort's queue_full_* and late are short by that many.
+  uint64 inbound_lost = 14;
+  // The connects to a port nobody listened on (#236). ABSENT when not measured:
+  // the /proc lane, a kernel the hooks did not attach to, or a cgroup that has
+  // neither connected nor listened yet, whose network namespace is not known.
+  NoListener no_listener = 15;
+}
+
+// NoListener is the connects the kernel refused because nobody listened on the
+// port, cumulative since the attach (#236). No socket exists for one, so nothing
+// says it was meant for the target. These are the ones that came to the network
+// namespace the target is in: a container's own, or, for a process on the
+// machine's network, the whole machine's. NoListenerPort.target_listened says
+// which ports were the target's. A connect that a firewall rejects never gets
+// there, and UDP is not counted.
+message NoListener {
+  // Every one, exact, those of a port with no row (unkept: past 1,024) included.
+  uint64 total = 1;
+  uint64 unkept = 2;
+  repeated NoListenerPort ports = 3;
+}
+
+// RefusedClient is where the client of a refused connect is, by its address.
+enum RefusedClient {
+  REFUSED_CLIENT_UNSPECIFIED = 0; // not known: the machine's addresses were not read
+  // One of the machine's own addresses, where the kubelet's probes come from. A
+  // connection the machine masquerades has it too, wherever it began.
+  REFUSED_CLIENT_HOST = 1;
+  // The target's own network namespace, where that is not the machine's.
+  REFUSED_CLIENT_ITSELF = 2;
+  REFUSED_CLIENT_OTHER = 3; // anywhere else, a container of the same machine included
+}
+
+// NoListenerPort is the refused connects to one port, from one place.
+message NoListenerPort {
+  uint32 port = 1;
+  RefusedClient client = 2;
+  // The target had listened on this port since the attach, or as it began: it
+  // closed since, or listens at another address.
+  bool target_listened = 3;
+  uint64 count = 4;
 }
 
 // PeerHealth is one peer's connections, cumulative since the attach (#229),
@@ -746,12 +788,30 @@ message PeerHealth {
   uint32 total_names = 16;
 }
 
-// AcceptPort is how many connections the target accepted on one local port,
-// cumulative since the attach (#229). Counted when the program learns a
-// socket was accepted, which is when the target first touches it.
+// AcceptPort is what came to one local port of the target's, cumulative since the
+// attach.
 message AcceptPort {
   uint32 port = 1;
+  // The connections the target accepted (#229), counted when the program learns
+  // a socket was accepted, which is when the target first touches it.
   uint64 accepted = 2;
+  // What it never got to accept (#236). Each is ABSENT when it was not measured.
+  //
+  // The packets the kernel dropped because the listener's accept queue was full:
+  // SYNs, whose clients retry them, and the last ACKs of handshakes, whose clients
+  // take themselves for connected and hear nothing. Packets, not clients: each
+  // retry is one more.
+  optional uint64 queue_full_syn = 3;
+  optional uint64 queue_full_ack = 4;
+  // The handshakes that were not over when the kernel repeated its SYN-ACK, about
+  // a second in, each counted once however long it lasts. late_answered: the
+  // client's ACK had come by then, and the queue was full or the listener waits
+  // for the first bytes (TCP_DEFER_ACCEPT). late_completed: it completed after
+  // all. late less late_completed is the ones that did not, given up or still
+  // waited for: the kernel tells nobody when it gives one up.
+  optional uint64 late = 5;
+  optional uint64 late_answered = 6;
+  optional uint64 late_completed = 7;
 }
 
 // PeerIdleHistogram is how long connections to one peer had been quiet before

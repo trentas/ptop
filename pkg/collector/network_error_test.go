@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -164,5 +165,32 @@ func TestPeerIdleNames(t *testing.T) {
 	}
 	if peerIdle(nil) != nil {
 		t.Error("no peer is no list")
+	}
+}
+
+// What the hooks did not attach for is nil, never 0 (#236).
+func TestAcceptPortsMeasured(t *testing.T) {
+	raw := []bpf.NetAcceptPort{{Port: 81, Accepted: 1}, {Port: 80, Accepted: 2, FullSYN: 3, FullACK: 4, Late: 5, LateAnswered: 6, LateCompleted: 7}}
+	got := acceptPorts(raw, true, true)
+	if got[0].Port != 80 || *got[0].QueueFullSYN != 3 || *got[0].QueueFullACK != 4 || *got[0].Late != 5 || *got[0].LateAnswered != 6 || *got[0].LateCompleted != 7 || *got[1].Late != 0 {
+		t.Errorf("all measured: %+v", got)
+	}
+	if p := acceptPorts(raw, false, true)[0]; p.QueueFullSYN != nil || p.QueueFullACK != nil || p.Late == nil || p.LateCompleted != nil {
+		t.Errorf("with no kprobe, whether one completed is not seen: %+v", p)
+	}
+	if p := acceptPorts(raw, true, false)[0]; p.QueueFullSYN == nil || p.Late != nil || p.LateCompleted != nil {
+		t.Errorf("with no tracepoint: %+v", p)
+	}
+}
+
+func TestNoListener(t *testing.T) {
+	got := noListener([]bpf.NetNoListener{
+		{Port: 81, Client: bpf.NodeClientNode, Listened: true, Count: 1},
+		{Port: 80, Client: bpf.NodeClientOther, Count: 5},
+		{Port: 80, Client: bpf.NodeClientItself, Count: 1},
+		{Port: 82, Client: bpf.NodeClientUnknown, Count: 1}}, 3)
+	want := []NoListenerPort{{80, ClientOther, false, 5}, {80, ClientItself, false, 1}, {81, ClientHost, true, 1}, {82, "", false, 1}}
+	if got.Total != 11 || got.Unkept != 3 || !slices.Equal(got.Ports, want) {
+		t.Errorf("got %+v, want 11, 3 with no row, %v", got, want)
 	}
 }

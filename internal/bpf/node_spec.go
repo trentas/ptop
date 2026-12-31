@@ -331,7 +331,7 @@ const (
 	NodeRefusedAnOpen
 )
 
-// NodeClient is where a client is. Mirrors FROM_* in node.bpf.c.
+// NodeClient is where a client is. Mirrors FROM_* in refused.bpf.h.
 type NodeClient uint32
 
 const (

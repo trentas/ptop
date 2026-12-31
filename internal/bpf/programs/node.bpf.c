@@ -38,6 +38,7 @@
 #include <bpf/bpf_core_read.h>
 #include <bpf/bpf_endian.h>
 #include "nodecost.bpf.h"
+#include "refused.bpf.h"
 
 char LICENSE[] SEC("license") = "GPL";
 
@@ -638,7 +639,6 @@ struct {
 } node_ports SEC(".maps");
 
 // The machine's own addresses, an IPv4 one mapped into IPv6, without loopback's.
-struct addr { __u8 b[16]; };
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __uint(max_entries, 16384);
@@ -649,62 +649,16 @@ struct {
 volatile __u32 addrs_known;   // node_addrs has all of them
 volatile __u32 machine_netns; // the inode
 
-#define FROM_UNKNOWN 0
-#define FROM_NODE    1
-#define FROM_ITSELF  2
-#define FROM_OTHER   3
-
-struct net___node { struct { unsigned int inum; } ns; } __attribute__((preserve_access_index));
-struct possible_net_t___node { struct net___node *net; } __attribute__((preserve_access_index));
-struct net_device___node { struct possible_net_t___node nd_net; } __attribute__((preserve_access_index));
-struct sk_buff___in {
-    struct net_device___node *dev;
-    unsigned char *head;
-    __u16 transport_header;
-    __u16 network_header;
-} __attribute__((preserve_access_index));
-
-static __always_inline __u32 client_of(const struct addr *from, const struct addr *to, __u32 netns)
-{
-    const __u32 *f = (const void *)from, *t = (const void *)to;
-    int v4 = !f[0] && !f[1] && f[2] == bpf_htonl(0xffff);
-    int own = v4 ? from->b[12] == 127 : !f[0] && !f[1] && !f[2] && f[3] == bpf_htonl(1);
-    if (own || (f[0] == t[0] && f[1] == t[1] && f[2] == t[2] && f[3] == t[3]))
-        return machine_netns && netns == machine_netns ? FROM_NODE : FROM_ITSELF;
-    if (bpf_map_lookup_elem(&node_addrs, from))
-        return FROM_NODE;
-    return addrs_known ? FROM_OTHER : FROM_UNKNOWN;
-}
-
-// tcp_v4_send_reset and tcp_v6_send_reset answer what no socket takes. The
-// tracepoint in them says nothing of one without a socket before 6.10. Of those, a
-// SYN is a connect: the rest are pieces of connections that are gone.
 static __always_inline int refused(const void *sk, const struct sk_buff___in *skb, int v6)
 {
     if (sk)
         return 0;
-    unsigned char *head = BPF_CORE_READ(skb, head);
-    unsigned char tcp[14];
-    if (bpf_probe_read_kernel(tcp, sizeof(tcp), head + BPF_CORE_READ(skb, transport_header)) ||
-        (tcp[13] & 0x16) != 0x02) // SYN, without RST or ACK
-        return 0;
     struct addr ends[2] = {}; // from, to
-    unsigned char *ip = head + BPF_CORE_READ(skb, network_header);
-    if (v6) {
-        if (bpf_probe_read_kernel(ends, sizeof(ends), ip + 8))
-            return 0;
-    } else {
-        __u32 v4[2];
-        if (bpf_probe_read_kernel(v4, sizeof(v4), ip + 12))
-            return 0;
-        *(__u32 *)&ends[0].b[8] = *(__u32 *)&ends[1].b[8] = bpf_htonl(0xffff);
-        *(__u32 *)&ends[0].b[12] = v4[0];
-        *(__u32 *)&ends[1].b[12] = v4[1];
-    }
     struct agg_key k = {.kind = NODE_NO_LISTENER};
-    k.a = BPF_CORE_READ(skb, dev, nd_net.net, ns.inum);
-    k.b = client_of(&ends[0], &ends[1], k.a);
-    k.port = (__u32)tcp[2] << 8 | tcp[3];
+    if (!refused_syn(skb, v6, ends, &k.port))
+        return 0;
+    k.a = refused_netns(skb);
+    k.b = client_of(&ends[0], &ends[1], k.a, &node_addrs, addrs_known, machine_netns);
     if (!count_in(&node_ports, &k)) {
         k.port = 0;
         count(&k);

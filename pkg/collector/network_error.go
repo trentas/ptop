@@ -156,16 +156,56 @@ func peerHealth(raw []bpf.NetPeerHealth) []PeerHealth {
 	return out
 }
 
-// acceptPorts converts the tracer's accept counts (#229), by port.
-func acceptPorts(raw []bpf.NetAcceptPort) []AcceptPort {
+// acceptPorts converts the tracer's counts by local port (#229, #236). full and
+// late say which of what never reached accept is measured.
+func acceptPorts(raw []bpf.NetAcceptPort, full, late bool) []AcceptPort {
 	if len(raw) == 0 {
 		return nil
 	}
 	out := make([]AcceptPort, 0, len(raw))
 	for _, r := range raw {
-		out = append(out, AcceptPort{Port: r.Port, Accepted: r.Accepted})
+		p := AcceptPort{Port: r.Port, Accepted: r.Accepted}
+		if full {
+			p.QueueFullSYN, p.QueueFullACK = &r.FullSYN, &r.FullACK
+		}
+		if late {
+			p.Late, p.LateAnswered = &r.Late, &r.LateAnswered
+			if full { // seen where a full queue is
+				p.LateCompleted = &r.LateCompleted
+			}
+		}
+		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
+	return out
+}
+
+// noListener converts the tracer's refused connects (#236), the most first.
+func noListener(raw []bpf.NetNoListener, unkept uint64) *NoListener {
+	out := &NoListener{Total: unkept, Unkept: unkept}
+	for _, r := range raw {
+		p := NoListenerPort{Port: r.Port, TargetListened: r.Listened, Count: r.Count}
+		switch r.Client {
+		case bpf.NodeClientNode:
+			p.Client = ClientHost
+		case bpf.NodeClientItself:
+			p.Client = ClientItself
+		case bpf.NodeClientOther:
+			p.Client = ClientOther
+		}
+		out.Total += r.Count
+		out.Ports = append(out.Ports, p)
+	}
+	sort.Slice(out.Ports, func(i, j int) bool {
+		a, b := out.Ports[i], out.Ports[j]
+		if a.Count != b.Count {
+			return a.Count > b.Count
+		}
+		if a.Port != b.Port {
+			return a.Port < b.Port
+		}
+		return a.Client < b.Client
+	})
 	return out
 }
 

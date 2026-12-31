@@ -39,7 +39,8 @@ func (r seedReport) caveat(pid int) string {
 // cgroupSeedCaveat is the same gap in cgroup scope, where it is structural: the
 // bootstrap needs a pid, and a subtree has none (#94).
 const cgroupSeedCaveat = "cgroup scope: connections opened before the capture are not seeded (that needs a pid). " +
-	seedConsequence
+	seedConsequence + " A listener older than the capture is not known to be the target's either: " +
+	"nothing that fails before accept is counted for it."
 
 const seedConsequence = "They appear only once they move a byte or change state, so fan_out and peers " +
 	"undercount a process that talks over persistent connections."
