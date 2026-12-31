@@ -73,12 +73,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -195,12 +197,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -317,12 +321,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -439,12 +445,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -561,12 +569,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -683,12 +693,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -805,12 +817,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -927,12 +941,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole

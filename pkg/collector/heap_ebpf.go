@@ -621,9 +621,8 @@ func (c *HeapEBPFCollector) ProbeCost() (bpf.ProbeCostCounters, error) {
 	return c.tracer.Cost()
 }
 
-// goBodyProbe reports whether the probe is past a Go function's stack check,
-// where its trap costs otherwise (bpf.CalibrateUprobeTraps).
-func (c *HeapEBPFCollector) goBodyProbe() bool { return c.goTracer.PastStackCheck() }
+// cheapTrap: past a Go function's stack check, the probe is on a push.
+func (c *HeapEBPFCollector) cheapTrap() bool { return c.goTracer.PastStackCheck() }
 
 // UprobeAttach is the path the probe's uprobes took (#218), read at Start.
 func (c *HeapEBPFCollector) UprobeAttach() string { return c.attach }

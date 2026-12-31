@@ -105,6 +105,13 @@ var probeCases = []probeCase{
 			return p.Kind == collector.DBPostgreSQL && p.DetectedBy == collector.DBDetectedByProtocol && p.Exchanges > 0 && p.AnswerSumNs > 0
 		})
 	}},
+	{"db", collector.SubsystemDB, "c", func(c *collector.SetConfig) { c.DB = true }, func(v any) bool {
+		d, _ := v.(collector.DBStatements)
+		return any1(d.Statements, func(s collector.DBStatement) bool {
+			return s.Template == "select planted from matrix where email = ?" && s.Calls > 0 && s.SumNs >= s.Calls*uint64(5*time.Millisecond) &&
+				(d.WaitsOff || any1(s.Waits, func(w collector.DBStatementWait) bool { return w.Name == "Lock" && w.ByServer }))
+		})
+	}},
 	{"tlsmeta", collector.SubsystemTLSMeta, "go", nil, func(v any) bool {
 		h, _ := v.(collector.TLSHandshakes)
 		return any1(h.Rows, func(r collector.TLSHandshakeRow) bool {

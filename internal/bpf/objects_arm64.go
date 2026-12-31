@@ -116,5 +116,8 @@ var cpudemandBPFObj []byte
 //go:embed programs/obj/arm64/drops.bpf.o
 var dropsBPFObj []byte
 
+//go:embed programs/obj/arm64/db.bpf.o
+var dbBPFObj []byte
+
 //go:embed programs/obj/arm64/dbclient.bpf.o
 var dbClientBPFObj []byte

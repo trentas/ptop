@@ -159,6 +159,9 @@ sudo ./bin/ptop --pid <PID> --for 30s --tls-classify
 # Say what a database server is, where its first bytes or its port do not (repeat it)
 sudo ./bin/ptop --pid <PID> --for 30s --db-peer 10.0.0.5:6432=postgres --db-peer :6379=redis
 
+# Which statements a PostgreSQL or MySQL server spends its time in, and what they wait on; no literal leaves
+sudo ./bin/ptop --pid <POSTMASTER> --for 30s --enable db
+
 # Heap probe: drop it entirely, or make it exact instead of sampled (see below)
 sudo ./bin/ptop --pid <PID> --disable heap
 sudo ./bin/ptop --pid <PID> --heap-sample-bytes 0
@@ -613,6 +616,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, and of an answer to A or AAAA its records, for the names of connections (#217). Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
 - `drops.bpf.c` — the target's packets that the kernel threw away, and why (#232): `skb:kfree_skb`, with the target's ports and connections learned as it opens them
 - `dbclient.bpf.c` — how long each PostgreSQL and MySQL server the target asks takes to answer (#230): the protocol from the first bytes of a connection, compared in the kernel and never copied out; `tcp_sendmsg`, `tcp:tcp_rcv_space_adjust` and the socket's state
+- `db.bpf.c` — the statements a PostgreSQL (15 to 18) or MySQL (8.0, 8.4) server runs (#213, off by default, `--enable db`): uprobes on functions every packaged server exports, and what each statement waited on at `sched_switch`. ptop keeps a template with no literal in it. An unknown version is `unsupported`
 - `resolver.bpf.c` — what the target asks its resolver for (#217): `getaddrinfo` of the libc mapped into it, glibc or musl, and the entry of Go's dialer (`net.(*sysDialer).dialSingle`), by uprobes. The names that never go over port 53 (`/etc/hosts`, DNS over TLS, nscd, systemd-resolved) come from here. Pid mode only
 - `futex.bpf.c` — wait/wake → lock graph; `signal:signal_deliver` settles a wait a signal stopped (#164)
 - `memory.bpf.c` — mmap/munmap/brk counters, on `raw_syscalls` (#264). Page faults come from `/proc` (#205)
@@ -710,6 +714,16 @@ Measured
 0.12% of a core at 1,000 queries a second, and 2-3% fewer queries from a client
 that makes 100,000 a second. `--disable dbclient` drops it.
 
+**The db probe (#213) costs per statement of the server,** and is off until
+`--enable db`. Measured
+([`2026-12-31-x86_64-db-cost.txt`](bench/results/2026-12-31-x86_64-db-cost.txt)):
+3-4µs a statement. `pgbench -S`, 200,000 statements of 20µs a second, runs 14-16%
+fewer; TPC-B no fewer that could be told, at 4-6% of the server's CPU.
+It has a budget of its own, 3% of the server's CPU: over it, it first gives up
+what the statements waited on (`partial`), and then stops (`disabled`).
+A busy server is over it within seconds: `--overhead-budget 10` lets TPC-B be
+followed whole, and 0 lifts the limit.
+
 **The tlsmeta probe (#215) costs per handshake, and little per connection.**
 Measured
 ([`2026-12-25-aarch64-tlsmeta-cost.txt`](bench/results/2026-12-25-aarch64-tlsmeta-cost.txt)):
@@ -780,14 +794,15 @@ ptop --pid <PID> --disable heap
 The table above is the expectation before the capture. The estimate is what
 the capture itself is costing.
 
-**`--overhead-budget <pct>` acts on it**, and is off unless you ask for it.
+**`--overhead-budget <pct>` acts on it**, and is off unless you ask for it,
+but for the db probe, which has 3% by default.
 - **The unit** is the estimate as a share of the target's CPU in the window,
   probe time included (`target_share_pct` on the estimate, 0–100). It is not
   quite the table's overhead: a share `s` is an overhead of `s/(1−s)`, so 5% is
   ~5.3% and 50% is +100%. The overhead has no value once the probe is most of
   what the target does, and that is the case a budget is for.
 - **When it acts:** once the estimate stays above the budget for three windows
-  in a row, ptop detaches the heap probe. Sampling does not remove the uprobe
+  in a row, ptop detaches the probe (db's in two steps, above). Sampling does not remove the uprobe
   trap, so detaching is the only remedy.
 - **How it says so:**
   - **Mid-stream:** a `probe_change` event, in the heap's category, carries
@@ -1223,6 +1238,7 @@ envelope):
 | `NETWORK` | `Dns` | the DNS queries sent, by resolver, type and what became of each: answered, no data, no such name, SERVFAIL, REFUSED, truncated, timed out (5s), or failed at the socket, with a latency histogram; the names that failed, by kind; the queries sent again and how long after; a search list's misses told from failures; what is not observed (DNS over TLS); the names asked for, and per registered domain the new ones, their length and entropy (#217). Never an address that was answered (cumulative, every second) (#237) |
 | `NETWORK` | `PacketDrops` | the target's TCP and UDP packets that the kernel threw away, by its own reason (`netfilter_drop`, `no_socket`, `socket_rcvbuff`), the function that did it, sent or received, and the other ends that had the most; those let go of with no cause given are apart (`freed`), and so are those of nobody known in its network namespace (`UNATTRIBUTED`). From Linux 5.17 (cumulative, every second) (#232) |
 | `NETWORK` | `DbClients` | each database server the target is a client of (PostgreSQL and MySQL by their protocol, with TLS too; others with `--db-peer`), and how that is known: the exchanges, how long until each answer came and how long it then lay unread, each a histogram; the round trip; those that wait now; whether several requests were out at once. Never a query (cumulative, every second) (#230) |
+| `NETWORK` | `DbStatements` | the statements a PostgreSQL or MySQL server ran, by template (its literals taken out, and a fingerprint): the calls, their time as a histogram, what they waited on by the server's own name for it or the kernel's, and the time preempted; what was prepared and not run, or has no text. Never a literal (`--enable db`, cumulative, every second) (#213) |
 | `NETWORK` | `Resolver` | what the target asked its resolver for, whatever answered: the calls to `getaddrinfo` (glibc, musl), the time in them and their failures by code (`EAI_NONAME`…); the names a Go program dialled; the names, most asked first. Never an address that was given (cumulative, every second, pid mode) (#217) |
 | `IO` | `FSEvent` | filesystem semantics: permission denials, deletes, renames (real paths) |
 | `IO` | `ConfigReads` | the target's ConfigMap, Secret and projected volumes, found from its mount table: each key's opens since the attach, the kubelet's replacements of each volume (seen by polling `..data`, so placed in an interval), and per key whether its last open got the current payload, told by the inode; sub-path mounts flagged, never a file's content (a snapshot, every second, pid mode) (#245) |

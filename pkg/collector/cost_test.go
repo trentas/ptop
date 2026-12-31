@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -17,8 +18,7 @@ func (f *fakeCostSource) ProbeCost() (bpf.ProbeCostCounters, error) { return f.c
 func TestCostEstimate(t *testing.T) {
 	src := &fakeCostSource{}
 	c := NewCostCollector(map[string]CostSource{"heap": src})
-	c.trap = bpf.UprobeTrapCost{EntryNs: 500, ReturnNs: 150}
-	c.calibration = "test"
+	c.traps = map[bool]trapPrice{false: {cost: bpf.UprobeTrapCost{EntryNs: 500, ReturnNs: 150}, basis: "test"}}
 
 	t0 := time.Unix(100, 0)
 	first, _ := c.sample(t0)
@@ -65,11 +65,11 @@ func TestOverheadBudgetDetachesAfterThreeWindows(t *testing.T) {
 	src := &fakeCostSource{}
 	var target time.Duration
 	var detached []string
-	c := NewCostCollector(map[string]CostSource{"heap": src}).WithBudget(10, func(name, reason string) error {
+	c := NewCostCollector(map[string]CostSource{"heap": src}).WithBudget(10, func(name, reason string) (ProbeStatus, error) {
 		detached = append(detached, name+": "+reason)
-		return nil
+		return ProbeStatus{Name: name, State: ProbeDisabled}, nil
 	})
-	c.trap = bpf.UprobeTrapCost{EntryNs: 500}
+	c.traps = map[bool]trapPrice{false: {cost: bpf.UprobeTrapCost{EntryNs: 500}}}
 	c.targetCPU = func() (time.Duration, bool) { return target, true }
 
 	t0 := time.Unix(100, 0)
@@ -108,11 +108,11 @@ func TestOverheadBudgetDetachesAfterThreeWindows(t *testing.T) {
 // counts toward the budget.
 func TestTargetShareUnknownDoesNotCount(t *testing.T) {
 	src := &fakeCostSource{}
-	c := NewCostCollector(map[string]CostSource{"heap": src}).WithBudget(1, func(string, string) error {
+	c := NewCostCollector(map[string]CostSource{"heap": src}).WithBudget(1, func(string, string) (ProbeStatus, error) {
 		t.Fatal("detached on an unknown overhead")
-		return nil
+		return ProbeStatus{}, nil
 	})
-	c.trap = bpf.UprobeTrapCost{EntryNs: 500}
+	c.traps = map[bool]trapPrice{false: {cost: bpf.UprobeTrapCost{EntryNs: 500}}}
 	var target time.Duration
 	c.targetCPU = func() (time.Duration, bool) { return target, true }
 	c.sample(time.Unix(100, 0))
@@ -132,11 +132,11 @@ func TestTargetShareUnknownDoesNotCount(t *testing.T) {
 func TestTargetShareCapsAtTheTop(t *testing.T) {
 	src := &fakeCostSource{}
 	detached := 0
-	c := NewCostCollector(map[string]CostSource{"heap": src}).WithBudget(5, func(string, string) error {
+	c := NewCostCollector(map[string]CostSource{"heap": src}).WithBudget(5, func(string, string) (ProbeStatus, error) {
 		detached++
-		return nil
+		return ProbeStatus{State: ProbeDisabled}, nil
 	})
-	c.trap = bpf.UprobeTrapCost{EntryNs: 700}
+	c.traps = map[bool]trapPrice{false: {cost: bpf.UprobeTrapCost{EntryNs: 700}}}
 	var target time.Duration
 	c.targetCPU = func() (time.Duration, bool) { return target, true }
 	c.sample(time.Unix(100, 0))
@@ -186,5 +186,57 @@ func TestCostCarriesTrampolines(t *testing.T) {
 	known = true
 	if got, _ := c.sample(time.Unix(101, 0)); got.Trampolines == nil || got.Trampolines.Count != 9 {
 		t.Errorf("trampolines = %+v, want 9", got.Trampolines)
+	}
+}
+
+// A probe that can go on with less (#213): over its own budget it does, says partial, and is
+// weighed on; over it again, it is gone. Its share is of the CPU of what it runs in.
+func TestOverheadBudgetInTwoSteps(t *testing.T) {
+	src := &fakeServerSource{}
+	states := []ProbeState{ProbePartial, ProbeDisabled}
+	c := NewCostCollector(map[string]CostSource{"db": src}).WithBudget(0, func(name, _ string) (ProbeStatus, error) {
+		st := ProbeStatus{Name: name, State: states[0]}
+		states = states[1:]
+		return st, nil
+	})
+	c.budgets = map[string]float64{"db": 3}
+	c.traps = map[bool]trapPrice{false: {cost: bpf.UprobeTrapCost{EntryNs: 500}}}
+	c.targetCPU = func() (time.Duration, bool) { return 0, true } // the postmaster's own: it does nothing
+	c.sample(time.Unix(100, 0))
+	var got []string
+	for i := 1; i <= 8; i++ {
+		src.c.Entries += 100_000 // 50ms, of a second
+		src.cpu += time.Second
+		_, ch := c.sample(time.Unix(100+int64(i), 0))
+		for _, x := range ch {
+			got = append(got, fmt.Sprintf("%d %s", i, x.Status.State))
+		}
+	}
+	if want := "[3 partial 6 disabled]"; fmt.Sprint(got) != want {
+		t.Errorf("changes %v, want %s", got, want)
+	}
+}
+
+type fakeServerSource struct {
+	fakeCostSource
+	cpu time.Duration
+}
+
+func (f *fakeServerSource) TargetCPU() (time.Duration, bool) { return f.cpu, true }
+
+type cheapSource struct{ CostSource }
+
+func (cheapSource) cheapTrap() bool { return true }
+
+// Two probes on different instructions are each priced at their own trap.
+func TestCostPricesEachTrap(t *testing.T) {
+	c := NewCostCollector(nil)
+	c.sources = map[string]CostSource{"db": cheapSource{}, "heap": nil}
+	c.traps = map[bool]trapPrice{false: {cost: bpf.UprobeTrapCost{EntryNs: 900}, basis: "stepped"}, true: {cost: bpf.UprobeTrapCost{EntryNs: 300}, basis: "push"}}
+	for name, want := range map[string]float64{"db": 300, "heap": 900} {
+		p := c.estimate(name, bpf.ProbeCostCounters{}, bpf.ProbeCostCounters{Entries: 1000}, time.Second)
+		if p.TrapEntryNs != want || p.EstimatePct != want*1000/1e9*100 {
+			t.Errorf("%s: %+v, want a trap of %vns", name, p, want)
+		}
 	}
 }

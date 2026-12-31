@@ -143,6 +143,11 @@ through.
   the heap collector and records the transition in the probe set.
   `probeLog.transition` is the one way out of `active`; `set` keeps the first
   active status.
+- **A probe can have its own budget, target and first step.** `db` (#213) has 3% with no flag,
+  against the CPU of the processes that run the statements (`ownTarget`), and gives up what it can
+  do without before it stops (`ShedWaits`: `partial`). See `db.md`.
+- **Each probe is priced at its own trap.** With `heap` on libc and `db` on a push, one calibration
+  for both would misprice one of them (`cheapTrap`).
 - **The `ProbeChange` event:**
   - it reaches the wire as `Event.probe_change`, in the probe's own category, so
     it travels in order with the events it explains;

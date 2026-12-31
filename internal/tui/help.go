@@ -196,6 +196,7 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		statusRowProbe("drops", collector.SubsystemDrops, m.dropsSource,
 			"needs eBPF (skb:kfree_skb with a reason, Linux 5.17)"),
 		// How long its databases take to answer (#230): as the packets. eBPF-only.
+		statusRowProbe("db", collector.SubsystemDB, m.dbSource, "off by default: --enable db, on a PostgreSQL or MySQL server"),
 		statusRowProbe("dbclient", collector.SubsystemDBClient, m.dbClientSource,
 			"needs eBPF (a kprobe on tcp_sendmsg, BTF)"),
 		// The names asked of the resolver (#217), F8: eBPF-only.

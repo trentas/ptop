@@ -116,6 +116,9 @@ message CaptureReport {
   // The CPU the target's cgroup used in each enforcement period of the window (#223).
   // Absent when the cpudemand probe did not run.
   CpuDemandReport cpu_demand = 34;
+  // The statements the target, a database server, ran in the window, by template (#213).
+  // Absent when the db probe did not run: it is off without --enable db.
+  DbStatementsReport db_statements = 35;
 }
 
 // CpuDemandReport is the last epoch's periods in the window, as CpuDemand has them.
@@ -462,6 +465,16 @@ message PacketDropsReport {
   PacketDrops drops = 3;
   // Readings whose peers the collector had already cut. While 0, every peer's count is
   // exact.
+  uint32 truncated_readings = 4;
+}
+
+// DbStatementsReport is the window's statements (#213): the last reading less the first.
+message DbStatementsReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  // Every count as DbStatements has it, over the span. max_ns is since the attach.
+  DbStatements statements = 3;
+  // Readings that listed only a part of the templates. While 0, every count is exact.
   uint32 truncated_readings = 4;
 }
 

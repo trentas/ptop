@@ -192,6 +192,7 @@ message Event {
     TlsHandshakes tls_handshakes = 49; // #215 — how the target negotiated TLS, by peer and by what was agreed, cumulative, every second; never a byte of a record
     PacketDrops packet_drops = 51; // #232 — the target's packets that the kernel threw away, and why, cumulative, every second
     DbClients db_clients = 52; // #230 — the databases the target is a client of, and how long each takes to answer, cumulative, every second; never a byte of a query
+    DbStatements db_statements = 54; // #213 — the statements the target, a database server, runs, by template, cumulative, every second; never a literal of one
     CpuDemand cpu_demand = 53; // #223 — the CPU the target's cgroup used in each enforcement period, cumulative, every second
     TlsVerification tls_verification = 50; // #215 — whether its TLS clients verify the certificate, cumulative, every second
   }
@@ -3131,6 +3132,80 @@ message DbClients {
   uint64 omitted_exchanges = 3; // of the servers not listed
   uint64 lost_connections = 4; // there was no room for them: in no count
   uint64 skipped_runs = 5; // of the probe's programs, by the kernel
+}
+
+// DbStatements is the statements the target ran, a database server itself, by template,
+// cumulative since the attach (#213). --enable db. No literal of a statement is in it: what
+// ptop cannot tell from one is a "?" too.
+message DbStatements {
+  string engine = 1; // "postgresql", "mysql"
+  string version = 2; // "17.12", "8.0.44"
+  // The target is a PostgreSQL postmaster, and the statements are of its children: the
+  // capture's other axes are the postmaster's own.
+  bool child_processes = 3;
+  // What the statements wait on is no longer seen, by the overhead budget. Those before
+  // have it, and DbStatementWaits.calls says how many they are.
+  bool waits_off = 4;
+  repeated DbStatement statements = 5; // the most time first
+  uint32 total_statements = 6; // templates
+  uint64 omitted_calls = 7; // of the templates not listed
+  uint64 omitted_ns = 8;
+  // In no count above: statements of a template past the 5000 that ptop keeps; and those
+  // whose text was not seen, a MySQL statement prepared before the capture or a lost record.
+  uint64 overflow_calls = 9;
+  uint64 unnamed_calls = 10;
+  uint64 unnamed_ns = 11;
+  // Prepared or bound and not run by then, or refused before they ran.
+  uint64 not_run = 12;
+  // Their process or thread ended in the middle of them.
+  uint64 unfinished = 13;
+  uint64 ring_lost = 14; // records: each is a statement with no text, or in no count
+  uint64 threads_full = 15; // statements of a thread there was no room for
+  uint64 skipped_runs = 16; // of the probe's programs, by the kernel
+}
+
+// DbStatement is one template. A call is one run of a client's query message, whatever
+// number of statements it has, or one execution of a prepared one. Its time is from the
+// message to the end of the answer, with a commit that ends with it, and without the time
+// the server then waited for the client to send.
+message DbStatement {
+  string fingerprint = 1; // 16 hex digits, of the whole template: the same in every capture
+  string template = 2; // 512 bytes at most; " …" at its end: it goes on
+  // The statement was over 4096 bytes, or its literals could be read in two ways: the
+  // fingerprint is of its start.
+  bool text_cut = 3;
+  uint64 calls = 4;
+  uint64 sum_ns = 5;
+  uint64 max_ns = 6;
+  // 32 buckets: i counts [2^i, 2^(i+1)) µs, 0 those under 1 too, and the last all above.
+  repeated uint64 latency = 7;
+  DbStatementWaits waits = 8; // absent: no call's were seen
+}
+
+// DbStatementWaits is what the calls waited on. The rest of sum_ns is on the CPU. The
+// work of a parallel query's workers is in none of it.
+message DbStatementWaits {
+  uint64 calls = 1; // of DbStatement.calls, those it is of
+  uint64 sum_ns = 2; // their time
+  uint64 runq_ns = 3; // preempted: another ran in their place
+  repeated DbStatementWait waits = 4; // the most time first
+  uint64 unclassed_waits = 5; // of a call's ninth kind and after: their time reads as CPU
+}
+
+// DbWaitSource is whose word a wait's name is.
+enum DbWaitSource {
+  DB_WAIT_SOURCE_UNSPECIFIED = 0;
+  // The server's: PostgreSQL's class of wait event, as pg_stat_activity has it, and
+  // "ClientWrite".
+  DB_WAIT_SOURCE_SERVER = 1;
+  DB_WAIT_SOURCE_KERNEL = 2; // the system call it slept in, by OffCpuReason's names
+}
+
+message DbStatementWait {
+  string name = 1; // "Lock", "LWLock", "IO"; "lock", "disk"
+  DbWaitSource source = 2;
+  uint64 count = 3;
+  uint64 ns = 4; // until the thread ran again
 }
 
 // DbDetectedBy is what told that a server is a database, the surest first.

@@ -357,6 +357,10 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
 		ev.Payload = &pb.Event_PacketDrops{PacketDrops: toPacketDrops(x)}
+	case collector.DBStatements:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_NETWORK
+		ev.Payload = &pb.Event_DbStatements{DbStatements: toDBStatements(x)}
 	case collector.DBClients:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
@@ -738,6 +742,27 @@ func toPacketDrops(x collector.PacketDrops) *pb.PacketDrops {
 				Count: p.Count, Estimated: inPart(p.Count, p.Estimated)})
 		}
 		out.Rows = append(out.Rows, row)
+	}
+	return out
+}
+
+func toDBStatements(x collector.DBStatements) *pb.DbStatements {
+	out := &pb.DbStatements{Engine: x.Engine, Version: x.Version, ChildProcesses: x.Children, WaitsOff: x.WaitsOff, TotalStatements: uint32(x.Total),
+		OmittedCalls: x.OmittedCalls, OmittedNs: x.OmittedNs, OverflowCalls: x.OverflowCalls, UnnamedCalls: x.UnnamedCalls, UnnamedNs: x.UnnamedNs,
+		NotRun: x.NotRun, Unfinished: x.Unfinished, RingLost: x.RingLost, ThreadsFull: x.ThreadsFull, SkippedRuns: x.SkippedRuns}
+	for _, s := range x.Statements {
+		p := &pb.DbStatement{Fingerprint: s.Fingerprint, Template: s.Template, TextCut: s.Cut, Calls: s.Calls, SumNs: s.SumNs, MaxNs: s.MaxNs, Latency: s.Latency[:]}
+		if s.WaitsKnown > 0 {
+			p.Waits = &pb.DbStatementWaits{Calls: s.WaitsKnown, SumNs: s.WaitsSumNs, RunqNs: s.RunqNs, UnclassedWaits: s.WaitsLost}
+			for _, w := range s.Waits {
+				by := pb.DbWaitSource_DB_WAIT_SOURCE_KERNEL
+				if w.ByServer {
+					by = pb.DbWaitSource_DB_WAIT_SOURCE_SERVER
+				}
+				p.Waits.Waits = append(p.Waits.Waits, &pb.DbStatementWait{Name: w.Name, Source: by, Count: w.Count, Ns: w.Ns})
+			}
+		}
+		out.Statements = append(out.Statements, p)
 	}
 	return out
 }

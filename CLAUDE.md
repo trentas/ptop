@@ -26,6 +26,7 @@ simplifications were tried and gave silently wrong numbers.
 | Threads, off-CPU, `waits` (hangs, deadlocks, pending sockets) | `threads-and-waits.md` |
 | io probe, file naming, `configread` | `io.md` |
 | Socket ownership, origin, failures, peers, databases, zero windows, dropped packets | `network.md` |
+| The statements a database server runs (`--enable db`) | `db.md` |
 | `dns`, `resolver`, the names of connections | `dns-and-names.md` |
 | `--tls-classify`, `tlsmeta`, `tlsverify` | `tls.md` |
 | Exits, signals, grace window, OOM | `lifecycle.md` |

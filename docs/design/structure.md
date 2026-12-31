@@ -70,6 +70,7 @@ ptop/
 │   │   │   ├── refused.bpf.h      a connect to a port nobody listens on, read off the refused SYN: network and node (#236)
 │   │   │   ├── drop.bpf.h         a dropped packet's kind, addresses and sampling: drops and nodedrop (#232)
 │   │   │   ├── dbclient.bpf.c     a database's answers: the first bytes of a connection, a send, a read, a close (#230)
+│   │   │   ├── db.bpf.c           the statements a database server runs: uprobes on PostgreSQL's and MySQL's functions, and the waits at sched_switch (#213)
 │   │   │   ├── drops.bpf.c        the target's dropped packets: its ports and connections as it opens them, and tp_btf on kfree_skb (#232)
 │   │   │   ├── nodedrop.bpf.c     node mode's dropped packets, by reason, place and owner; tp_btf on kfree_skb (#232)
 │   │   │   ├── syscallerr.bpf.h   which calls act on an fd, and which returns are failures: syscalls and nodesyscall (#242)
@@ -151,6 +152,8 @@ ptop/
 │   │   ├── nodedisk_spec.go       the counts' key and names (build-tag-free)
 │   │   ├── dbclient.go            the databases the target asks: the tick measured, the rows read (#230)
 │   │   ├── dbclient_spec.go       its keys, kinds and ports (build-tag-free)
+│   │   ├── db.go                  the statements of a database server: finds it, attaches, counts (#213)
+│   │   ├── db_spec.go             which server and version, where its functions are, the records (build-tag-free)
 │   │   ├── drops.go               the target's dropped packets: seeded from /proc, read as rows (#232)
 │   │   ├── drops_spec.go          its keys (build-tag-free)
 │   │   ├── nodedrop.go            its dropped packets: a collection of its own, read in batches (#232)
@@ -300,6 +303,8 @@ ptop/
 │       ├── dns_ebpf.go            DNS every second
 │       ├── dbclient.go            a line for each server; --db-peer parsed (build-tag-free, #230)
 │       ├── dbclient_ebpf.go       DBClients every second
+│       ├── db.go                  the statements folded by template, and their waits (build-tag-free, #213); db_ebpf.go DBStatements every second, and the budget's two steps
+│       ├── sqltemplate.go         a statement with no literal, and its fingerprint (build-tag-free)
 │       ├── drops.go               the target's dropped packets by reason and other end (build-tag-free, #232)
 │       ├── drops_ebpf.go          PacketDrops every second
 │       ├── drops_seed_linux.go    the sockets and addresses the target already has

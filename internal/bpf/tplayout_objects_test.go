@@ -601,7 +601,7 @@ func TestMeasureTracepointsAgainstTheObjects(t *testing.T) {
 			}
 		}
 	}
-	if !refused["cpu sched:sched_switch"] || !refused["threads sched:sched_switch"] || !refused["startup sched:sched_switch"] || len(refused) != 3 {
+	if !refused["cpu sched:sched_switch"] || !refused["threads sched:sched_switch"] || !refused["startup sched:sched_switch"] || !refused["db sched:sched_switch"] || len(refused) != 4 {
 		t.Errorf("refused: %v", refused)
 	}
 

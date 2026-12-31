@@ -47,6 +47,11 @@
   stays there, in the kernel and mapped into ptop, until a later one
   overwrites it.
 
+- `--enable db` (#213) reads the text of every statement a database server runs, and is **off by
+  default**. ptop makes a template with no literal of it and clears the copy it read; the ring's
+  pages keep it until a later record is over it, as above. `db.md` has how a literal is told where
+  the quoting depends on the session. An agent cannot turn it on: the operator's flag does.
+
 ### What the programs may call is checked in the bytecode (#211)
 
 A tracing program loaded with `CAP_SYS_ADMIN` can be a container escape

@@ -62,6 +62,8 @@ func ev(sec float64, payload any) *pb.Event {
 		e.Payload = &pb.Event_Memory{Memory: p}
 	case *pb.FdSnapshot:
 		e.Payload = &pb.Event_Fds{Fds: p}
+	case *pb.DbStatements:
+		e.Payload = &pb.Event_DbStatements{DbStatements: p}
 	case *pb.CpuDemand:
 		e.Payload = &pb.Event_CpuDemand{CpuDemand: p}
 	case *pb.HostSample:

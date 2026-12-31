@@ -280,6 +280,8 @@ var ebpfCollectors = []struct {
 	{"gopause", attachUprobe, false},
 	{"jvmpause", attachUprobe, false},
 	{"resolver", attachUprobe, false},
+	// The switches say what a statement waits on (#213).
+	{"db", attachUprobe | attachTracepoint, false},
 	// The tracepoint finds the socket of an SSL older than the capture
 	// (#297); the probe runs without it (tracepointGaps).
 	{"tls", attachUprobe | attachTracepoint, false},
