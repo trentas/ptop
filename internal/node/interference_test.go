@@ -2,6 +2,8 @@ package node
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -39,9 +41,38 @@ func runqOf(ns uint64, by map[uint64]uint64) *bpf.NodeRunq {
 	return q
 }
 
+type fakeStalls struct {
+	next    map[uint64]*bpf.NodeStall
+	open    []bpf.NodeStallOpen
+	totals  bpf.NodeStallCPU
+	softirq bool
+}
+
+func (f *fakeStalls) Softirq(on bool) error { f.softirq = on; return nil }
+func (f *fakeStalls) Next() (map[uint64]*bpf.NodeStall, error) {
+	n := f.next
+	f.next = nil
+	return n, nil
+}
+func (f *fakeStalls) Open() ([]bpf.NodeStallOpen, error) { return f.open, nil }
+func (f *fakeStalls) Totals() (bpf.NodeStallCPU, error)  { return f.totals, nil }
+func (f *fakeStalls) RunTime() (time.Duration, uint64)   { return 0, 0 }
+func (f *fakeStalls) MapBytes() uint64                   { return 1 << 19 }
+func (f *fakeStalls) Close() error                       { return nil }
+
 func interferer(t *testing.T) (*Recorder, *interference, *[]*fakeRunq) {
-	made := &[]*fakeRunq{}
-	r, _ := startsNode(t, Options{Budget: Budget{Cooldown: time.Minute}, runq: func() (runqTracer, string, error) {
+	r, s, made, _ := stalled(t, stallsUntold{}, nil)
+	return r, s, made
+}
+
+func stalled(t *testing.T, untold stallsUntold, fails error) (*Recorder, *interference, *[]*fakeRunq, *fakeStalls) {
+	made, stalls := &[]*fakeRunq{}, &fakeStalls{softirq: true}
+	r, _ := startsNode(t, Options{Budget: Budget{Cooldown: time.Minute}, stalls: func() (stallTracer, stallsUntold, error) {
+		if fails != nil {
+			return nil, stallsUntold{}, fails
+		}
+		return stalls, untold, nil
+	}, runq: func() (runqTracer, string, error) {
 		if len(*made) == 2 {
 			return nil, "", errors.New("no such hook")
 		}
@@ -53,7 +84,7 @@ func interferer(t *testing.T) (*Recorder, *interference, *[]*fakeRunq) {
 	r.interference = &interference{r: r}
 	r.mu.Unlock()
 	r.interference.open()
-	return r, r.interference, made
+	return r, r.interference, made, stalls
 }
 
 func TestInterferenceAddsUp(t *testing.T) {
@@ -109,7 +140,7 @@ func TestInterferenceIsBounded(t *testing.T) {
 }
 
 func TestInterferenceSheds(t *testing.T) {
-	r, s, made := interferer(t)
+	r, s, made, stalls := stalled(t, stallsUntold{}, nil)
 	now := r.clock.now()
 	read := func() *pb.ReadInterferenceResponse { return r.ReadInterference(&pb.ReadInterferenceRequest{}) }
 	if !s.spare() || s.spare() {
@@ -123,24 +154,123 @@ func TestInterferenceSheds(t *testing.T) {
 		t.Errorf("who ran goes, and the waits stay: %v", res)
 	}
 	if !s.spare() {
+		t.Error("the softirqs' time is not given up")
+	}
+	s.step(now)
+	if res = read(); stalls.softirq || f.closed || len(res.Sheds) != 2 || res.SoftirqNotTold == "" || res.NotWatched != 0 {
+		t.Errorf("the softirqs' time goes next: %v", res)
+	}
+	if !s.spare() {
 		t.Error("the waits are not given up")
 	}
 	s.step(now)
 	if s.spare() {
 		t.Error("there is no more to give up")
 	}
-	if res = read(); !f.closed || s.mapped() != 0 || res.NotWatched != wasShed || len(res.Sheds) != 2 || res.Sheds[0].To == nil || res.Sheds[1].To != nil {
+	if res = read(); !f.closed || s.mapped() != 1<<19 || res.NotWatched != wasShed || len(res.Sheds) != 3 || res.Sheds[1].To == nil || res.Sheds[2].To != nil {
 		t.Errorf("the waits go: closed %v, %v", f.closed, res)
 	}
 	if len(res.Held) != 1 {
 		t.Errorf("what was counted before is lost: %v", res.Held)
 	}
-	s.step(now.Add(time.Minute)) // the second shed doubled the cooldown
+	s.step(now.Add(3 * time.Minute)) // each shed doubled the cooldown
 	if len(*made) != 1 {
 		t.Fatal("back too soon")
 	}
-	s.step(now.Add(2 * time.Minute))
-	if res = read(); len(*made) != 2 || res.NotWatched != 0 || res.Sheds[1].To == nil {
+	s.step(now.Add(4 * time.Minute))
+	if res = read(); len(*made) != 2 || res.NotWatched != 0 || res.Sheds[2].To == nil || !stalls.softirq || res.SoftirqNotTold != "" {
 		t.Errorf("not back: %v", res)
+	}
+}
+
+func TestTheStallsAreAPartOfTheRow(t *testing.T) {
+	r, s, made, f := stalled(t, stallsUntold{memcg: "no such event"}, nil)
+	(*made)[0].next = map[uint64]*bpf.NodeRunq{7: runqOf(5e6, map[uint64]uint64{9: 5e6}), 8: runqOf(1000, nil)}
+	f.next = map[uint64]*bpf.NodeStall{
+		7: {Softirq: [bpf.NodeSoftirqs]uint64{3: 100}},
+		8: {Global: bpf.NodeReclaim{Count: 2, Ns: 4e6}, Softirq: [bpf.NodeSoftirqs]uint64{3: 2e6, 1: 5}},
+	}
+	f.totals = bpf.NodeStallCPU{KswapdWakes: 3, LostReclaim: 1, IdleNs: [bpf.NodeSoftirqs]uint64{7: 9}}
+	s.turn(r.clock.now())
+	f.next = map[uint64]*bpf.NodeStall{8: {Memcg: bpf.NodeReclaim{Count: 1, Ns: 10}}}
+	f.totals.KswapdWakes, f.totals.ThreadNs = 5, [bpf.NodeSoftirqs]uint64{9: 4}
+	f.open = []bpf.NodeStallOpen{{CgroupID: 8, For: 20}, {CgroupID: 8, For: 30}, {CgroupID: 11, Memcg: true, For: 40}}
+	res := r.ReadInterference(&pb.ReadInterferenceRequest{})
+	if len(res.Held) != 3 || res.Held[0].Owner.CgroupId != 8 || res.Held[1].Owner.CgroupId != 7 || res.Held[2].Owner.CgroupId != 11 {
+		t.Fatalf("not by what they lost in all: %v", res.Held)
+	}
+	h := res.Held[0]
+	if g, m := h.Reclaim.GetGlobal(), h.Reclaim.GetMemcg(); g.GetStalls() != 2 || g.GetNs() != 4e6 || g.GetOpen() != 2 || g.GetOpenNs() != 50 || m.GetStalls() != 1 || m.GetNs() != 10 || m.GetOpen() != 0 {
+		t.Errorf("reclaims: %v", h.Reclaim)
+	}
+	if len(h.Softirqs) != 2 || h.Softirqs[0].Vector != "TIMER" || h.Softirqs[1].Vector != "NET_RX" || h.Softirqs[1].Ns != 2e6 || h.RunQueue.GetWaits() != 1 {
+		t.Errorf("the rest of the row: %v", h)
+	}
+	if h = res.Held[2]; h.RunQueue != nil || h.Reclaim.GetGlobal() != nil || h.Reclaim.GetMemcg().GetOpenNs() != 40 {
+		t.Errorf("one in its first stall: %v", h)
+	}
+	m := res.Machine
+	if m.GetKswapdWakes() != 5 || len(m.SoftirqsIdle) != 1 || m.SoftirqsIdle[0].Vector != "SCHED" || len(m.SoftirqsThread) != 1 || m.SoftirqsThread[0].Ns != 4 || res.Losses.Reclaims != 1 {
+		t.Errorf("the machine: %v, losses %v", m, res.Losses)
+	}
+	if res.ReclaimNotTold != "no such event" || res.SoftirqNotTold != "" || res.SoftirqWatchedNs == 0 || res.SoftirqWatchedNs != res.WatchedNs {
+		t.Errorf("what is told: %q, %q, %d of %d ns", res.ReclaimNotTold, res.SoftirqNotTold, res.SoftirqWatchedNs, res.WatchedNs)
+	}
+	if res = r.ReadInterference(&pb.ReadInterferenceRequest{CgroupIds: []uint64{11}}); len(res.Held) != 1 {
+		t.Errorf("one in its first stall, asked for: %v", res.Held)
+	}
+}
+
+// One part that cannot be seen leaves the others, and is no step for the budget.
+func TestInterferenceWithoutAPart(t *testing.T) {
+	r, s, _, _ := stalled(t, stallsUntold{}, errors.New("no BTF"))
+	res := r.ReadInterference(&pb.ReadInterferenceRequest{})
+	if res.ReclaimNotTold != "no BTF" || res.SoftirqNotTold != "no BTF" || res.SoftirqWatchedNs != 0 || res.WatchedNs == 0 || res.Machine.KswapdWakes != nil {
+		t.Errorf("without the stalls: %v", res)
+	}
+	if got := s.untold(); len(got) != 1 {
+		t.Errorf("the probe's detail: %q", got)
+	}
+	var parts []pb.NodeInterferencePart
+	for s.spare() {
+		s.step(r.clock.now())
+	}
+	for _, shed := range r.ReadInterference(&pb.ReadInterferenceRequest{}).Sheds {
+		parts = append(parts, shed.Interference)
+	}
+	if len(parts) != 2 || parts[0] != pb.NodeInterferencePart_NODE_INTERFERENCE_PART_OCCUPANTS || parts[1] != pb.NodeInterferencePart_NODE_INTERFERENCE_PART_RUN_QUEUE {
+		t.Errorf("steps: %v", parts)
+	}
+}
+
+func TestStealByCPU(t *testing.T) {
+	dir := t.TempDir()
+	write := func(s string) map[int]time.Duration {
+		if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return readSteal(dir)
+	}
+	was := write("cpu  9 9 9 9 9 9 9 30 0 0\ncpu0 1 1 1 1 1 1 1 10 0 0\ncpu1 1 1 1 1 1 1 1 20 0 0\ncpu2 1 1 1 1 1 1 1 5 0 0\nintr 1 2 3 4 5 6 7 8 9\n")
+	is := write("cpu0 1 1 1 1 1 1 1 14 0 0\ncpu1 1 1 1 1 1 1 1 20 0 0\ncpu2 1 1 1 1 1 1 1 4 0 0\ncpu3 1 1 1 1 1 1 1 7 0 0\n")
+	got := stolen(was, is)
+	if len(got) != 2 || got[0] != 40*time.Millisecond || got[1] != 0 {
+		t.Errorf("stolen: %v", got)
+	}
+	if stolen(nil, is) != nil || readSteal(t.TempDir()) != nil {
+		t.Error("no reading is told as one")
+	}
+}
+
+func TestPressure(t *testing.T) {
+	p := parsePressure("some avg10=1.50 avg60=0.20 avg300=0.03 total=77\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=5\n")
+	if p.GetSome().GetAvg10() != 1.5 || p.GetSome().GetTotalUsec() != 77 || p.GetFull().GetTotalUsec() != 5 {
+		t.Errorf("pressure: %v", p)
+	}
+	if p = parsePressure("some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"); p == nil || p.Full != nil {
+		t.Errorf("with no line of all: %v", p)
+	}
+	if parsePressure("") != nil || cgroupPressure(t.TempDir()) != nil {
+		t.Error("nothing kept is told as a zero")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -17,7 +18,7 @@ import (
 )
 
 // Who holds up whom (#238): how long each workload's threads wait for a CPU, and whose ran
-// there meanwhile. It is no class of events, and has no ring: its rows are kept by interval.
+// there meanwhile; and what else holds them up (stalls.go). It is no class of events, and has no ring: its rows are kept by interval.
 
 const (
 	interferenceEvery = 10 * time.Second
@@ -50,10 +51,11 @@ func openRunqTracer() (runqTracer, string, error) {
 	return t, t.NoQuota, nil
 }
 
-// runqRow is one cgroup's waits in an interval.
+// runqRow is what held up one cgroup in an interval.
 type runqRow struct {
 	owner *pb.NodeOwner
 	bpf.NodeRunqWait
+	stall          bpf.NodeStall
 	by             []occupied // other cgroups, the most first
 	rest, own      uint64
 	quota, unknown uint64
@@ -67,28 +69,50 @@ type occupied struct {
 type runqInterval struct {
 	from, to time.Time
 	rows     []*runqRow
+	waits    bool // they were counted
 	whole    bool // who ran was told all along
+	softirqs bool // they were timed
 	lost     bpf.NodeRunqLost
+	cpus     bpf.NodeStallCPU
+	kswapd   bool
+	steal    map[int]time.Duration // nil: not read
 }
 
 // What of it is on. The budget takes one step at a time.
 const (
 	runqWhole = iota
 	runqWaits // who ran is not told
-	runqOff
+	runqBare  // nor are the softirqs timed
+	runqOff   // the waits are not counted: the reclaims are all there is
 )
+
+// runqSheds is what a step down gives up.
+var runqSheds = map[int32]struct {
+	what string
+	part pb.NodeInterferencePart
+}{
+	runqWaits: {"who runs while others wait for a CPU", pb.NodeInterferencePart_NODE_INTERFERENCE_PART_OCCUPANTS},
+	runqBare:  {"how long softirqs hold up the workloads", pb.NodeInterferencePart_NODE_INTERFERENCE_PART_SOFTIRQ},
+	runqOff:   {"how long the workloads wait for a CPU", pb.NodeInterferencePart_NODE_INTERFERENCE_PART_RUN_QUEUE},
+}
 
 type interference struct {
 	r     *Recorder
 	timed dbTiming // watch's alone
 	bytes atomic.Uint64
 	// The governor asks under the recorder's mutex.
-	level, want atomic.Int32
-	said        string // watch's alone
+	level, want   atomic.Int32
+	hasQ, hasSoft atomic.Bool // there is such a part to give up
+	said          string      // watch's alone
 
 	mu      sync.Mutex
 	src     runqTracer
 	noQuota string
+	stalls  stallTracer
+	noStall string // why there is no such tracer
+	untolds stallsUntold
+	cpus    bpf.NodeStallCPU
+	steal   map[int]time.Duration
 	past    []*runqInterval // the oldest first
 	rows    int
 	since   time.Time // the open interval's
@@ -102,17 +126,65 @@ type interference struct {
 }
 
 func (s *interference) open() {
+	t, untold, err := s.r.opts.stalls()
+	s.mu.Lock()
+	if err != nil {
+		s.noStall = err.Error()
+		fmt.Fprintf(os.Stderr, "[ptop] node: no reclaim of memory and no softirq is seen: %v\n", err)
+	} else {
+		s.stalls, s.untolds = t, untold
+		s.hasSoft.Store(untold.softirq == "")
+	}
+	s.steal = readSteal("/proc")
+	s.since = s.r.clock.now()
+	s.weigh()
+	s.mu.Unlock()
+	s.openQueue()
+}
+
+// untold is what of it cannot be seen, for the probe's detail.
+func (s *interference) untold() (out []string) {
+	for _, one := range []struct{ what, why string }{
+		{"no wait for a CPU is seen", s.off},
+		{"no reclaim of memory and no softirq is seen", s.noStall},
+		{"no reclaim by the machine is seen", s.untolds.global},
+		{"no reclaim at a cgroup's limit is seen", s.untolds.memcg},
+		{"no wake of kswapd is seen", s.untolds.kswapd},
+		{"no softirq is seen", s.untolds.softirq},
+	} {
+		if one.why != "" {
+			out = append(out, one.what+": "+one.why)
+		}
+	}
+	return out
+}
+
+// weigh adds up the maps' memory. The caller holds mu.
+func (s *interference) weigh() {
+	n := uint64(0)
+	if s.src != nil {
+		n += s.src.MapBytes()
+	}
+	if s.stalls != nil {
+		n += s.stalls.MapBytes()
+	}
+	s.bytes.Store(n)
+}
+
+func (s *interference) openQueue() {
 	src, noQuota, err := s.r.opts.runq()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
 		s.off, s.absence = err.Error(), pb.NodeCountAbsence_NODE_COUNT_ABSENCE_UNSUPPORTED_KERNEL
+		s.hasQ.Store(false)
 		fmt.Fprintf(os.Stderr, "[ptop] node: no wait for a CPU is seen: %v\n", err)
 		return
 	}
 	s.src, s.noQuota, s.off, s.absence, s.lost = src, noQuota, "", 0, bpf.NodeRunqLost{}
-	s.since, s.partial = s.r.clock.now(), false
-	s.bytes.Store(src.MapBytes())
+	s.partial = false
+	s.hasQ.Store(true)
+	s.weigh()
 }
 
 // mapped is what the probe's maps take, for the budget.
@@ -123,13 +195,19 @@ func (s *interference) mapped() uint64 {
 	return s.bytes.Load()
 }
 
-// spare gives up a step for the budget: who ran in the waits, and then the waits.
+// spare gives up a step for the budget: who ran in the waits, then the softirqs' time, and then
+// the waits. What there is none of is no step.
 func (s *interference) spare() bool {
 	if s == nil {
 		return false
 	}
 	at := s.level.Load()
-	return at < runqOff && s.want.CompareAndSwap(at, at+1)
+	for to := at + 1; to <= runqOff; to++ {
+		if to == runqBare && s.hasSoft.Load() || to != runqBare && s.hasQ.Load() {
+			return s.want.CompareAndSwap(at, to)
+		}
+	}
+	return false
 }
 
 func (s *interference) watch() {
@@ -146,10 +224,13 @@ func (s *interference) watch() {
 		now := s.r.clock.now()
 		s.step(now)
 		s.mu.Lock()
-		due := s.src != nil && now.Sub(s.since) >= interferenceEvery
+		due := now.Sub(s.since) >= interferenceEvery
 		var on []timed
 		if s.src != nil {
 			on = append(on, s.src)
+		}
+		if s.stalls != nil {
+			on = append(on, s.stalls)
 		}
 		s.mu.Unlock()
 		if due {
@@ -167,7 +248,7 @@ func (s *interference) step(now time.Time) {
 	at, want := s.level.Load(), s.want.Load()
 	switch {
 	case want > at:
-		if want == runqOff {
+		if want >= runqBare {
 			s.turn(now) // what was counted so far stays
 		}
 		s.mu.Lock()
@@ -175,26 +256,24 @@ func (s *interference) step(now time.Time) {
 		s.wait = min(max(2*s.wait, b.Cooldown), maxBackoff*b.Cooldown)
 		s.again = now.Add(s.wait)
 		s.endShed(now)
-		what := "who runs while others wait for a CPU"
-		detail := pb.NodeInterferencePart_NODE_INTERFERENCE_PART_OCCUPANTS
-		if want == runqOff {
-			what, detail = "how long the workloads wait for a CPU", pb.NodeInterferencePart_NODE_INTERFERENCE_PART_RUN_QUEUE
-		}
-		s.sheds = append(s.sheds, &pb.NodeShed{From: timestamppb.New(now), Reason: pb.NodeShedReason_NODE_SHED_REASON_BUDGET, Interference: detail})
+		s.sheds = append(s.sheds, &pb.NodeShed{From: timestamppb.New(now), Reason: pb.NodeShedReason_NODE_SHED_REASON_BUDGET, Interference: runqSheds[want].part})
 		if n := len(s.sheds) - startsMost; n > 0 {
 			s.sheds = s.sheds[n:]
 		}
 		s.partial = true
 		var err error
-		if want == runqOff {
+		switch {
+		case want == runqOff:
 			s.drop("to stay within the budget", wasShed)
-		} else if s.src != nil {
+		case want == runqBare:
+			err = s.stalls.Softirq(false)
+		default:
 			err = s.src.Attribute(false)
 		}
 		s.mu.Unlock()
 		s.level.Store(want)
 		s.say(err)
-		fmt.Fprintf(os.Stderr, "[ptop] node: not watching %s for %v, to stay within the budget\n", what, s.wait)
+		fmt.Fprintf(os.Stderr, "[ptop] node: not watching %s for %v, to stay within the budget\n", runqSheds[want].what, s.wait)
 	case at > runqWhole && calm:
 		s.mu.Lock()
 		due := !now.Before(s.again)
@@ -203,12 +282,19 @@ func (s *interference) step(now time.Time) {
 		if !due {
 			return
 		}
+		s.turn(now) // the part that comes back is watched from here on
 		if src == nil {
-			s.open()
+			if s.hasQ.Load() {
+				s.openQueue()
+			}
 		} else {
 			s.say(src.Attribute(true))
 		}
 		s.mu.Lock()
+		if s.stalls != nil {
+			s.say(s.stalls.Softirq(true))
+		}
+		s.partial = s.src == nil
 		s.endShed(now)
 		s.mu.Unlock()
 		s.level.Store(runqWhole)
@@ -236,21 +322,30 @@ func (s *interference) say(err error) {
 func (s *interference) turn(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.src == nil {
-		return
+	level := s.level.Load()
+	at := &runqInterval{from: s.since, to: now, waits: s.src != nil, whole: s.src != nil && !s.partial && level == runqWhole}
+	var waits map[uint64]*bpf.NodeRunq
+	var lost bpf.NodeRunqLost
+	var err, lerr error
+	if s.src != nil {
+		waits, err = s.src.Next()
+		lost, lerr = s.src.Lost()
 	}
-	waits, err := s.src.Next()
-	lost, lerr := s.src.Lost()
-	s.say(cmp.Or(err, lerr))
-	at := &runqInterval{from: s.since, to: now, whole: !s.partial && s.level.Load() == runqWhole}
-	if lerr == nil {
+	stalls, serr := s.turnStalls(at, level)
+	s.say(cmp.Or(err, lerr, serr))
+	if s.src != nil && lerr == nil {
 		at.lost = bpf.NodeRunqLost{Waits: lost.Waits - s.lost.Waits, PairNs: lost.PairNs - s.lost.PairNs,
 			FalseMarks: lost.FalseMarks - s.lost.FalseMarks, Unmarked: lost.Unmarked - s.lost.Unmarked}
 		s.lost = lost
 	}
 	s.since, s.partial = now, s.level.Load() != runqWhole
 	for id, w := range waits {
-		at.rows = append(at.rows, s.r.runqRow(id, w))
+		at.rows = append(at.rows, s.r.runqRow(id, w, stalls[id]))
+	}
+	for id, st := range stalls {
+		if waits[id] == nil {
+			at.rows = append(at.rows, s.r.runqRow(id, &bpf.NodeRunq{}, st))
+		}
 	}
 	s.past = append(s.past, at)
 	s.rows += len(at.rows)
@@ -260,8 +355,27 @@ func (s *interference) turn(now time.Time) {
 	}
 }
 
-func (r *Recorder) runqRow(id uint64, w *bpf.NodeRunq) *runqRow {
+// turnStalls is the interval's stalls and what the machine lost in it. The caller holds mu.
+func (s *interference) turnStalls(at *runqInterval, level int32) (map[uint64]*bpf.NodeStall, error) {
+	steal := readSteal("/proc")
+	at.steal, s.steal = stolen(s.steal, steal), steal
+	if s.stalls == nil {
+		return nil, nil
+	}
+	at.softirqs, at.kswapd = s.untolds.softirq == "" && level < runqBare, s.untolds.kswapd == ""
+	rows, err := s.stalls.Next()
+	cpus, cerr := s.stalls.Totals()
+	if cerr == nil {
+		at.cpus, s.cpus = cpus.Since(s.cpus), cpus
+	}
+	return rows, cmp.Or(err, cerr)
+}
+
+func (r *Recorder) runqRow(id uint64, w *bpf.NodeRunq, st *bpf.NodeStall) *runqRow {
 	row := &runqRow{owner: r.owners.of(id), NodeRunqWait: w.NodeRunqWait}
+	if st != nil {
+		row.stall = *st
+	}
 	for by, ns := range w.By {
 		switch by {
 		case bpf.NodeRunqUnattributed:
@@ -290,14 +404,18 @@ func (s *interference) drop(why string, absence pb.NodeCountAbsence) {
 		return
 	}
 	s.off, s.absence = why, absence
-	s.bytes.Store(0)
 	_ = s.src.Close()
 	s.src = nil
+	s.weigh()
 }
 
 func (s *interference) close() {
 	s.mu.Lock()
 	s.drop("closed", 0)
+	if s.stalls != nil {
+		_ = s.stalls.Close()
+		s.stalls, s.noStall = nil, "closed"
+	}
 	s.mu.Unlock()
 	s.r.charge(&s.timed, nil, s.r.clock.now())
 }
@@ -321,6 +439,7 @@ func (w *waiter) add(row *runqRow) {
 	for i, n := range row.Hist {
 		w.Hist[i] += n
 	}
+	w.stall.Add(&row.stall)
 	w.rest, w.own, w.quota, w.unknown = w.rest+row.rest, w.own+row.own, w.quota+row.quota, w.unknown+row.unknown
 	for _, o := range row.by {
 		if had := w.of[o.owner.CgroupId]; had != nil {
@@ -331,7 +450,23 @@ func (w *waiter) add(row *runqRow) {
 	}
 }
 
-func (w *waiter) wire(top int) *pb.NodeHeld {
+// heldNs is the time the threads lost, for the order.
+func (w *waiter) heldNs() uint64 {
+	n := w.Long + w.stall.Global.Ns + w.stall.Memcg.Ns
+	for _, ns := range w.stall.Softirq {
+		n += ns
+	}
+	return n
+}
+
+func (w *waiter) wire(top int, open []bpf.NodeStallOpen, root string) *pb.NodeHeld {
+	held := &pb.NodeHeld{Owner: w.owner, Reclaim: reclaimWire(&w.stall, open), Softirqs: softirqsWire(&w.stall.Softirq)}
+	if root != "" && w.owner.CgroupPath != "" {
+		held.Pressure = cgroupPressure(filepath.Join(root, w.owner.CgroupPath))
+	}
+	if w.Count == 0 {
+		return held
+	}
 	out := &pb.NodeRunQueue{
 		Waits: w.Count, WaitNs: w.Ns, LongWaitNs: w.Long,
 		QuotaNs: w.quota, OwnNs: w.own, UnattributedNs: w.unknown, OtherOccupantsNs: w.rest,
@@ -357,7 +492,8 @@ func (w *waiter) wire(top int) *pb.NodeHeld {
 			out.OtherOccupantsNs += o.ns
 		}
 	}
-	return &pb.NodeHeld{Owner: w.owner, RunQueue: out}
+	held.RunQueue = out
+	return held
 }
 
 // ReadInterference adds up a window's waits, by who waited.
@@ -373,16 +509,37 @@ func (r *Recorder) ReadInterference(req *pb.ReadInterferenceRequest) *pb.ReadInt
 	}
 	now := r.clock.now()
 	spans := r.asked(req.From, req.To)(now)
-	if slices.ContainsFunc(spans, func(a span) bool { return !a.to.Before(now) }) { // with the interval that is open
+	untilNow := slices.ContainsFunc(spans, func(a span) bool { return !a.to.Before(now) })
+	if untilNow { // with the interval that is open
 		s.turn(now)
 	}
 	s.mu.Lock()
 	past := slices.Clone(s.past)
 	out.NotWatched, out.NotWatchedDetail, out.QuotaNotTold = s.absence, s.off, s.noQuota
 	out.Sheds = slices.Clone(s.sheds)
+	out.ReclaimNotTold, out.SoftirqNotTold = cmp.Or(s.noStall, s.untolds.global, s.untolds.memcg), cmp.Or(s.noStall, s.untolds.softirq)
+	if s.stalls != nil && s.untolds.softirq == "" && s.level.Load() >= runqBare {
+		out.SoftirqNotTold = "to stay within the budget"
+	}
+	open := map[uint64][]bpf.NodeStallOpen{}
+	if s.stalls != nil && untilNow {
+		all, _ := s.stalls.Open()
+		for _, o := range all {
+			open[o.CgroupID] = append(open[o.CgroupID], o)
+		}
+	}
 	s.mu.Unlock()
 
 	sums := map[uint64]*waiter{}
+	of := func(o *pb.NodeOwner) *waiter {
+		w := sums[o.CgroupId]
+		if w == nil {
+			w = &waiter{runqRow: runqRow{owner: o}, of: map[uint64]*occupied{}}
+			sums[o.CgroupId] = w
+		}
+		return w
+	}
+	machine := &strain{steal: map[int]time.Duration{}}
 	lost := &pb.NodeInterferenceLosses{}
 	out.OccupantsWhole = true
 	for _, at := range past {
@@ -393,18 +550,26 @@ func (r *Recorder) ReadInterference(req *pb.ReadInterferenceRequest) *pb.ReadInt
 			out.From = timestamppb.New(at.from)
 		}
 		out.To = timestamppb.New(at.to)
-		out.WatchedNs += uint64(at.to.Sub(at.from))
+		if at.waits {
+			out.WatchedNs += uint64(at.to.Sub(at.from))
+		}
+		if at.softirqs {
+			out.SoftirqWatchedNs += uint64(at.to.Sub(at.from))
+		}
+		machine.add(at)
+		lost.Reclaims, lost.SoftirqNs = lost.Reclaims+at.cpus.LostReclaim, lost.SoftirqNs+at.cpus.LostSoftirqNs
 		out.OccupantsWhole = out.OccupantsWhole && at.whole
 		lost.Waits, lost.OccupantsNs = lost.Waits+at.lost.Waits, lost.OccupantsNs+at.lost.PairNs
 		lost.AsleepWaits, lost.AsleepUntold = lost.AsleepWaits+at.lost.FalseMarks, lost.AsleepUntold+at.lost.Unmarked
 		for _, row := range at.rows {
-			w := sums[row.owner.CgroupId]
-			if w == nil {
-				w = &waiter{runqRow: runqRow{owner: row.owner}, of: map[uint64]*occupied{}}
-				sums[row.owner.CgroupId] = w
-			}
-			w.add(row)
+			of(row.owner).add(row)
 		}
+	}
+	for id := range open { // one that is in its first stall has no row yet
+		of(r.owners.of(id))
+	}
+	if out.From != nil {
+		out.Machine = machine.wire()
 	}
 	out.OccupantsWhole = out.OccupantsWhole && out.From != nil
 	out.Losses = lost
@@ -421,7 +586,7 @@ func (r *Recorder) ReadInterference(req *pb.ReadInterferenceRequest) *pb.ReadInt
 		})
 	}
 	slices.SortFunc(all, func(a, b *waiter) int {
-		return cmp.Or(cmp.Compare(b.Long, a.Long), cmp.Compare(b.Ns, a.Ns), strings.Compare(a.owner.CgroupPath, b.owner.CgroupPath))
+		return cmp.Or(cmp.Compare(b.heldNs(), a.heldNs()), cmp.Compare(b.Ns, a.Ns), strings.Compare(a.owner.CgroupPath, b.owner.CgroupPath))
 	})
 	top, occupants := cmp.Or(int(req.Top), defaultWaiters), cmp.Or(int(req.Occupants), defaultOccupants)
 	for i, w := range all {
@@ -429,7 +594,7 @@ func (r *Recorder) ReadInterference(req *pb.ReadInterferenceRequest) *pb.ReadInt
 			out.OmittedHeld = uint32(len(all) - top)
 			break
 		}
-		out.Held = append(out.Held, w.wire(occupants))
+		out.Held = append(out.Held, w.wire(occupants, open[w.owner.CgroupId], r.owners.root))
 	}
 	return outward(r.clock, out)
 }

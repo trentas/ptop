@@ -526,11 +526,13 @@ message NodeShed {
   NodeInterferencePart interference = 5;
 }
 
-// NodeInterferencePart is what of the interference the budget lets go, in this order.
+// NodeInterferencePart is what of the interference the budget lets go: who ran first, then the
+// softirqs' time, and then the waits. The reclaims stay.
 enum NodeInterferencePart {
   NODE_INTERFERENCE_PART_UNSPECIFIED = 0;
   NODE_INTERFERENCE_PART_OCCUPANTS = 1; // who ran while others waited for a CPU
   NODE_INTERFERENCE_PART_RUN_QUEUE = 2; // the waits, and who ran with them
+  NODE_INTERFERENCE_PART_SOFTIRQ = 3; // the softirqs' time
 }
 
 // NodeBudget is what node mode may cost, and what it does.
@@ -1560,7 +1562,8 @@ message ReadInterferenceResponse {
   google.protobuf.Timestamp from = 2;
   google.protobuf.Timestamp to = 3;
   uint64 watched_ns = 4; // of that time, in which the waits were counted
-  // The most held up first: by the long waits, and then by them all.
+  // The most held up first: by its long waits, reclaims and softirqs together, and then by all
+  // its waits.
   repeated NodeHeld held = 5;
   uint32 omitted_held = 6;
   uint64 long_wait_threshold_ns = 7; // a wait this long is charged to who ran in it
@@ -1572,16 +1575,74 @@ message ReadInterferenceResponse {
   string quota_not_told = 9;
   NodeInterferenceLosses losses = 10;
   repeated NodeShed sheds = 11;
-  // Why nothing is watched now. Unspecified: it is.
+  // Why the waits for a CPU are not watched now. Unspecified: they are.
   NodeCountAbsence not_watched = 12;
   string not_watched_detail = 13;
   PtopBuild ptop = 14;
+  // Why reclaims, or softirqs, are not told now. Empty: they are.
+  string reclaim_not_told = 15;
+  string softirq_not_told = 16;
+  uint64 softirq_watched_ns = 17; // of the time from..to, in which softirqs were timed
+  NodeStrain machine = 18;
+}
+
+// NodeStrain is what the machine itself was short of, over the same time.
+message NodeStrain {
+  // What the hypervisor gave to others while this machine had something to run, of all its
+  // CPUs. In steps of 10ms. 0 is also what a machine of its own has, and one whose hypervisor
+  // does not say. Absent: not read.
+  optional uint64 steal_ns = 1;
+  repeated NodeCPUSteal steal = 2; // the CPUs that lost any, the most first
+  // Times the kernel began to free memory by itself, before anybody had to wait for it.
+  optional uint64 kswapd_wakes = 3;
+  // Softirqs that held up no thread: on a CPU with nothing to run, and in the kernel's own
+  // thread for them, ksoftirqd, which waits for a CPU like any other.
+  repeated NodeSoftirq softirqs_idle = 4;
+  repeated NodeSoftirq softirqs_thread = 5;
+  // The kernel's own account, as this is asked for: averages up to now, and totals since the
+  // boot, up to 2s old. Absent: it keeps none.
+  CgroupPressure pressure = 6;
+}
+
+message NodeCPUSteal {
+  uint32 cpu = 1;
+  uint64 ns = 2;
 }
 
 // NodeHeld is what held up one cgroup's threads, each part apart.
 message NodeHeld {
   NodeOwner owner = 1;
   NodeRunQueue run_queue = 2; // absent: none of them waited
+  NodeReclaim reclaim = 3; // absent: none of them had to
+  repeated NodeSoftirq softirqs = 4; // that ran on top of its threads, by vector
+  // The kernel's own account of this cgroup, as this is asked for: averages up to now, and
+  // totals since the cgroup was made, up to 2s old. Absent: it is gone, or none is kept.
+  CgroupPressure pressure = 5;
+}
+
+// NodeReclaim is the times a cgroup's threads had to free memory before they got any: they
+// asked for it, and did that work themselves. A stall is in the interval it ended in.
+message NodeReclaim {
+  // The machine was short: of a neighbour's doing, or of its size. Absent: none.
+  NodeReclaimStalls global = 1;
+  // The cgroup, or one above it, was at its own limit. No neighbour is in it. Absent: none.
+  NodeReclaimStalls memcg = 2;
+}
+
+message NodeReclaimStalls {
+  uint64 stalls = 1;
+  uint64 ns = 2; // of the threads together
+  // Threads that are in one now, and for how long so far. Not in the two above.
+  uint32 open = 3;
+  uint64 open_ns = 4;
+}
+
+// NodeSoftirq is the time of the kernel's deferred interrupt work, by the name /proc/softirqs
+// has for it. It runs on whatever thread is on the CPU: that thread lost the time, and whose
+// packet or disk request it was for is not told. It can be its own.
+message NodeSoftirq {
+  string vector = 1;
+  uint64 ns = 2;
 }
 
 // NodeRunQueue is the waits of one cgroup's threads for a CPU: from when a thread was ready
@@ -1619,6 +1680,8 @@ message NodeInterferenceLosses {
   uint64 asleep_waits = 3;
   // Moves of a sleeping thread that found no room to be noted: its sleep can be in wait_ns.
   uint64 asleep_untold = 4;
+  uint64 reclaims = 5; // stalls that found no room
+  uint64 softirq_ns = 6; // of cgroups past the 2048 of an interval
 }
 
 // NodeRecorderService is what a node-mode server offers. It does not offer
