@@ -3,7 +3,6 @@
 // all of them equally often. THREADS threads go round them from different places.
 //
 //	cc -O1 -g -fno-omit-frame-pointer -pthread -o target bench/listcap/target/listcap.c
-#include <linux/futex.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -12,6 +11,7 @@
 #include <unistd.h>
 
 #define THREADS 4
+#define FUTEX_WAIT_PRIVATE 128 // <linux/futex.h>
 
 static unsigned words[256];
 static volatile unsigned long sink;

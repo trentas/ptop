@@ -11,6 +11,7 @@ ptop --pid <PID> --serve unix:///run/ptop.sock   headless: stream events over gR
 ptop --pid <PID> --serve unix:///run/ptop.sock --tui   TUI *and* stream, one set of collectors (#71)
 ptop --serve unix:///run/ptop.sock          no --pid: each subscriber names its target (#72)
 ptop --serve unix:///run/ptop.sock --serve-max-targets 16   raise the concurrent-target cap (default 8)
+ptop --pid <PID> --serve unix:///run/ptop.sock --list-cap 64   up to 64 entries in each list of a reading (default 8, #393)
 ptop --cgroup <path|container-id> --serve <addr>  target a cgroup subtree instead of a PID (#94)
 ptop --pid <PID> --serve tcp://127.0.0.1:50051 --serve-insecure   headless over TCP, cleartext (opt-in)
 ptop --pid <PID> --serve tcp://<ip>:50051 --serve-tls-cert <crt> --serve-tls-key <key>   over TLS
@@ -93,6 +94,28 @@ subscribers (fan-out), with bounded per-subscriber buffers that drop-with-counte
 under backpressure (surfaced as `StreamMeta`). `addr` is `unix:///path` or
 `tcp://host:port`. SIGINT/SIGTERM shuts down and releases collectors. The
 collector→`streampb` mapping + server live in `internal/serve`.
+
+**`--list-cap N`** (8 to 64, default 8) is how many entries each list of a reading
+carries: `SetConfig.ListCap` (#393). A function that never makes a reading's top 8 is
+never named, however long a subscriber listens and sums.
+
+- `TargetInfo.list_cap` says the cap in effect, so a consumer need not know the flag.
+  Each list also says what it cut, but for `Waits.roots`.
+- 64 is what `--for`, `--report` and `--mcp` run at (`report.CollectorListCap`), so they
+  refuse the flag. Below 8 is refused, since a list would say less than it did.
+- `DbClients` lists 32 servers at least: the cap raises its list, and never lowers it.
+- The lock list's totals (`total_locks`, `omitted_waits`, `omitted_wait_delta`) reach the
+  hub as a value of their own, `LockTotals`, right before the `[]LockEntry`, as `FDLimit`
+  does (#203). `[]LockEntry` is public API and stays as it is. A snapshot whose totals were
+  lost on the way has none.
+- `futex_stats` holds 8192 pairs of a lock and a call site. A lock past them is in no
+  list and in no total.
+- **Cost** (`bench/results/2026-12-31-x86_64-list-cap-cost.txt`): ptop's CPU and memory are
+  the same at 8 and at 64. A reading is eight times as long: a profile goes from 3 to 23 KB.
+
+The selftest's `listcap` case serves one target twice, at 8 and at 64, and reads both as a
+subscriber does. The target has 20 locks, the i-th waited on i times, 12 functions that burn
+the same, and 12 blocked threads. What is listed and what is omitted must add up to those.
 
 `--serve --tui` (#71) adds the TUI as a second consumer of the same collectors:
 one `collector.Feed` (a `Set` plus the `Bus` fanning it out), the hub attached

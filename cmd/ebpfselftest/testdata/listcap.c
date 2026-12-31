@@ -5,12 +5,14 @@
 // its timeout. FUNCS functions that burn the same CPU in turns. BLOCKED threads
 // asleep in pause() from before the attach. It says "ready", plants the waits on
 // one line of stdin and says "waited", then burns until it is killed.
-#include <linux/futex.h>
+
 #include <pthread.h>
 #include <stdio.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+
+#define FUTEX_WAIT_PRIVATE 128 // <linux/futex.h>, which a host with no kernel headers lacks
 
 static unsigned words[LOCKS];
 static volatile unsigned long sink;

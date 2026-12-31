@@ -997,6 +997,16 @@ each target carries its own eBPF programs.
 sudo ./bin/ptop --serve unix:///run/ptop.sock          # subscribers pick the target
 ```
 
+Each list of a reading (the functions on the CPU, the allocation sites, the
+locks, the blocked threads) carries its 8 largest entries. `--list-cap`, up to
+64, makes them longer, which a subscriber that adds readings up needs: what
+never makes the list is never named. ptop costs the same, and a reading grows
+with its lists. The handshake says the cap (`TargetInfo.list_cap`).
+
+```bash
+sudo ./bin/ptop --pid <PID> --serve unix:///run/ptop.sock --list-cap 64
+```
+
 ### Transport security
 
 The stream carries process internals — heap call sites, filesystem paths and,

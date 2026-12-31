@@ -72,3 +72,15 @@ func TestRenderLockGraphShowsCallSite(t *testing.T) {
 		t.Errorf("lock graph fell back to the address despite a resolved site:\n%s", out)
 	}
 }
+
+// #393: the panel says how many locks there are, not how many the reading listed.
+func TestLockGraphCountsTheLocksNotListed(t *testing.T) {
+	m := Model{locksSource: "eBPF", LockGraph: []collector.LockEntry{{UAddr: 1}, {UAddr: 2}, {UAddr: 3}}}
+	if out := renderLockGraph(m, 60, 3); !strings.Contains(out, "2 of 3") {
+		t.Errorf("no totals: %q", out)
+	}
+	next, _ := m.Update(busMsg(collector.LockTotals{Locks: 40}))
+	if out := renderLockGraph(next.(Model), 60, 3); !strings.Contains(out, "2 of 40") {
+		t.Errorf("40 locks: %q", out)
+	}
+}

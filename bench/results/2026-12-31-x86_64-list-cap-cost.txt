@@ -1,0 +1,35 @@
+What longer lists cost a stream (#393)
+2026-12-31, x86_64 VM (KVM), 4 CPUs, kernel 6.12.123, Go 1.27.5
+
+   sudo listcap <ptop> <target> 10 8 64 64 8        (bench/listcap)
+
+The target is bench/listcap/target: 256 functions, each with a malloc site and a lock of its
+own, all of them as busy, gone round by four threads. Every list has more to say than it may.
+A round is a ptop of its own on that one target, with the default probes and one subscriber,
+10s long. "start" is ptop's CPU time up to 3s after the subscription, when the figures begin.
+
+                                                 bytes of a reading (listed of all)
+ cap   start ms  % of core  RSS MiB     KB/s     CPU profile         heap              locks
+   8       2110       42.8       97   2459.3     2986 (8 of 156)      795 (8 of 257)    677 (8 of 257)
+  64       2140       44.2       97   2422.2    23395 (64 of 157)    5976 (64 of 257)  5205 (64 of 257)
+  64       2250       43.2       98   2522.4    23168 (64 of 157)    5988 (64 of 257)  5201 (64 of 257)
+   8       2170       44.0       97   2379.9     2898 (8 of 156)      796 (8 of 257)    661 (8 of 257)
+
+Most of that CPU and of those bytes is an event for each allocation. Without the heap probe (a
+static target, whose malloc it does not find):
+
+   8       1020        3.0       82      6.3     3791 (8 of 162)     none               513 (8 of 256)
+  64        830        3.1       83     36.4    30632 (64 of 162)    none              3873 (64 of 256)
+  64        860        3.0       83     36.2    30401 (64 of 164)    none              3873 (64 of 256)
+   8        870        3.2       82      6.3     3850 (8 of 153)     none               513 (8 of 256)
+
+ptop's CPU and memory are the same at 8 and at 64: a name is resolved once, and the readings
+after that find it. A reading is eight times as long, as its list is. All of them together are
+30 KB a second more. A profile of 64 sites whose stacks all have the 32 frames a site carries
+would be longer than these, whose stacks are three or four deep.
+
+Not measured: a target whose code keeps changing (a JIT), where names do not stay resolved.
+
+On x86_64 with kernel 7.3.10 (PREEMPT full) the round with the heap probe did not end: the kernel
+failed in get_perf_callchain, called by bpf_get_stackid in the heap probe's return probe on
+malloc, twice within 6s, with the cap at 8. Nothing of #393 runs in the kernel.

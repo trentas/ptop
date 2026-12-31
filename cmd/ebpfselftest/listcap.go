@@ -45,6 +45,16 @@ type listCapStream struct {
 	largest int // the profile's, in bytes
 }
 
+// noWaits is why this kernel has no list of the blocked threads, or "".
+func (s *listCapStream) noWaits() string {
+	for _, p := range s.target.GetProbes() {
+		if p.GetName() == collector.SubsystemWaits && p.GetState() == pb.ProbeState_PROBE_STATE_UNSUPPORTED {
+			return p.GetDetail()
+		}
+	}
+	return ""
+}
+
 // checkListCap subscribes to one target over two servers, one with the default cap
 // and one with the longest. Both watch the same waits, so what the short list says
 // it left out is what the long one has.
@@ -146,11 +156,15 @@ func gradeListCap(g *grader, axis string, s *listCapStream) {
 	g.check(axis, at+": the profile's samples, listed and not", samples == s.profile.GetTotalSamples(),
 		fmt.Sprint(s.profile.GetTotalSamples()), fmt.Sprint(samples))
 
+	g.note(axis, "%s: the largest profile is %d bytes", at, s.largest)
+	if why := s.noWaits(); why != "" {
+		g.skip(axis, at+": the blocked threads listed, of how many", why)
+		return
+	}
 	g.check(axis, at+": the blocked threads listed, of how many",
 		len(s.waits.GetBlocked()) == min(s.cap, listCapBlocked) && s.waits.GetBlockedTotal() == listCapBlocked,
 		fmt.Sprintf("%d of %d", min(s.cap, listCapBlocked), listCapBlocked),
 		fmt.Sprintf("%d of %d", len(s.waits.GetBlocked()), s.waits.GetBlockedTotal()))
-	g.note(axis, "%s: the largest profile is %d bytes", at, s.largest)
 }
 
 // listCapSubscribe serves pid as `ptop --serve --list-cap` does and reads its stream:
@@ -215,7 +229,7 @@ func listCapSubscribe(ctx context.Context, sock string, pid, listCap int, watchi
 		default:
 			continue
 		}
-		if len(fresh) < 3 {
+		if len(fresh) < 3 && (len(fresh) < 2 || s.waits != nil || s.noWaits() == "") {
 			continue
 		}
 		if !said {

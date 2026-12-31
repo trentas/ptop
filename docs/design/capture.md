@@ -24,11 +24,11 @@ are easy to get wrong:
   list is the last reading's. Both lanes' totals integrate the published rates
   over their intervals.
 - **A sum over cut lists is a lower bound.** The CPU profile, the heap and the
-  lock list are cut per reading (8 on the stream). `SetConfig.ListCap` raises
+  lock list are cut per reading (8 on the stream, or `--list-cap`). `SetConfig.ListCap` raises
   that for a report. Each of those sections counts the readings that arrived
   already cut (`truncated_readings`); while it is 0, every per-site figure is
-  exact. The lock list does not say what it cut, so a reading as long as the
-  cap counts as cut.
+  exact. A lock list without its totals (#393) counts as cut when it is as long
+  as the cap.
 - **Zero and absent are different answers.** An event section (signals,
   lifecycle, security, fs, network errors) is present whenever its probe ran
   on eBPF, so its zeros are measurements. It is absent when nothing could have
