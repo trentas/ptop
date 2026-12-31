@@ -52,7 +52,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; no socket windows: they need a kernel that links an iterator to one process (6.1+); a connection's notsent_bytes is what a send found before it, not what it left"
         },
         {
           "collector": "dns",
@@ -75,6 +75,13 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen",
+          "detail": "runnable threads not counted: load the cgroup iterator (Linux 6.1+): program cgroup_runnable: attach Tracing/TraceIter: cgroup iterator not supported"
+        },
+        {
           "collector": "drops",
           "state": "unsupported",
           "event": "not_run",
@@ -86,6 +93,14 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "partial",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen",
+          "detail": "what the statements wait on is not seen: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel"
         },
         {
           "collector": "tlsmeta",
@@ -239,7 +254,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; no socket windows: they need a kernel that links an iterator to one process (6.1+); a connection's notsent_bytes is what a send found before it, not what it left"
         },
         {
           "collector": "dns",
@@ -262,6 +277,13 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen",
+          "detail": "runnable threads not counted: load the cgroup iterator (Linux 6.1+): program cgroup_runnable: attach Tracing/TraceIter: cgroup iterator not supported"
+        },
+        {
           "collector": "drops",
           "state": "unsupported",
           "event": "not_run",
@@ -273,6 +295,14 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "partial",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen",
+          "detail": "what the statements wait on is not seen: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel"
         },
         {
           "collector": "tlsmeta",
@@ -427,7 +457,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; no socket windows: they need a kernel that links an iterator to one process (6.1+); a connection's notsent_bytes is what a send found before it, not what it left"
         },
         {
           "collector": "dns",
@@ -450,6 +480,13 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen",
+          "detail": "runnable threads not counted: load the cgroup iterator (Linux 6.1+): program cgroup_runnable: attach Tracing/TraceIter: cgroup iterator not supported"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -462,6 +499,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
@@ -618,7 +662,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)"
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; no socket windows: they need a kernel that links an iterator to one process (6.1+); a connection's notsent_bytes is what a send found before it, not what it left"
         },
         {
           "collector": "dns",
@@ -641,6 +685,13 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen",
+          "detail": "runnable threads not counted: load the cgroup iterator (Linux 6.1+): program cgroup_runnable: attach Tracing/TraceIter: cgroup iterator not supported"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -653,6 +704,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
@@ -807,7 +865,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)"
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send found before it, not what it left"
         },
         {
           "collector": "dns",
@@ -830,6 +888,12 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -842,6 +906,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
@@ -997,7 +1068,7 @@
           "state": "partial",
           "source": "eBPF",
           "event": "seen",
-          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)"
+          "detail": "this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send found before it, not what it left"
         },
         {
           "collector": "dns",
@@ -1020,6 +1091,12 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -1032,6 +1109,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "perf_uprobe",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
@@ -1183,9 +1267,10 @@
         },
         {
           "collector": "network",
-          "state": "active",
+          "state": "partial",
           "source": "eBPF",
-          "event": "seen"
+          "event": "seen",
+          "detail": "packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send left behind it, its own bytes included"
         },
         {
           "collector": "dns",
@@ -1208,6 +1293,12 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -1220,6 +1311,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
@@ -1372,9 +1470,10 @@
         },
         {
           "collector": "network",
-          "state": "active",
+          "state": "partial",
           "source": "eBPF",
-          "event": "seen"
+          "event": "seen",
+          "detail": "packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send left behind it, its own bytes included"
         },
         {
           "collector": "dns",
@@ -1397,6 +1496,12 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -1409,6 +1514,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
@@ -1560,9 +1672,10 @@
         },
         {
           "collector": "network",
-          "state": "active",
+          "state": "partial",
           "source": "eBPF",
-          "event": "seen"
+          "event": "seen",
+          "detail": "packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send left behind it, its own bytes included"
         },
         {
           "collector": "dns",
@@ -1585,6 +1698,12 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -1597,6 +1716,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
@@ -1749,9 +1875,10 @@
         },
         {
           "collector": "network",
-          "state": "active",
+          "state": "partial",
           "source": "eBPF",
-          "event": "seen"
+          "event": "seen",
+          "detail": "packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send left behind it, its own bytes included"
         },
         {
           "collector": "dns",
@@ -1774,6 +1901,12 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -1786,6 +1919,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
@@ -1937,9 +2077,10 @@
         },
         {
           "collector": "network",
-          "state": "active",
+          "state": "partial",
           "source": "eBPF",
-          "event": "seen"
+          "event": "seen",
+          "detail": "packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send left behind it, its own bytes included"
         },
         {
           "collector": "dns",
@@ -1962,6 +2103,12 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -1974,6 +2121,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
@@ -2126,9 +2280,10 @@
         },
         {
           "collector": "network",
-          "state": "active",
+          "state": "partial",
           "source": "eBPF",
-          "event": "seen"
+          "event": "seen",
+          "detail": "packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send left behind it, its own bytes included"
         },
         {
           "collector": "dns",
@@ -2151,6 +2306,12 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -2163,6 +2324,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
@@ -2314,9 +2482,10 @@
         },
         {
           "collector": "network",
-          "state": "active",
+          "state": "partial",
           "source": "eBPF",
-          "event": "seen"
+          "event": "seen",
+          "detail": "packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send left behind it, its own bytes included"
         },
         {
           "collector": "dns",
@@ -2339,6 +2508,12 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -2351,6 +2526,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
@@ -2503,9 +2685,10 @@
         },
         {
           "collector": "network",
-          "state": "active",
+          "state": "partial",
           "source": "eBPF",
-          "event": "seen"
+          "event": "seen",
+          "detail": "packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send left behind it, its own bytes included"
         },
         {
           "collector": "dns",
@@ -2528,6 +2711,12 @@
           "event": "seen"
         },
         {
+          "collector": "cpudemand",
+          "state": "active",
+          "source": "/proc",
+          "event": "seen"
+        },
+        {
           "collector": "drops",
           "state": "partial",
           "source": "eBPF",
@@ -2540,6 +2729,13 @@
           "source": "eBPF",
           "event": "seen",
           "detail": "a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out"
+        },
+        {
+          "collector": "db",
+          "state": "active",
+          "source": "eBPF",
+          "attach": "uprobe_multi",
+          "event": "seen"
         },
         {
           "collector": "tlsmeta",
