@@ -40,6 +40,7 @@ func main() {
 	serveInsecure := flag.Bool("serve-insecure", false, "Allow a PLAINTEXT tcp:// --serve endpoint (unencrypted, unauthenticated) — deliberate opt-in")
 	withTUI := flag.Bool("tui", false, "With --serve: also run the TUI on the same collectors (without --serve the TUI is already the default)")
 	maxTargets := flag.Int("serve-max-targets", 0, "With --serve and no --pid: how many processes to observe at once (0 = default)")
+	listCap := flag.Int("list-cap", collector.DefaultListCap, "With --serve: the most entries each list of a reading carries (CPU, heap, off-CPU and lock sites, blocked threads, names) (8 to 64)")
 	cgroupSpec := flag.String("cgroup", "", "Target a cgroup subtree instead of one PID — a cgroup path or a container id (requires --serve and eBPF)")
 	tls := flag.Bool("tls", false, "Capture TLS payload metadata (direction/fd/byte count) via libssl uprobes — OFF by default (#55)")
 	tlsBytes := flag.Int("tls-bytes", 0, "Also capture up to N bytes of PLAINTEXT per TLS call (implies --tls; 0=metadata only, max 4096). Sensitive: may include credentials/PII")
@@ -185,6 +186,10 @@ func main() {
 	capture := *forDur != 0
 	command := len(cmdArgs) > 0
 	budget := *overheadBudget
+	if err := checkListCapFlag(*listCap, *serveAddr, given); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(2)
+	}
 	if err := checkTLSClassifyFlags(*tlsClassify, *tls || *tlsBytes > 0, capture, *probesSpec, disable); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(2)
@@ -337,6 +342,7 @@ func main() {
 		NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap, TLSClassify: *tlsClassify,
 		Disable: disable, HeapSampleBytes: heapSampleBytes, Symbols: symbolOpts,
 		CPUProfHz: *cpuProfHz, OverheadBudgetPct: budget, StartupWindow: *startupWindow, DBPeers: dbPeers,
+		ListCap: *listCap,
 	}
 
 	// Transport security of the event stream (#95) — distinct from --tls, which
@@ -745,6 +751,21 @@ func checkCaptureFlags(forDur time.Duration, top int, probes, disableSpec, serve
 	return nil
 }
 
+// checkListCapFlag validates --list-cap (#393). A report and an agent's capture
+// run at report.CollectorListCap already, which is also the most it takes: what a
+// reading weighs follows it. Under the default, a list would say less than it did.
+func checkListCapFlag(n int, serveAddr string, given map[string]bool) error {
+	switch {
+	case !given["list-cap"]:
+		return nil
+	case serveAddr == "":
+		return errors.New("--list-cap goes with --serve: it is how long the stream's lists are")
+	case n < collector.DefaultListCap || n > report.CollectorListCap:
+		return fmt.Errorf("--list-cap %d: from %d to %d", n, collector.DefaultListCap, report.CollectorListCap)
+	}
+	return nil
+}
+
 // checkTLSClassifyFlags validates --tls-classify (#216). It is the TLS
 // probe in another mode, so it does not go with --tls, which would emit the
 // payloads it exists not to. In a --for window the probe must be one that
@@ -797,7 +818,7 @@ func captureExitCode(r *pb.CaptureReport) int {
 // agent's capture is a narrower grant than an operator's.
 var mcpRefuses = []string{
 	"pid", "cgroup", "for", "probes", "top", "export", "tls", "tls-bytes", "tls-classify", "fps",
-	"serve", "tui", "serve-max-targets", "serve-tls-cert", "serve-tls-key", "serve-tls-client-ca", "serve-insecure",
+	"serve", "tui", "serve-max-targets", "list-cap", "serve-tls-cert", "serve-tls-key", "serve-tls-client-ca", "serve-insecure",
 }
 
 // checkMCPFlags validates --mcp (#187) and the flags that only mean something
@@ -913,7 +934,7 @@ func checkCommandFlags(command bool, reportPath string, export bool, startup tim
 		return nil
 	}
 	for _, f := range []string{"pid", "cgroup", "for", "serve", "tui", "mcp", "no-ebpf", "tls", "tls-bytes", "tls-classify", "fps",
-		"serve-tls-cert", "serve-tls-key", "serve-tls-client-ca", "serve-insecure", "serve-max-targets"} {
+		"serve-tls-cert", "serve-tls-key", "serve-tls-client-ca", "serve-insecure", "serve-max-targets", "list-cap"} {
 		if given[f] {
 			return fmt.Errorf("--%s does not go with -- <command>: the command and what it starts are the target, and the report goes to --report", f)
 		}

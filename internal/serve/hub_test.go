@@ -223,6 +223,45 @@ func TestFDLimitRidesTheNextSnapshot(t *testing.T) {
 	}
 }
 
+// #393: the lock list's totals ride the snapshot they were read with, and a
+// snapshot that arrives without them says nothing of what it cut.
+func TestLockTotalsRideTheNextSnapshot(t *testing.T) {
+	h := NewHub(TargetPID(4242), "", nil)
+	sink := &eventsSink{}
+	h.AddSink(sink)
+
+	h.handle(collector.LockTotals{Locks: 9, OmittedWaits: 70, OmittedWaitDelta: 3})
+	h.handle([]collector.LockEntry{{UAddr: 1, StackID: -1}})
+	h.handle([]collector.LockEntry{{UAddr: 1, StackID: -1}})
+	h.handle(collector.LockTotals{})
+	h.handle([]collector.LockEntry{})
+
+	if len(sink.evs) != 3 {
+		t.Fatalf("%d events, want the 3 snapshots and nothing for the totals", len(sink.evs))
+	}
+	first, second, third := sink.evs[0].GetLocks(), sink.evs[1].GetLocks(), sink.evs[2].GetLocks()
+	if first.GetTotalLocks() != 9 || first.GetOmittedWaits() != 70 || first.GetOmittedWaitDelta() != 3 {
+		t.Errorf("first snapshot = %v, want 9 locks, 70 waits and 3 of the window omitted", first)
+	}
+	if second.TotalLocks != nil || second.OmittedWaits != nil || second.OmittedWaitDelta != nil {
+		t.Errorf("second snapshot = %v, want no totals: none came with it", second)
+	}
+	if third.TotalLocks == nil || third.OmittedWaits == nil || third.OmittedWaitDelta == nil {
+		t.Errorf("third snapshot = %v, want zeros that are there", third)
+	}
+}
+
+// #393: every kind of target says how long its lists are.
+func TestTheHandshakeSaysTheListCap(t *testing.T) {
+	for _, target := range []Target{TargetPID(4242), TargetCgroup("/sys/fs/cgroup/x", 7), TargetTree("/sys/fs/cgroup/x", 7, "/bin/true")} {
+		for asked, want := range map[int]uint32{0: collector.DefaultListCap, 64: 64} {
+			if got := NewHub(target, "", collector.NewSet(collector.SetConfig{ListCap: asked})).targetInfo().GetListCap(); got != want {
+				t.Errorf("%s, a cap of %d: list_cap = %d, want %d", target, asked, got, want)
+			}
+		}
+	}
+}
+
 // The path a uprobe probe took reaches the wire (#218).
 func TestProbeInfoCarriesTheAttachPath(t *testing.T) {
 	got := probeInfo(collector.ProbeStatus{Name: "heap", State: collector.ProbeActive, Source: "eBPF", Attach: "uprobe_multi"})

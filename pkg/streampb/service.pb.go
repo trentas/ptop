@@ -377,7 +377,17 @@ type TargetInfo struct {
 	// Absent when there is no reading, never an empty list: the "modules" entry
 	// of probes says why. Later changes are LoadedModules events. A
 	// CaptureReport carries it in its own modules section, not here.
-	Modules       *LoadedModules `protobuf:"bytes,11,opt,name=modules,proto3" json:"modules,omitempty"`
+	Modules *LoadedModules `protobuf:"bytes,11,opt,name=modules,proto3" json:"modules,omitempty"`
+	// How many entries a list carries per reading at most (#393): the sites of
+	// CpuProfile, HeapSnapshot, OffCpu and LockSnapshot, the lists of Waits and
+	// of a Dns, Resolver, PacketDrops, Startup or ConfigVolume. DbClients lists
+	// 32 servers at least. `ptop --serve --list-cap` sets it.
+	//
+	// Each list says itself what it left out, but for Waits.roots: one as long
+	// as this may have been cut. A site under the cut in every reading is never
+	// named, however long a consumer listens. 0 from a server older than the
+	// field, whose lists were cut at 8.
+	ListCap       uint32 `protobuf:"varint,12,opt,name=list_cap,json=listCap,proto3" json:"list_cap,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -487,6 +497,13 @@ func (x *TargetInfo) GetModules() *LoadedModules {
 		return x.Modules
 	}
 	return nil
+}
+
+func (x *TargetInfo) GetListCap() uint32 {
+	if x != nil {
+		return x.ListCap
+	}
+	return 0
 }
 
 // HostInfo is the hardware class of the host. A field ptop could not read is
@@ -1471,7 +1488,7 @@ const file_service_proto_rawDesc = "" +
 	"\n" +
 	"membership\x18\x01 \x01(\x0e2\x17.ptop.v1.TreeMembershipR\n" +
 	"membership\x12\x18\n" +
-	"\acommand\x18\x02 \x01(\tR\acommand\"\xc2\x03\n" +
+	"\acommand\x18\x02 \x01(\tR\acommand\"\xdd\x03\n" +
 	"\n" +
 	"TargetInfo\x12'\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\x13.ptop.v1.TargetModeR\x04mode\x12\x10\n" +
@@ -1486,7 +1503,8 @@ const file_service_proto_rawDesc = "" +
 	"\x06limits\x18\t \x01(\v2\x15.ptop.v1.CgroupLimitsR\x06limits\x12&\n" +
 	"\x04tree\x18\n" +
 	" \x01(\v2\x12.ptop.v1.TreeScopeR\x04tree\x120\n" +
-	"\amodules\x18\v \x01(\v2\x16.ptop.v1.LoadedModulesR\amodules\"\xaa\x02\n" +
+	"\amodules\x18\v \x01(\v2\x16.ptop.v1.LoadedModulesR\amodules\x12\x19\n" +
+	"\blist_cap\x18\f \x01(\rR\alistCap\"\xaa\x02\n" +
 	"\bHostInfo\x12%\n" +
 	"\x0ekernel_release\x18\x01 \x01(\tR\rkernelRelease\x12\x18\n" +
 	"\amachine\x18\x02 \x01(\tR\amachine\x12\"\n" +

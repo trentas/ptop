@@ -100,6 +100,7 @@ func suite() []selfCase {
 		{"fdclass", "read and write split by the class of fd they hit, and the split adds up (#176)", checkFdClasses},
 		{"futex", "waits on a known word: counted, timed, named by the waiter (#89)", checkFutex},
 		{"futexrace", "a lock's row created by waits ending on several CPUs at once counts every one (#251)", checkFutexRace},
+		{"listcap", "one target over two streams, their lists cut at 8 and at 64: each says its cap, and the locks, functions and blocked threads listed and omitted add up to those planted (#393)", checkListCap},
 		{"mapcalls", "mmap, mprotect, munmap and brk from threads released together: every call counted by memory, every exec mapping by security, no run skipped (#264)", checkMapCalls},
 		{"retprobe", "ptop's own return probes on a C program's malloc, and another tracer's on a function that returns -2 and -512: the syscalls the kernel makes the program enter for them are none of its rows, and are counted apart, one a return (#336)", checkRetProbe},
 		{"syscallrace", "a syscall's row created by calls ending on several CPUs at once counts every one (#251)", checkSyscallRace},

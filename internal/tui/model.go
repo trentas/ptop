@@ -139,6 +139,7 @@ type ProcContextMsg collector.ProcContext
 type ProcLifecycleMsg collector.ProcLifecycleEvent
 type SecurityMsg collector.SecurityEvent
 type LockGraphMsg []collector.LockEntry
+type LockTotalsMsg collector.LockTotals
 
 // WaitsMsg is the threads blocked right now (#244); OffCPUMsg the cumulative
 // totals of where asleep time went (#228).
@@ -234,9 +235,10 @@ type Model struct {
 	ProcEvents     []collector.ProcLifecycleEvent // eBPF exec lineage (#60): fork/exec/exit, newest-first
 	SecurityEvents []collector.SecurityEvent      // eBPF security (#59): exec-maps + LSM denials, newest-first
 	LockGraph      []collector.LockEntry
-	Waits          *collector.Waits  // the last snapshot of blocked threads (#244); nil: none taken
-	OffCPU         *collector.OffCPU // the last cumulative reading (#228), for the export; nil: none taken
-	OffCPUWin      offCPUWindow      // its recent steps, for F4
+	LockTotals     *collector.LockTotals // what LockGraph was cut from; nil while unknown
+	Waits          *collector.Waits      // the last snapshot of blocked threads (#244); nil: none taken
+	OffCPU         *collector.OffCPU     // the last cumulative reading (#228), for the export; nil: none taken
+	OffCPUWin      offCPUWindow          // its recent steps, for F4
 
 	// What held the target back (#329, #330), as the last readings of each:
 	// held.go turns them into the CPU panel's lines.
@@ -805,6 +807,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.Timeline) > 120 {
 			m.Timeline = m.Timeline[:120]
 		}
+		return m, m.waitBus()
+
+	case LockTotalsMsg:
+		t := collector.LockTotals(v)
+		m.LockTotals = &t
 		return m, m.waitBus()
 
 	case LockGraphMsg:
@@ -1825,6 +1832,8 @@ func busMsg(v interface{}) tea.Msg {
 		return NetErrorMsg(t)
 	case []collector.LockEntry:
 		return LockGraphMsg(t)
+	case collector.LockTotals:
+		return LockTotalsMsg(t)
 	case collector.Waits:
 		return WaitsMsg(t)
 	case collector.OffCPU:
@@ -2037,7 +2046,7 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.usingMockNet, m.netSource, m.NetConns, m.NetThroughput = true, "", nil, collector.NetThroughputSample{}
 		m.PeerTrail = trail[peerReading]{}
 	case collector.SubsystemFutex:
-		m.locksSource, m.LockGraph = "", nil
+		m.locksSource, m.LockGraph, m.LockTotals = "", nil, nil
 	case collector.SubsystemSecurity:
 		m.securitySource = ""
 	case collector.SubsystemTLS:
