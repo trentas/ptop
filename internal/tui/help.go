@@ -187,6 +187,10 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// The DNS queries and what became of each (#237), F8: eBPF-only.
 		statusRowProbe("dns", collector.SubsystemDNS, m.dnsSource,
 			"needs eBPF (raw_syscalls, BTF)"),
+		// The CPU used in each enforcement period (#223): in the stream, the report and the
+		// snapshot.
+		statusRowProbe("cpudemand", collector.SubsystemCPUDemand, m.cpuDemandSource,
+			"read from the cgroup's cpu.stat, cgroup v2 only"),
 		// The packets the kernel threw away (#232): in the stream, the report and the
 		// snapshot. eBPF-only.
 		statusRowProbe("drops", collector.SubsystemDrops, m.dropsSource,

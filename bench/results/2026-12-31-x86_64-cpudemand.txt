@@ -1,0 +1,52 @@
+The CPU used in each enforcement period: which mechanism, and what it costs (#223)
+2026-12-31, x86_64, 16 CPUs, kernel 7.3.10 (CONFIG_HZ=1000), Go 1.27.5. The host was not quiet:
+its load average was 5 to 14.
+
+1. The phase of the kernel's period
+
+nr_periods of a cgroup polled every 0.3ms while a process burns in it: when it moved, on
+CLOCK_MONOTONIC, modulo 100ms. Four bursts, 0.7s of nothing between them, the quota changed.
+
+quota             ms past a multiple of the period
+50000 100000      51.4 to 51.8 (8 periods)
+50000 100000      51.4 to 51.8
+400000 100000     51.4 to 51.6
+20000 100000      51.5 to 51.8
+
+It does not move. A reading of cpu.stat takes 5us.
+
+2. Both mechanisms, against bursts of a known size
+
+A C program in a cgroup of its own burns by its threads' CPU clocks, at a known place in the
+kernel's period. Read three ways at once, 58 periods each:
+  a, aligned     cpu.stat read 0.3ms after each of the kernel's periods ends
+  a, unaligned   the same, 40ms later
+  b              a prototype on sched_switch: each slice of the cgroup's, cut at the periods' ends
+Error in cores, mean and worst, of a period:
+
+                                                    a, aligned      a, unaligned    b
+3 threads x 20ms, 30ms into every other period      0.0002 0.0028   0.2996 0.3013   0.0005 0.0033
+the same, 24 busy loops beside it                   0.0002 0.0028   0.2818 0.3008   0.0011 0.0042
+4 threads x 60ms, 35ms into every other period      0.0009 0.0089   0.1995 0.2028   0.0023 0.0128
+2 threads without end                               0.0039 0.0063   0.0137 0.5705   0.0005 0.0017
+half a core of quota, 3 x 20ms in every other one   0.0279 0.0296   0.1002 0.1026   0.0204 0.0234
+
+The last is against 0.5 and 0.1 of a core: the kernel lets a throttled period use a little more
+than its quota, and both read it. The latest reading of the aligned was 0.5ms late, beside the 24
+loops. The unaligned is wrong whatever the sampler's own precision: a burst is cut in two.
+
+3. The cost
+
+Two processes that wake each other over a pipe on one CPU, 413,000 switches each a second, in a
+cgroup with a quota that holds nothing back. 5s, the kernel's statistics (bench/probecost), and
+ptop's own CPU time from its threads' schedstat.
+
+ptop --probes   program               runs/s    ns/run   % of a core    ptop itself
+cpudemand       cgroup_runnable          184       520        0.010%    0.95% of a core
+cpu             handle_sched_switch   825920        74        6.077%    0.20% of a core
+
+(b) would be what the cpu probe is: 74ns at each switch of every process on the machine. (a) puts
+nothing on the target. Its own program is the count of the runnable threads, and runs in ptop,
+twice a reading.
+
+Chosen: (a), aligned.

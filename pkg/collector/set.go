@@ -165,6 +165,7 @@ type Sources struct {
 	Security  string
 	Modules   string
 	Startup   string
+	CPUDemand string
 }
 
 // Set owns the live collectors for a single target PID, chosen by the
@@ -181,6 +182,7 @@ type Set struct {
 	ThreadsProc       *ThreadsCollector
 	ThreadsEBPF       *ThreadsEBPFCollector
 	OffCPUEBPF        *OffCPUEBPFCollector    // where asleep time went (#228)
+	CPUDemand         *CPUDemandCollector     // the CPU of each enforcement period (#223)
 	DropsEBPF         *DropsEBPFCollector     // its packets that the kernel threw away (#232)
 	DBClientEBPF      *DBClientEBPFCollector  // how long its databases take to answer (#230)
 	DNSEBPF           *DNSEBPFCollector       // the queries sent and what became of each (#237)
@@ -401,6 +403,8 @@ func NewSet(cfg SetConfig) *Set {
 		s.ProcContext = c
 		s.Sources.Context = SourceProc
 	}
+	s.startCPUDemand(cfg, func(c *CPUDemandCollector) error { return c.Start(cfg.PID) })
+
 	// Host context (#153): steal and the target cgroup's limits, from /proc and
 	// /sys. Context, like the above, not a probe: nothing to --disable.
 	if c := NewHostCollector(); c.Start(cfg.PID) == nil {
@@ -926,6 +930,31 @@ func (s *Set) markActive(name string, c any) {
 	}
 }
 
+// startCPUDemand starts the CPU of each enforcement period (#223), which needs a cgroup
+// and no eBPF.
+func (s *Set) startCPUDemand(cfg SetConfig, start func(*CPUDemandCollector) error) {
+	if !s.enabled(cfg, SubsystemCPUDemand) {
+		return
+	}
+	c := NewCPUDemandCollector()
+	err := start(c)
+	var never errCPUDemandUnsupported
+	switch {
+	case err == nil:
+		s.CPUDemand = c
+		s.Sources.CPUDemand = SourceProc
+		s.probes.active(SubsystemCPUDemand, SourceProc)
+		if note := c.Caveat(); note != "" {
+			s.probes.caveat(SubsystemCPUDemand, note)
+		}
+	case errors.As(err, &never), runtime.GOOS != "linux":
+		s.probes.unsupported(SubsystemCPUDemand, err.Error())
+	default:
+		fmt.Fprintf(os.Stderr, "warning: cpudemand collector unavailable: %v\n", err)
+		s.probes.failed(SubsystemCPUDemand, err, true)
+	}
+}
+
 // startCgroup starts the collectors that can observe a whole cgroup subtree
 // (#94). It is deliberately a smaller set than PID mode, and the omissions are
 // structural rather than unfinished work:
@@ -966,6 +995,12 @@ func (s *Set) startCgroup(cfg SetConfig) {
 	if hostErr == nil {
 		s.Host = host
 	}
+	s.startCPUDemand(cfg, func(c *CPUDemandCollector) error {
+		if cfg.TreeMembers != nil {
+			return errCPUDemandUnsupported("the command has no cgroup of its own, and ptop's has other processes in it")
+		}
+		return c.StartCgroup(cfg.Cgroup)
+	})
 
 	if cfg.NoEBPF {
 		fmt.Fprintln(os.Stderr, "warning: --cgroup targeting needs eBPF; nothing started in --no-ebpf mode")
@@ -1174,6 +1209,9 @@ func (s *Set) Stop() {
 	if s.DropsEBPF != nil {
 		s.DropsEBPF.Stop()
 	}
+	if s.CPUDemand != nil {
+		s.CPUDemand.Stop()
+	}
 	if s.DBClientEBPF != nil {
 		s.DBClientEBPF.Stop()
 	}
@@ -1274,6 +1312,7 @@ func (s *Set) Collectors() []Collector {
 	add(s.Cost, s.Cost != nil)
 	add(s.FilterCheck, s.FilterCheck != nil)
 	add(s.Modules, s.Modules != nil)
+	add(s.CPUDemand, s.CPUDemand != nil)
 	add(s.ProcLifecycleEBPF, s.ProcLifecycleEBPF != nil)
 	held(s.SecurityEBPF, s.SecurityEBPF != nil)
 	return cs
@@ -1327,6 +1366,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemLifecycle, s.ProcLifecycleEBPF, s.ProcLifecycleEBPF != nil)
 	add(SubsystemSecurity, s.SecurityEBPF, s.SecurityEBPF != nil)
 	add(SubsystemModules, s.Modules, s.Modules != nil)
+	add(SubsystemCPUDemand, s.CPUDemand, s.CPUDemand != nil)
 	add("context", s.ProcContext, s.ProcContext != nil)
 	add("host", s.Host, s.Host != nil)
 	add("cost", s.Cost, s.Cost != nil)

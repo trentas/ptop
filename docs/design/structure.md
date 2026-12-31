@@ -66,6 +66,7 @@ ptop/
 │   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214); exits, signals, OOM kills, replaced volumes (#245), failed connections counted by interval (#234), what a ceiling (#231) or a full disk (#240) refused
 │   │   │   ├── nodesyscall.bpf.c  node mode's failed syscalls: raw_syscalls/sys_exit alone, the arguments from the saved registers (#242)
 │   │   │   ├── nodedisk.bpf.c     node mode's disk writes: pages that turn dirty, by cgroup and file; the place a path names (#240)
+│   │   │   ├── cpudemand.bpf.c    cgroup iterator: a cgroup's runnable threads, when ptop reads it (#223)
 │   │   │   ├── refused.bpf.h      a connect to a port nobody listens on, read off the refused SYN: network and node (#236)
 │   │   │   ├── drop.bpf.h         a dropped packet's kind, addresses and sampling: drops and nodedrop (#232)
 │   │   │   ├── dbclient.bpf.c     a database's answers: the first bytes of a connection, a send, a read, a close (#230)
@@ -134,6 +135,7 @@ ptop/
 │   │   ├── waits.go               the iterators, linked to the target (6.1+); before, the threads' walks the host's and there is no socket list (#244)
 │   │   ├── waits_spec.go          the record and the task states (build-tag-free)
 │   │   ├── inotify.go             the inotify iterator, run when it is read; inotify_types.go its record, inotify_stub.go without eBPF (#231)
+│   │   ├── cpudemand.go           the reader of a cgroup's runnable threads; cpudemand_types.go its record, cpudemand_stub.go without eBPF (#223)
 │   │   ├── unlinked.go            the iterator of deleted files, run when it is read; unlinked_types.go its record, unlinked_stub.go without eBPF (#240)
 │   │   ├── futex.go               futex wait/wake loader + contention stacks
 │   │   ├── signal.go              signal_generate loader (#58)
@@ -332,6 +334,7 @@ ptop/
 │       ├── proccontext_linux.go   /proc ns + cgroup + uid/gid context (#60)
 │       ├── proccontext.go         container-id / cgroup / ns-inode parsers (build-tag-free)
 │       ├── host.go                host context types + cpuinfo/steal parsers (#153, build-tag-free)
+│       ├── cpudemand.go           the CPU of each enforcement period: levels, buckets, what is censored; cpudemand_linux.go reads it, at the kernel's phase (#223)
 │       ├── host_linux.go          ReadHostInfo, cgroup limits, HostCollector (steal, limits, throttling, PSI, pace each second)
 │       ├── hostpace.go            the host's pace: method, per-sample summary, rotation past 8 CPUs (#273, build-tag-free)
 │       ├── hostpace_linux.go      the process's one pacer: a pinned thread timing each CPU, readings shared (#273)

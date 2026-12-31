@@ -592,6 +592,10 @@ overlay shows which one is active per tab.
   in a container the derived id (`docker:…`, `containerd:…`, `kubepods:…`, …)
   shows in the header; the full context rides the `--serve`/`--export` stream
   (a periodic `ProcContext`, plus uid/gid/cgroup_id stamped on every event).
+- `cpudemand_linux.go` — the cgroup's `cpu.stat` at the end of each of the
+  kernel's enforcement periods → how much CPU each period used, in cores, and
+  the periods a quota held back, counted apart (#223). In the stream and `--for`.
+  The threads runnable at once come from `cpudemand.bpf.c`, an iterator (6.1+).
 
 eBPF programs in `internal/bpf/programs/`:
 

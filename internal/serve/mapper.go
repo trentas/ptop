@@ -348,6 +348,11 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
 		ev.Payload = &pb.Event_TlsVerification{TlsVerification: toTLSVerification(x)}
+	case collector.CPUDemand:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_CPU
+		ev.Payload = &pb.Event_CpuDemand{CpuDemand: toCPUDemand(x)}
+
 	case collector.PacketDrops:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
@@ -684,6 +689,34 @@ func toTLSVerification(x collector.TLSVerification) *pb.TlsVerification {
 			row.Sites = append(row.Sites, site)
 		}
 		out.Rows = append(out.Rows, row)
+	}
+	return out
+}
+
+func toCPUDemand(x collector.CPUDemand) *pb.CpuDemand {
+	out := &pb.CpuDemand{
+		Cgroup: x.Cgroup, LevelsUp: uint32(x.LevelsUp), AncestorsHidden: x.AncestorsHidden, Epoch: x.Epoch,
+		PeriodUsec: uint64(x.Period.Microseconds()), PeriodSource: pb.CpuPeriodSource_CPU_PERIOD_SOURCE_CPU_MAX,
+		Aligned: x.Aligned, Periods: x.Periods, Censored: x.Censored, CensoredElsewhere: x.CensoredElsewhere, Missed: x.Missed,
+		PeakCores: x.PeakCores, UsageUsec: x.UsageUsec, RunnableUnavailable: x.RunnableOff,
+	}
+	if x.PeriodAssumed {
+		out.PeriodSource = pb.CpuPeriodSource_CPU_PERIOD_SOURCE_ASSUMED
+	}
+	if x.QuotaCores > 0 {
+		out.QuotaCores = &x.QuotaCores
+	}
+	if x.BurstCores > 0 {
+		out.BurstCores = &x.BurstCores
+	}
+	for _, b := range x.Buckets {
+		out.Buckets = append(out.Buckets, &pb.CpuDemandBucket{LeCores: b.LeCores, Count: b.Count})
+	}
+	if r := x.Runnable; r != nil {
+		out.Runnable = &pb.RunnableThreads{Readings: r.Readings, Held: r.Held}
+		for _, b := range r.Buckets {
+			out.Runnable.Buckets = append(out.Runnable.Buckets, &pb.RunnableBucket{LeThreads: b.LeThreads, Count: b.Count})
+		}
 	}
 	return out
 }

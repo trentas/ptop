@@ -168,6 +168,7 @@ func probeInfo(st collector.ProbeStatus) *pb.ProbeInfo {
 var probeCategories = map[string]pb.Category{
 	collector.SubsystemCPU:       pb.Category_CATEGORY_CPU,
 	collector.SubsystemCPUProf:   pb.Category_CATEGORY_CPU,
+	collector.SubsystemCPUDemand: pb.Category_CATEGORY_CPU,
 	collector.SubsystemThreads:   pb.Category_CATEGORY_THREAD,
 	collector.SubsystemMemory:    pb.Category_CATEGORY_MEMORY,
 	collector.SubsystemHeap:      pb.Category_CATEGORY_MEMORY,

@@ -242,6 +242,8 @@ var ebpfCollectors = []struct {
 }{
 	{"cpu", attachTracepoint, true},
 	{"cpuprof", attachPerfEvent, false},
+	// A cgroup iterator counts the runnable threads; cpu.stat is the rest (#223).
+	{"cpudemand", attachIter, true},
 	{"threads", attachTracepoint, true},
 	// The classifier is tail-called from the threads probe's sched_switch
 	// program (#228): it attaches nothing of its own.

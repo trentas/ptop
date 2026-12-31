@@ -113,6 +113,20 @@ message CaptureReport {
   // How long the databases the target is a client of took to answer in the window (#230).
   // Absent when the dbclient probe did not run: no server in it is a measurement.
   DbClientsReport db_clients = 33;
+  // The CPU the target's cgroup used in each enforcement period of the window (#223).
+  // Absent when the cpudemand probe did not run.
+  CpuDemandReport cpu_demand = 34;
+}
+
+// CpuDemandReport is the last epoch's periods in the window, as CpuDemand has them.
+message CpuDemandReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  CpuDemand demand = 3;
+  // The level or a limit changed in the window: how often, and how many periods were
+  // under the ones before, which are in nothing above.
+  uint32 changes = 4;
+  uint64 earlier_periods = 5;
 }
 
 // WindowEnd is how a capture window ended.

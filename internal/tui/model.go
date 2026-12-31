@@ -166,6 +166,9 @@ type ResolverMsg collector.Resolver
 // PacketDropsMsg is the target's packets that the kernel threw away (#232).
 type PacketDropsMsg collector.PacketDrops
 
+// CPUDemandMsg is the CPU used in each enforcement period (#223).
+type CPUDemandMsg collector.CPUDemand
+
 // DBClientsMsg is how long the target's databases take to answer (#230).
 type DBClientsMsg collector.DBClients
 
@@ -263,6 +266,7 @@ type Model struct {
 	DNSTrail    trail[collector.DNS]
 	Resolver    *collector.Resolver    // nil: no reading yet
 	PacketDrops *collector.PacketDrops // nil: no reading yet
+	CPUDemand   *collector.CPUDemand   // nil: no reading yet
 	DBClients   *collector.DBClients   // nil: no reading yet
 
 	// F8's other half (#332): view_tls.go.
@@ -366,6 +370,7 @@ type Model struct {
 	dnsSource       string
 	resolverSource  string
 	dropsSource     string
+	cpuDemandSource string
 	dbClientSource  string
 	tlsMetaSource   string
 	tlsVerifySource string
@@ -467,6 +472,7 @@ func NewModel(cfg Config) Model {
 	m.dnsSource = m.collectors.Sources.DNS
 	m.resolverSource = m.collectors.Sources.Resolver
 	m.dropsSource = m.collectors.Sources.Drops
+	m.cpuDemandSource = m.collectors.Sources.CPUDemand
 	m.dbClientSource = m.collectors.Sources.DBClient
 	m.tlsMetaSource = m.collectors.Sources.TLSMeta
 	m.tlsVerifySource = m.collectors.Sources.TLSVerify
@@ -852,6 +858,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case TLSVerificationMsg:
 		t := collector.TLSVerification(v)
 		m.TLSVerify = &t
+		return m, m.waitBus()
+
+	case CPUDemandMsg:
+		d := collector.CPUDemand(v)
+		m.CPUDemand = &d
 		return m, m.waitBus()
 
 	case PacketDropsMsg:
@@ -1845,6 +1856,8 @@ func busMsg(v interface{}) tea.Msg {
 		return DNSMsg(t)
 	case collector.PacketDrops:
 		return PacketDropsMsg(t)
+	case collector.CPUDemand:
+		return CPUDemandMsg(t)
 	case collector.DBClients:
 		return DBClientsMsg(t)
 	case collector.Resolver:

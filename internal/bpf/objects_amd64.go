@@ -110,6 +110,9 @@ var nodeDiskBPFObj []byte
 //go:embed programs/obj/amd64/nodedrop.bpf.o
 var nodeDropBPFObj []byte
 
+//go:embed programs/obj/amd64/cpudemand.bpf.o
+var cpudemandBPFObj []byte
+
 //go:embed programs/obj/amd64/drops.bpf.o
 var dropsBPFObj []byte
 

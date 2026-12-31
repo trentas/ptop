@@ -35,6 +35,9 @@ cpu.bpf.o       bpf_ktime_get_ns
 cpu.bpf.o       bpf_map_lookup_elem
 cpu.bpf.o       bpf_map_update_elem
 
+cpudemand.bpf.o bpf_probe_read_kernel
+cpudemand.bpf.o bpf_seq_write
+
 cpuprof.bpf.o   bpf_current_task_under_cgroup
 cpuprof.bpf.o   bpf_get_current_pid_tgid
 cpuprof.bpf.o   bpf_get_current_task_btf

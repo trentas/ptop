@@ -105,6 +105,7 @@ type Builder struct {
 	dns     dnsAgg       // #237
 	resolve resolverAgg  // #217
 	drops   dropsAgg     // #232
+	demand  cpuDemandAgg // #223
 	db      dbClientAgg  // #230
 	startup *pb.Startup  // sent once
 	tlsMeta tlsMetaAgg   // #215
@@ -175,6 +176,8 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.dns.add(ts, p.Dns)
 	case *pb.Event_PacketDrops:
 		b.drops.add(ts, p.PacketDrops)
+	case *pb.Event_CpuDemand:
+		b.demand.add(ts, p.CpuDemand)
 	case *pb.Event_DbClients:
 		b.db.add(ts, p.DbClients)
 	case *pb.Event_Resolver:
@@ -283,6 +286,7 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 		Dns:             b.dns.report(n),
 		Resolver:        b.resolve.report(n),
 		PacketDrops:     b.drops.report(n),
+		CpuDemand:       b.demand.report(),
 		DbClients:       b.db.report(n),
 		TlsHandshakes:   b.tlsMeta.report(n),
 		TlsVerification: b.verify.report(n),

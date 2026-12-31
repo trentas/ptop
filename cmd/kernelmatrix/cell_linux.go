@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,9 @@ type probeCase struct {
 	cfg       func(*collector.SetConfig)
 	seen      func(any) bool
 }
+
+// inQuota are the cases whose target runs in a cgroup with a CPU quota.
+var inQuota = map[string]bool{"cpudemand": true}
 
 var probeCases = []probeCase{
 	{"cpu", collector.SubsystemCPU, "go", nil, func(v any) bool {
@@ -81,6 +85,12 @@ var probeCases = []probeCase{
 	{"resolver (Go)", collector.SubsystemResolver, "go", nil, func(v any) bool {
 		r, ok := v.(collector.Resolver)
 		return ok && r.Go && any1(r.Names, func(n collector.ResolverName) bool { return n.Name == "localhost" })
+	}},
+	// Before 6.1 there are no runnable threads, and the row's detail says so.
+	{"cpudemand", collector.SubsystemCPUDemand, "go", nil, func(v any) bool {
+		d, _ := v.(collector.CPUDemand)
+		return d.Aligned && !d.PeriodAssumed && d.PeakCores > 0 && (d.RunnableOff != "" ||
+			d.Runnable != nil && any1(d.Runnable.Buckets, func(b collector.RunnableBucket) bool { return b.LeThreads > 0 }))
 	}},
 	{"drops", collector.SubsystemDrops, "go", nil, func(v any) bool {
 		d, _ := v.(collector.PacketDrops)
@@ -272,6 +282,15 @@ func runCase(c probeCase, argv []string, wait time.Duration) (kernelmatrix.Row, 
 	}()
 	if l, err := bufio.NewReader(out).ReadString('\n'); err != nil || l != "ready\n" {
 		return row, fmt.Errorf("the target said %q, not ready: %w", l, errors.Join(err))
+	}
+
+	if inQuota[c.name] {
+		dir := "/sys/fs/cgroup/ptop-matrix-quota"
+		if err := errors.Join(os.WriteFile("/sys/fs/cgroup/cgroup.subtree_control", []byte("+cpu"), 0), os.MkdirAll(dir, 0o755),
+			os.WriteFile(dir+"/cpu.max", []byte("800000 100000"), 0),
+			os.WriteFile(dir+"/cgroup.procs", []byte(strconv.Itoa(cmd.Process.Pid)), 0)); err != nil {
+			return row, fmt.Errorf("a cgroup with a quota: %w", err)
+		}
 	}
 
 	cfg := collector.SetConfig{PID: cmd.Process.Pid, Disable: map[string]bool{}}

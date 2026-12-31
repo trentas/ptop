@@ -42,3 +42,4 @@ var tlsBPFObj []byte
 var waitsBPFObj []byte
 var inotifyBPFObj []byte
 var unlinkedBPFObj []byte
+var cpudemandBPFObj []byte

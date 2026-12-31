@@ -192,6 +192,7 @@ message Event {
     TlsHandshakes tls_handshakes = 49; // #215 — how the target negotiated TLS, by peer and by what was agreed, cumulative, every second; never a byte of a record
     PacketDrops packet_drops = 51; // #232 — the target's packets that the kernel threw away, and why, cumulative, every second
     DbClients db_clients = 52; // #230 — the databases the target is a client of, and how long each takes to answer, cumulative, every second; never a byte of a query
+    CpuDemand cpu_demand = 53; // #223 — the CPU the target's cgroup used in each enforcement period, cumulative, every second
     TlsVerification tls_verification = 50; // #215 — whether its TLS clients verify the certificate, cumulative, every second
   }
 }
@@ -1821,6 +1822,91 @@ message CpuThrottling {
   uint64 nr_periods = 1; // enforcement periods elapsed with runnable tasks
   uint64 nr_throttled = 2; // periods in which the quota ran out
   uint64 throttled_usec = 3; // time the cgroup spent throttled
+}
+
+// CpuDemand is the CPU a cgroup used in each enforcement period (#223). A quota is
+// enforced period by period, so whether another limit would throttle is in the periods,
+// and in no average. Read from cpu.stat at the end of each period: nothing runs in the
+// target. Cumulative within an epoch: take the difference of two readings of one epoch.
+// Category CPU. The report has the count of periods, and no verdict on whether they are
+// enough.
+message CpuDemand {
+  // The level measured: of the target's own cgroup and those above it, the one with the
+  // tightest quota, or its own when none has one. levels_up is how far above the target's
+  // own. What is measured is the cgroup's, its other processes included.
+  string cgroup = 1;
+  uint32 levels_up = 2;
+  // ptop runs in a cgroup namespace: a level above its root can have a quota that ptop
+  // cannot read.
+  bool ancestors_hidden = 3;
+  // Moves when the level or a limit on the target's path changes. Every count then
+  // begins at zero: periods under two limits are not one distribution.
+  uint32 epoch = 4;
+
+  uint64 period_usec = 5;
+  CpuPeriodSource period_source = 6;
+  // The quota in cores: ABSENT without one. burst_cores is what cpu.max.burst lets a
+  // period use past it, absent when 0.
+  optional double quota_cores = 7;
+  optional double burst_cores = 8;
+  // Each period counted is one of the kernel's own. False without a quota, where the
+  // kernel has none, and with one before its first activity, whose periods used nothing.
+  bool aligned = 9;
+
+  // periods: those in buckets. censored: those in which a quota held the cgroup back. What
+  // it used is then the quota and not what it wanted, so its demand is AT LEAST that, and
+  // they are in no bucket. censored_elsewhere is the part of them that a quota at another
+  // level held back, and not this one's. missed: passed with no reading on time at each
+  // end.
+  uint64 periods = 10;
+  uint64 censored = 11;
+  uint64 censored_elsewhere = 12;
+  uint64 missed = 13;
+  // The periods by the cores used in one: its CPU time over its length. In order.
+  repeated CpuDemandBucket buckets = 14;
+  // The most cores in one of them. In the report it is of the epoch, which can have begun
+  // before the window.
+  double peak_cores = 15;
+  // The CPU used in periods and censored together.
+  uint64 usage_usec = 16;
+
+  // How many threads were runnable at once. ABSENT when they are not counted, and
+  // runnable_unavailable then says why.
+  RunnableThreads runnable = 17;
+  string runnable_unavailable = 18;
+}
+
+// CpuPeriodSource is where a CpuDemand's period is from.
+enum CpuPeriodSource {
+  CPU_PERIOD_SOURCE_UNSPECIFIED = 0;
+  // The quota's, in cpu.max.
+  CPU_PERIOD_SOURCE_CPU_MAX = 1;
+  // There is no quota: the kernel's default, 100ms, and at no phase of the kernel's.
+  CPU_PERIOD_SOURCE_ASSUMED = 2;
+}
+
+// CpuDemandBucket counts the periods that used more than the bucket before it, and at
+// most le_cores. Empty buckets are left out: the bounds are 2^(i/16)/64, so a period is
+// within 4.5% of its bucket's bound, and the first holds everything up to 1/64 of a core.
+message CpuDemandBucket {
+  double le_cores = 1;
+  uint64 count = 2;
+}
+
+// RunnableThreads is the cgroup's threads that run or wait for a CPU, counted at moments a
+// random 5 to 15ms apart: the kernel's fair scheduler's own count. The highest is a lower
+// bound on the peak. held: readings while a quota held the cgroup back, in no bucket.
+message RunnableThreads {
+  uint64 readings = 1;
+  uint64 held = 2;
+  repeated RunnableBucket buckets = 3;
+}
+
+// RunnableBucket counts the readings of more threads than the bucket before it, and at
+// most le_threads: exact up to 64, and 16 bounds a doubling past it.
+message RunnableBucket {
+  uint32 le_threads = 1;
+  uint64 count = 2;
 }
 
 // CgroupPressure is the target cgroup's pressure stall information (PSI). A

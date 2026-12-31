@@ -68,6 +68,10 @@ const (
 	// SubsystemModules is the files the target has mapped executable, with
 	// their build-ids and packages (#290). /proc only: it runs under --no-ebpf.
 	SubsystemModules = "modules"
+	// SubsystemCPUDemand is the CPU the target's cgroup used in each enforcement period
+	// of its quota (#223). From cpu.stat: it runs under --no-ebpf, without the runnable
+	// threads.
+	SubsystemCPUDemand = "cpudemand"
 	// SubsystemDNS is the DNS queries the target sends and what became of each
 	// (#237).
 	SubsystemDNS = "dns"
@@ -104,7 +108,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemResolver: true,
 	SubsystemStartup:  true,
 	SubsystemDrops:    true,
-	SubsystemDBClient: true,
+	SubsystemDBClient: true, SubsystemCPUDemand: true,
 }
 
 // ParseDisable turns a comma-separated subsystem list into the set

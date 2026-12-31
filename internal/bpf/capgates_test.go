@@ -382,7 +382,7 @@ var secRE = regexp.MustCompile(`SEC\("(kprobe|kretprobe|uprobe|uretprobe|tracepo
 // programToCollector maps a BPF object to the subsystem name --disable uses.
 // Two objects feed heap: the libc allocator lane and the Go one.
 var programToCollector = map[string]string{
-	"cpu.bpf.c": "cpu", "cpuprof.bpf.c": "cpuprof",
+	"cpu.bpf.c": "cpu", "cpuprof.bpf.c": "cpuprof", "cpudemand.bpf.c": "cpudemand",
 	"threads.bpf.c": "threads", "offcpu.bpf.c": "offcpu", "dns.bpf.c": "dns", "drops.bpf.c": "drops", "dbclient.bpf.c": "dbclient", "resolver.bpf.c": "resolver", "startup.bpf.c": "startup", "tlsmeta.bpf.c": "tlsmeta", "tlsverify.bpf.c": "tlsverify", "memory.bpf.c": "memory",
 	"io.bpf.c": "io", "network.bpf.c": "network", "syscalls.bpf.c": "syscalls",
 	"futex.bpf.c": "futex", "security.bpf.c": "security", "proc.bpf.c": "lifecycle",

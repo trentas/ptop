@@ -72,6 +72,7 @@ type SnapshotData struct {
 	IOLost         *collector.IORingLost          `json:"io_lost,omitempty"`        // absent: nothing lost
 	LifecycleLost  *collector.LifecycleLost       `json:"lifecycle_lost,omitempty"` // absent: nothing lost, or no reading
 	DNS            *collector.DNS                 `json:"dns,omitempty"`            // cumulative (#237); absent: no reading
+	CPUDemand      *collector.CPUDemand           `json:"cpu_demand,omitempty"`     // cumulative (#223); absent: no reading
 	PacketDrops    *collector.PacketDrops         `json:"packet_drops,omitempty"`   // cumulative (#232); absent: no reading
 	DBClients      *collector.DBClients           `json:"db_clients,omitempty"`     // cumulative (#230); absent: no reading
 	Resolver       *collector.Resolver            `json:"resolver,omitempty"`       // cumulative (#217); absent: no reading
@@ -146,6 +147,7 @@ func buildSnapshot(m Model) Snapshot {
 			Host:           lastOf(m.HostTrail),
 			DNS:            lastOf(m.DNSTrail),
 			Resolver:       m.Resolver,
+			CPUDemand:      m.CPUDemand,
 			PacketDrops:    m.PacketDrops,
 			DBClients:      m.DBClients,
 			TLSHandshakes:  lastOf(m.TLSTrail),

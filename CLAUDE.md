@@ -20,7 +20,7 @@ simplifications were tried and gave silently wrong numbers.
 |---|---|
 | Every file in the tree, one line each | `structure.md` |
 | Emitted types, collector contract, source priority, queues and shedding | `pipeline.md` |
-| CPU axis, CPU sites, stack copies and unwinding | `cpu-and-stacks.md` |
+| CPU axis, CPU per enforcement period, CPU sites, stack copies and unwinding | `cpu-and-stacks.md` |
 | Heap lanes, uprobe cost, `--overhead-budget` | `heap-and-cost.md` |
 | Syscall names, restarts, failures; futex counting; row creation races | `syscalls.md` |
 | Threads, off-CPU, `waits` (hangs, deadlocks, pending sockets) | `threads-and-waits.md` |

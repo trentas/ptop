@@ -124,6 +124,7 @@ func suite() []selfCase {
 		{"gracewaits", "between a SIGTERM and the exit, each planted wait is charged to its reason from the SIGTERM on, a wait older than the attach is named apart, and nothing is read without offcpu (#241)", checkGraceWaits},
 		{"configread", "a target's ConfigMap, Secret and sub-path mounts found from its mount table; each key's opens counted, the list cut with its census; after a planted kubelet update, read again or not, told by the inode inside the swap's interval; a renewed Secret, no byte of it read by ptop (#245)", checkConfigRead},
 		{"saturation", "a burner capped at 20% CPU is throttled and stalls; lifting the cap shows mid-capture (#151, #153)", checkSaturation},
+		{"cpudemand", "the CPU used in each enforcement period: bursts of a known size in the kernel's own periods; the periods a quota held back counted apart and in no bucket, a level above and at the process's own; no quota said to be assumed; the threads runnable at once (#223)", checkCPUDemand},
 		{"hostpace", "a slower machine is not a slower process: the pace is the work's CPU time, and contention does not move it (#273)", checkHostPace},
 		{"net", "socket ownership and bytes, against a peer in another process (#135, #142)", checkNetwork},
 		{"neterrors", "refused connects, resets from a peer in another process, SYN retransmits and the connects closed while still connecting are each counted once, against the target's own sockets; another process's are not; --caps predicts what attaches (#56, #210, #236)", checkNetErrors},
