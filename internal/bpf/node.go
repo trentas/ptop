@@ -236,6 +236,10 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 		return nil, kprobeLoadError("load node collection", err)
 	}
 	t.coll, t.spec = coll, spec
+	// Without it no reset is told as after a silence.
+	if c, err := readTick(coll.Programs["read_node_clock"], coll.Maps["node_clock"]); err == nil {
+		_ = coll.Variables["tick_ns"].Set(c.TickNs)
+	}
 
 	attached := 0
 	for _, h := range nodeHooks {

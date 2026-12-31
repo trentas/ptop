@@ -288,9 +288,6 @@ func checkParameters(t *pb.NodeTrigger) *Refusal {
 			return refuse("INVALID_PARAMETER", "%s has no such value", p.name)
 		}
 	}
-	if t.ResetPhase == pb.NodeResetPhase_NODE_RESET_PHASE_AFTER_IDLE {
-		return refuse("UNSUPPORTED", "node mode does not time a connection's silence, so after_idle is not told from established")
-	}
 	return nil
 }
 
@@ -355,7 +352,11 @@ func condition(t *pb.NodeTrigger) (kinds []pb.NodeEventKind, cond func(*pb.NodeE
 	if t.ResetPhase == pb.NodeResetPhase_NODE_RESET_PHASE_HANDSHAKE {
 		kind = pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE
 	}
-	return []pb.NodeEventKind{kind}, func(ev *pb.NodeEvent) bool { return ev.GetConnectionFailure().GetReason() == "reset" }
+	idle := t.ResetPhase == pb.NodeResetPhase_NODE_RESET_PHASE_AFTER_IDLE
+	return []pb.NodeEventKind{kind}, func(ev *pb.NodeEvent) bool {
+		f := ev.GetConnectionFailure()
+		return f.GetReason() == "reset" && (!idle || f.GetAfterIdle())
+	}
 }
 
 // Arm starts waiting for a condition.

@@ -96,7 +96,16 @@ const dbTickSpan = 20 * time.Millisecond
 // setTick measures the kernel's tick, as no program can read CONFIG_HZ, and tells the
 // program.
 func (t *DBClientTracer) setTick() error {
-	prog, clock := t.coll.Programs["read_db_clock"], t.coll.Maps["db_clock"]
+	clock := t.coll.Maps["db_clock"]
+	c, err := readTick(t.coll.Programs["read_db_clock"], clock)
+	if err != nil {
+		return err
+	}
+	return clock.Put(uint32(0), c)
+}
+
+// readTick measures the tick with a program that writes both clocks to a map.
+func readTick(prog *ebpf.Program, clock *ebpf.Map) (dbClock, error) {
 	in := make([]byte, 64)
 	read := func() (c dbClock, err error) {
 		if _, _, err = prog.Test(in); err != nil {
@@ -119,15 +128,15 @@ func (t *DBClientTracer) setTick() error {
 	}
 	a, err := edge()
 	if err != nil {
-		return err
+		return a, err
 	}
 	time.Sleep(dbTickSpan)
 	b, err := edge()
 	if err != nil {
-		return err
+		return b, err
 	}
 	b.TickNs = (b.Ns - a.Ns) / (b.Jiffies - a.Jiffies)
-	return clock.Put(uint32(0), b)
+	return b, nil
 }
 
 // CoverageGaps is what the probe can miss by where it is attached.

@@ -389,6 +389,10 @@ message NodeConnectionFailure {
   bool handshake = 3; // it never established
   // ip:port, the port 0 once it had established: it may be a client's own.
   string remote = 4;
+  // Of a RESET past the handshake: no byte had moved for a second or more when the reset
+  // came, or when what it answered was sent. Absent: not known, as where that send was
+  // acknowledged first and nothing had been received for a second before it.
+  optional bool after_idle = 5;
 }
 
 // NodeExec is a program started. Facts, not verdicts: an interactive shell in
@@ -1099,7 +1103,7 @@ enum NodeResetPhase {
   NODE_RESET_PHASE_UNSPECIFIED = 0;
   NODE_RESET_PHASE_HANDSHAKE = 1;
   NODE_RESET_PHASE_ESTABLISHED = 2; // idle before it or not
-  // Refused, UNSUPPORTED: node mode does not time a connection's silence.
+  // NodeConnectionFailure.after_idle. One where that is not known does not fire it.
   NODE_RESET_PHASE_AFTER_IDLE = 3;
 }
 

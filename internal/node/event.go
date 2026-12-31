@@ -168,9 +168,14 @@ func counted(a bpf.NodeAggregate, every time.Duration, own *owners, boot time.Ti
 			Name: utf8(d.Name), NameOmitted: d.NameOmitted,
 		}}
 	default:
-		ev.Detail = &pb.NodeEvent_ConnectionFailure{ConnectionFailure: &pb.NodeConnectionFailure{
+		f := &pb.NodeConnectionFailure{
 			Reason: connectionReason(a), Errno: collector.ErrnoName(int(a.Errno)), Handshake: a.Handshake, Remote: a.Peer.String(),
-		}}
+		}
+		if a.Kind == bpf.NodeReset && !a.Handshake && a.Idle != bpf.NodeIdleUnknown {
+			idle := a.Idle == bpf.NodeIdleYes
+			f.AfterIdle = &idle
+		}
+		ev.Detail = &pb.NodeEvent_ConnectionFailure{ConnectionFailure: f}
 	}
 	return ev
 }

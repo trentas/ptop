@@ -1177,7 +1177,7 @@ const (
 	NodeResetPhase_NODE_RESET_PHASE_UNSPECIFIED NodeResetPhase = 0
 	NodeResetPhase_NODE_RESET_PHASE_HANDSHAKE   NodeResetPhase = 1
 	NodeResetPhase_NODE_RESET_PHASE_ESTABLISHED NodeResetPhase = 2 // idle before it or not
-	// Refused, UNSUPPORTED: node mode does not time a connection's silence.
+	// NodeConnectionFailure.after_idle. One where that is not known does not fire it.
 	NodeResetPhase_NODE_RESET_PHASE_AFTER_IDLE NodeResetPhase = 3
 )
 
@@ -2867,7 +2867,11 @@ type NodeConnectionFailure struct {
 	Errno     string `protobuf:"bytes,2,opt,name=errno,proto3" json:"errno,omitempty"`          // "" for "abandoned": its owner gave up
 	Handshake bool   `protobuf:"varint,3,opt,name=handshake,proto3" json:"handshake,omitempty"` // it never established
 	// ip:port, the port 0 once it had established: it may be a client's own.
-	Remote        string `protobuf:"bytes,4,opt,name=remote,proto3" json:"remote,omitempty"`
+	Remote string `protobuf:"bytes,4,opt,name=remote,proto3" json:"remote,omitempty"`
+	// Of a RESET past the handshake: no byte had moved for a second or more when the reset
+	// came, or when what it answered was sent. Absent: not known, as where that send was
+	// acknowledged first and nothing had been received for a second before it.
+	AfterIdle     *bool `protobuf:"varint,5,opt,name=after_idle,json=afterIdle,proto3,oneof" json:"after_idle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2928,6 +2932,13 @@ func (x *NodeConnectionFailure) GetRemote() string {
 		return x.Remote
 	}
 	return ""
+}
+
+func (x *NodeConnectionFailure) GetAfterIdle() bool {
+	if x != nil && x.AfterIdle != nil {
+		return *x.AfterIdle
+	}
+	return false
 }
 
 // NodeExec is a program started. Facts, not verdicts: an interactive shell in
@@ -8676,12 +8687,15 @@ const file_node_proto_rawDesc = "" +
 	"\vNodeOomKill\x12)\n" +
 	"\x04kill\x18\x01 \x01(\v2\x15.ptop.v1.OomKillEventR\x04kill\x123\n" +
 	"\vlimit_owner\x18\x02 \x01(\v2\x12.ptop.v1.NodeOwnerR\n" +
-	"limitOwner\"{\n" +
+	"limitOwner\"\xae\x01\n" +
 	"\x15NodeConnectionFailure\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x14\n" +
 	"\x05errno\x18\x02 \x01(\tR\x05errno\x12\x1c\n" +
 	"\thandshake\x18\x03 \x01(\bR\thandshake\x12\x16\n" +
-	"\x06remote\x18\x04 \x01(\tR\x06remote\"\x80\x03\n" +
+	"\x06remote\x18\x04 \x01(\tR\x06remote\x12\"\n" +
+	"\n" +
+	"after_idle\x18\x05 \x01(\bH\x00R\tafterIdle\x88\x01\x01B\r\n" +
+	"\v_after_idle\"\x80\x03\n" +
 	"\bNodeExec\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12%\n" +
 	"\x0epath_truncated\x18\x02 \x01(\bR\rpathTruncated\x12\x10\n" +
@@ -9803,6 +9817,7 @@ func file_node_proto_init() {
 	}
 	file_node_proto_msgTypes[3].OneofWrappers = []any{}
 	file_node_proto_msgTypes[8].OneofWrappers = []any{}
+	file_node_proto_msgTypes[12].OneofWrappers = []any{}
 	file_node_proto_msgTypes[13].OneofWrappers = []any{}
 	file_node_proto_msgTypes[18].OneofWrappers = []any{
 		(*DumpResponse_Header)(nil),

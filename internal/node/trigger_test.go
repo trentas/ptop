@@ -115,7 +115,7 @@ func TestCheckTriggerRefusals(t *testing.T) {
 		{"INVALID_PARAMETER", func(t *pb.NodeTrigger) { t.ExitCause = 50 }},
 		{"INVALID_PARAMETER", func(t *pb.NodeTrigger) { t.Kind, t.ExitCause, t.Signal = tSignal, 0, "SIGCHLD" }},
 		{"", func(t *pb.NodeTrigger) { t.ExitCause, t.Signal = pb.NodeExitCause_NODE_EXIT_CAUSE_SIGNAL, "SIGSEGV" }},
-		{"UNSUPPORTED", func(t *pb.NodeTrigger) {
+		{"", func(t *pb.NodeTrigger) {
 			t.Kind, t.ExitCause, t.ResetPhase = tReset, 0, pb.NodeResetPhase_NODE_RESET_PHASE_AFTER_IDLE
 		}},
 		{"", func(t *pb.NodeTrigger) { t.Kind, t.ExitCause = tOverflow, 0 }}, // any port
