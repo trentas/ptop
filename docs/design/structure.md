@@ -57,7 +57,7 @@ ptop/
 │   │   │   ├── tlsverify.bpf.c    whether a TLS client verifies the certificate: libssl's SSL_do_handshake, Go's clientHandshake (#215)
 │   │   │   ├── tlsverify.bpf.h    a thread's handshake under way, shared with tlsmeta.bpf.c, which finds its socket
 │   │   │   ├── tlsmeta.bpf.h      tlsmeta's record and ring
-│   │   │   ├── startup.bpf.c      a command's start: thread time by milestone, connects, the first accept (#243)
+│   │   │   ├── startup.bpf.c      a command's start, or each new container's: thread time by milestone, connects, the first accept (#243)
 │   │   │   ├── dns.bpf.c           DNS messages on port 53, on raw_syscalls: header and question (#237); the answers to A and AAAA, for the names of connections (#217)
 │   │   │   ├── dnsmsg.bpf.h       a DNS message's record, and its question copied a label at a time: dns and nodedns (#237)
 │   │   │   ├── resolver.bpf.c     getaddrinfo uprobe + uretprobe, and the entry of Go's dialer → the names no answer on port 53 gave (#217)
@@ -118,6 +118,7 @@ ptop/
 │   │   ├── tls_spec.go            the record's header and its parser, TLSClassifyBytes (build-tag-free, #216)
 │   │   ├── startup.go             a start's window: attached before the exec, read once it has ended (#243)
 │   │   ├── startup_spec.go        its records, and the intervals open at the end (build-tag-free)
+│   │   ├── nodestartup.go         32 windows under --node: attached while a container starts, read as each ends (#243)
 │   │   ├── dns.go                 port-53 messages: the loader, the ring read raw (#237)
 │   │   ├── dns_spec.go            the record and its parser (build-tag-free)
 │   │   ├── resolver.go            libc and Go lanes; one that did not attach is a gap (#217)
@@ -169,6 +170,7 @@ ptop/
 │   │   ├── drops.go               whose a dropped packet was: its socket's, its namespace's, or the pod's with its address (#232)
 │   │   ├── disks.go               who writes to the disks: the kind of place by its path, cut to 128 rows an interval, and ReadDisks (#240)
 │   │   ├── latency.go             the latency_above trigger: round trips from inet_diag, a database's answers from dbclient's programs (#235)
+│   │   ├── startups.go            the starts of the last containers, their budget, and ReadStartups (#243)
 │   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)
 │   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)
 │   │   ├── host.go                what the machine itself did wrong, by class: coverage, counts, devices' names (#239)

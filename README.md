@@ -605,7 +605,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a glibc mutex, musl's errorcheck, recursive and robust ones, a priority-inheritance one; musl's default mutex records none), and folds the owners into deadlocks and the roots of convoys. A second iterator walks the target's fds (6.1+): each TCP socket with the kernel's stamps of the last data each way and the last ACK, so a thread blocked on a socket names its peer, and a connection waiting on an answer is listed whether or not a thread waits on it. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
 - `tlsmeta.bpf.c` — the TLS handshakes the target makes, on `raw_syscalls` (#215): the handshake, alert and `change_cipher_spec` records of its TCP sockets, up to where a direction is encrypted, and never an application data record. An HTTP request's method is compared in the kernel and not copied. Needs the kernel's BTF
 - `tlsverify.bpf.c` — whether the target's TLS clients verify the server's certificate (#215): uprobes on `SSL_do_handshake`, `SSL_get_verify_result` and `SSL_free` of the libssl mapped into it, and on the entry of Go's `crypto/tls.(*Conn).clientHandshake`. Reads the library's setting and samples the stack. Runs beside `tlsmeta`, which finds the socket. The Go lane needs `bpf_task_pt_regs` (5.15). Pid mode only
-- `startup.bpf.c` — a command's start (#243): each thread's time from its fork, at `sched_switch` and `sched_wakeup`, divided at the milestones in the kernel; connects and what became of them; the first connection a listener takes. Needs `bpf_task_pt_regs` (5.15) and the kernel's BTF
+- `startup.bpf.c` — a command's start, or under `--node` each new container's (#243): each thread's time from its fork, at `sched_switch` and `sched_wakeup`, divided at the milestones in the kernel; connects and what became of them; the first connection a listener takes. Needs `bpf_task_pt_regs` (5.15) and the kernel's BTF
 - `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, and of an answer to A or AAAA its records, for the names of connections (#217). Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
 - `drops.bpf.c` — the target's packets that the kernel threw away, and why (#232): `skb:kfree_skb`, with the target's ports and connections learned as it opens them
 - `dbclient.bpf.c` — how long each PostgreSQL and MySQL server the target asks takes to answer (#230): the protocol from the first bytes of a connection, compared in the kernel and never copied out; `tcp_sendmsg`, `tcp:tcp_rcv_space_adjust` and the socket's state
@@ -1295,6 +1295,15 @@ turn dirty, whatever wrote them, so it is in units of 4 KiB; `O_DIRECT` is not s
 scratch volume in memory, which is on no disk. Beside that it says how full each disk is and
 was as the window began, what is in each scratch volume in memory, and which deleted files
 are still held open, by whom, and how much of the disk they keep.
+
+**Why a rollout is slow** (#243) is `ReadStartups`, with `startups` added to `--events`: for
+each new container, how long it took from its first exec to the first connection it got, to
+its exit, or to `--startup-window` (2m); where its threads' time went in between; and what it
+turned to, with the attempts, the refusals and the retries of each address. It has the last 8
+starts of a pod. 32 are followed at once, and the ones that found no room are counted. While
+a container starts, every switch of a thread on the machine costs some 125 to 175ns more,
+and nothing once none does. A first connection to a pod is mostly the kubelet's probe: it does not
+say that the pod is ready. Needs Linux 5.15.
 
 Each event says whose it is: a pod (namespace, name and uid), a container, or
 the host, from the cgroup it ran in. Where that cannot be told it says

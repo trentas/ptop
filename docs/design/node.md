@@ -1425,3 +1425,65 @@ use, and 5.10 and 5.15 had no pids controller either. Each rule undone fails it:
 A kernel that attaches a fexit program once (`kernel-compat.md`) could not have these back
 after a shed. `nodebudget` on 5.10 is what tells: with no copy loaded, the refused
 descriptors and all that comes back after them stay off.
+
+### The start of each new container (#243)
+
+A rollout is slow, and by the time somebody looks the pods are up. `--events startups`
+follows every container from its first exec, and `ReadStartups` has the last ones: the
+`Startup` document a command's report has (`capture.md`), with whose it is and when. It is
+off by default, and no class of events: it has no ring, and no part in a dump.
+
+- **One probe for both** (`startup.bpf.c`). It has 32 windows, and a command is window 0.
+  A window's id is its slot in the low five bits, and ptop frees a slot by adding 32 to
+  its id. What a program on another CPU still writes for the last start then has an id no
+  window has, and is in nobody's document.
+- **A container is a new cgroup named like one:** 64 hex digits, with `.scope` after them
+  or not (`names_container`). ptop reads the whole path once the window ends, for the owner.
+  Its first exec opens the window: runc's, crun's and `docker --init`'s own programs run
+  before they are in the cgroup, or are the container's first process.
+- **Only a cgroup's making and an exec are watched all the time.** What follows a tree runs
+  at every switch of the machine, so it is attached when a container's cgroup is made, and
+  detached once none has started for 30 seconds. A cgroup that has had no exec for a minute
+  holds it no longer.
+- **A start that is not followed is counted,** with why: no window was free, or nothing was
+  attached yet. The second is a container that runs within a few hundred microseconds of
+  its cgroup. A runtime takes tens of milliseconds between the two. With `following` not
+  asked, such a start had a document that was short of its first children.
+- **A pod's `pause` is no start,** and is counted apart. It is told by the command's name.
+- **It is the first thing the budget lets go** (`startups.spare`), with the database
+  triggers and before any event. Its programs are timed one second in ten (`charge`). It
+  comes back after the cooldown, twice as long each time, and `sheds` has when it was off.
+- **Bounded:** 8 starts a pod, 256 in all, the oldest out first and counted (`forgotten`).
+- **The cost** ([raw data](../../bench/results/2026-12-31-x86_64-node-startup-cost.txt)):
+  125 to 175ns for each switch of any process while a container starts, with the wakeup and
+  the two calls that came with it, and nothing told from noise when none does. Fifty
+  starting at once cost 10ms of CPU in all, and took 1.6% longer.
+- **What it cannot say:**
+  - That a pod is ready. The first connection to one is the kubelet's probe as a rule.
+  - The starts before ptop's, or while the budget had it off.
+  - A container made inside one that is still starting: it is part of that start.
+  - A container more than 12 cgroups deep, or a runtime whose processes are not the
+    machine's (gVisor, Kata).
+  - A container that first runs 10 minutes after it was made: it is in no count.
+  - Before 5.15 it is off, and the probe's detail says so (`bpf_task_pt_regs`).
+
+**The user-read guard** (`helperguard.go`) knows a second filter for it: a hit in `su_new`,
+the containers with no exec yet, which only `startup_container` writes. The rest follow from
+`su_threads`, as for a command.
+
+The verifier of 5.15 to 6.12 refused the program that reads the cgroup's name, and 7.3's did
+not: clang had turned an index into a negative offset. So the kernel matrix's `node` row has
+a container's start among what it must see.
+
+The selftest's `nodestartup` runs `startup`'s server in a container, under that case's own
+checks, while others start beside it. It plants:
+- a container that runs, and forks four times, as soon as its cgroup is made;
+- a worker in a cgroup below its container's, that exits with 3; one nobody connects to, up
+  to its deadline; a pod's pause; a service with a name as long as a container's; an exec in
+  a container that has started;
+- 40 at once, of which 32 are followed and 8 counted, and then one more in a used window,
+  with the names the cgroupfs driver gives.
+
+28 of 28 on 5.15, 6.1, 6.12 and 7.3 (x86_64). Of 15 rules undone, 14 fail it. The check of
+the first container is of a race, and fails in two runs of three. What no check of it sees
+is a program of another CPU that writes after its window was freed (`window_of`'s id).

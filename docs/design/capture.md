@@ -285,8 +285,8 @@ fails its own check:
 `ptop -- <command>` also reports `Startup`: how long the start took, and where
 every thread's time went between its milestones. One document, when the window
 ends: a listener of the tree took a connection, the command exited, or
-`--startup-window` passed. Node mode's (`container` starts, a cap of 32 windows)
-and the files read by path class are left for later.
+`--startup-window` passed. Node mode has the same document of each new container
+(`node.md`). The files read by path class are left for later.
 
 - **Thread by thread, from the fork** (`su_threads`, global tids). The root is
   the first exec the target filter matches. A thread is taken in at the fork
