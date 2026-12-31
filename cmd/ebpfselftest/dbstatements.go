@@ -296,8 +296,9 @@ func checkDBBudget(g *grader, axis, pg string) {
 			return
 		}
 	}
-	g.check(axis, "over its budget of 3% it goes on without the waits, as partial, and then stops", first.State == collector.ProbeActive && fmt.Sprint(got) == "[partial disabled]" &&
-		strings.Contains(details[0], "wait") && strings.Contains(details[1], "--overhead-budget 3%"), "active, partial, disabled", fmt.Sprintf("%s, %v: %q", first.State, got, details))
+	budget := fmt.Sprintf("%.0f%%", collector.DBDefaultBudgetPct)
+	g.check(axis, "over its budget of "+budget+" it goes on without the waits, as partial, and then stops", first.State == collector.ProbeActive && fmt.Sprint(got) == "[partial disabled]" &&
+		strings.Contains(details[0], "wait") && strings.Contains(details[1], "--overhead-budget "+budget), "active, partial, disabled", fmt.Sprintf("%s, %v: %q", first.State, got, details))
 	var before, after collector.DBStatement
 	for len(readings) > 0 {
 		if d := <-readings; len(d.Statements) == 1 {

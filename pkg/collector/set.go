@@ -747,8 +747,9 @@ func (s *Set) startCost(cfg SetConfig) {
 }
 
 // DBDefaultBudgetPct is the budget the db probe runs under when no --overhead-budget is given: it
-// is on somebody's database.
-const DBDefaultBudgetPct = 3.0
+// is on somebody's database. TPC-B is at 4 to 6%, and a server of nothing but short SELECTs over
+// 10 (docs/design/db.md).
+const DBDefaultBudgetPct = 10.0
 
 const dbNotEnabled = "not opted in (--enable db): it reads the text of the statements the server runs, to make templates with no literal"
 

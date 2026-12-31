@@ -719,10 +719,10 @@ that makes 100,000 a second. `--disable dbclient` drops it.
 ([`2026-12-31-x86_64-db-cost.txt`](bench/results/2026-12-31-x86_64-db-cost.txt)):
 3-4µs a statement. `pgbench -S`, 200,000 statements of 20µs a second, runs 14-16%
 fewer; TPC-B no fewer that could be told, at 4-6% of the server's CPU.
-It has a budget of its own, 3% of the server's CPU: over it, it first gives up
+It has a budget of its own, 10% of the server's CPU: over it, it first gives up
 what the statements waited on (`partial`), and then stops (`disabled`).
-A busy server is over it within seconds: `--overhead-budget 10` lets TPC-B be
-followed whole, and 0 lifts the limit.
+TPC-B is followed whole; the `pgbench -S` above is over it within seconds.
+`--overhead-budget` replaces it, and 0 lifts the limit.
 
 **The tlsmeta probe (#215) costs per handshake, and little per connection.**
 Measured
@@ -795,7 +795,7 @@ The table above is the expectation before the capture. The estimate is what
 the capture itself is costing.
 
 **`--overhead-budget <pct>` acts on it**, and is off unless you ask for it,
-but for the db probe, which has 3% by default.
+but for the db probe, which has 10% by default.
 - **The unit** is the estimate as a share of the target's CPU in the window,
   probe time included (`target_share_pct` on the estimate, 0–100). It is not
   quite the table's overhead: a share `s` is an overhead of `s/(1−s)`, so 5% is

@@ -88,7 +88,7 @@ its hash.
 
 ## The budget
 
-This probe has one without `--overhead-budget`: 3% of the server's CPU, for three windows in a row.
+This probe has one without `--overhead-budget`: 10% of the server's CPU, for three windows in a row.
 `--overhead-budget` replaces it and 0 lifts it. The server's CPU is the postmaster's children's, or
 the cgroup's: the target's own would be a postmaster that sleeps.
 
@@ -96,15 +96,15 @@ It goes in two steps. First the two programs at `sched_switch`: the statements g
 they waited on, the probe is `partial` and `waits_off` is set. Each row's `waits.calls` says how many
 of its calls have them. Still over for three more, the rest.
 
-**3% is low for this probe.** A statement costs the server about 3 to 4µs, whatever it does
+**Why 10% and not the 3% of #213.** A statement costs the server about 3 to 4µs, whatever it does
 ([raw data](../../bench/results/2026-12-31-x86_64-db-cost.txt)):
 - `pgbench -S`, statements of 20µs at 200,000 a second: 14 to 16% fewer. Over the budget.
 - TPC-B, 5,400 a second: no fewer that could be told from its own variation, and still 4 to 5.6% of
-  the CPU, for a server that mostly waits on its disk. Over the budget too, after 3 windows.
+  the CPU, for a server that mostly waits on its disk. Within the budget.
 
-So a capture of a busy server says what its statements wait on for three seconds, and what they are
-for six, unless it is given `--overhead-budget 10`. The default is the safe one: what is lost is
-said, and the server is let go.
+At 3% an ordinary busy server lost its waits after three seconds and its statements after six, so
+the probe said least where it was wanted most. At 10% that is left to a server of nothing but short
+statements, where the cost shows: what is lost is said, and the server is let go.
 
 ## The selftest
 

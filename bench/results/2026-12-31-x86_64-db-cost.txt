@@ -1,7 +1,7 @@
 The statements of a database server (--enable db, #213): what the probe costs it
 2026-12-31, x86_64, 16 CPUs, kernel 7.3.10, PostgreSQL 17.12 (the postgres:17 image) and its own
 pgbench in the same container, 4 clients, 2 threads. The host was not quiet: load average 5 to 6.
---overhead-budget 0: by default the probe stops itself in the first two of these.
+--overhead-budget 0: at 3%, the default then, the probe stopped itself in the first two of these.
 
 1. pgbench, the probe off and on by turns
 
@@ -62,8 +62,8 @@ handle_db_switch      604776    46      2.8%           77762    91      0.71%
 A statement of a prepared SELECT is 3 hits of the first (bind, execute, answered) and one of the
 second. The trap of each is besides, calibrated at 0.27us on a push.
 
-4. The budget, at its default
+4. The budget, at 3%, the default when this was run (it is 10% since)
 
 select only: 14.0% of the server's CPU by ptop's estimate, where pgbench lost 14% (section 2). After 3 windows the
 waits were given up (partial), after 3 more the probe (disabled).
-TPC-B: 4.0 to 5.6%, so there too, by default. --overhead-budget 10 keeps it whole there.
+TPC-B: 4.0 to 5.6%, so there too. --overhead-budget 10 keeps it whole there.
