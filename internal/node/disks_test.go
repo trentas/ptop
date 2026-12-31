@@ -113,6 +113,7 @@ func readDisks(t *testing.T, r *Recorder, req *pb.ReadDisksRequest) *pb.ReadDisk
 
 func TestDiskWritesAddUp(t *testing.T) {
 	r, plant := diskRecorder(t)
+	began := timestamppb.Now()
 	// Two files of a place, and one of them again in other rows.
 	plant(
 		bpf.NodeDiskWrite{CgroupID: 1, Place: "/srv", File: "/srv/a", Bytes: 5 << 20},
@@ -144,7 +145,8 @@ func TestDiskWritesAddUp(t *testing.T) {
 	if out = readDisks(t, r, &pb.ReadDisksRequest{PodUids: []string{podUID}}); len(out.Filesystems) != 0 {
 		t.Errorf("a pod that wrote nothing: %v", out)
 	}
-	if out = readDisks(t, r, &pb.ReadDisksRequest{From: timestamppb.Now()}); len(out.Filesystems) != 1 {
+	// Not from now: an interval may have ended since the rows were planted.
+	if out = readDisks(t, r, &pb.ReadDisksRequest{From: began}); len(out.Filesystems) != 1 {
 		t.Errorf("the interval that the window begins in is not whole: %v", out)
 	}
 	if _, err := r.Summarize(context.Background(), &pb.SummarizeRequest{}); err != nil {
