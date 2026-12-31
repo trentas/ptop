@@ -244,7 +244,9 @@ func (r *Recorder) captureSpent() captured {
 func (r *Recorder) spareForCapture() bool {
 	c := r.capturing
 	if c == nil || c.overrun {
-		return false
+		drop := r.dbOpen > 0 && !r.dbDrop
+		r.dbDrop = r.dbDrop || drop
+		return drop
 	}
 	c.overrun = true
 	c.stop()

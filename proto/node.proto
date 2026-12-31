@@ -65,6 +65,7 @@ enum NodeEventKind {
   // Of a trigger's fire alone (#235): it is measured where one is armed, and is
   // in no ring, dump or summary.
   NODE_EVENT_KIND_THROTTLED = 17;
+  NODE_EVENT_KIND_LATENCY_ABOVE = 31; // as THROTTLED
   NODE_EVENT_KIND_BLOCKED_WAIT = 18; // as THROTTLED
   NODE_EVENT_KIND_LIMIT_NEAR = 21; // as THROTTLED
   // The kubelet put a new payload in a pod's ConfigMap, Secret or projected
@@ -190,6 +191,7 @@ message NodeEvent {
     NodeDiskWrite disk_write = 22;
     NodeWriteRefused write_refused = 23;
     NodePacketDrop packet_drop = 24; // of PACKET_DROP and of PACKET_FREED
+    NodeLatency latency = 26;
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -389,6 +391,10 @@ message NodeConnectionFailure {
   bool handshake = 3; // it never established
   // ip:port, the port 0 once it had established: it may be a client's own.
   string remote = 4;
+  // Of a RESET past the handshake: no byte had moved for a second or more when the reset
+  // came, or when what it answered was sent. Absent: not known, as where that send was
+  // acknowledged first and nothing had been received for a second before it.
+  optional bool after_idle = 5;
 }
 
 // NodeExec is a program started. Facts, not verdicts: an interactive shell in
@@ -806,6 +812,24 @@ message NodeLimitNear {
   uint32 others = 4; // that were near at that look too, and not told before
 }
 
+// NodeLatency is one that a workload's peer was at, or over.
+message NodeLatency {
+  NodeLatencyAxis axis = 1;
+  string peer = 2; // ip:port, and of an accepted connection the client's ip
+  uint32 local_port = 3; // of an accepted one, the listener's
+  // PEER_RTT: the kernel's smoothed round trip, the highest of the peer's connections. The
+  // time a peer holds an acknowledgement back, 40ms and more, is in it where nothing it
+  // sends carries that. DB_CLIENT: from a request's last byte until its answer came to
+  // this machine, on average over exchanges; or with waiting, how long one has waited.
+  uint64 latency_ns = 4;
+  // PEER_RTT: the peer's at latency_ms or over. DB_CLIENT: of waiting, those that are.
+  uint32 connections = 5;
+  uint64 exchanges = 6; // of DB_CLIENT, over 10 seconds
+  bool waiting = 7;
+  string database = 8; // of DB_CLIENT: "postgresql" or "mysql"
+  uint32 others = 9; // peers over it at that look too, and not told before
+}
+
 // NodeLimitReached is what the kernel refused at a ceiling, by one process's name or
 // to one destination.
 message NodeLimitReached {
@@ -1065,8 +1089,21 @@ enum NodeTriggerKind {
   // never PACKET_FREED. One known only to be the pod's does not fire a trigger on the
   // cgroup of one of its containers.
   NODE_TRIGGER_KIND_PACKET_DROP = 11; // drop_reason, or any
-  // No ptop evaluates this yet. Arming one is refused, UNSUPPORTED.
-  NODE_TRIGGER_KIND_LATENCY_ABOVE = 10;
+  // A peer of the scope's is latency_ms away or slower. It fires again for a peer only
+  // after a look found it below.
+  NODE_TRIGGER_KIND_LATENCY_ABOVE = 10; // latency_axis, latency_ms
+}
+
+enum NodeLatencyAxis {
+  NODE_LATENCY_AXIS_UNSPECIFIED = 0;
+  // The round trip of a TCP connection of the scope's that carried something in the last
+  // second.
+  NODE_LATENCY_AXIS_PEER_RTT = 1;
+  // How long PostgreSQL and MySQL take to answer the scope, as DbClients has it: five
+  // exchanges in ten seconds, on average, or one request that has waited so long. Its
+  // programs run at every TCP send and read of the machine for as long as the trigger is
+  // armed, so it needs enable_collectors.
+  NODE_LATENCY_AXIS_DB_CLIENT = 2;
 }
 
 enum NodeExitCause {
@@ -1099,7 +1136,7 @@ enum NodeResetPhase {
   NODE_RESET_PHASE_UNSPECIFIED = 0;
   NODE_RESET_PHASE_HANDSHAKE = 1;
   NODE_RESET_PHASE_ESTABLISHED = 2; // idle before it or not
-  // Refused, UNSUPPORTED: node mode does not time a connection's silence.
+  // NodeConnectionFailure.after_idle. One where that is not known does not fire it.
   NODE_RESET_PHASE_AFTER_IDLE = 3;
 }
 
@@ -1161,6 +1198,8 @@ message NodeTrigger {
   // As NodePacketDrop.reason has it ("netfilter_drop"). Empty: any. One the running
   // kernel does not have is refused, INVALID_PARAMETER.
   string drop_reason = 26;
+  NodeLatencyAxis latency_axis = 27;
+  uint32 latency_ms = 28; // 1 to 600000
 }
 
 // NodeTriggerCapture asks for a capture as the trigger fires: of the process,
@@ -1215,6 +1254,16 @@ message NodeTriggerStatus {
   string not_watched_detail = 8;
   NodeWaitScan wait_scan = 9; // of a BLOCKED_WAIT trigger
   NodeLimitScan limit_scan = 10; // of a LIMIT_NEAR trigger
+  NodeLatencyScan latency_scan = 11; // of a LATENCY_ABOVE trigger
+}
+
+// NodeLatencyScan is the last look a LATENCY_ABOVE trigger took.
+message NodeLatencyScan {
+  google.protobuf.Timestamp time = 1;
+  uint64 interval_ns = 2; // as NodeWaitScan's
+  NodeLatency highest = 3; // absent: nothing was measured since the look before
+  uint32 above = 4; // peers at latency_ms or over
+  repeated string gaps = 5;
 }
 
 // NodeLimitScan is the last look a LIMIT_NEAR trigger took. A ceiling reached and

@@ -236,6 +236,10 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 		return nil, kprobeLoadError("load node collection", err)
 	}
 	t.coll, t.spec = coll, spec
+	// Without it no reset is told as after a silence.
+	if c, err := readTick(coll.Programs["read_node_clock"], coll.Maps["node_clock"]); err == nil {
+		_ = coll.Variables["tick_ns"].Set(c.TickNs)
+	}
 
 	attached := 0
 	for _, h := range nodeHooks {
@@ -880,11 +884,16 @@ func (t *NodeTracer) MapBytes() uint64 {
 		colls = append(colls, one.coll)
 	}
 	for _, coll := range colls {
-		for _, m := range coll.Maps {
-			if info, err := m.Info(); err == nil {
-				if b, ok := info.Memlock(); ok {
-					n += b
-				}
+		n += memlock(coll)
+	}
+	return n
+}
+
+func memlock(coll *ebpf.Collection) (n uint64) {
+	for _, m := range coll.Maps {
+		if info, err := m.Info(); err == nil {
+			if b, ok := info.Memlock(); ok {
+				n += b
 			}
 		}
 	}

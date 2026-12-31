@@ -85,6 +85,8 @@ type netView interface {
 	// read reads a file under /proc whose content is the namespace's.
 	read(path string) ([]byte, error)
 	sockets(states uint32, each func(tcpSocket)) error
+	// roundTrips is the established connections, with rtt and acked, and the listeners.
+	roundTrips(each func(tcpSocket)) error
 	neighbours(family uint8, each func(neighbour)) error
 	// conntrack asks for the counters that /proc/net/stat/nf_conntrack has, one body
 	// for each CPU.
@@ -100,6 +102,10 @@ type tcpSocket struct {
 	local, remote netip.AddrPort
 	queued, most  uint32 // of a listener: waiting for accept(), and its backlog
 	cgroup        uint64 // 0: its socket is gone, and the kernel holds its port alone
+	cookie        uint64 // no other socket's since the boot
+
+	rtt   time.Duration // the kernel's smoothed one
+	acked uint64        // bytes, and one for the SYN
 }
 
 const (

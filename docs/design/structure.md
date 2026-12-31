@@ -168,6 +168,7 @@ ptop/
 │   │   ├── refused.go             where a write was refused: the filesystem and its mount, by the last three mount tables (#240)
 │   │   ├── drops.go               whose a dropped packet was: its socket's, its namespace's, or the pod's with its address (#232)
 │   │   ├── disks.go               who writes to the disks: the kind of place by its path, cut to 128 rows an interval, and ReadDisks (#240)
+│   │   ├── latency.go             the latency_above trigger: round trips from inet_diag, a database's answers from dbclient's programs (#235)
 │   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)
 │   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)
 │   │   ├── host.go                what the machine itself did wrong, by class: coverage, counts, devices' names (#239)

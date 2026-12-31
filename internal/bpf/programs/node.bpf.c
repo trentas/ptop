@@ -230,7 +230,7 @@ struct agg_key {
     // exit: 0; signal: number; connections: errno; block and filesystem errors:
     // the device's number; machine checks: the CPU
     __u32 a;
-    // signal: si_code; connections: 1 in the handshake; block errors: errno;
+    // signal: si_code; connections: PHASE_*; block errors: errno;
     // machine checks: the bank; a listener's: 1 once the client had answered;
     // no listener: where the client is, and a: the network namespace, as of a full
     // conntrack table; a refused fork: a and b are the cgroup at its limit; a refused
@@ -462,6 +462,68 @@ static __always_inline __u64 sock_cgroup_id(const void *sk)
 
 struct sock___err { int sk_err; void *sk_socket; } __attribute__((preserve_access_index));
 
+// PHASE_* is where in a connection's life it failed. Of an established one a reset alone
+// is told apart: by whether no byte had moved for IDLE_FLOOR_NS.
+#define PHASE_ESTABLISHED 0
+#define PHASE_HANDSHAKE   1
+#define PHASE_AFTER_IDLE  2
+#define PHASE_NOT_KNOWN   3
+
+#define IDLE_FLOOR_NS 1000000000ULL // the network collector's
+volatile __u64 tick_ns; // a jiffy: no program can read CONFIG_HZ
+
+struct inet_connection_sock___idle {
+    struct { __u32 lrcvtime; } icsk_ack;
+} __attribute__((preserve_access_index));
+struct tcp_sock___idle {
+    __u32 snd_una, snd_nxt;
+    __u32 lsndtime, rcv_tstamp; // the last data sent, and the last ACK that came: jiffies
+    __u64 first_tx_mstamp;      // when what is not acknowledged began to be sent, in us
+} __attribute__((preserve_access_index));
+
+// reset_phase tells the silence before a reset by what the socket keeps. packets_out is 0
+// by now, and the sequence numbers are as they were. Where a send was not acknowledged the
+// silence is what that send ended. Else it goes on until now. A send that was
+// acknowledged, and a reset soon after: the silence before that send is known only up to
+// the last byte received, and other sends may have been in it.
+static __always_inline __u32 reset_phase(const void *sk)
+{
+    const struct tcp_sock___idle *tp = sk;
+    __u32 now = (__u32)bpf_jiffies64(), received = now - BPF_CORE_READ((const struct inet_connection_sock___idle *)sk, icsk_ack.lrcvtime);
+    __u32 sent = now - BPF_CORE_READ(tp, lsndtime), acked = now - BPF_CORE_READ(tp, rcv_tstamp);
+    if (!tick_ns)
+        return PHASE_NOT_KNOWN;
+    __u64 floor = IDLE_FLOOR_NS;
+    if (BPF_CORE_READ(tp, snd_una) != BPF_CORE_READ(tp, snd_nxt)) {
+        __u64 sending = bpf_ktime_get_ns() - BPF_CORE_READ(tp, first_tx_mstamp) * 1000;
+        return (acked < received ? acked : received) * tick_ns >= floor + sending ? PHASE_AFTER_IDLE : PHASE_ESTABLISHED;
+    }
+    if ((sent < received ? sent : received) * tick_ns >= floor)
+        return PHASE_AFTER_IDLE;
+    return received > sent && (received - sent) * tick_ns >= floor ? PHASE_NOT_KNOWN : PHASE_ESTABLISHED;
+}
+
+struct node_clock { __u64 ns, jiffies, tick_ns; };
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, struct node_clock);
+} node_clock SEC(".maps");
+
+// Run by the loader before anything is attached.
+SEC("socket")
+int read_node_clock(void *ctx)
+{
+    __u32 zero = 0;
+    struct node_clock *c = bpf_map_lookup_elem(&node_clock, &zero);
+    if (c) {
+        c->jiffies = bpf_jiffies64();
+        c->ns = bpf_ktime_get_ns();
+    }
+    return 0;
+}
+
 // A connection that ended in failure: the kernel leaves the reason in the
 // socket before it moves it to CLOSE, in any context (#236).
 static __always_inline int tcp_failure(struct sock_set_state_args *ctx)
@@ -480,14 +542,16 @@ static __always_inline int tcp_failure(struct sock_set_state_args *ctx)
         k.kind = NODE_CONNECT_FAILURE; // no errno: given up by who opened it
     else if (k.a == 0 || !BPF_CORE_READ(sk, sk_socket))
         return 0; // an orderly close, or its owner had closed it: nobody was left to fail
-    else if (k.a == ECONNRESET || k.a == EPIPE)
+    else if (k.a == ECONNRESET || k.a == EPIPE) {
         k.kind = NODE_RESET;
-    else
+        if (!k.b)
+            k.b = reset_phase(ctx->skaddr);
+    } else
         k.kind = NODE_SOCK_ERROR;
 counted:
     k.cgroup_id = sock_cgroup_id(ctx->skaddr);
     k.family = ctx->family;
-    if (k.b || k.kind == NODE_PORTS_EXHAUSTED)
+    if (k.b == PHASE_HANDSHAKE || k.kind == NODE_PORTS_EXHAUSTED)
         k.port = ctx->dport;
     if (ctx->family == AF_INET)
         __builtin_memcpy(k.peer, ctx->daddr, 4);
