@@ -607,6 +607,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a glibc mutex, musl's errorcheck, recursive and robust ones, a priority-inheritance one; musl's default mutex records none), and folds the owners into deadlocks and the roots of convoys. A second iterator walks the target's fds (6.1+): each TCP socket with the kernel's stamps of the last data each way and the last ACK, so a thread blocked on a socket names its peer, and a connection waiting on an answer is listed whether or not a thread waits on it. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
 - `tlsmeta.bpf.c` — the TLS handshakes the target makes, on `raw_syscalls` (#215): the handshake, alert and `change_cipher_spec` records of its TCP sockets, up to where a direction is encrypted, and never an application data record. An HTTP request's method is compared in the kernel and not copied. Needs the kernel's BTF
 - `tlsverify.bpf.c` — whether the target's TLS clients verify the server's certificate (#215): uprobes on `SSL_do_handshake`, `SSL_get_verify_result` and `SSL_free` of the libssl mapped into it, and on the entry of Go's `crypto/tls.(*Conn).clientHandshake`. Reads the library's setting and samples the stack. Runs beside `tlsmeta`, which finds the socket. The Go lane needs `bpf_task_pt_regs` (5.15). Pid mode only
+- `noderunq.bpf.c` — node mode's waits for a CPU (#238): how long each cgroup's threads were on a CPU's queue, by the kernel's own mark, at `sched_switch`; which cgroups ran in the long ones; and what a CPU quota held, at `unthrottle_cfs_rq`. Needs the kernel's BTF
 - `startup.bpf.c` — a command's start, or under `--node` each new container's (#243): each thread's time from its fork, at `sched_switch` and `sched_wakeup`, divided at the milestones in the kernel; connects and what became of them; files opened and read, by the class of their path; the first connection a listener takes. Needs `bpf_task_pt_regs` (5.15) and the kernel's BTF
 - `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, and of an answer to A or AAAA its records, for the names of connections (#217). Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
 - `drops.bpf.c` — the target's packets that the kernel threw away, and why (#232): `skb:kfree_skb`, with the target's ports and connections learned as it opens them
@@ -1307,6 +1308,13 @@ starts of a pod. 32 are followed at once, and the ones that found no room are co
 a container starts, every switch of a thread on the machine costs some 125 to 175ns more,
 and nothing once none does. A first connection to a pod is mostly the kubelet's probe: it does not
 say that the pod is ready. Needs Linux 5.15.
+
+**Whether a neighbour has a workload's CPU** (#238) is `ReadInterference`, with
+`interference` added to `--events`: how long the threads of each cgroup waited for a CPU, with
+a histogram, and for the waits of 1ms and over which cgroups ran meanwhile. The time a
+workload's own CPU quota held it is apart, and so is what its own threads took. What could not
+be told is a figure of its own. It costs every switch of a thread on the machine some 140ns.
+Not in it yet: memory reclaim, interrupts, and the disks.
 
 Each event says whose it is: a pod (namespace, name and uid), a container, or
 the host, from the cgroup it ran in. Where that cannot be told it says
