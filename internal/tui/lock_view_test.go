@@ -75,6 +75,9 @@ func TestRenderLockGraphShowsCallSite(t *testing.T) {
 
 // #393: the panel says how many locks there are, not how many the reading listed.
 func TestLockGraphCountsTheLocksNotListed(t *testing.T) {
+	if locksUnavailable {
+		t.Skip("lock graph has no source on this platform")
+	}
 	m := Model{locksSource: "eBPF", LockGraph: []collector.LockEntry{{UAddr: 1}, {UAddr: 2}, {UAddr: 3}}}
 	if out := renderLockGraph(m, 60, 3); !strings.Contains(out, "2 of 3") {
 		t.Errorf("no totals: %q", out)
