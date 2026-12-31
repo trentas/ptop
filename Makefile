@@ -90,6 +90,7 @@ BPF_SRCS := \
 	internal/bpf/programs/nodedrop.bpf.c \
 	internal/bpf/programs/noderunq.bpf.c \
 	internal/bpf/programs/nodestall.bpf.c \
+	internal/bpf/programs/nodeblock.bpf.c \
 	internal/bpf/programs/syscalls.bpf.c \
 	internal/bpf/programs/gopause.bpf.c \
 	internal/bpf/programs/jvmpause.bpf.c \

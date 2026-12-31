@@ -30,6 +30,8 @@
     "sock/sock_recv_length",
     "sock/sock_send_length",
     "tcp/tcp_retransmit_synack",
+    "tp_btf/block_rq_complete",
+    "tp_btf/block_rq_issue",
     "tp_btf/cgroup_mkdir",
     "tp_btf/kfree_skb",
     "tp_btf/mm_vmscan_direct_reclaim_begin",

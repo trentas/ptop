@@ -127,7 +127,7 @@ func (b Budget) Describe(ringBytes int, ringAge time.Duration) string {
 	fmt.Fprintf(&s, "  measured %s\n", costMethod)
 	fmt.Fprintf(&s, "  DNS      every query up to %d a second on the machine, and a part of them past it\n", bpf.NodeDNSLimit)
 	fmt.Fprintf(&s, "over the CPU budget, one at a time, in this order:\n")
-	fmt.Fprintf(&s, "  first, where they are on: a trigger's capture, the latency a trigger waits for, containers' starts, who runs while others wait for a CPU, softirqs' time, those waits\n")
+	fmt.Fprintf(&s, "  first, where they are on: a trigger's capture, the latency a trigger waits for, containers' starts, who runs while others wait for a CPU, softirqs' time, the disks' requests, those waits\n")
 	for i, u := range shedOrder {
 		fmt.Fprintf(&s, "  %d. %s\n", i+1, u.name)
 	}

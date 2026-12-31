@@ -527,12 +527,13 @@ message NodeShed {
 }
 
 // NodeInterferencePart is what of the interference the budget lets go: who ran first, then the
-// softirqs' time, and then the waits. The reclaims stay.
+// softirqs' time, then the disks, and then the waits. The reclaims stay.
 enum NodeInterferencePart {
   NODE_INTERFERENCE_PART_UNSPECIFIED = 0;
   NODE_INTERFERENCE_PART_OCCUPANTS = 1; // who ran while others waited for a CPU
   NODE_INTERFERENCE_PART_RUN_QUEUE = 2; // the waits, and who ran with them
   NODE_INTERFERENCE_PART_SOFTIRQ = 3; // the softirqs' time
+  NODE_INTERFERENCE_PART_DISKS = 4; // the disks' requests
 }
 
 // NodeBudget is what node mode may cost, and what it does.
@@ -1550,7 +1551,7 @@ message ReadInterferenceRequest {
   repeated string pod_uids = 3;
   repeated uint64 cgroup_ids = 4; // each with the cgroups below it
   uint32 top = 5; // cgroups, the most held up first. 0: 20. 200 at most.
-  uint32 occupants = 6; // of each. 0: 5. 20 at most.
+  uint32 occupants = 6; // of each, and issuers of each disk. 0: 5. 20 at most.
 }
 
 // ReadInterferenceResponse is who waited for a CPU, for how long, and who had it meanwhile.
@@ -1562,8 +1563,8 @@ message ReadInterferenceResponse {
   google.protobuf.Timestamp from = 2;
   google.protobuf.Timestamp to = 3;
   uint64 watched_ns = 4; // of that time, in which the waits were counted
-  // The most held up first: by its long waits, reclaims and softirqs together, and then by all
-  // its waits.
+  // The most held up first: by its long waits, reclaims, softirqs and reads of a disk
+  // together, and then by all its waits.
   repeated NodeHeld held = 5;
   uint32 omitted_held = 6;
   uint64 long_wait_threshold_ns = 7; // a wait this long is charged to who ran in it
@@ -1584,6 +1585,51 @@ message ReadInterferenceResponse {
   string softirq_not_told = 16;
   uint64 softirq_watched_ns = 17; // of the time from..to, in which softirqs were timed
   NodeStrain machine = 18;
+  // The disks that had a request, the busiest first: by the time they had them.
+  repeated NodeDiskTime disks = 19;
+  string disk_not_told = 20; // as the two above
+  uint64 disk_watched_ns = 21;
+  // Why no request is told whose it is: the kernel counts none by cgroup. All of them are then
+  // unattributed. Empty: it does.
+  string disk_owners_not_told = 22;
+}
+
+// NodeDiskTime is how long a disk took over its requests, and whose they were. A disk is what
+// takes requests: one that the kernel builds on others (LVM, dm-crypt, RAID) is not here, and
+// the ones under it are. A loop device is here, and so is the disk its file is on.
+message NodeDiskTime {
+  // Each time is of the requests together: all the device_ns by the time watched is how many
+  // the disk had at once, on average.
+  NodeDiskUse all = 1;
+  // How many by device_ns, in NodeRunQueue.histogram's buckets.
+  repeated uint64 read_histogram = 2;
+  repeated uint64 write_histogram = 3;
+  repeated NodeDiskUse issuers = 4; // by the time the disk had their requests, the most first
+  NodeDiskUse other_issuers = 5; // those past them. Absent: none.
+  // The kernel charged them to no workload: its own, as a journal, and pages written later on a
+  // filesystem that does not say whose they were. Absent: none.
+  NodeDiskUse unattributed = 6;
+  // What it has now, in no figure above, and since when it has the oldest.
+  uint32 open = 7;
+  uint64 longest_open_ns = 8;
+}
+
+// NodeDiskUse is requests by what they do. Absent: none.
+message NodeDiskUse {
+  string device = 1; // as the kernel names it: nvme0n1
+  // Of an issuer: the cgroup the kernel charged, also for a page written later by a thread of
+  // its own. Where a cgroup has no io controller it is the nearest one above that has.
+  NodeOwner owner = 2;
+  NodeDiskRequests reads = 3;
+  NodeDiskRequests writes = 4;
+  NodeDiskRequests others = 5; // flushes, discards and the rest
+}
+
+message NodeDiskRequests {
+  uint64 requests = 1; // that ended
+  uint64 bytes = 2;
+  uint64 queued_ns = 3; // from when each was made until the disk had it
+  uint64 device_ns = 4; // and from then until it was done
 }
 
 // NodeStrain is what the machine itself was short of, over the same time.
@@ -1618,6 +1664,9 @@ message NodeHeld {
   // The kernel's own account of this cgroup, as this is asked for: averages up to now, and
   // totals since the cgroup was made, up to 2s old. Absent: it is gone, or none is kept.
   CgroupPressure pressure = 5;
+  // Its requests, the disk that took the longest first. A write is mostly waited for by
+  // nobody. owner is not set.
+  repeated NodeDiskUse disks = 6;
 }
 
 // NodeReclaim is the times a cgroup's threads had to free memory before they got any: they
@@ -1682,6 +1731,8 @@ message NodeInterferenceLosses {
   uint64 asleep_untold = 4;
   uint64 reclaims = 5; // stalls that found no room
   uint64 softirq_ns = 6; // of cgroups past the 2048 of an interval
+  uint64 disk_requests = 7; // in no disk's figures
+  uint64 disk_owners = 8; // requests in a disk's figures, and in none of its parts
 }
 
 // NodeRecorderService is what a node-mode server offers. It does not offer

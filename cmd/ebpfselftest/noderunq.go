@@ -302,11 +302,11 @@ func checkNodeRunq(g *grader, _ int) {
 		for _, s := range res.Sheds {
 			got = append(got, strings.TrimPrefix(s.Interference.String(), "NODE_INTERFERENCE_PART_"))
 		}
-		return len(got) == 3
+		return len(got) == 4
 	})
-	g.check(axis, "over the budget, who ran goes first, then the softirqs and then the waits, and it says so",
-		strings.Join(got, " ") == "OCCUPANTS SOFTIRQ RUN_QUEUE" && res.NotWatched == pb.NodeCountAbsence_NODE_COUNT_ABSENCE_SHED && !res.OccupantsWhole,
-		"OCCUPANTS SOFTIRQ RUN_QUEUE, not watched: SHED", fmt.Sprintf("%s, not watched: %v", strings.Join(got, " "), res.NotWatched))
+	g.check(axis, "over the budget, who ran goes first, then the softirqs, the disks and the waits, and it says so",
+		strings.Join(got, " ") == "OCCUPANTS SOFTIRQ DISKS RUN_QUEUE" && res.NotWatched == pb.NodeCountAbsence_NODE_COUNT_ABSENCE_SHED && !res.OccupantsWhole,
+		"OCCUPANTS SOFTIRQ DISKS RUN_QUEUE, not watched: SHED", fmt.Sprintf("%s, not watched: %v", strings.Join(got, " "), res.NotWatched))
 }
 
 func firstErr(errs ...error) error {

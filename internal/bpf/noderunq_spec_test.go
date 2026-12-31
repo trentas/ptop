@@ -21,6 +21,11 @@ func TestNodeRunqRecords(t *testing.T) {
 		{"stall_open", unsafe.Sizeof(nodeStallOpen{}), 24},
 		{"reclaim_key", unsafe.Sizeof(nodeReclaimKey{}), 16},
 		{"softirq_key", unsafe.Sizeof(nodeSoftirqKey{}), 16},
+		{"sum", unsafe.Sizeof(NodeBlockSum{}), 32},
+		{"disk", unsafe.Sizeof(NodeBlockDisk{}), 32 + 4*NodeRunqBuckets},
+		{"open", unsafe.Sizeof(nodeBlockOpen{}), 32},
+		{"owner_key", unsafe.Sizeof(nodeBlockOwnerKey{}), 24},
+		{"disk_key", unsafe.Sizeof(nodeBlockDiskKey{}), 16},
 	} {
 		if c.got != c.want {
 			t.Errorf("struct %s is %d bytes, want %d", c.name, c.got, c.want)
