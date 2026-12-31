@@ -137,7 +137,7 @@ an interval on the wire (`NodeShed`).
     had the connections off half the time.
   - Shed again soon after, the cooldown doubles, up to 16 minutes.
 - **The order** (`shedOrder`): failed syscalls, where they are on (#242), disk writes and
-  refused writes (#240), packet drops (#232), DNS (#237),
+  refused writes (#240), packet drops (#232), flows, where they are on (#222), DNS (#237),
   replaced volumes (#245), the refused descriptors (#231), the rest of the failure class
   (#234), connections, credential changes, execs. A cgroup's creation is never
   shed: it fires once a container and names the rest. Nor are the machine's own
@@ -148,8 +148,8 @@ an interval on the wire (`NodeShed`).
   times the budget the burst is gone in two readings, and units went one by one,
   the connections last, for as long as a storm took (#231).
 - **It takes only what any program can have run without end, when that is the cost** (#240):
-  the failed syscalls, the disk writes, the refused writes, the packet drops and the refused
-  descriptors, as far down the order as it takes for the rest to be under twice the budget. What each of
+  the failed syscalls, the disk writes, the refused writes, the packet drops, the flows and the
+  refused descriptors, as far down the order as it takes for the rest to be under twice the budget. What each of
   them costs is known apart (`NodeCost.Own`). Four writers at the page cache's speed
   took 13.3% of a core in one program, and had the connections and the changes of
   credentials off with it, which any pod could do. The others' cost is mostly ptop's own,
@@ -873,6 +873,88 @@ memory, and then closes them. Passed on the same six kernels. Each rule undone f
 - a volume in memory not told from a tmpfs: none;
 - the overlay taken for the device: the layer's file is on no disk;
 - files in memory let through: the one of the memory volume is there.
+
+### Who talks to whom, and how much (#222)
+
+`ReadFlows` answers, for a window and by workload: the TCP connections it opened and
+accepted, and the bytes each way, by peer. The class is `flows`, off by default, in a ring
+of its own (16 MiB). `Summarize` leaves it out. The kernel side is a collection of its own
+(`nodeflow.bpf.c`), so a kernel that refuses it refuses that alone.
+
+- **The bytes are the kernel's own.** `tcp_sock` keeps them, so nothing runs at a send, a
+  read or a packet, and the cost follows the connections. The issue proposed `tcp_sendmsg`
+  and `tcp_cleanup_rbuf`, once a syscall.
+  - Sent is `bytes_sent - bytes_retrans`. The peer's FIN counts as a byte received, and is
+    taken off (`SOCK_DONE`).
+  - A connection that ends before a reading had it is added to its row in the kernel. Any
+    other leaves a record of its own at its end, and ptop alone subtracts what was counted.
+    Two sides that did could count the same bytes twice.
+  - The open ones are read by an iterator over the table of connections. The first time one
+    is met it is only marked, since its end may be on its way into a row at that instant.
+    So each reading goes over the table twice.
+- **A reading is later than the interval it is filed under**, by one or two seconds. A
+  window is matched by when the bytes were (`counted.first`, `last`) as well as by the
+  interval. By the interval alone, what a connection carried just after `from` was filed
+  before it, and was missing from the answer.
+- **The hook is `tp_btf`, not the classic tracepoint** `node.bpf.c` has on the same event.
+  Classic programs share one counter a CPU with every kprobe and tracepoint program, and a
+  transition in a softirq that interrupts any of them is skipped. With another ptop's
+  programs on the host, 44 were in one run of six seconds. Each is a connection's bytes.
+- **Where a connection really goes** is a kprobe on `__nf_conntrack_confirm`, which runs once
+  a tracked connection, in the namespace that translates, with both tuples. The packet has no
+  socket there any more, so the join is the socket's own four, which the first tuple has.
+  - `destination` says how the peer is known. `SOCKET`: nothing in this kernel's netfilter
+    translated it. `POST_NAT`: `service` is what the socket asked for. `UNRESOLVED`: a
+    translation may have been missed.
+  - A connect that began before the watch may have been translated already. So for the 130s
+    that a SYN is repeated for, only a connection whose own beginning was seen is `SOCKET`.
+  - An ingress node translates connections whose sockets are elsewhere, which nothing would
+    ever take out of the table. Only those to an address that somebody on this machine
+    connects to are kept.
+  - `nf_conntrack` can be loaded later, by the first rule that needs it: it is looked for at
+    each interval. A connection translated between its load and that reading, 10s at most,
+    says `SOCKET`.
+  - Not chosen: the IP header after the hook, which is a run a packet; `cgroup_skb/egress`,
+    which needs `CAP_NET_ADMIN` and runs before the host translates. **The capabilities are
+    unchanged.**
+- **A connection older than the attach** is found by its descriptor (`iter/task_file`), and
+  what it had by then is its zero. Who opened it is told by a listener on its port, or not at
+  all. One with no descriptor (its process closed it, or nobody accepted it yet) is counted
+  as lost if it carried anything since, by the socket's own `lsndtime` and `lrcvtime`. Most
+  are over, and carry nothing. `covered_from` is when that walk ended. An attach after a shed
+  does it all again.
+- **Inbound is by the listener's port and the client's address**, never the client's port.
+- **No LRU.** The issue asked for one with its evictions counted. A flow past the table's
+  16,384 is added to a row of its cgroup and direction (`others`), so a workload's totals stay
+  whole. Past 4,096 of those a loss is counted, and the window says `LOST`. ptop keeps 1,024
+  flows of an interval, the same way.
+- **A zero is a measurement** where the workload's `absence` is unspecified. It is not when a
+  part of the window was shed, a connection was lost, or a flow of the window has an owner
+  that is not known: it may be this workload's.
+- **What it cannot say:**
+  - UDP, and so QUIC: the kernel keeps no totals of it, and a hook would run a datagram.
+  - A translation that is not netfilter's: a load balancer in `tc` or XDP, or one off the
+    machine. One that works on the socket (Cilium in place of kube-proxy) has put the backend
+    in it already, and reads `SOCKET`: the selftest has one, a `cgroup/connect4` program, but
+    Cilium itself was not tried, nor IPVS.
+  - The headers: an interface counts more than the payload.
+  - MPTCP's subflows are the kernel's own sockets, and are counted each for itself.
+
+The selftest's `nodeflows` case puts a client and a server in namespaces of their own, with a
+third between them that stands for the machine: it forwards, and its rules translate a
+Service's address and masquerade as kube-proxy's do. The machine's own network is not touched.
+Every request says how many bytes go each way. A load of 70 MB has to match to the byte, and
+be within 5% of what the interface counted. Passed on 7.3 (x86_64); the kernel matrix has the
+class see a connection on 5.10, 5.15, 6.1 and 6.12 too. Each rule undone fails it: the
+subtraction of what was sent again, the FIN, the translation, the bound to what somebody here
+connects to, the connects seen to begin, the zero of an older connection, the walk of the
+listeners, the match by when the bytes were, the row of the others, the loss, and the attach
+that starts over. What a connection had between two looks of one answer is a race too short
+for it, and has a test of its own (`TestFlowBookCountsEachByteOnce`).
+
+**Cost** (`bench/results/2026-12-31-x86_64-node-flows-cost.txt`): 1µs a connection on
+loopback, both of its ends, 11% of one that does nothing else. A message costs nothing, at
+310,000 a second. 10,000 connections that stay open are 0.14% of a core, read twice every 10s.
 
 ### What a full disk or a quota refused (#240)
 

@@ -32,7 +32,7 @@ const nodeRow = "node"
 func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	row := kernelmatrix.Row{Collector: nodeRow, Event: kernelmatrix.EventNotRun}
 	// Every class, the one that is off by default too: each has programs to load.
-	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true, Disk: true}})
+	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true, Disk: true, Flows: true}})
 	if err != nil {
 		row.State, row.Detail = "failed", kernelmatrix.Normalize(err.Error())
 		return row, nil
@@ -72,17 +72,20 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	}
 
 	missing := map[string]bool{"old exec": true, "dropped exec": true, "connect": true, "accept": true, "cred": true,
-		"exit": true, "signal": true, "refused": true, "dns " + nodeDNSNames[0]: true, "dns " + nodeDNSNames[1]: true}
+		"exit": true, "signal": true, "refused": true, "flow": true, "dns " + nodeDNSNames[0]: true, "dns " + nodeDNSNames[1]: true}
 	if strings.Contains(p.Detail, "no DNS failure is seen") {
 		for _, name := range nodeDNSNames { // the row says so
 			delete(missing, "dns "+name)
 		}
 	}
+	if strings.Contains(p.Detail, "no connection's bytes are counted") {
+		delete(missing, "flow")
+	}
 	var all []pb.NodeEventKind
 	for k := pb.NodeEventKind_NODE_EVENT_KIND_EXEC; k <= pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR; k++ {
 		all = append(all, k)
 	}
-	all = append(all, pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE)
+	all = append(all, pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE, pb.NodeEventKind_NODE_EVENT_KIND_FLOW)
 	err = rec.Dump(ctx, &pb.DumpRequest{ContainerIds: []string{cid}, Kinds: all}, func(r *pb.DumpResponse) error {
 		switch e := r.GetEvent(); e.GetKind() {
 		case pb.NodeEventKind_NODE_EVENT_KIND_EXEC:
@@ -114,6 +117,10 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 		case pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE:
 			if e.GetConnectionFailure().Reason == "refused" {
 				delete(missing, "refused")
+			}
+		case pb.NodeEventKind_NODE_EVENT_KIND_FLOW:
+			if f := e.GetFlow(); f.Peer == peer && f.Opened > 0 {
+				delete(missing, "flow")
 			}
 		case pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE:
 			if d := e.GetDnsFailure(); d.Outcome == "servfail" && d.Resolver == nodeResolver {

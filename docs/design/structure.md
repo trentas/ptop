@@ -70,6 +70,7 @@ ptop/
 │   │   │   ├── dbclient.bpf.c     a database's answers: the first bytes of a connection, a send, a read, a close (#230)
 │   │   │   ├── drops.bpf.c        the target's dropped packets: its ports and connections as it opens them, and tp_btf on kfree_skb (#232)
 │   │   │   ├── nodedrop.bpf.c     node mode's dropped packets, by reason, place and owner; tp_btf on kfree_skb (#232)
+│   │   │   ├── nodeflow.bpf.c     node mode's flows: a connection's beginning, end and translation, and the iterators that read the open ones (#222)
 │   │   │   ├── syscallerr.bpf.h   which calls act on an fd, and which returns are failures: syscalls and nodesyscall (#242)
 │   │   │   ├── msgbuf.bpf.h       where a msghdr's first buffer is, across kernels: dbclient and nodedns (#230)
 │   │   │   ├── nodedns.bpf.c      node mode's DNS: fentry/fexit on the four UDP functions; the port is the filter; sampled past 1,000 queries a second (#237)
@@ -138,6 +139,7 @@ ptop/
 │   │   ├── signal.go              signal_generate loader (#58)
 │   │   ├── proc.go                sched fork/exec/exit loader → exec lineage (#60)
 │   │   ├── security.go            PROT_EXEC + SELinux AVC loader + stack (#59)
+│   │   ├── mapelem.go             a hash row read as it is deleted, on kernels before 5.14 too
 │   │   ├── node.go                node mode's loader: a hook that does not attach is a gap (#214)
 │   │   ├── node_spec.go           its record, parsed (build-tag-free)
 │   │   ├── nodedns.go             its DNS lane: a collection, a ring and a reader of its own (#237)
@@ -152,6 +154,8 @@ ptop/
 │   │   ├── drops_spec.go          its keys (build-tag-free)
 │   │   ├── nodedrop.go            its dropped packets: a collection of its own, read in batches (#232)
 │   │   ├── nodedrop_spec.go       the counts' key, the reasons by the kernel's BTF, the functions' names (build-tag-free)
+│   │   ├── nodeflow.go            its flows: a collection of its own, the open connections read twice, the baseline at each attach (#222)
+│   │   ├── nodeflow_spec.go       the counts' key, and what of each open connection was counted (build-tag-free)
 │   │   ├── runtime.go             what another process's programs have run for: a capture's cost (#235)
 │   │   └── *_stub.go              stubs for non-Linux / no-ebpf builds
 │   ├── oom/                       whose limit an OOM kill enforced, from memory.events.local; global only on evidence: the lifecycle collector's and node mode's (#241, #265, #234)
@@ -168,6 +172,7 @@ ptop/
 │   │   ├── refused.go             where a write was refused: the filesystem and its mount, by the last three mount tables (#240)
 │   │   ├── drops.go               whose a dropped packet was: its socket's, its namespace's, or the pod's with its address (#232)
 │   │   ├── disks.go               who writes to the disks: the kind of place by its path, cut to 128 rows an interval, and ReadDisks (#240)
+│   │   ├── flows.go               who talks to whom over TCP: cut to 1,024 rows an interval, and ReadFlows (#222)
 │   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)
 │   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)
 │   │   ├── host.go                what the machine itself did wrong, by class: coverage, counts, devices' names (#239)

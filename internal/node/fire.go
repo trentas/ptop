@@ -179,7 +179,7 @@ func (r *Recorder) collect(f *fire, past []event1) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
 	defer cancel()
-	v, err := r.window(ctx, func(time.Time) []span { return []span{{f.from, f.to}} }, []pb.NodeEventClass{failures, syscalls, disks}, func(open []openEvent) {
+	v, err := r.window(ctx, func(time.Time) []span { return []span{{f.from, f.to}} }, []pb.NodeEventClass{failures, syscalls, disks, flows}, func(open []openEvent) {
 		f.open = false
 		kept = append(kept, f.live...)
 		for _, e := range open {

@@ -25,6 +25,9 @@ enum NodeEventClass {
   // What is written to the machine's disks (#240). ReadDisks adds it up, and
   // Summarize leaves it out.
   NODE_EVENT_CLASS_DISK_WRITE = 4;
+  // Who talks to whom over TCP, and how much (#222). Off unless --events names it.
+  // ReadFlows adds it up, and Summarize leaves it out.
+  NODE_EVENT_CLASS_FLOW = 5;
 }
 
 // NodeEventKind is what a NodeEvent is.
@@ -119,6 +122,9 @@ enum NodeEventKind {
   // The one kind of the disk-write class: what one workload wrote to one kind of
   // place on one filesystem, by interval. counted.count is in pages.
   NODE_EVENT_KIND_DISK_WRITE = 26;
+  // The one kind of the flow class: what the TCP connections of one cgroup with one
+  // peer carried, by interval. counted.count is the connections established.
+  NODE_EVENT_KIND_FLOW = 30;
 }
 
 // NodeAttribution is how much is known of whose an event is.
@@ -190,6 +196,7 @@ message NodeEvent {
     NodeDiskWrite disk_write = 22;
     NodeWriteRefused write_refused = 23;
     NodePacketDrop packet_drop = 24; // of PACKET_DROP and of PACKET_FREED
+    NodeFlow flow = 25;
   }
   // Set on failures counted together, which have no process: time is the first.
   NodeCounted counted = 12;
@@ -1435,6 +1442,91 @@ message NodeLimitConsumer {
   uint64 remote_count = 5;
 }
 
+// NodeFlowDirection is who opened a connection.
+enum NodeFlowDirection {
+  // It is older than the recording, and nobody listens on its port now.
+  NODE_FLOW_DIRECTION_UNSPECIFIED = 0;
+  NODE_FLOW_DIRECTION_OUT = 1; // the workload did
+  NODE_FLOW_DIRECTION_IN = 2; // it accepted it
+}
+
+// NodeFlowDestination is how the peer of an outbound flow is known.
+enum NodeFlowDestination {
+  NODE_FLOW_DESTINATION_UNSPECIFIED = 0; // of a flow that is not outbound
+  // What the socket has, which this machine's netfilter did not translate. A load
+  // balancer that works on the socket has put the backend there already. One that
+  // rewrites packets outside netfilter is not seen, nor is one off the machine.
+  NODE_FLOW_DESTINATION_SOCKET = 1;
+  // Where netfilter sent it: service is what the socket asked for.
+  NODE_FLOW_DESTINATION_POST_NAT = 2;
+  // What the socket has, and a translation may have been missed: the connection is
+  // older than the recording, or translations are not watched (gaps says why).
+  NODE_FLOW_DESTINATION_UNRESOLVED = 3;
+}
+
+// NodeFlow is what the TCP connections between a workload and one peer carried. The
+// bytes are payload, as the kernel's sockets count them: no headers, nothing sent
+// twice, and what is sent is counted as it is, not as it arrives. Those of a connection
+// still open are read a second or two after an interval ends, and are of the time since
+// the reading before: counted.first and last say which.
+// UDP is not in it, and so nor is QUIC.
+message NodeFlow {
+  NodeFlowDirection direction = 1;
+  // ip:port, or of IN the ip alone: each connection of a client has a port of its own.
+  string peer = 2;
+  uint32 local_port = 3; // of IN: the listener's
+  string service = 4; // ip:port, of POST_NAT
+  NodeFlowDestination destination = 5;
+  uint64 bytes_sent = 6; // by the workload
+  uint64 bytes_received = 7;
+  uint64 opened = 8; // connections established in the interval
+  uint64 accepted = 9; // by the kernel, for a listener: whether it took them is not said
+  // The flows that have no row of their own, together: no peer nor port is given.
+  bool others = 10;
+}
+
+// ReadFlowsRequest asks who the machine's workloads talk to (#222).
+message ReadFlowsRequest {
+  google.protobuf.Timestamp from = 1; // absent: as far back as it is recorded
+  google.protobuf.Timestamp to = 2; // absent: now
+  // Whose. Both empty: everybody's that had a flow. One that is named is in the
+  // answer with or without flows.
+  repeated string pod_uids = 3;
+  repeated uint64 cgroup_ids = 4; // each with the cgroups below it
+  uint32 top = 5; // flows of each workload, the most bytes first. 0: 10. 1,000 at most.
+}
+
+message ReadFlowsResponse {
+  // The flows are counted by interval, and those the window touches are here whole, as
+  // are the readings of the open connections: it can hold up to one more on either side.
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+  uint64 interval_ns = 3;
+  repeated NodeFlowWorkload workloads = 4; // the most bytes first
+  uint64 omitted_workloads = 5; // past the first 1,000
+  // Why the window was not recorded whole. Every figure is then of what was recorded.
+  NodeCountAbsence absence = 6;
+  string detail = 7;
+  NodeClassCoverage coverage = 8;
+  PtopBuild ptop = 9;
+  NodeBudget budget = 10;
+  repeated string gaps = 11; // why the peers may not be where the connections go
+}
+
+// NodeFlowWorkload is a pod, or a container or cgroup outside of one.
+message NodeFlowWorkload {
+  NodeOwner owner = 1;
+  // Unspecified: the figures are whole, and a 0 is a measurement. Otherwise they are of
+  // what was recorded and known to be this workload's.
+  NodeCountAbsence absence = 2;
+  uint64 bytes_sent = 3; // with those of the flows left out
+  uint64 bytes_received = 4;
+  uint64 opened = 5;
+  uint64 accepted = 6;
+  repeated NodeFlow flows = 7;
+  uint64 omitted_flows = 8; // past top
+}
+
 // NodeRecorderService is what a node-mode server offers. It does not offer
 // EventStreamService: there is no target to subscribe to.
 service NodeRecorderService {
@@ -1448,6 +1540,8 @@ service NodeRecorderService {
   rpc ReadLimits(ReadLimitsRequest) returns (ReadLimitsResponse);
   // ReadDisks adds up who wrote to the machine's disks, and where, over a window.
   rpc ReadDisks(ReadDisksRequest) returns (ReadDisksResponse);
+  // ReadFlows adds up who each workload talked to over TCP, and how much, over a window.
+  rpc ReadFlows(ReadFlowsRequest) returns (ReadFlowsResponse);
   // Arm waits for a condition, and keeps the evidence when it happens (#235).
   rpc Arm(ArmRequest) returns (ArmResponse);
   rpc Disarm(DisarmRequest) returns (DisarmResponse);

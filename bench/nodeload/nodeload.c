@@ -2,6 +2,7 @@
 //
 //   exec     a program start
 //   conn     a TCP connection to a listener of its own on loopback, closed
+//   send     100 bytes sent and read on a connection that stays open: a packet each (#222)
 //   fail     a program start that exits 1
 //   refused  a TCP connect to a port nobody listens on
 //   signal   a SIGTERM to a child that handles it
@@ -23,6 +24,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -112,6 +114,10 @@ int main(int argc, char **argv)
 		die("a file to open");
 	int drops = !strcmp(argv[1], "drop"), udp = drops ? socket(AF_INET, SOCK_DGRAM, 0) : -1;
 	int calls = !strncmp(argv[1], "call", 4), bad = !strcmp(argv[1], "callfail");
+	int sends = !strcmp(argv[1], "send"), end[2] = {-1, -1}, nodelay = 1;
+	if (sends && ((end[0] = socket(AF_INET, SOCK_STREAM, 0)) < 0 || connect(end[0], (void *)&a, sizeof a) ||
+		      (end[1] = accept(ls, NULL, NULL)) < 0 || setsockopt(end[0], IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof nodelay)))
+		die("a connection");
 	double w = wall(), c = cpu(RUSAGE_SELF) + cpu(RUSAGE_CHILDREN);
 	for (long i = 0; i < n; i++) {
 		if (exec) {
@@ -136,6 +142,11 @@ int main(int argc, char **argv)
 		if (dirty) {
 			if ((i % 16384 == 0 && (ftruncate(into, 0) || lseek(into, 0, SEEK_SET))) || write(into, page, sizeof page) != sizeof page)
 				die("a page");
+			continue;
+		}
+		if (sends) {
+			if (write(end[0], page, 100) != 100 || read(end[1], page, 100) != 100)
+				die("a message");
 			continue;
 		}
 		if (writes) {

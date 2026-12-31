@@ -13,8 +13,8 @@ type NodeTracer struct{ Gaps []string }
 
 // NodeOptions is what a NodeTracer watches.
 type NodeOptions struct {
-	Core, Failures, Syscalls, Disk bool
-	AggInterval                    time.Duration
+	Core, Failures, Syscalls, Disk, Flows bool
+	AggInterval                           time.Duration
 }
 
 func OpenNodeTracer(NodeOptions) (*NodeTracer, error) {
@@ -46,6 +46,10 @@ func (*NodeTracer) Aggregates(time.Duration, bool) (ended, open []NodeAggregate,
 func (*NodeTracer) DiskWrites(time.Duration, bool) (ended, open []NodeDiskWrite, err error) {
 	return nil, nil, nil
 }
-func (*NodeTracer) Close() error { return nil }
+func (*NodeTracer) Flows(time.Duration, bool) (ended, open []NodeFlow, err error) {
+	return nil, nil, nil
+}
+func (*NodeTracer) FlowTranslations() string { return "" }
+func (*NodeTracer) Close() error             { return nil }
 
 var ErrNodeFlushed = errors.New("node ring flushed")

@@ -279,6 +279,10 @@ var attachPoints = []attachPoint{
 		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 1, Name: "skb", Kind: argSkbPtr}}},
 	{Collector: "node", Kind: AttachKindKprobe, Name: "early_drop", Module: "nf_conntrack", Program: "handle_node_conntrack_full", Lane: nodeLaneName,
 		Args: []argWant{{Index: 0, Name: "net", Kind: argNetPtr}}},
+	{Collector: "node", Kind: AttachKindKprobe, Name: "__nf_conntrack_confirm", Module: "nf_conntrack", Program: "handle_node_flow_nat", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "skb", Kind: argSkbPtr}}},
+	{Collector: "node", Kind: AttachKindRawTP, Group: "sock", Name: "inet_sock_set_state", Program: "handle_node_flow", Lane: nodeLaneName,
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 1, Name: "oldstate", Kind: argInt}, {Index: 2, Name: "newstate", Kind: argInt}}},
 	{Collector: "node", Kind: AttachKindFexit, Name: "pids_can_fork", Program: "handle_node_fork_refused", Lane: nodeLaneName,
 		Args: []argWant{{Index: 0, Name: "task", Kind: argTaskPtr}, {Index: 1, Name: "cset", Kind: argCSSSetPtr}}},
 	// The program reads the return value past three arguments: 5.10's has two.

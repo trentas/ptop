@@ -73,6 +73,9 @@ const (
 	// NodePacketDrop and NodePacketFreed are nodedrop.bpf.c's (#232), only ever counted.
 	NodePacketDrop  NodeKind = 30
 	NodePacketFreed NodeKind = 31
+
+	// NodeFlowCounted is nodeflow.bpf.c's (#222), whose rows are NodeFlows.
+	NodeFlowCounted NodeKind = 32
 )
 
 // NodeAggInterval is how long failures are counted together.
@@ -142,6 +145,8 @@ func (k NodeKind) String() string {
 		return "packet_drop"
 	case NodePacketFreed:
 		return "packet_freed"
+	case NodeFlowCounted:
+		return "flow"
 	}
 	return fmt.Sprintf("kind_%d", uint32(k))
 }
@@ -519,6 +524,9 @@ const (
 	// NodeHookDrops is on every packet the kernel drops or lets go of (#232), and has an
 	// object of its own.
 	NodeHookDrops
+	// NodeHookFlows is on every TCP transition (#222), with a kprobe on every tracked
+	// connection's translation: a class of its own, and an object of its own.
+	NodeHookFlows
 )
 
 // NodeCost is what the programs have cost since the attach: every run

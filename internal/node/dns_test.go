@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -211,10 +212,7 @@ func TestNamesPastTheRoomAreCountedWithoutThem(t *testing.T) {
 
 func TestADNSShedReachesPastItsEnds(t *testing.T) {
 	r, _, _ := dnsRecorder(t)
-	unit := shedOrder[4]
-	if unit.name != "DNS" {
-		t.Fatalf("%s goes fifth", unit.name)
-	}
+	unit := shedOrder[slices.IndexFunc(shedOrder, func(u shedUnit) bool { return u.name == "DNS" })]
 	unit.kinds = kindsOfHooks(unit.hooks...)
 	r.shed([]shedUnit{unit}, pb.NodeShedReason_NODE_SHED_REASON_BUDGET, usage{})
 	if err := r.restore(unit); err != nil {

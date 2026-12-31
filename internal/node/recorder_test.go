@@ -38,6 +38,7 @@ type fake struct {
 	late      []bpf.NodeHook // that the next AttachLate attaches
 	aggs      []bpf.NodeAggregate
 	writes    []bpf.NodeDiskWrite
+	flows     []bpf.NodeFlow
 	shut      bool
 }
 
@@ -137,6 +138,21 @@ func (f *fake) DiskWrites(done time.Duration, _ bool) (ended, open []bpf.NodeDis
 	return ended, open, nil
 }
 
+func (f *fake) Flows(done time.Duration, _ bool) (ended, open []bpf.NodeFlow, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, w := range f.flows {
+		if w.Interval+aggEvery <= done {
+			ended = append(ended, w)
+		} else {
+			open = append(open, w)
+		}
+	}
+	f.flows = slices.Clone(open)
+	return ended, open, nil
+}
+func (f *fake) FlowTranslations() string { return "" }
+
 const aggEvery = 10 * time.Second
 
 func (f *fake) load(pct float64) { f.mu.Lock(); f.cost = pct; f.mu.Unlock() }
@@ -144,7 +160,7 @@ func (f *fake) load(pct float64) { f.mu.Lock(); f.cost = pct; f.mu.Unlock() }
 const flushMark = ^bpf.NodeKind(0)
 
 func newFake() *fake {
-	return &fake{recs: make(chan bpf.NodeRecord, 1000), dns: make(chan bpf.NodeDNSEvent, 10000), off: map[bpf.NodeHook]bool{bpf.NodeHookSyscalls: true}}
+	return &fake{recs: make(chan bpf.NodeRecord, 1000), dns: make(chan bpf.NodeDNSEvent, 10000), off: map[bpf.NodeHook]bool{bpf.NodeHookSyscalls: true, bpf.NodeHookFlows: true}}
 }
 
 func (f *fake) Next() (bpf.NodeRecord, error) {
@@ -459,7 +475,7 @@ func TestCheckRequest(t *testing.T) {
 func TestParseClasses(t *testing.T) {
 	both := bpf.NodeOptions{Core: true, Failures: true}
 	for spec, want := range map[string]bpf.NodeOptions{
-		"security-core": {Core: true}, " failure ": {Failures: true}, DefaultClasses: {Core: true, Failures: true, Disk: true}, "disk-writes": {Disk: true}, "failure, security-core": both,
+		"security-core": {Core: true}, " failure ": {Failures: true}, DefaultClasses: {Core: true, Failures: true, Disk: true}, "disk-writes": {Disk: true}, "flows": {Flows: true}, "failure, security-core": both,
 	} {
 		if got, err := ParseClasses(spec); err != nil || got != want {
 			t.Errorf("%q: %+v, %v", spec, got, err)

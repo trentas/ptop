@@ -1,0 +1,56 @@
+What counting who talks to whom costs a node (#222)
+2026-12-31, x86_64, 16 CPUs, kernel 7.3.10, Go 1.27.5, on a desktop with other work going on
+   sudo NODE_FLAGS="--events flows --node-max-cpu 1000 --node-max-memory 2048" \
+     bench/nodeload/run.sh ptop probecost conn send
+
+"conn" opens, accepts and closes a connection on loopback, both ends in one process: the
+program runs six times. "send" writes and reads 100
+bytes on one connection that stays open, a packet each. The budget is out of the way.
+
+load         arm     cpu ns/op     ops/s  ptop % core   ptop RSS
+conn     r1  none         8403     78734                        
+conn     r1  node        10102     65865         0.5%     61 MiB
+conn     r2  node         9649     69244         0.5%     60 MiB
+conn     r2  none         8860     74882                        
+conn     r3  none         8590     77405                        
+conn     r3  node         9725     68615         0.5%     59 MiB
+conn     r4  node         9728     68675         0.4%     58 MiB
+conn     r4  none         8746     75967                        
+conn     r5  none        13075     52316                        
+conn     r5  node        13070     52272         0.5%     61 MiB
+send     r1  none         1995    307508                        
+send     r1  node         2002    306771         0.7%     61 MiB
+send     r2  node         1969    311429         0.5%     61 MiB
+send     r2  none         1986    308897                        
+send     r3  none         1982    309750                        
+send     r3  node         1970    311433         0.5%     61 MiB
+send     r4  node         1980    310271         0.5%     61 MiB
+send     r4  none         1976    310328                        
+send     r5  none         2003    306561                        
+send     r5  node         1979    310186         0.5%     60 MiB
+
+programs, under conn:
+program              type             runs/s    ns/run   % of a core
+handle_node_flow     Tracing          411512       183        7.529%
+handle_node_flow_nat Kprobe            68586        54        0.372%
+
+programs, under send: none ran
+
+By the medians: 982ns a connection, both of its ends (8746 to 9728, 11%). Round 5 was slowed
+by other work, both arms alike. A message costs nothing that can be told from the noise
+(1986 to 1979), at 310,000 a second, so neither do 10,000 or 100,000 packets a second: nothing
+runs at one. At 1,000 connections a second on the machine the programs are 0.11% of a core.
+
+The "send" rounds are of the run before. Its "conn" rounds are left out: with the machine at a
+load of 8, three of the five "node" ones took 11.6 to 18.6us.
+
+## The kprobe on __nf_conntrack_confirm
+54ns a run timed, once a connection. With and without it, six rounds each, alternating, medians
+of ns a connection: 9786 and 9686, against 8606 with no ptop. So 100ns with the trip, of which
+about 50 are not in the timed mean; the rounds differ by more than that. ptop charges 60.
+
+## Open connections, read twice every 10s
+ptop's own CPU over 20s, with the connections idle:
+
+no connection       74ms
+10,000 (20,000 sockets)  102ms, which is 0.14% of a core more
