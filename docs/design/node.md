@@ -1499,8 +1499,8 @@ is a program of another CPU that writes after its window was freed (`window_of`'
 A workload gets slower with no change of its own, and the question is whether a neighbour has
 its CPU. `--events interference` counts how long the threads of each cgroup wait, and
 `ReadInterference` has it for a window: the waits with a histogram, and the long ones by who
-ran meanwhile. It is off by default, and no class of events. Memory reclaim, softirq time,
-steal and the disks, which the issue has too, are not in it yet.
+ran meanwhile. It is off by default, and no class of events. What else holds a workload up is
+in the next section. The disks, which the issue has too, are not in it yet.
 
 - **The wait is the kernel's own** (`noderunq.bpf.c`): `sched_info.last_queued`, when the task
   was put on this CPU's queue, against that queue's clock. It is still there as `sched_switch`
@@ -1525,7 +1525,9 @@ steal and the disks, which the issue has too, are not in it yet.
   out, that beginning is `unattributed`.
 - **Kept** in rows of a cgroup and 10s, 20,000 in all, with 8 occupants each and the rest as
   one figure. ptop writes the interval's number, so that the programs need no clock for it.
-- **The budget** takes who ran first, and then the waits (`spare`). A shed says which.
+- **The budget** takes who ran first, then the softirqs' time, and then the waits (`spare`). A
+  shed says which. What cannot be seen on a kernel is no step. The reclaims stay: they are
+  rare, and it is under load that they matter.
 - **The cost** ([raw data](../../bench/results/2026-12-31-x86_64-node-runq-cost.txt)): 140ns a
   switch, 1.4% of a core at 100,000 a second. Who ran is 5 of them, but on a machine where
   every wait is long a run is 0.6µs. The maps are 7.2 MiB on 16 CPUs, more on more.
@@ -1542,8 +1544,51 @@ less their own CPU time, less the naps they asked for. It plants:
 - the hog beside a container whose pod has a quota of a fifth of a CPU;
 - a wait with tens of thousands of switches in it, of two pods with a byte going round in one;
 - four threads a CPU that nap for 150ms on a machine with no CPU to spare;
-- a budget that lets go of both parts.
+- a budget that lets go of each part.
 
 12 of 12 on 7.3 (x86_64). On 5.10, 5.15, 6.1 and 6.12 the check of the quota is skipped: the
 kernels of the matrix are built without quotas. Ten rules undone, one at a time, and each fails
 it. That the sleeps are left out fails only from 6.12 on, where there are any.
+
+### What else holds a workload up: memory and softirqs (#238)
+
+The same call and the same row (`NodeHeld`), from `nodestall.bpf.c`:
+
+- **Reclaims.** A thread that asks for memory when there is none frees some first, itself. So
+  `current` is the one held up, at `mm_vmscan_{direct,memcg}_reclaim_{begin,end}`. `global` is
+  the machine's want of memory, `memcg` a limit of the cgroup or of one above it. The kernel
+  has the two apart already. A stall is counted as it ends; the threads in one at the time of
+  the call are `open`.
+- **Softirqs**, by vector, on whatever thread was on the CPU. That thread lost the time. Whose
+  packet it was is not told, and a thread that sends over the loopback receives there too: it
+  can be its own. On an idle CPU, and in `ksoftirqd`, they hold up nobody, and are the
+  machine's figures.
+- **The machine's own:** steal by CPU, from `/proc/stat` as each interval ends, and the times
+  `kswapd` woke. Steal is 0 also where the hypervisor does not say.
+- **PSI is read as it is asked for**, of the cgroups in the answer and of the machine: the
+  kernel's totals, to difference. No timer reads it. It is a cross-check, and not the same
+  figure: its total is up to 2s old, is an average over the CPUs that the cgroup ran on, and
+  has the waits for pages thrown out too soon. A reader that moved between CPUs had 8.7ms of
+  reclaim here and 3.6 in PSI. Pinned to one, it had 9.13 and 9.26.
+- **The order of the rows** is by long waits, reclaims and softirqs together. A long wait can
+  have a softirq in it that ran on the thread before: the sum is for the order alone, and is
+  not on the wire.
+- **The cost** ([raw data](../../bench/results/2026-12-31-x86_64-node-stall-cost.txt)): 80 to
+  130ns a softirq, so about 1% of a core at 100,000 a second. The reclaims' is nothing beside
+  a reclaim. 3.8 MiB of maps on 16 CPUs.
+- **What it cannot say:** whose doing a `global` stall is; hard interrupts; `NAPI` in a thread
+  of its own, which is a thread like any other; reclaim by zone (`vm.zone_reclaim_mode`); the
+  waits to compact memory, or for the disk to give a page back.
+
+The selftest's `nodestall` grades it by the kernel's own counts:
+- a pod at its own limit: `max` of `memory.events`, and `memory.pressure`;
+- a pod that sends nothing, on the CPU that receives another's flood (RPS, on a network of
+  its own): `irq.pressure`;
+- a machine that a neighbour filled: `allocstall` of `/proc/vmstat`. It is run on a machine of
+  4 GiB or less, and is skipped on a bigger one: it would hold up all that runs there. So CI
+  skips it.
+
+Passes on 5.10, 5.15, 6.1 and 6.12 with 2 GiB (x86_64), where PSI is not built in, and on 7.3
+but for the full machine. The stalls were as many as the kernel's in every run up to 6.1. On 6.12
+`allocstall` counts a reclaim again when it starts over. Seven rules undone, and each fails
+one of the two cases. No check sees a reclaim that is open.
