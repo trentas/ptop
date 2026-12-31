@@ -609,6 +609,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `tlsverify.bpf.c` — whether the target's TLS clients verify the server's certificate (#215): uprobes on `SSL_do_handshake`, `SSL_get_verify_result` and `SSL_free` of the libssl mapped into it, and on the entry of Go's `crypto/tls.(*Conn).clientHandshake`. Reads the library's setting and samples the stack. Runs beside `tlsmeta`, which finds the socket. The Go lane needs `bpf_task_pt_regs` (5.15). Pid mode only
 - `noderunq.bpf.c` — node mode's waits for a CPU (#238): how long each cgroup's threads were on a CPU's queue, by the kernel's own mark, at `sched_switch`; which cgroups ran in the long ones; and what a CPU quota held, at `unthrottle_cfs_rq`. Needs the kernel's BTF
 - `nodestall.bpf.c` — node mode's other stalls (#238): memory that a thread had to free before it got any, at `mm_vmscan_direct_reclaim_*` and `mm_vmscan_memcg_reclaim_*`, and the time of softirqs by the cgroup they were taken from. Needs the kernel's BTF
+- `nodeblock.bpf.c` — node mode's disks (#238): each request's time queued and at the device, at `block_rq_issue` and `block_rq_complete`, by the cgroup that the kernel charged it to. Needs the kernel's BTF
 - `startup.bpf.c` — a command's start, or under `--node` each new container's (#243): each thread's time from its fork, at `sched_switch` and `sched_wakeup`, divided at the milestones in the kernel; connects and what became of them; files opened and read, by the class of their path; the first connection a listener takes. Needs `bpf_task_pt_regs` (5.15) and the kernel's BTF
 - `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, and of an answer to A or AAAA its records, for the names of connections (#217). Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
 - `drops.bpf.c` — the target's packets that the kernel threw away, and why (#232): `skb:kfree_skb`, with the target's ports and connections learned as it opens them
@@ -1319,7 +1320,11 @@ be told is a figure of its own. It costs every switch of a thread on the machine
 The same answer has the time a workload's threads spent freeing memory before they got any,
 with the machine's want of it apart from the workload's own limit; the time softirqs took from
 them; and for the machine, the steal of each CPU and the kernel's pressure figures. A softirq
-costs some 80 to 130ns more. The disks are not in it yet.
+costs some 80 to 130ns more.
+
+And it has each disk: how long it took over its requests, with a histogram, and which cgroups
+kept it the busiest. A page that the kernel writes later is told as the workload's that wrote
+it, where the filesystem remembers (ext4, btrfs, xfs). A request costs some 350ns.
 
 Each event says whose it is: a pod (namespace, name and uid), a container, or
 the host, from the cgroup it ran in. Where that cannot be told it says

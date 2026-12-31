@@ -123,6 +123,9 @@ const (
 	argNameidataPtr
 	// argCfsRqPtr: a pointer to struct cfs_rq (#238).
 	argCfsRqPtr
+	// argRequestPtr and argQueuePtr: pointers to struct request and struct request_queue (#238).
+	argRequestPtr
+	argQueuePtr
 )
 
 // argStructs is the struct each pointer kind points to.
@@ -141,6 +144,9 @@ var argStructs = map[argKind]string{
 	argNetPtr:    "net",
 	argCSSSetPtr: "css_set",
 	argCfsRqPtr:  "cfs_rq",
+
+	argRequestPtr: "request",
+	argQueuePtr:   "request_queue",
 
 	argFolioPtr:   "folio",
 	argPagePtr:    "page",
@@ -196,6 +202,9 @@ type attachPoint struct {
 	// Instead is the event that kernels without this one have, whose program does the
 	// same: a kernel has one of the two, and the other is no gap.
 	Instead string
+	// Or is the program for the prototype this event has on other kernels: a kernel has one
+	// of the two, and the other program is no gap.
+	Or string
 }
 
 // attachPoints is every kprobe, fentry, fexit and tp_btf program ptop attaches, with what it
@@ -326,6 +335,13 @@ var attachPoints = []attachPoint{
 	{Collector: "node", Kind: AttachKindRawTP, Group: "irq", Name: "softirq_entry", Program: "handle_node_softirq_entry", Lane: nodeInterferenceLaneName},
 	{Collector: "node", Kind: AttachKindRawTP, Group: "irq", Name: "softirq_exit", Program: "handle_node_softirq_exit", Lane: nodeInterferenceLaneName,
 		Args: []argWant{{Index: 0, Name: "vec_nr", Kind: argInt}}},
+	// One or the other: the queue came first before 5.11.
+	{Collector: "node", Kind: AttachKindRawTP, Group: "block", Name: "block_rq_issue", Program: "handle_node_block_issue", Lane: nodeInterferenceLaneName, Or: "handle_node_block_issue_queue",
+		Args: []argWant{{Index: 0, Name: "rq", Kind: argRequestPtr}}},
+	{Collector: "node", Kind: AttachKindRawTP, Group: "block", Name: "block_rq_issue", Program: "handle_node_block_issue_queue", Lane: nodeInterferenceLaneName, Or: "handle_node_block_issue",
+		Args: []argWant{{Index: 0, Name: "q", Kind: argQueuePtr}, {Index: 1, Name: "rq", Kind: argRequestPtr}}},
+	{Collector: "node", Kind: AttachKindRawTP, Group: "block", Name: "block_rq_complete", Program: "handle_node_block_complete", Lane: nodeInterferenceLaneName,
+		Args: []argWant{{Index: 0, Name: "rq", Kind: argRequestPtr}, {Index: 2, Name: "nr_bytes", Kind: argInt}}},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udp_sendmsg", Program: "handle_node_dns_send", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udpv6_sendmsg", Program: "handle_node_dns_send6", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFexit, Name: "udp_recvmsg", Program: "handle_node_dns_recv", Lane: nodeLaneName, Args: udpMessageArgs},
@@ -667,7 +683,7 @@ func matches(t btf.Type, k argKind) bool {
 		}
 		c, ok := btf.UnderlyingType(ptr.Target).(*btf.Int)
 		return ok && c.Size == 1
-	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argSkbPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr, argDentryPtr, argNetPtr, argCSSSetPtr, argFolioPtr, argPagePtr, argMappingPtr, argFilePtr, argNameidataPtr, argCfsRqPtr:
+	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argSkbPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr, argDentryPtr, argNetPtr, argCSSSetPtr, argFolioPtr, argPagePtr, argMappingPtr, argFilePtr, argNameidataPtr, argCfsRqPtr, argRequestPtr, argQueuePtr:
 		want := argStructs[k]
 		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
 		if !ok {
@@ -755,6 +771,9 @@ func (v kernelView) outlook(objs []tpObject, format func(group, event string) (m
 	for _, ap := range attachPoints {
 		verdict := v.check(ap)
 		if ap.Instead != "" && !v.hasEvents(ap.Name) && v.hasEvents(ap.Instead) {
+			verdict.Refused, verdict.Absent = "", true
+		}
+		if other, ok := attachPointFor(ap.Or); ok && verdict.Refused != "" && v.check(other).Refused == "" {
 			verdict.Refused, verdict.Absent = "", true
 		}
 		out.Verdicts = append(out.Verdicts, verdict)

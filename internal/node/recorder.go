@@ -105,6 +105,7 @@ type Options struct {
 	starts  func(limit time.Duration) (startupTracer, error)
 	runq    func() (t runqTracer, noQuota string, err error)
 	stalls  func() (stallTracer, stallsUntold, error)
+	blocks  func() (blockTracer, error)
 	addrs   addrReader // tests: the machine's addresses
 }
 
@@ -332,6 +333,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	}
 	if opts.stalls == nil {
 		opts.stalls = openStallTracer
+	}
+	if opts.blocks == nil {
+		opts.blocks = openBlockTracer
 	}
 	if opts.db == nil {
 		opts.db = openDBTracer

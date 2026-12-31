@@ -37,10 +37,10 @@ var nodeDiskSource []byte
 const oneMiB = 1 << 20
 
 // diskOn makes a filesystem of size bytes in a file, and mounts it at dir: an ext4, or
-// a vfat where the kernel has no ext4.
+// a vfat where the kernel has no ext4, or the machine no mkfs for it.
 func diskOn(image, dir string, size int64) (fs string, undo func(), err error) {
 	for _, fs := range []string{"ext4", "vfat"} {
-		if undo, err = mountOn(fs, image, dir, size); !errors.Is(err, unix.ENODEV) {
+		if undo, err = mountOn(fs, image, dir, size); !errors.Is(err, unix.ENODEV) && !errors.Is(err, exec.ErrNotFound) {
 			return fs, undo, err
 		}
 	}

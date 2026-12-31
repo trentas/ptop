@@ -1500,7 +1500,7 @@ A workload gets slower with no change of its own, and the question is whether a 
 its CPU. `--events interference` counts how long the threads of each cgroup wait, and
 `ReadInterference` has it for a window: the waits with a histogram, and the long ones by who
 ran meanwhile. It is off by default, and no class of events. What else holds a workload up is
-in the next section. The disks, which the issue has too, are not in it yet.
+in the two sections after this.
 
 - **The wait is the kernel's own** (`noderunq.bpf.c`): `sched_info.last_queued`, when the task
   was put on this CPU's queue, against that queue's clock. It is still there as `sched_switch`
@@ -1525,7 +1525,7 @@ in the next section. The disks, which the issue has too, are not in it yet.
   out, that beginning is `unattributed`.
 - **Kept** in rows of a cgroup and 10s, 20,000 in all, with 8 occupants each and the rest as
   one figure. ptop writes the interval's number, so that the programs need no clock for it.
-- **The budget** takes who ran first, then the softirqs' time, and then the waits (`spare`). A
+- **The budget** takes who ran first, then the softirqs' time, the disks, and the waits (`spare`). A
   shed says which. What cannot be seen on a kernel is no step. The reclaims stay: they are
   rare, and it is under load that they matter.
 - **The cost** ([raw data](../../bench/results/2026-12-31-x86_64-node-runq-cost.txt)): 140ns a
@@ -1570,7 +1570,7 @@ The same call and the same row (`NodeHeld`), from `nodestall.bpf.c`:
   figure: its total is up to 2s old, is an average over the CPUs that the cgroup ran on, and
   has the waits for pages thrown out too soon. A reader that moved between CPUs had 8.7ms of
   reclaim here and 3.6 in PSI. Pinned to one, it had 9.13 and 9.26.
-- **The order of the rows** is by long waits, reclaims and softirqs together. A long wait can
+- **The order of the rows** is by long waits, reclaims, softirqs and reads of a disk together. A long wait can
   have a softirq in it that ran on the thread before: the sum is for the order alone, and is
   not on the wire.
 - **The cost** ([raw data](../../bench/results/2026-12-31-x86_64-node-stall-cost.txt)): 80 to
@@ -1592,3 +1592,44 @@ Passes on 5.10, 5.15, 6.1 and 6.12 with 2 GiB (x86_64), where PSI is not built i
 but for the full machine. The stalls were as many as the kernel's in every run up to 6.1. On 6.12
 `allocstall` counts a reclaim again when it starts over. Seven rules undone, and each fails
 one of the two cases. No check sees a reclaim that is open.
+
+### How long a disk takes, and whose requests keep it (#238)
+
+`ReadInterference` has a row a disk too (`NodeDiskTime`), from `nodeblock.bpf.c`: its requests,
+their time with a histogram, and the cgroups by the time the disk had their requests. A
+workload's own are in its row as well.
+
+- **Two times.** `block_rq_issue` to `block_rq_complete` is the disk's. What comes before, from
+  the request's making (`start_time_ns`), is the queue's. The two together are what
+  `/sys/block/<disk>/stat` counts. All the disk's time by the time watched is how many requests
+  it had at once, on average, so no depth is sampled.
+- **Whose it is, by the kernel's own charge** (`bio->bi_blkg`), which is what `io.stat` counts by.
+  `current` is not used: the thread at the issue can be another one that runs the device's
+  queue. And a page is written long after it was dirtied, by a thread of the kernel's or by
+  whoever syncs. ext4, btrfs and xfs remember whose page it was.
+- **`unattributed`** is what is charged to the root: the journal, the flushes, and pages of a
+  filesystem that does not remember (vfat). Where the kernel has no io controller it is all of
+  them, and `disk_owners_not_told` says so. A cgroup without the controller is charged to the
+  nearest one above it that has.
+- **A disk is what takes requests.** LVM and dm-crypt pass them on, so the disk below is told, and
+  the time they add is not. A loop device is there, and the disk under it again.
+- **A request the device sent back** is timed from its first issue. One done in parts ends with
+  the last.
+- **The names are taken as each interval ends:** a disk that was unplugged keeps its name.
+- **The cost** ([raw data](../../bench/results/2026-12-31-x86_64-node-block-cost.txt)): 350ns a
+  request, 0.4% of a core at 10,000 a second. 5 MiB of maps.
+- **What it cannot say:** which thread waited for which request; which file it was of; a network
+  filesystem's requests, which are no disk's.
+
+The selftest's `nodeblock` has two loop devices of its own, and the kernel's counts have to match
+to the request and to the byte: `/sys/block/<disk>/stat`, and `io.stat` of each pod. One pod
+reads a disk with `O_DIRECT`. Another then reads the same disk, 1 MiB at a time: the disk takes
+longer over a request, and that pod has to come first. It also writes 32 MiB into pages, and the
+selftest syncs: they have to be the pod's, and the journal's nobody's.
+
+Passes on 7.3, and on 5.10, 5.15, 6.1 and 6.12. The last four get a vfat, so there the later
+writes have to be `unattributed`; the first two have no io controller either. Seven rules undone,
+and each fails. No check sees a request that is open, or a queue in front of the disk.
+
+`block_rq_issue` had the queue as its first argument before 5.11. There are two programs, and
+`attachPoint.Or` says that a kernel takes one of them.

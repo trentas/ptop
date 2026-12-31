@@ -34,6 +34,9 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kprobe     unthrottle_cfs_rq           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     block:block_rq_complete     node       used   whole
+tp_btf     block:block_rq_issue        node       unused absent
+tp_btf     block:block_rq_issue        node       used   whole
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     irq:softirq_entry           node       used   whole
@@ -164,6 +167,9 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kprobe     unthrottle_cfs_rq           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     block:block_rq_complete     node       used   whole
+tp_btf     block:block_rq_issue        node       unused absent
+tp_btf     block:block_rq_issue        node       used   whole
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     irq:softirq_entry           node       used   whole
@@ -294,6 +300,9 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kprobe     unthrottle_cfs_rq           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     block:block_rq_complete     node       used   whole
+tp_btf     block:block_rq_issue        node       unused absent
+tp_btf     block:block_rq_issue        node       used   whole
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     irq:softirq_entry           node       used   whole
@@ -424,6 +433,9 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kprobe     unthrottle_cfs_rq           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     block:block_rq_complete     node       used   whole
+tp_btf     block:block_rq_issue        node       unused absent
+tp_btf     block:block_rq_issue        node       used   whole
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     irq:softirq_entry           node       used   whole
@@ -554,6 +566,9 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kprobe     unthrottle_cfs_rq           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     block:block_rq_complete     node       used   whole
+tp_btf     block:block_rq_issue        node       unused absent
+tp_btf     block:block_rq_issue        node       used   whole
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     irq:softirq_entry           node       used   whole
@@ -684,6 +699,9 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kprobe     unthrottle_cfs_rq           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     block:block_rq_complete     node       used   whole
+tp_btf     block:block_rq_issue        node       unused absent
+tp_btf     block:block_rq_issue        node       used   whole
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     irq:softirq_entry           node       used   whole
@@ -814,6 +832,9 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kprobe     unthrottle_cfs_rq           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     block:block_rq_complete     node       used   whole
+tp_btf     block:block_rq_issue        node       unused absent
+tp_btf     block:block_rq_issue        node       used   whole
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     irq:softirq_entry           node       used   whole
@@ -944,6 +965,9 @@ kprobe     udp_lib_get_port            drops      used   partial: a call site in
 kprobe     unthrottle_cfs_rq           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+tp_btf     block:block_rq_complete     node       used   whole
+tp_btf     block:block_rq_issue        node       unused absent
+tp_btf     block:block_rq_issue        node       used   whole
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
 tp_btf     irq:softirq_entry           node       used   whole

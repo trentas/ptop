@@ -60,14 +60,36 @@ func (f *fakeStalls) RunTime() (time.Duration, uint64)   { return 0, 0 }
 func (f *fakeStalls) MapBytes() uint64                   { return 1 << 19 }
 func (f *fakeStalls) Close() error                       { return nil }
 
+type fakeBlocks struct {
+	next   bpf.NodeBlock
+	open   []bpf.NodeBlockOpen
+	lost   bpf.NodeBlockLost
+	closed bool
+}
+
+func (f *fakeBlocks) Next() (bpf.NodeBlock, error) {
+	n := f.next
+	f.next = bpf.NodeBlock{}
+	return n, nil
+}
+func (f *fakeBlocks) Open() ([]bpf.NodeBlockOpen, error) { return f.open, nil }
+func (f *fakeBlocks) Lost() (bpf.NodeBlockLost, error)   { return f.lost, nil }
+func (f *fakeBlocks) RunTime() (time.Duration, uint64)   { return 0, 0 }
+func (f *fakeBlocks) MapBytes() uint64                   { return 1 << 18 }
+func (f *fakeBlocks) Close() error                       { f.closed = true; return nil }
+
 func interferer(t *testing.T) (*Recorder, *interference, *[]*fakeRunq) {
 	r, s, made, _ := stalled(t, stallsUntold{}, nil)
 	return r, s, made
 }
 
 func stalled(t *testing.T, untold stallsUntold, fails error) (*Recorder, *interference, *[]*fakeRunq, *fakeStalls) {
+	return blocked(t, untold, fails, func() (blockTracer, error) { return nil, errors.New("no BTF") })
+}
+
+func blocked(t *testing.T, untold stallsUntold, fails error, blocks func() (blockTracer, error)) (*Recorder, *interference, *[]*fakeRunq, *fakeStalls) {
 	made, stalls := &[]*fakeRunq{}, &fakeStalls{softirq: true}
-	r, _ := startsNode(t, Options{Budget: Budget{Cooldown: time.Minute}, stalls: func() (stallTracer, stallsUntold, error) {
+	r, _ := startsNode(t, Options{Budget: Budget{Cooldown: time.Minute}, blocks: blocks, stalls: func() (stallTracer, stallsUntold, error) {
 		if fails != nil {
 			return nil, stallsUntold{}, fails
 		}
@@ -228,7 +250,7 @@ func TestInterferenceWithoutAPart(t *testing.T) {
 	if res.ReclaimNotTold != "no BTF" || res.SoftirqNotTold != "no BTF" || res.SoftirqWatchedNs != 0 || res.WatchedNs == 0 || res.Machine.KswapdWakes != nil {
 		t.Errorf("without the stalls: %v", res)
 	}
-	if got := s.untold(); len(got) != 1 {
+	if got := s.untold(); len(got) != 2 {
 		t.Errorf("the probe's detail: %q", got)
 	}
 	var parts []pb.NodeInterferencePart
@@ -272,5 +294,86 @@ func TestPressure(t *testing.T) {
 	}
 	if parsePressure("") != nil || cgroupPressure(t.TempDir()) != nil {
 		t.Error("nothing kept is told as a zero")
+	}
+}
+
+func TestTheDisks(t *testing.T) {
+	var made []*fakeBlocks
+	r, s, _, _ := blocked(t, stallsUntold{}, nil, func() (blockTracer, error) {
+		made = append(made, &fakeBlocks{})
+		return made[len(made)-1], nil
+	})
+	const sda, sdb = bpf.NodeDevice(8<<20 | 9<<8), bpf.NodeDevice(8<<20 | 10<<8) // of none here
+	own := func(id uint64, d bpf.NodeDevice, op bpf.NodeBlockOp) bpf.NodeBlockOwner {
+		return bpf.NodeBlockOwner{CgroupID: id, Device: d, Op: op}
+	}
+	sum := func(n, ns uint64) bpf.NodeBlockSum {
+		return bpf.NodeBlockSum{Count: n, Bytes: n * 4096, QueuedNs: 1, DeviceNs: ns}
+	}
+	f := made[0]
+	f.next = bpf.NodeBlock{
+		Owners: map[bpf.NodeBlockOwner]bpf.NodeBlockSum{
+			own(7, sda, bpf.NodeBlockRead): sum(1, 10), own(8, sda, bpf.NodeBlockWrite): sum(5, 100), own(9, sda, bpf.NodeBlockWrite): sum(2, 50),
+			own(7, sdb, bpf.NodeBlockRead): sum(1, 20), own(1, sda, bpf.NodeBlockWrite): sum(1, 3), own(0, sda, bpf.NodeBlockOther): sum(1, 4),
+		},
+		Disks: map[bpf.NodeBlockDevice]bpf.NodeBlockDisk{
+			{Device: sda, Op: bpf.NodeBlockWrite}: {NodeBlockSum: sum(8, 153), Hist: [bpf.NodeRunqBuckets]uint32{2: 8}},
+			{Device: sda, Op: bpf.NodeBlockRead}:  {NodeBlockSum: sum(1, 10)},
+			{Device: sda, Op: bpf.NodeBlockOther}: {NodeBlockSum: sum(1, 4)},
+			{Device: sdb, Op: bpf.NodeBlockRead}:  {NodeBlockSum: sum(1, 20)},
+		},
+	}
+	s.turn(r.clock.now())
+	f.next = bpf.NodeBlock{Owners: map[bpf.NodeBlockOwner]bpf.NodeBlockSum{own(7, sda, bpf.NodeBlockRead): sum(1, 10)},
+		Disks: map[bpf.NodeBlockDevice]bpf.NodeBlockDisk{{Device: sda, Op: bpf.NodeBlockRead}: {NodeBlockSum: sum(1, 10)}}}
+	f.lost = bpf.NodeBlockLost{Open: 1, Owners: 2, Disks: 4}
+	f.open = []bpf.NodeBlockOpen{{NodeBlockOwner: own(7, sda, bpf.NodeBlockRead), For: 5}, {NodeBlockOwner: own(7, sda, bpf.NodeBlockRead), For: 9}}
+	res := r.ReadInterference(&pb.ReadInterferenceRequest{CgroupIds: []uint64{7}, Occupants: 1})
+	if len(res.Disks) != 2 || res.Disks[0].All.Device != sda.String() || res.Disks[1].All.Device != sdb.String() || res.DiskWatchedNs == 0 || res.DiskNotTold != "" {
+		t.Fatalf("not both, the busiest first: %v", res.Disks)
+	}
+	d := res.Disks[0]
+	if d.All.Reads.Requests != 2 || d.All.Reads.DeviceNs != 20 || d.All.Writes.Requests != 8 || d.All.Others.Requests != 1 || len(d.ReadHistogram) != 0 || len(d.WriteHistogram) != 3 || d.WriteHistogram[2] != 8 {
+		t.Errorf("the whole: %v", d)
+	}
+	if len(d.Issuers) != 1 || d.Issuers[0].Owner.CgroupId != 8 || d.Issuers[0].Writes.Bytes != 5*4096 {
+		t.Errorf("who had it the longest, whoever was asked for: %v", d.Issuers)
+	}
+	if d.OtherIssuers.GetWrites().GetRequests() != 2 || d.OtherIssuers.GetReads().GetRequests() != 2 || d.Unattributed.GetWrites().GetRequests() != 1 || d.Unattributed.GetOthers().GetRequests() != 1 {
+		t.Errorf("the rest %v, and the machine's %v", d.OtherIssuers, d.Unattributed)
+	}
+	if d.Open != 2 || d.LongestOpenNs != 9 || res.Disks[1].OtherIssuers != nil || res.Disks[1].Unattributed != nil {
+		t.Errorf("open: %v; the other: %v", d, res.Disks[1])
+	}
+	if len(res.Held) != 1 || len(res.Held[0].Disks) != 2 || res.Held[0].Disks[0].Reads.Requests != 2 || res.Held[0].Disks[0].Writes != nil {
+		t.Errorf("its own row: %v", res.Held)
+	}
+	if res.Losses.DiskRequests != 5 || res.Losses.DiskOwners != 2 {
+		t.Errorf("losses: %v", res.Losses)
+	}
+	for s.level.Load() < runqAlone && s.spare() {
+		s.step(r.clock.now())
+	}
+	if res = r.ReadInterference(&pb.ReadInterferenceRequest{}); !f.closed || res.DiskNotTold == "" || res.NotWatched != 0 || len(res.Sheds) != 3 || res.Sheds[2].Interference != pb.NodeInterferencePart_NODE_INTERFERENCE_PART_DISKS {
+		t.Errorf("the disks go before the waits: %v", res)
+	}
+	s.step(r.clock.now().Add(time.Hour))
+	if res = r.ReadInterference(&pb.ReadInterferenceRequest{}); len(made) != 2 || res.DiskNotTold != "" {
+		t.Errorf("not back: %d, %q", len(made), res.DiskNotTold)
+	}
+}
+
+func TestWhetherTheKernelTellsWhose(t *testing.T) {
+	dir := t.TempDir()
+	if ownersUntold("") == "" || ownersUntold(dir) == "" {
+		t.Error("told with no hierarchy")
+	}
+	for controllers, want := range map[string]bool{"cpu io memory\n": true, "cpu iox memory\n": false, "\n": false} {
+		if err := os.WriteFile(filepath.Join(dir, "cgroup.controllers"), []byte(controllers), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := ownersUntold(dir) == ""; got != want {
+			t.Errorf("%q: told %v, want %v", controllers, got, want)
+		}
 	}
 }

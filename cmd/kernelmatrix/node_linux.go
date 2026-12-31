@@ -148,6 +148,9 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	if why := res.ReclaimNotTold; why != "" {
 		missing["the reclaims: "+why] = true
 	}
+	if why := res.DiskNotTold; why != "" {
+		missing["the disks: "+why] = true
+	}
 	row.Event = kernelmatrix.EventSeen
 	if len(missing) > 0 {
 		row.Event = kernelmatrix.EventMissed

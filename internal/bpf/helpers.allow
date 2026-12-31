@@ -279,6 +279,12 @@ nodestall.bpf.o bpf_map_lookup_elem
 nodestall.bpf.o bpf_map_update_elem
 nodestall.bpf.o bpf_this_cpu_ptr
 
+nodeblock.bpf.o bpf_ktime_get_ns
+nodeblock.bpf.o bpf_map_delete_elem
+nodeblock.bpf.o bpf_map_lookup_elem
+nodeblock.bpf.o bpf_map_update_elem
+nodeblock.bpf.o bpf_probe_read_kernel
+
 drops.bpf.o     bpf_current_task_under_cgroup
 drops.bpf.o     bpf_get_current_pid_tgid
 drops.bpf.o     bpf_get_ns_current_pid_tgid
