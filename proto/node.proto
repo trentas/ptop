@@ -522,6 +522,15 @@ message NodeShed {
   google.protobuf.Timestamp from = 2;
   google.protobuf.Timestamp to = 3; // absent: they still are not
   NodeShedReason reason = 4;
+  // Of ReadInterference: what of it was not watched. kinds is then empty.
+  NodeInterferencePart interference = 5;
+}
+
+// NodeInterferencePart is what of the interference the budget lets go, in this order.
+enum NodeInterferencePart {
+  NODE_INTERFERENCE_PART_UNSPECIFIED = 0;
+  NODE_INTERFERENCE_PART_OCCUPANTS = 1; // who ran while others waited for a CPU
+  NODE_INTERFERENCE_PART_RUN_QUEUE = 2; // the waits, and who ran with them
 }
 
 // NodeBudget is what node mode may cost, and what it does.
@@ -1532,6 +1541,86 @@ message NodeStartupsMissed {
   uint64 pod_sandboxes = 4;
 }
 
+message ReadInterferenceRequest {
+  google.protobuf.Timestamp from = 1; // absent: as far back as it is kept
+  google.protobuf.Timestamp to = 2; // absent: now
+  // Whose waits. Both empty: everybody's.
+  repeated string pod_uids = 3;
+  repeated uint64 cgroup_ids = 4; // each with the cgroups below it
+  uint32 top = 5; // cgroups, the most held up first. 0: 20. 200 at most.
+  uint32 occupants = 6; // of each. 0: 5. 20 at most.
+}
+
+// ReadInterferenceResponse is who waited for a CPU, for how long, and who had it meanwhile.
+// It is what happened on the queues: that a workload is slow for it is for the reader to say.
+message ReadInterferenceResponse {
+  google.protobuf.Timestamp recorder_started = 1;
+  // The waits are counted by interval, of 10s as a rule, and those the window touches are
+  // here whole. Absent: there is none.
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3;
+  uint64 watched_ns = 4; // of that time, in which the waits were counted
+  // The most held up first: by the long waits, and then by them all.
+  repeated NodeHeld held = 5;
+  uint32 omitted_held = 6;
+  uint64 long_wait_threshold_ns = 7; // a wait this long is charged to who ran in it
+  // Who ran was told in all of the window. If not, a cgroup's long_wait_ns is more than its
+  // parts add up to, and sheds or losses say why.
+  bool occupants_whole = 8;
+  // Why a cgroup's own CPU quota is not told apart: quota_ns is then 0, and a wait for the
+  // quota has the names of who ran meanwhile. Empty: it is told.
+  string quota_not_told = 9;
+  NodeInterferenceLosses losses = 10;
+  repeated NodeShed sheds = 11;
+  // Why nothing is watched now. Unspecified: it is.
+  NodeCountAbsence not_watched = 12;
+  string not_watched_detail = 13;
+  PtopBuild ptop = 14;
+}
+
+// NodeHeld is what held up one cgroup's threads, each part apart.
+message NodeHeld {
+  NodeOwner owner = 1;
+  NodeRunQueue run_queue = 2; // absent: none of them waited
+}
+
+// NodeRunQueue is the waits of one cgroup's threads for a CPU: from when a thread was ready
+// on a CPU's queue until it ran there. One that is moved to another CPU waits anew. The
+// threads of the machine's own and of the kernel are in the root cgroup.
+//
+// Many threads wait at once: the time is theirs together, and can be more than the window.
+message NodeRunQueue {
+  uint64 waits = 1;
+  uint64 wait_ns = 2;
+  // How many waits by length: the first is under 2us, the i-th from 2^i to 2^(i+1) us, and
+  // the 22nd is of those past it too. The empty ones at the end are left out.
+  repeated uint64 histogram = 3;
+  // Of wait_ns, the waits of the threshold and over. The rest of the fields are its parts.
+  uint64 long_wait_ns = 4;
+  // The cgroup's own CPU quota, or that of one above it, had run out. No neighbour is in it.
+  uint64 quota_ns = 5;
+  uint64 own_ns = 6; // its own other threads ran
+  repeated NodeOccupant occupants = 7; // other cgroups, the most first
+  uint64 other_occupants_ns = 8; // those past them
+  // Who ran is not known: over 128 switches back, or before a quota ran out.
+  uint64 unattributed_ns = 9;
+}
+
+message NodeOccupant {
+  NodeOwner owner = 1;
+  uint64 ns = 2;
+}
+
+message NodeInterferenceLosses {
+  uint64 waits = 1; // of cgroups past the 2048 of an interval
+  uint64 occupants_ns = 2; // of long waits, whose pairs of cgroups were past 16384
+  // Left out: the thread was asleep in some of it. From Linux 6.12 the kernel can take one
+  // for ready when it moves it to another CPU. And each CPU's first waits, from before ptop.
+  uint64 asleep_waits = 3;
+  // Moves of a sleeping thread that found no room to be noted: its sleep can be in wait_ns.
+  uint64 asleep_untold = 4;
+}
+
 // NodeRecorderService is what a node-mode server offers. It does not offer
 // EventStreamService: there is no target to subscribe to.
 service NodeRecorderService {
@@ -1547,6 +1636,8 @@ service NodeRecorderService {
   rpc ReadDisks(ReadDisksRequest) returns (ReadDisksResponse);
   // ReadStartups has where the starts of the last containers went. Needs --events startups.
   rpc ReadStartups(ReadStartupsRequest) returns (ReadStartupsResponse);
+  // ReadInterference has who waited for a CPU, and who had it. Needs --events interference.
+  rpc ReadInterference(ReadInterferenceRequest) returns (ReadInterferenceResponse);
   // Arm waits for a condition, and keeps the evidence when it happens (#235).
   rpc Arm(ArmRequest) returns (ArmResponse);
   rpc Disarm(DisarmRequest) returns (DisarmResponse);

@@ -121,6 +121,8 @@ const (
 	// argFilePtr and argNameidataPtr: pointers to struct file and struct nameidata (#240).
 	argFilePtr
 	argNameidataPtr
+	// argCfsRqPtr: a pointer to struct cfs_rq (#238).
+	argCfsRqPtr
 )
 
 // argStructs is the struct each pointer kind points to.
@@ -138,6 +140,7 @@ var argStructs = map[argKind]string{
 
 	argNetPtr:    "net",
 	argCSSSetPtr: "css_set",
+	argCfsRqPtr:  "cfs_rq",
 
 	argFolioPtr:   "folio",
 	argPagePtr:    "page",
@@ -309,6 +312,12 @@ var attachPoints = []attachPoint{
 		Args: []argWant{{Index: 0, Name: "page", Kind: argPagePtr}, {Index: 1, Name: "mapping", Kind: argMappingPtr}}},
 	{Collector: "node", Kind: AttachKindRawTP, Group: "skb", Name: "kfree_skb", Program: "handle_node_drop", Lane: nodeLaneName,
 		Args: []argWant{{Index: 0, Name: "skb", Kind: argSkbPtr}, {Index: 2, Name: "reason", Kind: argInt}, {Index: 3, Name: "rx_sk", Kind: argSockPtr, Optional: true}}},
+	{Collector: "node", Kind: AttachKindRawTP, Group: "sched", Name: "sched_switch", Program: "handle_node_runq", Lane: nodeInterferenceLaneName,
+		Args: []argWant{{Index: 1, Name: "prev", Kind: argTaskPtr}, {Index: 2, Name: "next", Kind: argTaskPtr}}},
+	{Collector: "node", Kind: AttachKindRawTP, Group: "sched", Name: "sched_migrate_task", Program: "handle_node_runq_move", Lane: nodeInterferenceLaneName,
+		Args: []argWant{{Index: 0, Name: "p", Kind: argTaskPtr}}},
+	{Collector: "node", Kind: AttachKindKprobe, Name: "unthrottle_cfs_rq", Program: "handle_node_unthrottle", Lane: nodeInterferenceLaneName,
+		Args: []argWant{{Index: 0, Name: "cfs_rq", Kind: argCfsRqPtr}}},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udp_sendmsg", Program: "handle_node_dns_send", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udpv6_sendmsg", Program: "handle_node_dns_send6", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFexit, Name: "udp_recvmsg", Program: "handle_node_dns_recv", Lane: nodeLaneName, Args: udpMessageArgs},
@@ -324,6 +333,7 @@ const netKprobeLaneName = "bytes, on kernels before 6.4"
 // nodeLaneName is when the node programs are used.
 const nodeLaneName = "--node"
 const nodeStartupLaneName = "with --node --events startup"
+const nodeInterferenceLaneName = "with --node --events interference"
 
 // attachPointFor returns the table's row for a program.
 func attachPointFor(program string) (attachPoint, bool) {
@@ -649,7 +659,7 @@ func matches(t btf.Type, k argKind) bool {
 		}
 		c, ok := btf.UnderlyingType(ptr.Target).(*btf.Int)
 		return ok && c.Size == 1
-	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argSkbPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr, argDentryPtr, argNetPtr, argCSSSetPtr, argFolioPtr, argPagePtr, argMappingPtr, argFilePtr, argNameidataPtr:
+	case argSockPtr, argReqSockPtr, argCredPtr, argTimexPtr, argCgroupPtr, argSkbPtr, argTaskPtr, argSiginfoPtr, argMsghdrPtr, argDentryPtr, argNetPtr, argCSSSetPtr, argFolioPtr, argPagePtr, argMappingPtr, argFilePtr, argNameidataPtr, argCfsRqPtr:
 		want := argStructs[k]
 		ptr, ok := btf.UnderlyingType(t).(*btf.Pointer)
 		if !ok {

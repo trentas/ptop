@@ -1493,3 +1493,57 @@ checks, while others start beside it. It plants:
 28 of 28 on 5.15, 6.1, 6.12 and 7.3 (x86_64). Of 15 rules undone, 14 fail it. The check of
 the first container is of a race, and fails in two runs of three. What no check of it sees
 is a program of another CPU that writes after its window was freed (`window_of`'s id).
+
+### Who a workload waits for a CPU for (#238)
+
+A workload gets slower with no change of its own, and the question is whether a neighbour has
+its CPU. `--events interference` counts how long the threads of each cgroup wait, and
+`ReadInterference` has it for a window: the waits with a histogram, and the long ones by who
+ran meanwhile. It is off by default, and no class of events. Memory reclaim, softirq time,
+steal and the disks, which the issue has too, are not in it yet.
+
+- **The wait is the kernel's own** (`noderunq.bpf.c`): `sched_info.last_queued`, when the task
+  was put on this CPU's queue, against that queue's clock. It is still there as `sched_switch`
+  fires, so no wakeup is hooked and nothing is kept of a task. Against a stamp taken at
+  `sched_wakeup` it differs by 0.4% or less for waits over 20µs. Under that it is some 3µs
+  shorter: the clock is read as the switch begins.
+- **A wait is of one CPU.** A task that is moved is queued anew, so whose CPU to charge, where it
+  was queued or where it ran, is no question. The time before the move is another wait's, and
+  is in none: `sched_switch` never sees that one end.
+- **Who ran:** each CPU keeps its last 256 switches, 16 bytes each. A wait of 1ms or more is
+  charged back over them, to 128. What is further back is `unattributed`.
+- **From 6.12 a sleep can pass for a wait.** A task that goes to sleep may stay on the queue
+  (delayed dequeue). If it is moved to another CPU then, the kernel marks it as queued, asleep,
+  and the mark stays until it next runs. A thread that slept 2s had waited 2s, and a neighbour
+  was charged with it. `sched_migrate_task` tells those moves, by `se.sched_delayed`, and such
+  a wait is left out and counted (`asleep_waits`). Of 1,034 false marks in six runs on 6.12 and
+  7.3, one was missed, from before the attach. So a CPU's first waits, marked before ptop, are
+  left out too. The kernel's own `run_delay` adds the same mark up.
+- **A cgroup's own quota is no neighbour.** `unthrottle_cfs_rq` says when the quota had held a
+  queue, and that part of a wait is `quota_ns`: the pod's own, or that of a cgroup up to seven
+  above. It matches `throttled_usec` of `cpu.stat`. Where a wait began before the quota ran
+  out, that beginning is `unattributed`.
+- **Kept** in rows of a cgroup and 10s, 20,000 in all, with 8 occupants each and the rest as
+  one figure. ptop writes the interval's number, so that the programs need no clock for it.
+- **The budget** takes who ran first, and then the waits (`spare`). A shed says which.
+- **The cost** ([raw data](../../bench/results/2026-12-31-x86_64-node-runq-cost.txt)): 140ns a
+  switch, 1.4% of a core at 100,000 a second. Who ran is 5 of them, but on a machine where
+  every wait is long a run is 0.6µs. The maps are 7.2 MiB on 16 CPUs, more on more.
+- **What it cannot say:**
+  - That a workload is slow for it, or which of its threads mattered.
+  - Which thread of the machine's or of the kernel ran: they are all in the root cgroup.
+  - Containers on cgroup v1, which are all the root of the v2 hierarchy.
+  - A quota, where the kernel has no `unthrottle_cfs_rq` to attach to. `quota_not_told` says so.
+
+The selftest's `noderunq` has pods whose threads know how long they waited: the clock's time
+less their own CPU time, less the naps they asked for. It plants:
+- a victim and a hog on one CPU, and a pod that naps beside them;
+- three threads of one pod on a CPU;
+- the hog beside a container whose pod has a quota of a fifth of a CPU;
+- a wait with tens of thousands of switches in it, of two pods with a byte going round in one;
+- four threads a CPU that nap for 150ms on a machine with no CPU to spare;
+- a budget that lets go of both parts.
+
+12 of 12 on 7.3 (x86_64). On 5.10, 5.15, 6.1 and 6.12 the check of the quota is skipped: the
+kernels of the matrix are built without quotas. Ten rules undone, one at a time, and each fails
+it. That the sleeps are left out fails only from 6.12 on, where there are any.

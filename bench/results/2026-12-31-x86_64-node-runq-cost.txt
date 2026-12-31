@@ -1,0 +1,21 @@
+What the waits for a CPU cost in node mode, --events interference (#238)
+2026-12-31, x86_64, 16 CPUs, kernel 7.3.10, Go 1.27.5. The machine was a desktop in use (load
+average 22 to 42), so CPU time is given and not the clock's.
+
+A round trip is one byte there and back between two processes on one CPU, through pipes: two
+context switches. ns of both processes' CPU time, 120,000 round trips a reading, eight
+readings of each kind in rotating order.
+
+no ptop          median  2524  least  2467  most  2650 ns of CPU a round trip,   +0 a switch on the median,   +0 on the least
+the waits alone  median  2796  least  2757  most  3018 ns of CPU a round trip, +136 a switch on the median, +145 on the least
+and who ran      median  2806  least  2768  most  2991 ns of CPU a round trip, +141 a switch on the median, +150 on the least
+
+A machine with no CPU to spare: 96 threads for 5s that run 2ms and nap 1, so that most waits
+are over 1ms and are charged to who ran in them. The programs' own time, by the kernel's
+statistics.
+
+overloaded: 96 threads for 5s, 186644 runs of the programs, 114.02ms in all, 611 ns a run; the interval's 32 cgroups and 149 pairs read with 850µs of CPU; lost {Waits:0 PairNs:0 FalseMarks:66 Unmarked:0}; maps 7.2 MiB
+
+Reading: a machine that switches 100,000 times a second pays about 1.4% of a core. One where
+every wait is long switches less, 37,000 times a second here, and paid 2.3%. To let go of who
+ran saves little of the first and most of the second.

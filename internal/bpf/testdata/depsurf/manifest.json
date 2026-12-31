@@ -32,7 +32,9 @@
     "tcp/tcp_retransmit_synack",
     "tp_btf/cgroup_mkdir",
     "tp_btf/kfree_skb",
+    "tp_btf/sched_migrate_task",
     "tp_btf/sched_process_hang",
+    "tp_btf/sched_switch",
     "tp_btf/signal_generate",
     "tp_btf/tcp_rcv_space_adjust",
     "tp_btf/tcp_retransmit_skb",
@@ -67,6 +69,7 @@
     "udp_sendmsg",
     "udpv6_recvmsg",
     "udpv6_sendmsg",
+    "unthrottle_cfs_rq",
     "vfs_fallocate",
     "vfs_write",
     "vfs_writev"

@@ -32,7 +32,7 @@ const nodeRow = "node"
 func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	row := kernelmatrix.Row{Collector: nodeRow, Event: kernelmatrix.EventNotRun}
 	// Every class, the one that is off by default too: each has programs to load.
-	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true, Disk: true, Startup: true}})
+	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true, Disk: true, Startup: true, Interference: true}})
 	if err != nil {
 		row.State, row.Detail = "failed", kernelmatrix.Normalize(err.Error())
 		return row, nil
@@ -133,6 +133,10 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 		if res, docs := rec.ReadStartups(&pb.ReadStartupsRequest{}); len(docs) == 1 && res.Starts[0].Owner.ContainerId == cid && docs[0].Exit != nil && docs[0].Threads > 1 {
 			delete(missing, "start")
 		}
+	}
+	// Any cgroup's: a machine that has run anything has had something wait for a CPU.
+	if res := rec.ReadInterference(&pb.ReadInterferenceRequest{}); len(res.Held) == 0 {
+		missing["a wait for a CPU"] = true
 	}
 	row.Event = kernelmatrix.EventSeen
 	if len(missing) > 0 {

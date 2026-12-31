@@ -44,7 +44,9 @@ func startsNode(t *testing.T, opts Options, open func() (startupTracer, error)) 
 	from, ids := limitNode(t, map[uint32]fakeNetns{})
 	r, _ := recorderOf(t, from.owners, opts)
 	r.opts.starts = func(time.Duration) (startupTracer, error) { return open() }
+	r.mu.Lock() // the governor asks for them
 	r.startups = &startups{r: r, byWork: map[string][]*nodeStart{}}
+	r.mu.Unlock()
 	r.startups.open()
 	return r, ids
 }
