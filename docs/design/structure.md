@@ -74,6 +74,7 @@ ptop/
 │   │   │   ├── noderunq.bpf.c     node mode's waits for a CPU, by cgroup, and who ran meanwhile; tp_btf on sched_switch (#238)
 │   │   │   ├── nodestall.bpf.c    node mode's memory reclaims and softirq time, by cgroup (#238)
 │   │   │   ├── nodeblock.bpf.c    node mode's disk requests: their time, and the cgroup the kernel charges (#238)
+│   │   │   ├── nodecred.bpf.c     node mode's fetches of cloud credentials: a request's path, a file's open (#225)
 │   │   │   ├── syscallerr.bpf.h   which calls act on an fd, and which returns are failures: syscalls and nodesyscall (#242)
 │   │   │   ├── msgbuf.bpf.h       where a msghdr's first buffer is, across kernels: dbclient and nodedns (#230)
 │   │   │   ├── nodedns.bpf.c      node mode's DNS: fentry/fexit on the four UDP functions; the port is the filter; sampled past 1,000 queries a second (#237)
@@ -163,6 +164,9 @@ ptop/
 │   │   ├── nodestall_spec.go      its records and the vectors' names (build-tag-free)
 │   │   ├── nodeblock.go           the disks' requests, read as an interval ends (#238)
 │   │   ├── nodeblock_spec.go      its records (build-tag-free)
+│   │   ├── nodecred.go            the fetches of credentials, read as an interval ends (#225)
+│   │   ├── nodecred_set.go        the addresses and the files, each with its document (build-tag-free)
+│   │   ├── nodecred_spec.go       its records (build-tag-free)
 │   │   ├── runtime.go             what another process's programs have run for: a capture's cost (#235)
 │   │   └── *_stub.go              stubs for non-Linux / no-ebpf builds
 │   ├── oom/                       whose limit an OOM kill enforced, from memory.events.local; global only on evidence: the lifecycle collector's and node mode's (#241, #265, #234)
@@ -184,6 +188,8 @@ ptop/
 │   │   ├── interference.go        who waited for a CPU and who had it: rows by interval, the budget, ReadInterference (#238)
 │   │   ├── stalls.go              its reclaims and softirqs, steal, and the kernel's pressure files (#238)
 │   │   ├── blocks.go              its disks: a row a disk, and whose requests (#238)
+│   │   ├── credentials.go         who fetched a cloud identity's credentials (#225)
+│   │   ├── credpath.go            what such a request was for, by its path
 │   │   ├── window.go              a window, taken at one instant, and per kind whether all of it was recorded (#234)
 │   │   ├── summary.go             its counts by workload: a number, or why there is none (#234)
 │   │   ├── host.go                what the machine itself did wrong, by class: coverage, counts, devices' names (#239)

@@ -2,11 +2,13 @@
 # Regenerate: go test -tags ebpf -run DepSurf ./internal/bpf -update
 
 == 5.8.0-25-generic-amd64
+fentry     tcp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   refused: no prototype in the kernel's BTF, so the arguments the program reads cannot be checked (pahole leaves out a function whose parameters the compiler changed)
 fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -135,11 +137,13 @@ dwarf      vfs_write                   inlined: No; inlined into []; symbols [vf
 dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 5.11.0-16-generic-amd64
+fentry     tcp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -268,11 +272,13 @@ dwarf      vfs_write                   inlined: No; inlined into []; symbols [vf
 dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 5.13.0-19-generic-amd64
+fentry     tcp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -401,11 +407,13 @@ dwarf      vfs_write                   inlined: No; inlined into []; symbols [vf
 dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 5.15.0-25-generic-amd64
+fentry     tcp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -534,11 +542,13 @@ dwarf      vfs_write                   inlined: No; inlined into []; symbols [vf
 dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 5.19.0-21-generic-amd64
+fentry     tcp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -667,11 +677,13 @@ dwarf      vfs_write                   inlined: No; inlined into []; symbols [vf
 dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 6.2.0-20-generic-amd64
+fentry     tcp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -800,11 +812,13 @@ dwarf      vfs_write                   inlined: No; inlined into []; symbols [vf
 dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 6.5.0-9-generic-amd64
+fentry     tcp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -933,11 +947,13 @@ dwarf      vfs_write                   inlined: No; inlined into []; symbols [vf
 dwarf      vfs_writev                  inlined: No; inlined into []; symbols [vfs_writev]
 
 == 6.8.0-31-generic-amd64
+fentry     tcp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udp_sendmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fentry     udpv6_sendmsg               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      alloc_fd                    node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      file_write_and_wait_range   node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      iter_file_splice_write      node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      path_openat                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      pids_can_fork               node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 fexit      udp_recvmsg                 node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out

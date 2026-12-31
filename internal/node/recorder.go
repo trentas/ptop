@@ -106,6 +106,7 @@ type Options struct {
 	runq    func() (t runqTracer, noQuota string, err error)
 	stalls  func() (stallTracer, stallsUntold, error)
 	blocks  func() (blockTracer, error)
+	creds   func() (credTracer, bpf.NodeCredUntold, error)
 	addrs   addrReader // tests: the machine's addresses
 }
 
@@ -194,6 +195,7 @@ type Recorder struct {
 
 	startups     *startups     // nil: not asked for (#243)
 	interference *interference // the same (#238)
+	credentials  *credentials  // the same (#225)
 }
 
 // shed is a time a unit was off. A zero to: it still is.
@@ -253,7 +255,7 @@ func (l loss) touches(k pb.NodeEventKind) bool {
 
 // watched is what is recorded: with no class named, the default ones.
 func watched(w bpf.NodeOptions) bpf.NodeOptions {
-	if !w.Core && !w.Failures && !w.Syscalls && !w.Disk && !w.Startup && !w.Interference {
+	if !w.Core && !w.Failures && !w.Syscalls && !w.Disk && !w.Startup && !w.Interference && !w.Credentials {
 		w.Core, w.Failures, w.Disk = true, true, true
 	}
 	return w
@@ -337,6 +339,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.blocks == nil {
 		opts.blocks = openBlockTracer
 	}
+	if opts.creds == nil {
+		opts.creds = openCredTracer
+	}
 	if opts.db == nil {
 		opts.db = openDBTracer
 	}
@@ -415,6 +420,16 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 		}
 		r.wg.Add(1)
 		go r.interference.watch()
+	}
+	if opts.Watch.Credentials {
+		r.credentials = newCredentials(r)
+		r.credentials.open()
+		for _, off := range r.credentials.untold() {
+			r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
+			r.probe.Detail = strings.TrimPrefix(r.probe.Detail+"; "+off, "; ")
+		}
+		r.wg.Add(1)
+		go r.credentials.watch()
 	}
 	go r.govern()
 	return r

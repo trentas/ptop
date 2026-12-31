@@ -285,6 +285,16 @@ nodeblock.bpf.o bpf_map_lookup_elem
 nodeblock.bpf.o bpf_map_update_elem
 nodeblock.bpf.o bpf_probe_read_kernel
 
+nodecred.bpf.o  bpf_get_current_cgroup_id
+nodecred.bpf.o  bpf_get_current_comm
+nodecred.bpf.o  bpf_get_current_task
+nodecred.bpf.o  bpf_ktime_get_boot_ns
+nodecred.bpf.o  bpf_map_lookup_elem
+nodecred.bpf.o  bpf_map_update_elem
+nodecred.bpf.o  bpf_probe_read_kernel
+nodecred.bpf.o  bpf_probe_read_kernel_str
+nodecred.bpf.o  bpf_probe_read_user
+
 drops.bpf.o     bpf_current_task_under_cgroup
 drops.bpf.o     bpf_get_current_pid_tgid
 drops.bpf.o     bpf_get_ns_current_pid_tgid

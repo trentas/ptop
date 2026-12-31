@@ -246,7 +246,7 @@ func (r *Recorder) spareForCapture() bool {
 	if c == nil || c.overrun {
 		drop := r.dbOpen > 0 && !r.dbDrop
 		r.dbDrop = r.dbDrop || drop
-		return drop || r.startups.spare() || r.interference.spare()
+		return drop || r.startups.spare() || r.interference.spare() || r.credentials.spare()
 	}
 	c.overrun = true
 	c.stop()

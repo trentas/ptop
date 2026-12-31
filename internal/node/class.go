@@ -19,16 +19,19 @@ const (
 	ClassStartups = "startups"
 	// Nor this: who holds up whom, which ReadInterference has (#238).
 	ClassInterference = "interference"
+	// Nor this: who fetched a cloud identity's credentials, which ReadCredentialAccess has (#225).
+	ClassCredentials = "credaccess"
 )
 
 // DefaultClasses is what --events is when it is not given. ClassSyscalls costs
 // every syscall of the machine something, ClassInterference every switch of a thread, and
-// ClassStartups the same for as long as a container is starting. They are asked for.
+// ClassStartups the same for as long as a container is starting. ClassCredentials costs every
+// open of a file and every send over TCP a little. They are asked for.
 const DefaultClasses = ClassSecurityCore + "," + ClassFailure + "," + ClassDisks
 
 // KnownClasses lists the classes --events takes.
 func KnownClasses() string {
-	return ClassSecurityCore + ", " + ClassFailure + ", " + ClassDisks + ", " + ClassSyscalls + ", " + ClassStartups + ", " + ClassInterference
+	return ClassSecurityCore + ", " + ClassFailure + ", " + ClassDisks + ", " + ClassSyscalls + ", " + ClassStartups + ", " + ClassInterference + ", " + ClassCredentials
 }
 
 // ParseClasses reads an --events list, and refuses one that names anything
@@ -49,6 +52,8 @@ func ParseClasses(spec string) (bpf.NodeOptions, error) {
 			out.Startup = true
 		case ClassInterference:
 			out.Interference = true
+		case ClassCredentials:
+			out.Credentials = true
 		default:
 			return out, fmt.Errorf("unknown event class %q (known: %s)", c, KnownClasses())
 		}

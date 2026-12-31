@@ -67,7 +67,7 @@ func TestHelperAllowlistCoversEveryProgram(t *testing.T) {
 	// The user-memory reads are allowed in these, and nowhere else. The last
 	// four copy the stacks of a sample of their events (#221).
 	readers := map[string]bool{
-		"cpuprof.bpf.o": true, "dbclient.bpf.o": true, "dns.bpf.o": true, "resolver.bpf.o": true, "nodedns.bpf.o": true, "io.bpf.o": true, "startup.bpf.o": true, "syscalls.bpf.o": true, "tls.bpf.o": true, "tlsmeta.bpf.o": true, "tlsverify.bpf.o": true,
+		"cpuprof.bpf.o": true, "dbclient.bpf.o": true, "dns.bpf.o": true, "resolver.bpf.o": true, "nodedns.bpf.o": true, "nodecred.bpf.o": true, "io.bpf.o": true, "startup.bpf.o": true, "syscalls.bpf.o": true, "tls.bpf.o": true, "tlsmeta.bpf.o": true, "tlsverify.bpf.o": true,
 		"futex.bpf.o": true, "heap.bpf.o": true, "offcpu.bpf.o": true, "security.bpf.o": true,
 	}
 	for obj, hs := range allow {
@@ -152,6 +152,7 @@ func seq(parts ...any) asm.Instructions {
 // Each way the proof can be wrong, and each shape it has to accept.
 func TestUserReadProof(t *testing.T) {
 	loadPorts := asm.LoadMapPtr(asm.R1, 0).WithReference(portFilterName)
+	loadAddrs := asm.LoadMapPtr(asm.R1, 0).WithReference(addrFilterName)
 	loadNew := asm.LoadMapPtr(asm.R1, 0).WithReference(containerFilterName)
 	hash := &ebpf.MapSpec{Type: ebpf.Hash, KeySize: 8, ValueSize: 8, MaxEntries: 1}
 	array := &ebpf.MapSpec{Type: ebpf.Array, KeySize: 4, ValueSize: 8, MaxEntries: 1}
@@ -205,6 +206,13 @@ func TestUserReadProof(t *testing.T) {
 			"w": seq(loadPorts, update, exit),
 			"r": seq(loadPorts, lookup, asm.JEq.Imm(asm.R0, 0, "out"), readUser, exit),
 		}, nil, false},
+		// ...or the metadata addresses, the same (#225).
+		{"a hit in the addresses", map[string]asm.Instructions{"r": seq(
+			loadAddrs, lookup, asm.JEq.Imm(asm.R0, 0, "out"), readUser, exit)}, nil, true},
+		{"addresses a program writes", map[string]asm.Instructions{
+			"w": seq(loadAddrs, update, exit),
+			"r": seq(loadAddrs, lookup, asm.JEq.Imm(asm.R0, 0, "out"), readUser, exit),
+		}, nil, false},
 		// ...or the map of the containers with no exec yet, which one program fills (#243).
 		{"a hit in the new containers", map[string]asm.Instructions{
 			containerFilterWriter: seq(loadNew, update, exit),
@@ -232,7 +240,7 @@ func TestUserReadProof(t *testing.T) {
 				spec.Maps["stash"] = c.stash
 				spec.Maps["second"] = hash
 			}
-			spec.Maps[treeMapName], spec.Maps[portFilterName], spec.Maps[containerFilterName] = hash, hash, hash
+			spec.Maps[treeMapName], spec.Maps[portFilterName], spec.Maps[addrFilterName], spec.Maps[containerFilterName] = hash, hash, hash, hash
 			for n, insns := range c.progs {
 				spec.Programs[n] = prog(insns...)
 			}
