@@ -85,7 +85,9 @@ type Options struct {
 	Budget           Budget
 	// MaxTriggers is how many may be armed at once. 0: DefaultMaxTriggers;
 	// below it, none.
-	MaxTriggers int
+	// StartupWindow is how long a container's start is followed at most. 0: 2m.
+	StartupWindow time.Duration
+	MaxTriggers   int
 	// CaptureCommand is what runs a trigger's capture, and takes ptop's flags.
 	// Nil: this executable.
 	CaptureCommand []string
@@ -99,7 +101,9 @@ type Options struct {
 	links   func() (linkSocket, error)  // tests: the machine's network interfaces
 	mounts  func() ([]byte, error)      // tests: the machine's mount table
 	waits   func() (waitScanner, error) // tests: the waits of a workload's threads
-	addrs   addrReader                  // tests: the machine's addresses
+	db      func(cgroup string) (dbTracer, error)
+	starts  func(limit time.Duration) (startupTracer, error)
+	addrs   addrReader // tests: the machine's addresses
 }
 
 // Recorder records until Close, and serves dumps meanwhile.
@@ -175,6 +179,17 @@ type Recorder struct {
 	// Of the limit_near ones, in the same way.
 	limitNext time.Time
 	limitGap  time.Duration
+	// And of the latency_above ones.
+	latencyNext time.Time
+	latencyGap  time.Duration
+	dbTimed     dbTiming
+	// What the databases' programs of those take. mu guards these.
+	dbSpent time.Duration
+	dbBytes uint64
+	dbOpen  int
+	dbDrop  bool // the budget asks for them
+
+	startups *startups // nil: not asked for (#243)
 }
 
 // shed is a time a unit was off. A zero to: it still is.
@@ -234,7 +249,7 @@ func (l loss) touches(k pb.NodeEventKind) bool {
 
 // watched is what is recorded: with no class named, the default ones.
 func watched(w bpf.NodeOptions) bpf.NodeOptions {
-	if !w.Core && !w.Failures && !w.Syscalls && !w.Disk {
+	if !w.Core && !w.Failures && !w.Syscalls && !w.Disk && !w.Startup {
 		w.Core, w.Failures, w.Disk = true, true, true
 	}
 	return w
@@ -303,6 +318,15 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.addrs == nil {
 		opts.addrs = machineAddrs
 	}
+	if opts.StartupWindow <= 0 {
+		opts.StartupWindow = collector.StartupDefaultWindow
+	}
+	if opts.starts == nil {
+		opts.starts = openStartupTracer
+	}
+	if opts.db == nil {
+		opts.db = openDBTracer
+	}
 	if opts.waits == nil {
 		opts.waits = openWaitScanner
 	}
@@ -359,6 +383,16 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	go r.watchLosses()
 	go r.watchLog()
 	go r.watchLinks()
+	if opts.Watch.Startup {
+		r.startups = &startups{r: r, byWork: map[string][]*nodeStart{}}
+		r.startups.open()
+		if off := r.startups.off; off != "" {
+			r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
+			r.probe.Detail = strings.TrimPrefix(r.probe.Detail+"; no container's start is followed: "+off, "; ")
+		}
+		r.wg.Add(1)
+		go r.startups.watch()
+	}
 	go r.govern()
 	return r
 }
@@ -543,6 +577,7 @@ func (r *Recorder) watchLosses() {
 			r.watchThrottled(now)
 			r.watchBlocked(now)
 			r.watchNear(now)
+			r.watchLatency(now)
 			r.armMu.Unlock()
 		}
 	}
@@ -814,6 +849,13 @@ func (r *Recorder) Close() error {
 			_ = r.scanner.Close()
 			r.scanner = nil
 		}
+		r.mu.Lock()
+		armed := r.armed
+		r.mu.Unlock()
+		for _, a := range armed {
+			r.closeDB(a.latency, "")
+		}
+		r.timeDB(nil, r.clock.now())
 		r.armMu.Unlock()
 		r.limitMu.Lock()
 		if r.limits.inotify != nil {

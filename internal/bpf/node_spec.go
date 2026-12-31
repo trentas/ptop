@@ -233,6 +233,15 @@ type NodeMemory struct {
 	ScoreAdj                                         int32
 }
 
+// NodeIdle is whether no byte had moved on a connection for a second before it was reset.
+type NodeIdle uint8
+
+const (
+	NodeIdleNo NodeIdle = iota
+	NodeIdleYes
+	NodeIdleUnknown
+)
+
 // NodeAggregate is failures of one kind and one set of fields, counted
 // together over an interval.
 type NodeAggregate struct {
@@ -245,6 +254,7 @@ type NodeAggregate struct {
 	Signal    NodeSignalInfo // number, code and result
 	Errno     int32          // connections: 0 for a connect given up; syscalls
 	Handshake bool           // the connection never established
+	Idle      NodeIdle       // of a NodeReset past the handshake
 	Peer      netip.AddrPort // the port only in the handshake
 
 	DNS NodeDNSCount
@@ -359,7 +369,7 @@ func (k nodeAggKey) aggregate(v nodeAggVal, every time.Duration) NodeAggregate {
 	case NodeSignal:
 		a.Signal = NodeSignalInfo{Number: int32(k.A), Code: int32(k.B), Result: int32(k.C)}
 	case NodeConnectFailure, NodeReset, NodeSockError:
-		a.Errno, a.Handshake = int32(k.A), k.B == 1
+		a.Errno, a.Handshake, a.Idle = int32(k.A), k.B == 1, map[uint32]NodeIdle{2: NodeIdleYes, 3: NodeIdleUnknown}[k.B]
 		a.Peer = netip.AddrPortFrom(nodeAddr(k.Family, k.Peer[:]), uint16(k.Port))
 	case NodeAcceptOverflow, NodeHandshakeLate:
 		a.Listener = NodeListenerCount{Port: uint16(k.Port), Answered: k.B == 1}

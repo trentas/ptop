@@ -75,7 +75,8 @@ hide a call from a grep:
   predecessor (`mapArgs`), and the call counts for each map it can be.
 - **Node mode has no target, so its filter is the port** (`portFilterName`,
   #237): a hit in `node_dns_ports`, which the Go loader fills with 53. It counts
-  as a stash only while no program writes it.
+  as a stash only while no program writes it. startup's is `su_new` (`containerFilterName`,
+  #243), the containers that have not run yet, which `startup_container` alone may write.
 - **The programs that read are pinned** (`userReadPrograms`): the four lanes
   that copy a sampled stack (futex, heap, offcpu, security, #221), tlsverify's
   two (a library's setting, and the stack, #215), dns's two

@@ -1,0 +1,25 @@
+What following containers' starts costs in node mode, --events startups (#243)
+2026-12-31, x86_64, 16 CPUs, kernel 7.3.10, Go 1.27.5. The machine was a desktop in use
+(load average 8 to 17), so CPU time is given and not the clock's.
+
+A round trip is one byte there and back between two processes on one CPU, through pipes:
+two context switches, two wakeups and four system calls. ns of both processes' CPU time,
+120,000 round trips a reading, eight readings of each kind in rotating order. The programs
+that follow a start are attached only while a container is starting, and half a minute on.
+
+no ptop                        median   6119  least   5956  most   6387 ns of CPU a round trip,    +0 on the median,    +0 on the least
+on, no container starting      median   6154  least   6000  most   6252 ns of CPU a round trip,   +35 on the median,   +44 on the least
+on, another starting           median   6367  least   6307  most   6541 ns of CPU a round trip,  +248 on the median,  +351 on the least
+in the container that starts   median   6558  least   6414  most   7175 ns of CPU a round trip,  +439 on the median,  +458 on the least
+
+Fifty containers started at once, each a shell that runs twenty programs, sleeps half a
+second and exits: how long until the last had exited, and the programs' own time, by the
+kernel's statistics. The statistics are themselves in the time with.
+
+storm 1  50 containers, 32 followed to their end and 18 with no window: 562ms without, 570ms with; the programs ran 205082 times, 10.19ms in all, 49 ns a run; maps 6.0 MiB
+storm 2  50 containers, 32 followed to their end and 18 with no window: 565ms without, 575ms with; the programs ran 203032 times, 10.5ms in all, 51 ns a run; maps 6.0 MiB
+storm 3  50 containers, 32 followed to their end and 18 with no window: 565ms without, 574ms with; the programs ran 206105 times, 10.84ms in all, 52 ns a run; maps 6.0 MiB
+storm 4  50 containers, 32 followed to their end and 18 with no window: 565ms without, 573ms with; the programs ran 196258 times, 10.34ms in all, 52 ns a run; maps 6.0 MiB
+
+Reading: a machine that switches 100,000 times a second pays about 1.2 to 1.8% of a core
+while a container starts, and nothing that is told from noise when none does.

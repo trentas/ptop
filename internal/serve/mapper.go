@@ -358,7 +358,7 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 	case collector.Startup:
 		ev.TsUnixNano = tsNano(time.Now()) // when it was read; its own times are offsets
 		ev.Category = pb.Category_CATEGORY_PROCESS
-		ev.Payload = &pb.Event_Startup{Startup: toStartup(x)}
+		ev.Payload = &pb.Event_Startup{Startup: StartupPB(x)}
 
 	case collector.TLSHandshakes:
 		ev.TsUnixNano = tsNano(x.Timestamp)
@@ -1282,7 +1282,8 @@ func dataClassPB(c collector.DataClass) pb.DataClass {
 
 // toStartup maps a command's start (#243). Its enums are declared in the wire's
 // order, which TestStartupEnumsMatchTheWire pins.
-func toStartup(x collector.Startup) *pb.Startup {
+// StartupPB is a start as it is on the wire.
+func StartupPB(x collector.Startup) *pb.Startup {
 	out := &pb.Startup{
 		End: pb.StartupEnd(x.End), DurationNs: uint64(x.Duration), LimitNs: uint64(x.Limit),
 		Total: startupTimePB(x.Total), OmittedDependencies: uint32(x.OmittedDependencies),

@@ -12,12 +12,15 @@ func TestStartupLayouts(t *testing.T) {
 		got, want uintptr
 	}{
 		{"su_mark", unsafe.Sizeof(StartupMark{}), 40},
-		{"su_window", unsafe.Sizeof(StartupWindow{}), 224},
+		{"su_window", unsafe.Sizeof(StartupWindow{}), 240},
 		{"su_peer_key", unsafe.Sizeof(StartupPeerKey{}), 20},
 		{"su_peer", unsafe.Sizeof(StartupPeer{}), 224},
 		{"su_thread", unsafe.Sizeof(startupThread{}), 40},
 		{"su_time", unsafe.Sizeof(startupTime{}), 384},
-		{"su_sock", unsafe.Sizeof(startupSock{}), 32},
+		{"su_sock", unsafe.Sizeof(startupSock{}), 40},
+		{"su_win_peer", unsafe.Sizeof(startupWinPeer{}), 24},
+		{"su_endpoint", unsafe.Sizeof(startupEndpoint{}), 24},
+		{"su_counts", unsafe.Sizeof(NodeStartupCounts{}), 32},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: %d bytes, want %d", c.name, c.got, c.want)

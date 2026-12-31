@@ -15,15 +15,18 @@ const (
 	ClassFailure      = "failure"
 	ClassSyscalls     = "syscall-errors"
 	ClassDisks        = "disk-writes"
+	// Not a class of events: the start of each new container, which ReadStartups has (#243).
+	ClassStartups = "startups"
 )
 
 // DefaultClasses is what --events is when it is not given. ClassSyscalls costs
-// every syscall of the machine something, and is asked for.
+// every syscall of the machine something, and ClassStartups every switch of a thread for as
+// long as a container is starting. They are asked for.
 const DefaultClasses = ClassSecurityCore + "," + ClassFailure + "," + ClassDisks
 
 // KnownClasses lists the classes --events takes.
 func KnownClasses() string {
-	return ClassSecurityCore + ", " + ClassFailure + ", " + ClassDisks + ", " + ClassSyscalls
+	return ClassSecurityCore + ", " + ClassFailure + ", " + ClassDisks + ", " + ClassSyscalls + ", " + ClassStartups
 }
 
 // ParseClasses reads an --events list, and refuses one that names anything
@@ -40,6 +43,8 @@ func ParseClasses(spec string) (bpf.NodeOptions, error) {
 			out.Syscalls = true
 		case ClassDisks:
 			out.Disk = true
+		case ClassStartups:
+			out.Startup = true
 		default:
 			return out, fmt.Errorf("unknown event class %q (known: %s)", c, KnownClasses())
 		}

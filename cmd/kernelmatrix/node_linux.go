@@ -32,7 +32,7 @@ const nodeRow = "node"
 func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	row := kernelmatrix.Row{Collector: nodeRow, Event: kernelmatrix.EventNotRun}
 	// Every class, the one that is off by default too: each has programs to load.
-	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true, Disk: true}})
+	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true, Disk: true, Startup: true}})
 	if err != nil {
 		row.State, row.Detail = "failed", kernelmatrix.Normalize(err.Error())
 		return row, nil
@@ -48,6 +48,7 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 		return row, err
 	}
 	defer os.Remove(dir)
+	time.Sleep(300 * time.Millisecond) // what follows a start is attached at the container's making
 	cg, err := os.Open(dir)
 	if err != nil {
 		return row, err
@@ -72,11 +73,14 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	}
 
 	missing := map[string]bool{"old exec": true, "dropped exec": true, "connect": true, "accept": true, "cred": true,
-		"exit": true, "signal": true, "refused": true, "dns " + nodeDNSNames[0]: true, "dns " + nodeDNSNames[1]: true}
+		"exit": true, "signal": true, "refused": true, "start": true, "dns " + nodeDNSNames[0]: true, "dns " + nodeDNSNames[1]: true}
 	if strings.Contains(p.Detail, "no DNS failure is seen") {
 		for _, name := range nodeDNSNames { // the row says so
 			delete(missing, "dns "+name)
 		}
+	}
+	if strings.Contains(p.Detail, "no container's start is followed") {
+		delete(missing, "start")
 	}
 	var all []pb.NodeEventKind
 	for k := pb.NodeEventKind_NODE_EVENT_KIND_EXEC; k <= pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR; k++ {
@@ -124,6 +128,11 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	})
 	if err != nil {
 		return row, err
+	}
+	for deadline := time.Now().Add(5 * time.Second); missing["start"] && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if res, docs := rec.ReadStartups(&pb.ReadStartupsRequest{}); len(docs) == 1 && res.Starts[0].Owner.ContainerId == cid && docs[0].Exit != nil && docs[0].Threads > 1 {
+			delete(missing, "start")
+		}
 	}
 	row.Event = kernelmatrix.EventSeen
 	if len(missing) > 0 {

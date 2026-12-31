@@ -15,6 +15,7 @@ import (
 	"github.com/trentas/ptop/internal/bpf"
 	"github.com/trentas/ptop/internal/node"
 	"github.com/trentas/ptop/internal/serve"
+	"github.com/trentas/ptop/pkg/collector"
 )
 
 // nodeOnly go with --node, and nodeTakes are the others that do. Every other
@@ -23,7 +24,7 @@ var (
 	nodeOnly  = []string{"events", "node-ring-bytes", "node-failure-ring-bytes", "node-ring-age", "node-max-cpu", "node-max-memory", "node-max-triggers", "dry-run"}
 	nodeTakes = map[string]bool{
 		"node": true, "serve": true, "serve-tls-cert": true, "serve-tls-key": true,
-		"serve-tls-client-ca": true, "serve-insecure": true, "pprof": true,
+		"serve-tls-client-ca": true, "serve-insecure": true, "pprof": true, "startup-window": true,
 	}
 )
 
@@ -37,6 +38,7 @@ type nodeFlags struct {
 	maxCPU           float64 // % of one core
 	maxMemory        int     // MiB
 	maxTriggers      int
+	startupWindow    time.Duration
 	dryRun           bool
 }
 
@@ -48,8 +50,8 @@ func (f nodeFlags) options() node.Options {
 		triggers = -1 // none; 0 is the default's
 	}
 	return node.Options{
-		MaxTriggers: triggers,
-		Watch:       watch, RingBytes: f.ringBytes, FailureRingBytes: f.failureRingBytes, RingAge: f.ringAge,
+		MaxTriggers: triggers, StartupWindow: f.startupWindow,
+		Watch: watch, RingBytes: f.ringBytes, FailureRingBytes: f.failureRingBytes, RingAge: f.ringAge,
 		Budget: node.Budget{MaxCPUPct: f.maxCPU, MaxMemoryBytes: uint64(f.maxMemory) << 20},
 	}
 }
@@ -82,6 +84,9 @@ func checkNodeFlags(n nodeFlags, serveAddr string, given map[string]bool) error 
 	}
 	if n.maxCPU <= 0 || n.maxMemory <= 0 {
 		return errors.New("--node-max-cpu and --node-max-memory must be above 0: node mode always has a budget")
+	}
+	if n.startupWindow <= 0 || n.startupWindow > collector.StartupMaxWindow {
+		return fmt.Errorf("--startup-window %v: more than 0 and at most %v", n.startupWindow, collector.StartupMaxWindow)
 	}
 	if n.maxTriggers < 0 {
 		return errors.New("--node-max-triggers must be 0 or more")

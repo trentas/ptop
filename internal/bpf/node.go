@@ -42,6 +42,9 @@ type NodeOptions struct {
 	Failures bool // exits, signals, OOM kills, failed connections (#234)
 	Syscalls bool // syscalls that failed (#242)
 	Disk     bool // what is written to the disks (#240)
+	// Startup: the start of each new container (#243). NodeStartupTracer's, and not this
+	// probe's.
+	Startup bool
 	// AggInterval is how long failures are counted together. 0: 10s.
 	AggInterval time.Duration
 }
@@ -236,6 +239,10 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 		return nil, kprobeLoadError("load node collection", err)
 	}
 	t.coll, t.spec = coll, spec
+	// Without it no reset is told as after a silence.
+	if c, err := readTick(coll.Programs["read_node_clock"], coll.Maps["node_clock"]); err == nil {
+		_ = coll.Variables["tick_ns"].Set(c.TickNs)
+	}
 
 	attached := 0
 	for _, h := range nodeHooks {
@@ -318,7 +325,7 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			t.Gaps = append(t.Gaps, t.missing[NodeHookDisk]+": "+nodeDiskWithout)
 		}
 	}
-	if attached == 0 {
+	if attached == 0 && (opts.Core || opts.Failures || opts.Syscalls || opts.Disk) {
 		gaps := t.Gaps
 		t.Close()
 		return nil, fmt.Errorf("node mode attached nothing: %v", gaps)
@@ -880,11 +887,16 @@ func (t *NodeTracer) MapBytes() uint64 {
 		colls = append(colls, one.coll)
 	}
 	for _, coll := range colls {
-		for _, m := range coll.Maps {
-			if info, err := m.Info(); err == nil {
-				if b, ok := info.Memlock(); ok {
-					n += b
-				}
+		n += memlock(coll)
+	}
+	return n
+}
+
+func memlock(coll *ebpf.Collection) (n uint64) {
+	for _, m := range coll.Maps {
+		if info, err := m.Info(); err == nil {
+			if b, ok := info.Memlock(); ok {
+				n += b
 			}
 		}
 	}

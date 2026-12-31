@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	pb "github.com/trentas/ptop/pkg/streampb"
 )
@@ -414,6 +415,7 @@ const connected = 1<<1 | 1<<2 | 1<<4 | 1<<tcpFinWait2 | 1<<tcpTimeWait | 1<<8 | 
 
 const (
 	inetDiagMsg    = 72 // struct inet_diag_msg
+	inetDiagInfo   = 2  // INET_DIAG_INFO: struct tcp_info
 	inetDiagCgroup = 21 // INET_DIAG_CGROUP_ID
 	ndMsg          = 12 // struct ndmsg
 	ndaFlagsExt    = 15 // NDA_FLAGS_EXT
@@ -435,10 +437,15 @@ func parseSocket(b []byte) (s tcpSocket, ok bool) {
 		local:  netip.AddrPortFrom(addr(b[8:]), binary.BigEndian.Uint16(b[4:])),
 		remote: netip.AddrPortFrom(addr(b[24:]), binary.BigEndian.Uint16(b[6:])),
 		queued: binary.NativeEndian.Uint32(b[56:]), most: binary.NativeEndian.Uint32(b[60:]),
+		cookie: binary.NativeEndian.Uint64(b[44:]),
 	}
 	attributes(b[inetDiagMsg:], func(typ uint16, v []byte) {
 		if typ == inetDiagCgroup && len(v) >= 8 {
 			s.cgroup = binary.NativeEndian.Uint64(v)
+		}
+		if typ == inetDiagInfo && len(v) >= 128 { // up to tcpi_bytes_acked, which is in it since 4.1
+			s.rtt = time.Duration(binary.NativeEndian.Uint32(v[68:])) * time.Microsecond
+			s.acked = binary.NativeEndian.Uint64(v[120:])
 		}
 	})
 	return s, true

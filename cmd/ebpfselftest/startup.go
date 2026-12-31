@@ -121,6 +121,26 @@ type startupRun struct {
 
 // runStartup runs the plant under ptop, with the outside it turns to.
 func runStartup(m treeMembership, bin, args string, window time.Duration) (startupRun, error) {
+	return startupAmong(args, func(args string) (*pb.Startup, string, error) {
+		run, out, stderr, err := runTreeWith(m, []string{"/bin/sh", "-c", "exec " + bin + " " + args},
+			collector.SetConfig{Disable: onlySubsystems(collector.SubsystemStartup, collector.SubsystemLifecycle), StartupWindow: window}, nil, nil)
+		if err != nil {
+			return nil, "", fmt.Errorf("%w (%s)", err, stderr)
+		}
+		if doc := run.Report.GetStartup(); doc != nil {
+			return doc, out, nil
+		}
+		for _, p := range run.Report.GetTarget().GetProbes() {
+			if p.GetName() == collector.SubsystemStartup {
+				return nil, "", fmt.Errorf("no startup document in the report; the probe is %v: %s", p.GetState(), p.GetDetail())
+			}
+		}
+		return nil, "", fmt.Errorf("no startup document in the report, and no such probe")
+	})
+}
+
+// startupAmong starts what the plant turns to, and then the plant.
+func startupAmong(args string, start func(args string) (doc *pb.Startup, out string, err error)) (startupRun, error) {
 	var r startupRun
 	dep, err := freePort()
 	if err != nil {
@@ -172,13 +192,12 @@ func runStartup(m treeMembership, bin, args string, window time.Duration) (start
 	}
 	defer dns.close()
 	args = strings.NewReplacer("DEP", strconv.Itoa(dep), "PORT", strconv.Itoa(port)).Replace(args)
-	run, out, stderr, err := runTreeWith(m, []string{"/bin/sh", "-c", "exec " + bin + " " + args},
-		collector.SetConfig{Disable: onlySubsystems(collector.SubsystemStartup, collector.SubsystemLifecycle), StartupWindow: window}, nil, nil)
+	doc, out, err := start(args)
 	if opened != nil {
 		_ = opened.Close()
 	}
 	if err != nil {
-		return r, fmt.Errorf("%w (%s)", err, stderr)
+		return r, err
 	}
 	if r.steps, err = startupSteps(out); err != nil {
 		return r, err
@@ -187,14 +206,7 @@ func runStartup(m treeMembership, bin, args string, window time.Duration) (start
 	case r.called = <-called:
 	default:
 	}
-	if r.doc = run.Report.GetStartup(); r.doc == nil {
-		for _, p := range run.Report.GetTarget().GetProbes() {
-			if p.GetName() == collector.SubsystemStartup {
-				return r, fmt.Errorf("no startup document in the report; the probe is %v: %s", p.GetState(), p.GetDetail())
-			}
-		}
-		return r, fmt.Errorf("no startup document in the report, and no such probe")
-	}
+	r.doc = doc
 	return r, nil
 }
 
@@ -277,9 +289,13 @@ func checkStartupServe(g *grader, axis, bin string, m treeMembership) {
 		g.broken(axis, m.label+": the server's start", err)
 		return
 	}
+	gradeStartupServe(g, axis, m.label, r)
+}
+
+func gradeStartupServe(g *grader, axis, label string, r startupRun) {
 	d, s := r.doc, r.steps
-	claim := func(c string) string { return m.label + ", serve: " + c }
-	startupAddsUp(g, axis, m.label+", serve", d)
+	claim := func(c string) string { return label + ", serve: " + c }
+	startupAddsUp(g, axis, label+", serve", d)
 
 	g.check(axis, claim("it ends at the connection from outside, not at the program's own, and nothing was lost"),
 		d.GetEnd() == pb.StartupEnd_STARTUP_END_ACCEPTED && d.GetSelfConnections() == 1 && d.GetNoAccept() == 0 &&

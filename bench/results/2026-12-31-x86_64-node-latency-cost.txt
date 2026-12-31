@@ -1,0 +1,56 @@
+What an armed latency_above trigger costs in node mode (#235)
+2026-12-31, x86_64, 16 CPUs, kernel 7.3.10, Go 1.27.5. The machine was a desktop in use
+(load average 4 to 5), so a difference under 50ns an exchange is not told from noise.
+
+peer_rtt attaches nothing: the cost is ptop's own, once a look. The workload is one process
+with so many TCP connections over loopback, both ends of each, 100 of which carry a byte
+ten times a second. CPU is ptop's (user and system) in 8 seconds, less twice what 4 seconds
+took with nothing armed. The first of its looks is in the 1.5 seconds before them.
+
+db_client attaches the programs of the dbclient probe. An exchange is 16 bytes there and 16
+back over loopback, by one thread that has both ends: two sends and two reads, and nothing
+that waits. 150,000 a line, ns of the thread's CPU; the trigger armed and not, in
+alternating order, four times. ptop's own lines are noisy: its looks and the measurement's
+own polling are in them.
+
+after_idle is a few reads of the socket in the program that already ran for each reset. It
+was not measured apart.
+
+peer_rtt     100 connections:  6 looks in 8s, the next 1.7s apart, cpu  10.02ms a look, 0.75% of a core
+peer_rtt   10000 connections:  4 looks in 8s, the next 2.6s apart, cpu  30.19ms a look, 1.51% of a core
+peer_rtt   50000 connections:  1 looks in 8s, the next 9.9s apart, cpu  42.79ms a look, 0.53% of a core
+r1 armed 0  another workload's connection      2810 ns an exchange
+r1 armed 0  the workload's, no database        2804 ns an exchange
+r1 armed 0  the workload's, a database         2836 ns an exchange
+r1 ptop's own with none: 0.98% of a core
+r1 armed 1  another workload's connection      3043 ns an exchange
+r1 armed 1  the workload's, no database        3227 ns an exchange
+r1 armed 1  the workload's, a database         3074 ns an exchange
+r1 ptop's own with it armed: 1.42% of a core, 4 looks
+r2 armed 1  another workload's connection      2976 ns an exchange
+r2 armed 1  the workload's, no database        3083 ns an exchange
+r2 armed 1  the workload's, a database         3079 ns an exchange
+r2 ptop's own with it armed: 1.06% of a core, 4 looks
+r2 armed 0  another workload's connection      2828 ns an exchange
+r2 armed 0  the workload's, no database        2857 ns an exchange
+r2 armed 0  the workload's, a database         2828 ns an exchange
+r2 ptop's own with none: 2.34% of a core
+r3 armed 0  another workload's connection      2805 ns an exchange
+r3 armed 0  the workload's, no database        2831 ns an exchange
+r3 armed 0  the workload's, a database         2855 ns an exchange
+r3 ptop's own with none: 2.22% of a core
+r3 armed 1  another workload's connection      2994 ns an exchange
+r3 armed 1  the workload's, no database        3153 ns an exchange
+r3 armed 1  the workload's, a database         3102 ns an exchange
+r3 ptop's own with it armed: 0.77% of a core, 4 looks
+r4 armed 1  another workload's connection      2990 ns an exchange
+r4 armed 1  the workload's, no database        3104 ns an exchange
+r4 armed 1  the workload's, a database         3105 ns an exchange
+r4 ptop's own with it armed: 1.39% of a core, 4 looks
+r4 armed 0  another workload's connection      3231 ns an exchange
+r4 armed 0  the workload's, no database        2959 ns an exchange
+r4 armed 0  the workload's, a database         2904 ns an exchange
+r4 ptop's own with none: 2.35% of a core
+mean  another workload's connection    none   2918  armed   3000  +82 ns an exchange
+mean  the workload's, no database      none   2862  armed   3141  +279 ns an exchange
+mean  the workload's, a database       none   2855  armed   3090  +234 ns an exchange
