@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/trentas/ptop/internal/bpf"
@@ -53,12 +54,12 @@ func checkNodeStall(g *grader, _ int) {
 		broken("build nodestall.c", err)
 		return
 	}
-	// A file of the disk, whose pages the kernel can free: this program's own.
-	file, err := os.Executable()
+	file, done, err := diskFile(36 << 20)
 	if err != nil {
 		broken("a file to read", err)
 		return
 	}
+	defer done()
 	base := fmt.Sprintf("/sys/fs/cgroup/ptop-selftest-nodestall-%d", os.Getpid())
 	defer removeCgroups(base)
 	made := 0
@@ -248,6 +249,33 @@ func checkNodeStall(g *grader, _ int) {
 		sum > 5 && sum <= want && sum >= want/2, fmt.Sprintf("%d at most, and half of them or more", want), fmt.Sprint(sum))
 	g.check(axis, "  the victim's are of the machine, and none of a limit", its.Reclaim.GetGlobal().GetNs() > 0 && its.Reclaim.GetMemcg() == nil && res.Machine.GetKswapdWakes() > 0,
 		"global alone, and kswapd awake", fmt.Sprintf("%v, %d wakes", its.Reclaim, res.Machine.GetKswapdWakes()))
+}
+
+// diskFile is a file whose pages the kernel can free, unlike a tmpfs's: one of holes, that
+// nobody has read. Where no disk can be written it is this program's own, of which the pages
+// that are mapped stay another cgroup's.
+func diskFile(size int64) (path string, done func(), err error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", nil, err
+	}
+	for _, dir := range []string{os.TempDir(), "/var/tmp", filepath.Dir(exe)} {
+		var fs syscall.Statfs_t
+		if syscall.Statfs(dir, &fs) != nil || fs.Type == unix.TMPFS_MAGIC || fs.Type == unix.RAMFS_MAGIC {
+			continue
+		}
+		f, err := os.CreateTemp(dir, "ptop-selftest-nodestall-")
+		if err != nil {
+			continue
+		}
+		err = errors.Join(f.Truncate(size), f.Close())
+		if err != nil {
+			_ = os.Remove(f.Name())
+			continue
+		}
+		return f.Name(), func() { _ = os.Remove(f.Name()) }, nil
+	}
+	return exe, func() {}, nil
 }
 
 func softirqNs(h *pb.NodeHeld, vector string) uint64 {
