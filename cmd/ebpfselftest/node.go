@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -53,6 +54,11 @@ const (
 )
 
 func checkNode(g *grader, _ int) {
+	// As nodedns: the kernel can skip a run of a program, and ptop then says so (#236).
+	g.again("node", nodeRound)
+}
+
+func nodeRound(g *grader) (inTheWay string) {
 	const axis = "node"
 	if _, err := os.Stat("/sys/fs/cgroup/cgroup.controllers"); err != nil {
 		g.skip(axis, "events attributed to a pod by cgroup", "no cgroup v2 hierarchy mounted at /sys/fs/cgroup")
@@ -177,6 +183,10 @@ func checkNode(g *grader, _ int) {
 		return
 	}
 	gradeNodeWindow(g, first, dir, ln.Addr().String(), port, pod.cmd.Process.Pid, h, events)
+	// A record that found no room is no such thing.
+	if len(h.Losses) > 0 && !slices.ContainsFunc(h.Losses, func(l *pb.NodeLoss) bool { return !l.SkippedRuns }) {
+		inTheWay = "the kernel skipped runs of the programs in the window"
+	}
 
 	_, all, err := nodeDump(rec, &pb.DumpRequest{})
 	if err != nil {
@@ -206,6 +216,7 @@ func checkNode(g *grader, _ int) {
 	g.check(axis, "the same program run outside the pods is not a pod's", plain, "1 exec, its cgroup named", describeOwners(hosts))
 
 	checkNodeLoss(g, axis)
+	return inTheWay
 }
 
 func gradeNodeWindow(g *grader, p nodePod, dir, peer, port string, pid int, h *pb.DumpHeader, events []*pb.NodeEvent) {
