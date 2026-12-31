@@ -355,6 +355,7 @@ ptop/
 │       ├── syscall_node.go        the same of node mode's counts, which know less of a call (#242, build-tag-free)
 │       ├── syscall_errors.go      failed calls: family, class, table of expected errors (#242, build-tag-free)
 │       ├── pathclass.go           a failed path call's class: system directories, kubelet volumes, the trie's prefixes (#242, build-tag-free)
+│       ├── pathclass_other.go     none: a process's mounts are read on Linux alone
 │       └── *_test.go, *_stub.go
 │   └── symbol/                    ELF→symbol resolution (addr → func/file:line, #54)
 │       ├── elf.go                 OS-agnostic ELF/gosym core (Module, build-id)
