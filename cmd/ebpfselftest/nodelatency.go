@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -34,7 +35,7 @@ const (
 	latOver         = 25  // ms, for a round trip
 	latDBOver       = 100 // ms, for an answer
 	latThink        = 200 * time.Millisecond
-	latBudget       = 6 // % of a core: the flood costs its programs more, and nothing else as much
+	latSettle       = 2 * time.Second // from the arming to the first reading with a timed look in it
 )
 
 // runNodeLatency is a pod. It does what each line says, and says "done":
@@ -383,20 +384,61 @@ func checkNodeLatency(g *grader, _ int) {
 
 	// ── what the database's programs cost ──
 	_ = rec.Close()
-	if rec, err = node.Start(node.Options{Budget: node.Budget{MaxCPUPct: latBudget, MaxMemoryBytes: 4 << 30}, Watch: bpf.NodeOptions{Failures: true}}); err != nil {
+	if !do(one, "flood %s", latNear) {
+		return
+	}
+	// How fast the flood is, and so what its programs cost, is the machine's: it is measured
+	// first, with a budget nothing reaches, and the budget is set between the two.
+	var mu sync.Mutex
+	var read []float64
+	options := func(pct float64) node.Options {
+		return node.Options{Watch: bpf.NodeOptions{Failures: true}, Budget: node.Budget{MaxCPUPct: pct, MaxMemoryBytes: 4 << 30, Reading: func(pct float64, _ int) {
+			mu.Lock()
+			read = append(read, pct)
+			mu.Unlock()
+		}}}
+	}
+	cost := func(of time.Duration) float64 {
+		time.Sleep(latSettle)
+		mu.Lock()
+		read = nil
+		mu.Unlock()
+		time.Sleep(of)
+		mu.Lock()
+		defer mu.Unlock()
+		sum := 0.0
+		for _, pct := range read {
+			sum += pct
+		}
+		return sum / float64(max(len(read), 1))
+	}
+	if rec, err = node.Start(options(1e6)); err != nil {
+		broken("start a recorder to measure", err)
+		return
+	}
+	without := cost(5 * time.Second)
+	if _, err := arm(one, db, latDBOver, true); err != nil {
+		broken("arm to measure", err)
+		return
+	}
+	with := cost(5 * time.Second)
+	_ = rec.Close()
+	budget := without + (with-without)/4
+	if with < without*1.5 {
+		broken("a flood whose programs cost more than the events", fmt.Errorf("%.2f%% of a core without the trigger and %.2f%% with it", without, with))
+		return
+	}
+	if rec, err = node.Start(options(budget)); err != nil {
 		broken("start a recorder with a budget", err)
 		return
 	}
 	defer rec.Close()
-	if !do(one, "flood %s", latNear) {
-		return
-	}
 	if _, err := arm(one, db, latDBOver, true); err != nil {
 		broken("arm under a budget", err)
 		return
 	}
 	off := &pb.NodeTriggerStatus{}
-	waitUntil(25*time.Second, func() bool {
+	waitUntil(40*time.Second, func() bool {
 		off = rec.ListTriggers().Triggers[0]
 		return off.NotWatched != 0
 	})
@@ -409,5 +451,5 @@ func checkNodeLatency(g *grader, _ int) {
 	}
 	shed := pb.NodeCountAbsence_NODE_COUNT_ABSENCE_SHED
 	g.check(axis, "a database trigger that costs more than the budget goes, and none of the events do", off.NotWatched == shed && len(h.Sheds) == 0,
-		fmt.Sprintf("%v, 0 sheds", shed), fmt.Sprintf("%v %q, %d sheds (a budget of %d%%; then its programs %.1f%% and ptop %.1f%%)", off.NotWatched, off.NotWatchedDetail, len(h.Sheds), latBudget, b.GetProgramsCpuPct(), b.GetPtopCpuPct()))
+		fmt.Sprintf("%v, 0 sheds", shed), fmt.Sprintf("%v %q, %d sheds (%.1f%% of a core without it and %.1f%% with it, a budget of %.1f%%; then its programs %.1f%% and ptop %.1f%%)", off.NotWatched, off.NotWatchedDetail, len(h.Sheds), without, with, budget, b.GetProgramsCpuPct(), b.GetPtopCpuPct()))
 }
