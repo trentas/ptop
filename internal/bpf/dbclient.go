@@ -186,6 +186,23 @@ func (t *DBClientTracer) Connections() ([]DBConnection, error) {
 	return out, err
 }
 
+// Now is the clock of DBConnection.SinceNs.
+func (t *DBClientTracer) Now() (uint64, error) { return monotonicNanos() }
+
+// RunTime is what the programs ran for, and how often, while the kernel timed them
+// (CountRunTime).
+func (t *DBClientTracer) RunTime() (ran time.Duration, runs uint64) {
+	for _, p := range t.coll.Programs {
+		if st, err := p.Stats(); err == nil {
+			ran, runs = ran+st.Runtime, runs+st.RunCount
+		}
+	}
+	return ran, runs
+}
+
+// MapBytes is the kernel memory the maps are charged.
+func (t *DBClientTracer) MapBytes() uint64 { return memlock(t.coll) }
+
 func (t *DBClientTracer) Close() error {
 	if t == nil {
 		return nil

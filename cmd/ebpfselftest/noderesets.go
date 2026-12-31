@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -74,6 +75,19 @@ func resetPlants() []resetPlant {
 			read(c)
 			time.Sleep(30 * time.Millisecond)
 			reset(c)
+		}},
+		{"127.0.0.48", "to one of the sends of a stream that nothing answers, by a peer that had forgotten it", "no", func(c *net.TCPConn) error {
+			for range 5 {
+				if err := send(c); err != nil {
+					return err
+				}
+				time.Sleep(300 * time.Millisecond)
+			}
+			return send(c)
+		}, func(c *net.TCPConn) {
+			_, _ = io.ReadFull(c, make([]byte, 20))
+			time.Sleep(50 * time.Millisecond)
+			vanish(c)
 		}},
 	}
 }

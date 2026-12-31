@@ -69,6 +69,8 @@ func runPeer(spec string) {
 		runNodeFail(strings.TrimPrefix(spec, nodeFailPeer)) // the nodefail case's pod (#234)
 	case strings.HasPrefix(spec, nodeDNSPeer):
 		runNodeDNS(strings.TrimPrefix(spec, nodeDNSPeer)) // the nodedns case's pods (#237)
+	case spec == nodeLatencyPeer:
+		runNodeLatency() // the nodelatency case's pods (#235)
 	case strings.HasPrefix(spec, nodeResetsPeer):
 		runNodeResets(strings.TrimPrefix(spec, nodeResetsPeer)) // the noderesets case's pod (#235)
 	case strings.HasPrefix(spec, nodeTrigPeer):

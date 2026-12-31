@@ -1365,7 +1365,13 @@ fires when a thread has waited so many seconds for a lock, a disk or a peer, or 
 request has had no reply for as long; idle pools, polls and servers between
 requests do not fire it (kernel 6.1 or later). `limit_near` fires when a ceiling that
 binds the workload is so many percent full: any of those `ReadLimits` tells, its own
-or one above it. When it happens ptop:
+or one above it. `latency_above` fires when something the workload talks to is so many
+milliseconds away or slower: a peer, by the kernel's own round trip of the connections in
+use (`peer_rtt`), or a PostgreSQL or MySQL server, by how long it takes to answer
+(`db_client`). The second runs programs at every TCP send and read of the machine for as
+long as it is armed, so it has to be asked for with `enable_collectors`. A reset can be
+told by what came before it: a connection that had been idle for so long
+(`after_idle`). When it happens ptop:
 
 - keeps the window around it, which the ring would otherwise overwrite: the
   workload's events from a minute before to ten seconds after, by default;
@@ -1384,10 +1390,8 @@ one within the default 160 MiB: raise `--node-max-memory` to about 240, or make
 the rings smaller.
 
 Sixteen armed triggers add under 1µs of ptop's CPU to each failure
-([raw data](bench/results/2026-12-24-aarch64-node-triggers-cost.txt)). The other
-conditions of #235 (latency and more) are
-refused as unsupported until node mode records what they need. Triggers live in
-memory: after a restart, arm them again.
+([raw data](bench/results/2026-12-24-aarch64-node-triggers-cost.txt)). Triggers live
+in memory: after a restart, arm them again.
 
 What it costs, measured
 ([the core](bench/results/2026-12-24-aarch64-node-mode-cost.txt),

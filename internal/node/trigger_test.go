@@ -101,7 +101,7 @@ func TestCheckTriggerRefusals(t *testing.T) {
 		{"", func(*pb.NodeTrigger) {}},
 		{"UNKNOWN_KIND", func(t *pb.NodeTrigger) { t.Kind = 0 }},
 		{"UNKNOWN_KIND", func(t *pb.NodeTrigger) { t.Kind = 77 }},
-		{"UNSUPPORTED", func(t *pb.NodeTrigger) { t.Kind = pb.NodeTriggerKind_NODE_TRIGGER_KIND_LATENCY_ABOVE }},
+		{"MISSING_PARAMETER", func(t *pb.NodeTrigger) { t.Kind, t.ExitCause = pb.NodeTriggerKind_NODE_TRIGGER_KIND_LATENCY_ABOVE, 0 }},
 		{"UNKNOWN_FIELD", func(t *pb.NodeTrigger) { t.ProtoReflect().SetUnknown(unknown) }},
 		{"UNKNOWN_FIELD", func(t *pb.NodeTrigger) {
 			t.Capture = &pb.NodeTriggerCapture{}
@@ -279,7 +279,7 @@ func TestATriggerStopsAtItsMostAndAtItsTTL(t *testing.T) {
 		t.Errorf("fires by trigger: %v", n)
 	}
 	l := r.ListTriggers()
-	if len(l.Triggers) != 2 || !l.Triggers[0].Exhausted || l.Triggers[0].Fires != 2 || l.Triggers[1].Exhausted || len(l.Unsupported) == 0 {
+	if len(l.Triggers) != 2 || !l.Triggers[0].Exhausted || l.Triggers[0].Fires != 2 || l.Triggers[1].Exhausted || len(l.Unsupported) != 0 || len(l.Supported) != len(pb.NodeTriggerKind_name)-1 {
 		t.Errorf("the list: %v", l)
 	}
 	if !r.Disarm(id) || r.Disarm(id) || !r.Disarm(slow) {
