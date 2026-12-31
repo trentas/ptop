@@ -95,8 +95,9 @@ A root ptop on a 5.15 kernel, which predates the byte-lane tracepoints
 }
 ```
 
-On 7.3 the same `network` entry has `partial: false`: the byte lane is the
-tracepoints, and the two kprobes read `used: false`.
+On 7.3 the byte lane is the tracepoints, and its two kprobes read `used: false`.
+`network` is `partial` there too: what never reached the target's accept is
+counted at kprobes on every kernel (#236).
 
 `collectors[]` is one entry per eBPF collector:
 

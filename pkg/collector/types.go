@@ -301,6 +301,31 @@ type NetConn struct {
 	// NetWindows is the socket's windows and queues at the reading (#229),
 	// and the time its data waited on the peer's window.
 	NetWindows
+	// SendBacklog is what the connection held back at the target's last send.
+	SendBacklog
+}
+
+// SendBacklog is what a connection had written and not sent at the target's
+// last send on it, or at a retransmit since (#249): what a small request waits
+// behind when a large one was written before it. BacklogRead says it was read:
+// not before the target's first send since the attach. eBPF lane only.
+//
+// NetWindows.UnsentBytes is the same count at the reading, every 500ms, which
+// a burst comes and goes between. This one is of the send, and has its age.
+//
+// Which side of the send it is of is the byte lane's: what the send left
+// behind it where the bytes come from sock:sock_send_length (6.4+), what it
+// found before it at the kprobe on tcp_sendmsg. The probe's caveat says which.
+type SendBacklog struct {
+	BacklogRead bool
+	// NotSentBytes is tcp_info's notsent_bytes. WmemQueuedBytes is the memory of
+	// everything queued to send, what is not acknowledged included, with the
+	// kernel's own overhead: sk_wmem_queued, the w of ss -m.
+	NotSentBytes    uint64
+	WmemQueuedBytes uint64
+	// BacklogAgeMs is how long before the reading it was read. A connection
+	// whose target stopped writing keeps its last value, and this grows.
+	BacklogAgeMs float64
 }
 
 // NetWindows is which side of a connection stopped reading (#229). The socket
@@ -402,6 +427,13 @@ type NetThroughputSample struct {
 	AcceptPorts     []AcceptPort `json:"accept_ports,omitempty"`
 	PeerHealthLost  uint64       `json:"peer_health_lost,omitempty"`
 	AcceptPortsLost uint64       `json:"accept_ports_lost,omitempty"`
+	// InboundLost is how much of what never reached accept is of a port the
+	// kernel had no room for, cumulative (#236).
+	InboundLost uint64 `json:"inbound_lost,omitempty"`
+	// NoListener is the connects to a port nobody listened on, in the target's
+	// network namespace, cumulative since Start (#236): nil when not measured.
+	// eBPF lane only.
+	NoListener *NoListener `json:"no_listener,omitempty"`
 	// TickNs is the kernel's tick (a jiffy) as measured, 0 until it is
 	// (#229). PeerHealth's RwndTicks are in ticks. eBPF lane only.
 	TickNs float64 `json:"tick_ns,omitempty"`
@@ -468,11 +500,56 @@ type PeerHealth struct {
 	TotalNames int      `json:"total_names,omitempty"`
 }
 
-// AcceptPort is how many connections the target accepted on one local port,
-// cumulative since Start (#229).
+// AcceptPort is what came to one local port of the target's, cumulative since
+// Start: the connections it accepted (#229), and what it never got to accept
+// (#236). Each of the latter is nil when it was not measured.
 type AcceptPort struct {
 	Port     uint16 `json:"port"`
 	Accepted uint64 `json:"accepted"`
+	// QueueFullSYN and QueueFullACK are the packets the kernel dropped because
+	// the listener's accept queue was full: SYNs, and handshakes' last ACKs,
+	// whose clients take themselves for connected. Packets, not clients: each
+	// retry is one more.
+	QueueFullSYN *uint64 `json:"queue_full_syn,omitempty"`
+	QueueFullACK *uint64 `json:"queue_full_ack,omitempty"`
+	// Late is the handshakes that were not over when the kernel repeated the
+	// SYN-ACK, about a second in, each counted once. LateAnswered, those of them
+	// whose client had answered by then. LateCompleted, those that completed
+	// after: the rest are given up, or still waited for.
+	Late          *uint64 `json:"late,omitempty"`
+	LateAnswered  *uint64 `json:"late_answered,omitempty"`
+	LateCompleted *uint64 `json:"late_completed,omitempty"`
+}
+
+// Where the client of a refused connect is (NoListenerPort.Client).
+const (
+	// ClientHost: at one of the machine's own addresses.
+	ClientHost = "host"
+	// ClientItself: in the target's own network namespace, where that is not the
+	// machine's.
+	ClientItself = "itself"
+	ClientOther  = "other"
+)
+
+// NoListener is the connects the kernel refused because nobody listened on the
+// port (#236). No socket exists for one, so nothing says it was meant for the
+// target: they are those that came to the network namespace the target is in,
+// whichever of its processes they were for.
+type NoListener struct {
+	// Total is exact, the ports with no room for a row included (Unkept).
+	Total  uint64           `json:"total"`
+	Unkept uint64           `json:"unkept,omitempty"`
+	Ports  []NoListenerPort `json:"ports,omitempty"`
+}
+
+// NoListenerPort is the refused connects to one port, from one place.
+type NoListenerPort struct {
+	Port   uint16 `json:"port"`
+	Client string `json:"client,omitempty"` // Client*; "" when not known
+	// TargetListened: the target had listened on this port since Start, so it
+	// closed, or listens at another address.
+	TargetListened bool   `json:"target_listened"`
+	Count          uint64 `json:"count"`
 }
 
 // NetError is a kernel-observed failure of one of the target's TCP

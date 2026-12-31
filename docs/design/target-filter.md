@@ -2,6 +2,9 @@
 
 ## Target filter (PID namespaces and cgroups)
 
+One probe does not take its target from this alone: `db` on a PostgreSQL postmaster is about its
+children (`child_of_target`, `db.md`).
+
 Every eBPF program filters through one shared helper, `pid_is_target()` in
 `programs/target.bpf.h`, reading a `struct target_filter` the Go loader wrote
 (`bpf/target.go`). It supports three ways of naming a target — `bpf.Target`,

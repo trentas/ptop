@@ -113,6 +113,23 @@ message CaptureReport {
   // How long the databases the target is a client of took to answer in the window (#230).
   // Absent when the dbclient probe did not run: no server in it is a measurement.
   DbClientsReport db_clients = 33;
+  // The CPU the target's cgroup used in each enforcement period of the window (#223).
+  // Absent when the cpudemand probe did not run.
+  CpuDemandReport cpu_demand = 34;
+  // The statements the target, a database server, ran in the window, by template (#213).
+  // Absent when the db probe did not run: it is off without --enable db.
+  DbStatementsReport db_statements = 35;
+}
+
+// CpuDemandReport is the last epoch's periods in the window, as CpuDemand has them.
+message CpuDemandReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  CpuDemand demand = 3;
+  // The level or a limit changed in the window: how often, and how many periods were
+  // under the ones before, which are in nothing above.
+  uint32 changes = 4;
+  uint64 earlier_periods = 5;
 }
 
 // WindowEnd is how a capture window ended.
@@ -451,6 +468,16 @@ message PacketDropsReport {
   uint32 truncated_readings = 4;
 }
 
+// DbStatementsReport is the window's statements (#213): the last reading less the first.
+message DbStatementsReport {
+  uint32 readings = 1;
+  uint64 span_ms = 2;
+  // Every count as DbStatements has it, over the span. max_ns is since the attach.
+  DbStatements statements = 3;
+  // Readings that listed only a part of the templates. While 0, every count is exact.
+  uint32 truncated_readings = 4;
+}
+
 // DbClientsReport is the databases the target is a client of over the window (#230): the
 // last reading less the first.
 message DbClientsReport {
@@ -713,8 +740,9 @@ message NetworkReport {
   repeated PeerHealthReport peer_health = 17;
   uint32 total_peer_health = 18;
   uint64 omitted_peer_opened = 19;
-  // The connections the target accepted over the window, by local port,
-  // ranked by count; the ports past the cap in omitted_accepts.
+  // What came to each of the target's local ports over the window. Ranked by what
+  // never reached accept, then by the connections accepted; the ports past the
+  // cap in omitted_accepts, omitted_queue_full and omitted_late.
   repeated AcceptPortReport accept_ports = 20;
   uint64 omitted_accepts = 21;
   // Samples and accepts the kernel had no room for over the window.
@@ -730,6 +758,17 @@ message NetworkReport {
   // count. total_window_stalls counts them uncut.
   repeated NetConn window_stalls = 24;
   uint32 total_window_stalls = 25;
+  // The packets full accept queues dropped, and the late handshakes, of the ports
+  // past accept_ports' cap; and those the kernel had no room for (#236).
+  uint64 omitted_queue_full = 26;
+  uint64 omitted_late = 27;
+  uint64 inbound_lost = 28;
+  // The connects to a port nobody listened on, over the window: NoListener's
+  // counts differenced (#236). ABSENT when not measured. Its ports are ranked by
+  // whether the target had listened on them, then by count; those past the cap are
+  // in omitted_no_listener.
+  NoListener no_listener = 29;
+  uint64 omitted_no_listener = 30;
 }
 
 // PeerHealthReport is one peer's connections over the window (#229),
@@ -762,12 +801,18 @@ message PeerHealthReport {
   uint32 total_names = 17;
 }
 
-// AcceptPortReport is the connections the target accepted on one local port
-// over the window (#229).
+// AcceptPortReport is what came to one local port over the window: AcceptPort's
+// counters differenced (#229, #236). late_completed can be more than late: a
+// handshake that was late before the window can complete in it.
 message AcceptPortReport {
   uint32 port = 1;
   uint64 accepted = 2;
   double accepted_per_s = 3;
+  optional uint64 queue_full_syn = 4;
+  optional uint64 queue_full_ack = 5;
+  optional uint64 late = 6;
+  optional uint64 late_answered = 7;
+  optional uint64 late_completed = 8;
 }
 
 // NetErrorCount is how often one kind of error happened with one peer, in one

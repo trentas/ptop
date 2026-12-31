@@ -68,6 +68,10 @@ const (
 	// SubsystemModules is the files the target has mapped executable, with
 	// their build-ids and packages (#290). /proc only: it runs under --no-ebpf.
 	SubsystemModules = "modules"
+	// SubsystemCPUDemand is the CPU the target's cgroup used in each enforcement period
+	// of its quota (#223). From cpu.stat: it runs under --no-ebpf, without the runnable
+	// threads.
+	SubsystemCPUDemand = "cpudemand"
 	// SubsystemDNS is the DNS queries the target sends and what became of each
 	// (#237).
 	SubsystemDNS = "dns"
@@ -79,6 +83,9 @@ const (
 	SubsystemDrops = "drops"
 	// SubsystemDBClient is how long the target's databases take to answer (#230).
 	SubsystemDBClient = "dbclient"
+	// SubsystemDB is the statements the target, a database server, runs, by template
+	// (#213). Off unless SetConfig.DB.
+	SubsystemDB = "db"
 	// SubsystemStartup is a command's start, from its exec to the first
 	// connection it takes (#243): `ptop -- <command>` alone.
 	SubsystemStartup = "startup"
@@ -104,7 +111,7 @@ var knownSubsystems = map[string]bool{
 	SubsystemResolver: true,
 	SubsystemStartup:  true,
 	SubsystemDrops:    true,
-	SubsystemDBClient: true,
+	SubsystemDBClient: true, SubsystemCPUDemand: true, SubsystemDB: true,
 }
 
 // ParseDisable turns a comma-separated subsystem list into the set
@@ -132,6 +139,17 @@ func ParseDisable(spec string) (map[string]bool, error) {
 		return nil, nil
 	}
 	return out, nil
+}
+
+// ParseEnable reads the subsystems to run that are off by default (--enable): db alone.
+func ParseEnable(spec string) (db bool, err error) {
+	names, err := ParseDisable(spec)
+	for name := range names {
+		if name != SubsystemDB {
+			return false, fmt.Errorf("%q is not one that is off by default: %s is", name, SubsystemDB)
+		}
+	}
+	return names[SubsystemDB], err
 }
 
 // ParseOnly is ParseDisable's complement (#156): spec names the subsystems to

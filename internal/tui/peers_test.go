@@ -172,3 +172,18 @@ func TestPeersLostNote(t *testing.T) {
 		t.Errorf("not on the panel:\n%s", out)
 	}
 }
+
+// What never reached accept is beside what did, over the same window (#236).
+func TestAcceptedLineInbound(t *testing.T) {
+	n := func(v uint64) *uint64 { return &v }
+	first := []collector.AcceptPort{{Port: 80, Accepted: 10, QueueFullSYN: n(1), QueueFullACK: n(0), Late: n(2)}}
+	last := []collector.AcceptPort{
+		{Port: 81, Accepted: 0, Late: n(3)},
+		{Port: 80, Accepted: 15, QueueFullSYN: n(3), QueueFullACK: n(2), Late: n(2)},
+		{Port: 82, Accepted: 1},
+	}
+	want := "accepted by port  :80 5 (4 dropped, queue full)  :82 1  :81 0 (3 late)"
+	if got := acceptedLine(first, last); got != want {
+		t.Errorf("= %q, want %q", got, want)
+	}
+}

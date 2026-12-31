@@ -93,11 +93,13 @@ BPF_SRCS := \
 	internal/bpf/programs/jvmpause.bpf.c \
 	internal/bpf/programs/cpu.bpf.c \
 	internal/bpf/programs/cpuprof.bpf.c \
+	internal/bpf/programs/cpudemand.bpf.c \
 	internal/bpf/programs/io.bpf.c \
 	internal/bpf/programs/network.bpf.c \
 	internal/bpf/programs/threads.bpf.c \
 	internal/bpf/programs/offcpu.bpf.c \
 	internal/bpf/programs/drops.bpf.c \
+	internal/bpf/programs/db.bpf.c \
 	internal/bpf/programs/dbclient.bpf.c \
 	internal/bpf/programs/dns.bpf.c \
 	internal/bpf/programs/resolver.bpf.c \

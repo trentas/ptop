@@ -1,0 +1,40 @@
+What watching what never reached a target's accept costs (#236)
+2026-12-31, x86_64, 16 CPUs, kernel 7.3.10, Go 1.27.5
+
+Five kprobes in the network probe: tcp_conn_request (every SYN to a listener) and
+tcp_v{4,6}_syn_recv_sock (every handshake's last ACK), which a connection passes once each;
+and tcp_v{4,6}_send_reset, which run for a reset alone. The loads are bench/nodeload's, on one
+CPU: a TCP connection on loopback, accepted and closed with a reset (conn), and a connect to a
+port nobody listens on (refused). No queue is full, which is what every connection of a healthy
+machine pays.
+
+Three arms: no ptop, main (5aa811c) and the branch, each `ptop --pid` of a process that sleeps,
+with `--probes network`: the load is another process's, as most of a machine's is. Six rounds of
+the three, in an order that turns, two runs of 25,000 conn and 60,000 refused in each. The host
+was not quiet: its load average was 10 as it began. The CPU time of an operation, in ns:
+
+load      arm       min  median    max
+conn      none     8474    9134   9484
+conn      main     9267    9737  14563
+conn      branch   9468    9892  10780
+refused   none     4654    5092   7892
+refused   main     4997    5377   5745
+refused   branch   5203    5430   6149
+
+The branch is 53 to 206ns over main by the median and the minimum, and one arm's own runs differ
+by more than that: this load does not resolve it.
+
+The kernel's own count of the programs does (bench/probecost, 2s windows). It leaves out the
+kprobes' own entry. other: the load is another process's. target: `ptop --cgroup` of the load's.
+
+arm     load      program                  runs/s    ns/run   % of a core
+other   conn      handle_net_ack            66457        49        0.323%
+other   conn      handle_net_syn            66456        44        0.295%
+other   refused   handle_net_refused       128926       149        1.920%
+target  conn      handle_net_syn            52848        48        0.252%
+target  conn      handle_net_ack            52847        43        0.227%
+target  refused   handle_net_refused       111120       141        1.566%
+
+So 93ns a connection, whoever's it is, beside the 0.2 to 1.6us the probe's other programs take
+of one; and nothing more than a comparison of two integers while no queue is full. A refused
+connect costs 149ns, and nothing where none is refused.

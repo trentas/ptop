@@ -20,12 +20,13 @@ simplifications were tried and gave silently wrong numbers.
 |---|---|
 | Every file in the tree, one line each | `structure.md` |
 | Emitted types, collector contract, source priority, queues and shedding | `pipeline.md` |
-| CPU axis, CPU sites, stack copies and unwinding | `cpu-and-stacks.md` |
+| CPU axis, CPU per enforcement period, CPU sites, stack copies and unwinding | `cpu-and-stacks.md` |
 | Heap lanes, uprobe cost, `--overhead-budget` | `heap-and-cost.md` |
 | Syscall names, restarts, failures; futex counting; row creation races | `syscalls.md` |
 | Threads, off-CPU, `waits` (hangs, deadlocks, pending sockets) | `threads-and-waits.md` |
 | io probe, file naming, `configread` | `io.md` |
 | Socket ownership, origin, failures, peers, databases, zero windows, dropped packets | `network.md` |
+| The statements a database server runs (`--enable db`) | `db.md` |
 | `dns`, `resolver`, the names of connections | `dns-and-names.md` |
 | `--tls-classify`, `tlsmeta`, `tlsverify` | `tls.md` |
 | Exits, signals, grace window, OOM | `lifecycle.md` |

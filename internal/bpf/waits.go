@@ -234,7 +234,11 @@ const (
 // 6.1 the union is only a map's fd, and the kernel refuses a non-zero byte
 // past it with E2BIG.
 func linkTaskIter(prog *ebpf.Program, pid int) (int, error) {
-	info := &[iterLinkInfoSz / 4]uint32{0, uint32(pid)} // task.tid, task.pid
+	return linkIter(prog, &[iterLinkInfoSz / 4]uint32{0, uint32(pid)}) // task.tid, task.pid
+}
+
+// linkIter links an iterator to what info names, union bpf_iter_link_info.
+func linkIter(prog *ebpf.Program, info *[iterLinkInfoSz / 4]uint32) (int, error) {
 	attr := struct {
 		progFD     uint32
 		targetFD   uint32

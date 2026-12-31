@@ -118,11 +118,30 @@ const budgetWindows = 3
 // against: five of /proc's 10ms ticks.
 const minTargetCPU = 50 * time.Millisecond
 
-// CostSource is a probe whose hits CostCollector can read. The heap collector
-// is the only one: every other probe fires on kernel events and costs nothing
-// measurable (README, "What it costs").
+// CostSource is a probe whose hits CostCollector can read: heap's, and db's
+// (#213). Every other probe fires on kernel events and costs nothing measurable
+// (README, "What it costs").
 type CostSource interface {
 	ProbeCost() (bpf.ProbeCostCounters, error)
+}
+
+// cheapTrap is a CostSource that says whether its uprobes are where the kernel runs the
+// probed instruction itself, instead of having the CPU step over it: a trap less at each
+// hit (bpf.CalibrateUprobeTraps). One that does not say is not.
+type cheapTrap interface {
+	cheapTrap() bool
+}
+
+// trapPrice is what an entry trap costs on this host, and how that was measured.
+type trapPrice struct {
+	cost  bpf.UprobeTrapCost
+	basis string
+}
+
+// ownTarget is a CostSource that does not run in the target process alone: its cost
+// is a share of this CPU time.
+type ownTarget interface {
+	TargetCPU() (time.Duration, bool)
 }
 
 // costInterval matches the other windows.
@@ -138,8 +157,7 @@ type CostCollector struct {
 	stop    chan struct{}
 	once    sync.Once
 
-	trap        bpf.UprobeTrapCost
-	calibration string
+	traps map[bool]trapPrice // by whether the kernel runs the probed instruction itself (cheapTrap)
 
 	prev      map[string]bpf.ProbeCostCounters
 	programNs map[string]float64 // last known, for windows that timed no hit
@@ -151,10 +169,12 @@ type CostCollector struct {
 	trampolines func() (TrampolineSyscalls, bool) // nil without a syscalls probe
 
 	budgetPct  float64
-	detach     func(name, reason string) error
+	budgets    map[string]float64 // of a probe with its own
+	detach     func(name, reason string) (ProbeStatus, error)
 	over       map[string]int
 	targetCPU  func() (time.Duration, bool) // the target's CPU so far; nil in cgroup mode
 	prevTarget time.Duration
+	prevOwn    map[string]time.Duration
 	haveTarget bool
 }
 
@@ -166,6 +186,7 @@ func NewCostCollector(sources map[string]CostSource) *CostCollector {
 		prev:      make(map[string]bpf.ProbeCostCounters),
 		programNs: make(map[string]float64),
 		over:      make(map[string]int),
+		prevOwn:   make(map[string]time.Duration),
 	}
 }
 
@@ -173,7 +194,7 @@ func NewCostCollector(sources map[string]CostSource) *CostCollector {
 // above pct of the target's CPU for budgetWindows windows in a row (#154).
 // detach stops it and records why; on success the collector stops estimating
 // it and publishes a ProbeChange.
-func (c *CostCollector) WithBudget(pct float64, detach func(name, reason string) error) *CostCollector {
+func (c *CostCollector) WithBudget(pct float64, detach func(name, reason string) (ProbeStatus, error)) *CostCollector {
 	c.budgetPct, c.detach = pct, detach
 	return c
 }
@@ -234,27 +255,32 @@ func (c *CostCollector) emit(cc CaptureCost, changes []ProbeChange) {
 }
 
 func (c *CostCollector) calibrate() {
-	goBody := false
+	kinds := map[bool]bool{}
 	c.srcMu.Lock()
 	for _, s := range c.sources {
-		if p, ok := s.(interface{ goBodyProbe() bool }); ok && p.goBodyProbe() {
-			goBody = true
-		}
+		kinds[isCheapTrap(s)] = true
 	}
 	c.srcMu.Unlock()
-	trap, err := bpf.CalibrateUprobeTraps(goBody)
-	if err != nil {
-		c.calibration = fmt.Sprintf("trap cost not calibrated (%v): the estimate is the program time alone, a floor", err)
-		return
+	c.traps = map[bool]trapPrice{}
+	for cheap := range kinds {
+		trap, err := bpf.CalibrateUprobeTraps(cheap)
+		if err != nil {
+			c.traps[cheap] = trapPrice{basis: fmt.Sprintf("trap cost not calibrated (%v): the estimate is the program time alone, a floor", err)}
+			continue
+		}
+		where := "at the start of a function"
+		if cheap {
+			where = "on a push, as the probe is"
+		}
+		c.traps[cheap] = trapPrice{cost: trap, basis: fmt.Sprintf("entry trap: an empty uprobe "+where+", in a process ptop runs for it, %d calls, fastest of 5 rounds. "+
+			"The return trap of a uretprobe is not calibrated, "+
+			"so where there is one the estimate leaves it out: a floor", trap.Calls)}
 	}
-	c.trap = trap
-	where := "at the start of a function"
-	if goBody {
-		where = "where a Go function is past its stack check, as the probe is"
-	}
-	c.calibration = fmt.Sprintf("entry trap: an empty uprobe "+where+", in a process ptop runs for it, %d calls, fastest of 5 rounds. "+
-		"The return trap of a uretprobe is not calibrated, "+
-		"so on the libc lane the estimate leaves it out: a floor", trap.Calls)
+}
+
+func isCheapTrap(s CostSource) bool {
+	p, ok := s.(cheapTrap)
+	return ok && p.cheapTrap()
 }
 
 func (c *CostCollector) sample(now time.Time) (CaptureCost, []ProbeChange) {
@@ -295,6 +321,16 @@ func (c *CostCollector) sample(now time.Time) (CaptureCost, []ProbeChange) {
 		if err != nil {
 			continue
 		}
+		targetNs, targetKnown := targetNs, targetKnown
+		if own, ok := c.sources[name].(ownTarget); ok {
+			cpu, ok := own.TargetCPU()
+			was, had := c.prevOwn[name]
+			delete(c.prevOwn, name)
+			if ok {
+				c.prevOwn[name] = cpu
+			}
+			targetNs, targetKnown = float64(cpu-was), ok && had && !first
+		}
 		prev, seen := c.prev[name]
 		c.prev[name] = cur
 		if !seen || first || window <= 0 {
@@ -316,10 +352,14 @@ func (c *CostCollector) sample(now time.Time) (CaptureCost, []ProbeChange) {
 // budget counts a probe's windows over --overhead-budget and detaches it after
 // budgetWindows in a row. A window whose share is unknown breaks the run.
 func (c *CostCollector) budget(p ProbeCost, now time.Time) (ProbeChange, bool) {
-	if c.budgetPct <= 0 || c.detach == nil {
+	budget := c.budgetPct
+	if own, ok := c.budgets[p.Probe]; ok {
+		budget = own
+	}
+	if budget <= 0 || c.detach == nil {
 		return ProbeChange{}, false
 	}
-	if !p.TargetShareKnown || p.TargetSharePct <= c.budgetPct {
+	if !p.TargetShareKnown || p.TargetSharePct <= budget {
 		c.over[p.Probe] = 0
 		return ProbeChange{}, false
 	}
@@ -327,14 +367,18 @@ func (c *CostCollector) budget(p ProbeCost, now time.Time) (ProbeChange, bool) {
 	if c.over[p.Probe] < budgetWindows {
 		return ProbeChange{}, false
 	}
-	reason := fmt.Sprintf("detached by --overhead-budget %.4g%%: estimated at %.1f%% of the target's CPU for %d windows in a row",
-		c.budgetPct, p.TargetSharePct, budgetWindows)
-	if err := c.detach(p.Probe, reason); err != nil {
+	reason := fmt.Sprintf("--overhead-budget %.4g%%: estimated at %.1f%% of the target's CPU for %d windows in a row",
+		budget, p.TargetSharePct, budgetWindows)
+	st, err := c.detach(p.Probe, reason)
+	if err != nil {
 		return ProbeChange{}, false
 	}
-	delete(c.sources, p.Probe)
-	delete(c.prev, p.Probe)
-	return ProbeChange{Timestamp: now, Status: ProbeStatus{Name: p.Probe, State: ProbeDisabled, Detail: reason}}, true
+	c.over[p.Probe] = 0
+	if !st.State.Running() {
+		delete(c.sources, p.Probe)
+		delete(c.prev, p.Probe)
+	}
+	return ProbeChange{Timestamp: now, Status: st}, true
 }
 
 func (c *CostCollector) estimate(name string, prev, cur bpf.ProbeCostCounters, window time.Duration) ProbeCost {
@@ -342,14 +386,15 @@ func (c *CostCollector) estimate(name string, prev, cur bpf.ProbeCostCounters, w
 	if timed := cur.Timed - prev.Timed; timed > 0 {
 		c.programNs[name] = float64(cur.TimedNs-prev.TimedNs) / float64(timed)
 	}
+	trap := c.traps[isCheapTrap(c.sources[name])]
 	p := ProbeCost{
 		Probe:        name,
 		Entries:      entries,
 		Returns:      returns,
 		ProgramNs:    c.programNs[name],
-		TrapEntryNs:  c.trap.EntryNs,
-		TrapReturnNs: c.trap.ReturnNs,
-		Calibration:  c.calibration,
+		TrapEntryNs:  trap.cost.EntryNs,
+		TrapReturnNs: trap.cost.ReturnNs,
+		Calibration:  trap.basis,
 	}
 	ns := float64(entries+returns)*p.ProgramNs + float64(entries)*p.TrapEntryNs + float64(returns)*p.TrapReturnNs
 	p.EstimatePct = ns / float64(window) * 100

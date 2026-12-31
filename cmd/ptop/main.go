@@ -44,12 +44,13 @@ func main() {
 	tls := flag.Bool("tls", false, "Capture TLS payload metadata (direction/fd/byte count) via libssl uprobes — OFF by default (#55)")
 	tlsBytes := flag.Int("tls-bytes", 0, "Also capture up to N bytes of PLAINTEXT per TLS call (implies --tls; 0=metadata only, max 4096). Sensitive: may include credentials/PII")
 	tlsClassify := flag.Bool("tls-classify", false, "Count personal data and secrets in the target's TLS plaintext, by class and destination, never the text (#216). Not with --tls")
+	enableSpec := flag.String("enable", "", "Comma-separated subsystems to collect that are off by default: db (#213), the statements a PostgreSQL or MySQL server runs, by a template with no literal in it. With --pid on the server, or --cgroup")
 	disableSpec := flag.String("disable", "", "Comma-separated subsystems NOT to collect, e.g. --disable heap. Known: "+collector.KnownSubsystems())
 	debuginfod := flag.Bool("debuginfod", false, "Resolve symbols for STRIPPED modules from the debuginfod servers in $DEBUGINFOD_URLS, keyed by build-id. Network lookup is off unless asked for")
 	debuginfodURLs := flag.String("debuginfod-urls", "", "debuginfod servers to query, comma/space separated (implies --debuginfod; overrides $DEBUGINFOD_URLS)")
 	symbolCache := flag.String("symbol-cache", "", "Local symbol store, <dir>/<build-id>/debuginfo — read before any network and written after a fetch. Alone it resolves offline from an unpacked vendor bundle")
 	startupWindow := flag.Duration("startup-window", collector.StartupDefaultWindow, "With -- <command>: how long to follow its start for, if nobody connects to it and it does not exit first (at most 10m) (#243)")
-	overheadBudget := flag.Float64("overhead-budget", 0, "Detach the heap probe when its estimated cost stays above this % of the target's own CPU for three windows in a row, and say so on the stream (e.g. 5). 0 never detaches")
+	overheadBudget := flag.Float64("overhead-budget", 0, "Detach the heap probe, and what the db probe can do without and then all of it, when its estimated cost stays above this % of the target's own CPU for three windows in a row, and say so on the stream (e.g. 5). 0 never detaches. Not given, heap is not detached and db is at 10")
 	heapSample := flag.Uint64("heap-sample-bytes", bpf.GoAllocDefaultSampleBytes, "Go allocation lane: bytes allocated between recorded call-site samples. 0 records every allocation — exact per site, and a large multiple of the target's own CPU time")
 	cpuProfHz := flag.Int("cpu-sample-hz", bpf.CPUProfDefaultHz, "CPU attribution axis: stack samples per second per CPU. Names the functions the target runs in, beside the exact on-CPU nanoseconds")
 	pprofAddr := flag.String("pprof", "", "Dev: serve net/http/pprof on this addr (e.g. localhost:6060) for profiling ptop itself")
@@ -216,6 +217,21 @@ func main() {
 		}
 	}
 
+	// The statements a database server runs (#213): asked for by --enable, or by naming it as
+	// what a capture runs.
+	enableDB, err := collector.ParseEnable(*enableSpec)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: --enable: %v\n", err)
+		os.Exit(2)
+	}
+	enableDB = enableDB || (capture || command) && *probesSpec != "" && !disable[collector.SubsystemDB]
+	dbBudget := 0.0 // its own default
+	if given["overhead-budget"] {
+		if dbBudget = *overheadBudget; dbBudget == 0 {
+			dbBudget = -1 // never
+		}
+	}
+
 	// Off-ELF symbols (#119). Resolved here so a bad server URL is a startup
 	// error rather than a warning per stripped module, mid-capture.
 	symbolOpts, err := symbolOptions(*debuginfod, *debuginfodURLs, *symbolCache)
@@ -323,6 +339,9 @@ func main() {
 	for name := range disable {
 		notAsked[name] = true
 	}
+	if !enableDB {
+		notAsked[collector.SubsystemDB] = true
+	}
 	if !tlsEnabled && !*tlsClassify {
 		notAsked[collector.SubsystemTLS] = true
 	}
@@ -337,6 +356,7 @@ func main() {
 		NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap, TLSClassify: *tlsClassify,
 		Disable: disable, HeapSampleBytes: heapSampleBytes, Symbols: symbolOpts,
 		CPUProfHz: *cpuProfHz, OverheadBudgetPct: budget, StartupWindow: *startupWindow, DBPeers: dbPeers,
+		DB: enableDB, DBBudgetPct: dbBudget,
 	}
 
 	// Transport security of the event stream (#95) — distinct from --tls, which
@@ -404,7 +424,7 @@ func main() {
 
 		var tuiCfg *tui.Config
 		if *withTUI {
-			tuiCfg = &tui.Config{PID: *pid, FPS: *fps, NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap, TLSClassify: *tlsClassify, Disable: disable, HeapSampleBytes: heapSampleBytes, CPUProfHz: *cpuProfHz, Symbols: symbolOpts, OverheadBudgetPct: budget, DBPeers: dbPeers}
+			tuiCfg = &tui.Config{PID: *pid, FPS: *fps, NoEBPF: *noEBPF, TLS: tlsEnabled, TLSMaxBytes: tlsCap, TLSClassify: *tlsClassify, Disable: disable, HeapSampleBytes: heapSampleBytes, CPUProfHz: *cpuProfHz, Symbols: symbolOpts, OverheadBudgetPct: budget, DBPeers: dbPeers, DB: enableDB, DBBudgetPct: dbBudget}
 		}
 		runServe(*serveAddr, target, base, opts, tuiCfg)
 		return
@@ -424,6 +444,8 @@ func main() {
 		Symbols:           symbolOpts,
 		OverheadBudgetPct: budget,
 		DBPeers:           dbPeers,
+		DB:                enableDB,
+		DBBudgetPct:       dbBudget,
 	})
 }
 

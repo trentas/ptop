@@ -28,12 +28,14 @@ own. `ptop --caps` answers for the kernel it runs on.
 | waits | **unsupported** | active | active | active | active | active | active |
 | memory | active | active | active | active | active | active | active |
 | io | active | active | active | active | active | active | active |
-| network | **partial** | **partial** | **partial** | active | active | active | active |
+| network | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
 | dns | active | active | active | active | active | active | active |
 | resolver (libc) | active | active | active | active | active | active | active |
 | resolver (Go) | active | active | active | active | active | active | active |
+| cpudemand | **active (/proc)** | **active (/proc)** | **active (/proc)** | **active (/proc)** | **active (/proc)** | **active (/proc)** | **active (/proc)** |
 | drops | **unsupported** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
 | dbclient | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
+| db | **partial** | active | active | active | active | active | active |
 | tlsmeta | active | active | active | active | active | active | active |
 | tlsverify (OpenSSL) | active | active | active | active | active | active | active |
 | tlsverify (Go) | **unsupported** | active | active | active | active | active | active |
@@ -58,16 +60,22 @@ Notes:
   Kernels: 5.10
 - waits, active: every snapshot walks every task on the host: this kernel takes no process to iterate (6.1+); no socket list: unsupported: the socket list needs a kernel that links an iterator to one process (6.1+)
   Kernels: 5.15
-- network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)
+- network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; no socket windows: they need a kernel that links an iterator to one process (6.1+); a connection's notsent_bytes is what a send found before it, not what it left
   Kernels: 5.10, 5.15
-- network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)
+- network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send found before it, not what it left
   Kernels: 6.1
+- network, partial: packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send left behind it, its own bytes included
+  Kernels: 6.6, 6.12, 6.18, 7.4
+- cpudemand, active (/proc): runnable threads not counted: load the cgroup iterator (Linux 6.1+): program cgroup_runnable: attach Tracing/TraceIter: cgroup iterator not supported
+  Kernels: 5.10, 5.15
 - drops, unsupported: needs a kernel that gives a reason for each packet it drops: Linux 5.17 or later
   Kernels: 5.10
 - drops, partial: what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
   Kernels: 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
 - dbclient, partial: a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
   Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
+- db, partial: what the statements wait on is not seen: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
+  Kernels: 5.10
 - tlsverify (Go), unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
   Kernels: 5.10
 - tls, active: --tls-classify: counts by class and destination, never the text
@@ -92,12 +100,14 @@ Notes:
 | waits | **unsupported** | active | active | active | active | active | active |
 | memory | active | active | active | active | active | active | active |
 | io | active | active | active | active | active | active | active |
-| network | **partial** | **partial** | **partial** | active | active | active | active |
+| network | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
 | dns | active | active | active | active | active | active | active |
 | resolver (libc) | active | active | active | active | active | active | active |
 | resolver (Go) | active | active | active | active | active | active | active |
+| cpudemand | **active (/proc)** | **active (/proc)** | **active (/proc)** | **active (/proc)** | **active (/proc)** | **active (/proc)** | **active (/proc)** |
 | drops | **unsupported** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
 | dbclient | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** | **partial** |
+| db | **partial** | active | active | active | active | active | active |
 | tlsmeta | active | active | active | active | active | active | active |
 | tlsverify (OpenSSL) | active | active | active | active | active | active | active |
 | tlsverify (Go) | **unsupported** | active | active | active | active | active | active |
@@ -124,16 +134,22 @@ Notes:
   Kernels: 5.15
 - io, active: no iowait: this kernel has no delay accounting: kernel.task_delayacct does not exist (built without CONFIG_TASK_DELAY_ACCT)
   Kernels: 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
-- network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); no socket windows: they need a kernel that links an iterator to one process (6.1+)
+- network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; no socket windows: they need a kernel that links an iterator to one process (6.1+); a connection's notsent_bytes is what a send found before it, not what it left
   Kernels: 5.10, 5.15
-- network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0)
+- network, partial: this kernel predates the sock_{send,recv}_length tracepoints (6.4), so bytes are counted at kprobes on tcp_sendmsg and tcp_cleanup_rbuf; a call site inlined into its caller never reaches one, and no host without the kernel's DWARF can rule that out (one 7.2 build inlined tcp_cleanup_rbuf into tcp_recvmsg, and every connection read rx 0); packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send found before it, not what it left
   Kernels: 6.1
+- network, partial: packets a full accept queue drops are counted at kprobes on tcp_conn_request, tcp_v4_syn_recv_sock, tcp_v6_syn_recv_sock; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; connects to a port nobody listens on are counted at kprobes on tcp_v4_send_reset, tcp_v6_send_reset; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out; a connection's notsent_bytes is what a send left behind it, its own bytes included
+  Kernels: 6.6, 6.12, 6.18, 7.4
+- cpudemand, active (/proc): runnable threads not counted: load the cgroup iterator (Linux 6.1+): program cgroup_runnable: attach Tracing/TraceIter: cgroup iterator not supported
+  Kernels: 5.10, 5.15
 - drops, unsupported: needs a kernel that gives a reason for each packet it drops: Linux 5.17 or later
   Kernels: 5.10
 - drops, partial: security_sock_graft not attached (no prototype in the kernel's BTF, so the arguments the program reads cannot be checked (pahole leaves out a function whose parameters the compiler changed)), so the packets of the connections it accepts are not known to be its; what is the target's is learned at kprobes on tcp_connect, security_sock_graft, inet_csk_listen_start and udp_lib_get_port; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
   Kernels: 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
 - dbclient, partial: a request is timed from a kprobe on tcp_sendmsg; a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
   Kernels: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18, 7.4
+- db, partial: what the statements wait on is not seen: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
+  Kernels: 5.10
 - tlsverify (Go), unsupported: needs Linux 5.15 or later: this kernel has no bpf_task_pt_regs, which reads a thread's registers in the kernel
   Kernels: 5.10
 - tls, active: --tls-classify: counts by class and destination, never the text

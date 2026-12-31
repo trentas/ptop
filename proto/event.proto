@@ -192,6 +192,8 @@ message Event {
     TlsHandshakes tls_handshakes = 49; // #215 — how the target negotiated TLS, by peer and by what was agreed, cumulative, every second; never a byte of a record
     PacketDrops packet_drops = 51; // #232 — the target's packets that the kernel threw away, and why, cumulative, every second
     DbClients db_clients = 52; // #230 — the databases the target is a client of, and how long each takes to answer, cumulative, every second; never a byte of a query
+    DbStatements db_statements = 54; // #213 — the statements the target, a database server, runs, by template, cumulative, every second; never a literal of one
+    CpuDemand cpu_demand = 53; // #223 — the CPU the target's cgroup used in each enforcement period, cumulative, every second
     TlsVerification tls_verification = 50; // #215 — whether its TLS clients verify the certificate, cumulative, every second
   }
 }
@@ -592,6 +594,26 @@ message NetConn {
   // The times need the kernel's tick, which ptop measures; each is ABSENT
   // until it is known.
   optional double rwnd_limited_ms = 19;
+
+  // What the connection had written and not sent at the target's last send on
+  // it, or at a retransmit since (#249): what a small request waits behind when
+  // a large one was written before it. ABSENT before the target's first send
+  // since the attach, and on a lane with no such reading.
+  //
+  // unsent_bytes is the same count at the reading, every 500ms, which a burst
+  // comes and goes between; this one is of the send, and is read in cgroup mode
+  // and before 6.1 too. notsent_bytes is what the send LEFT behind it, its own
+  // bytes included, where the bytes come from sock:sock_send_length (6.4+), and
+  // what it FOUND before it at the kprobe on tcp_sendmsg. The probe's detail
+  // says which.
+  //
+  // wmem_queued_bytes: the memory of everything queued to send, what is not
+  // acknowledged included, with the kernel's own overhead (sk_wmem_queued).
+  // notsent_age_ms: how long before the reading both were read. A target that
+  // stopped writing leaves its last value, and this grows.
+  optional uint64 notsent_bytes = 22;
+  optional uint64 wmem_queued_bytes = 23;
+  optional double notsent_age_ms = 24;
 }
 
 // ConnOrigin is who opened a connection: the target, with connect(), or the
@@ -691,6 +713,48 @@ message NetThroughputSample {
   // CONFIG_HZ is in no file every kernel has. ABSENT until measured.
   // PeerHealth.rwnd_limited_ticks is in these ticks (#229).
   optional double tick_ns = 13;
+  // What never reached accept on a port the kernel had no room for (past 256),
+  // cumulative (#236): AcceptPort's queue_full_* and late are short by that many.
+  uint64 inbound_lost = 14;
+  // The connects to a port nobody listened on (#236). ABSENT when not measured:
+  // the /proc lane, a kernel the hooks did not attach to, or a cgroup that has
+  // neither connected nor listened yet, whose network namespace is not known.
+  NoListener no_listener = 15;
+}
+
+// NoListener is the connects the kernel refused because nobody listened on the
+// port, cumulative since the attach (#236). No socket exists for one, so nothing
+// says it was meant for the target. These are the ones that came to the network
+// namespace the target is in: a container's own, or, for a process on the
+// machine's network, the whole machine's. NoListenerPort.target_listened says
+// which ports were the target's. A connect that a firewall rejects never gets
+// there, and UDP is not counted.
+message NoListener {
+  // Every one, exact, those of a port with no row (unkept: past 1,024) included.
+  uint64 total = 1;
+  uint64 unkept = 2;
+  repeated NoListenerPort ports = 3;
+}
+
+// RefusedClient is where the client of a refused connect is, by its address.
+enum RefusedClient {
+  REFUSED_CLIENT_UNSPECIFIED = 0; // not known: the machine's addresses were not read
+  // One of the machine's own addresses, where the kubelet's probes come from. A
+  // connection the machine masquerades has it too, wherever it began.
+  REFUSED_CLIENT_HOST = 1;
+  // The target's own network namespace, where that is not the machine's.
+  REFUSED_CLIENT_ITSELF = 2;
+  REFUSED_CLIENT_OTHER = 3; // anywhere else, a container of the same machine included
+}
+
+// NoListenerPort is the refused connects to one port, from one place.
+message NoListenerPort {
+  uint32 port = 1;
+  RefusedClient client = 2;
+  // The target had listened on this port since the attach, or as it began: it
+  // closed since, or listens at another address.
+  bool target_listened = 3;
+  uint64 count = 4;
 }
 
 // PeerHealth is one peer's connections, cumulative since the attach (#229),
@@ -746,12 +810,30 @@ message PeerHealth {
   uint32 total_names = 16;
 }
 
-// AcceptPort is how many connections the target accepted on one local port,
-// cumulative since the attach (#229). Counted when the program learns a
-// socket was accepted, which is when the target first touches it.
+// AcceptPort is what came to one local port of the target's, cumulative since the
+// attach.
 message AcceptPort {
   uint32 port = 1;
+  // The connections the target accepted (#229), counted when the program learns
+  // a socket was accepted, which is when the target first touches it.
   uint64 accepted = 2;
+  // What it never got to accept (#236). Each is ABSENT when it was not measured.
+  //
+  // The packets the kernel dropped because the listener's accept queue was full:
+  // SYNs, whose clients retry them, and the last ACKs of handshakes, whose clients
+  // take themselves for connected and hear nothing. Packets, not clients: each
+  // retry is one more.
+  optional uint64 queue_full_syn = 3;
+  optional uint64 queue_full_ack = 4;
+  // The handshakes that were not over when the kernel repeated its SYN-ACK, about
+  // a second in, each counted once however long it lasts. late_answered: the
+  // client's ACK had come by then, and the queue was full or the listener waits
+  // for the first bytes (TCP_DEFER_ACCEPT). late_completed: it completed after
+  // all. late less late_completed is the ones that did not, given up or still
+  // waited for: the kernel tells nobody when it gives one up.
+  optional uint64 late = 5;
+  optional uint64 late_answered = 6;
+  optional uint64 late_completed = 7;
 }
 
 // PeerIdleHistogram is how long connections to one peer had been quiet before
@@ -1741,6 +1823,91 @@ message CpuThrottling {
   uint64 nr_periods = 1; // enforcement periods elapsed with runnable tasks
   uint64 nr_throttled = 2; // periods in which the quota ran out
   uint64 throttled_usec = 3; // time the cgroup spent throttled
+}
+
+// CpuDemand is the CPU a cgroup used in each enforcement period (#223). A quota is
+// enforced period by period, so whether another limit would throttle is in the periods,
+// and in no average. Read from cpu.stat at the end of each period: nothing runs in the
+// target. Cumulative within an epoch: take the difference of two readings of one epoch.
+// Category CPU. The report has the count of periods, and no verdict on whether they are
+// enough.
+message CpuDemand {
+  // The level measured: of the target's own cgroup and those above it, the one with the
+  // tightest quota, or its own when none has one. levels_up is how far above the target's
+  // own. What is measured is the cgroup's, its other processes included.
+  string cgroup = 1;
+  uint32 levels_up = 2;
+  // ptop runs in a cgroup namespace: a level above its root can have a quota that ptop
+  // cannot read.
+  bool ancestors_hidden = 3;
+  // Moves when the level or a limit on the target's path changes. Every count then
+  // begins at zero: periods under two limits are not one distribution.
+  uint32 epoch = 4;
+
+  uint64 period_usec = 5;
+  CpuPeriodSource period_source = 6;
+  // The quota in cores: ABSENT without one. burst_cores is what cpu.max.burst lets a
+  // period use past it, absent when 0.
+  optional double quota_cores = 7;
+  optional double burst_cores = 8;
+  // Each period counted is one of the kernel's own. False without a quota, where the
+  // kernel has none, and with one before its first activity, whose periods used nothing.
+  bool aligned = 9;
+
+  // periods: those in buckets. censored: those in which a quota held the cgroup back. What
+  // it used is then the quota and not what it wanted, so its demand is AT LEAST that, and
+  // they are in no bucket. censored_elsewhere is the part of them that a quota at another
+  // level held back, and not this one's. missed: passed with no reading on time at each
+  // end.
+  uint64 periods = 10;
+  uint64 censored = 11;
+  uint64 censored_elsewhere = 12;
+  uint64 missed = 13;
+  // The periods by the cores used in one: its CPU time over its length. In order.
+  repeated CpuDemandBucket buckets = 14;
+  // The most cores in one of them. In the report it is of the epoch, which can have begun
+  // before the window.
+  double peak_cores = 15;
+  // The CPU used in periods and censored together.
+  uint64 usage_usec = 16;
+
+  // How many threads were runnable at once. ABSENT when they are not counted, and
+  // runnable_unavailable then says why.
+  RunnableThreads runnable = 17;
+  string runnable_unavailable = 18;
+}
+
+// CpuPeriodSource is where a CpuDemand's period is from.
+enum CpuPeriodSource {
+  CPU_PERIOD_SOURCE_UNSPECIFIED = 0;
+  // The quota's, in cpu.max.
+  CPU_PERIOD_SOURCE_CPU_MAX = 1;
+  // There is no quota: the kernel's default, 100ms, and at no phase of the kernel's.
+  CPU_PERIOD_SOURCE_ASSUMED = 2;
+}
+
+// CpuDemandBucket counts the periods that used more than the bucket before it, and at
+// most le_cores. Empty buckets are left out: the bounds are 2^(i/16)/64, so a period is
+// within 4.5% of its bucket's bound, and the first holds everything up to 1/64 of a core.
+message CpuDemandBucket {
+  double le_cores = 1;
+  uint64 count = 2;
+}
+
+// RunnableThreads is the cgroup's threads that run or wait for a CPU, counted at moments a
+// random 5 to 15ms apart: the kernel's fair scheduler's own count. The highest is a lower
+// bound on the peak. held: readings while a quota held the cgroup back, in no bucket.
+message RunnableThreads {
+  uint64 readings = 1;
+  uint64 held = 2;
+  repeated RunnableBucket buckets = 3;
+}
+
+// RunnableBucket counts the readings of more threads than the bucket before it, and at
+// most le_threads: exact up to 64, and 16 bounds a doubling past it.
+message RunnableBucket {
+  uint32 le_threads = 1;
+  uint64 count = 2;
 }
 
 // CgroupPressure is the target cgroup's pressure stall information (PSI). A
@@ -2965,6 +3132,80 @@ message DbClients {
   uint64 omitted_exchanges = 3; // of the servers not listed
   uint64 lost_connections = 4; // there was no room for them: in no count
   uint64 skipped_runs = 5; // of the probe's programs, by the kernel
+}
+
+// DbStatements is the statements the target ran, a database server itself, by template,
+// cumulative since the attach (#213). --enable db. No literal of a statement is in it: what
+// ptop cannot tell from one is a "?" too.
+message DbStatements {
+  string engine = 1; // "postgresql", "mysql"
+  string version = 2; // "17.12", "8.0.44"
+  // The target is a PostgreSQL postmaster, and the statements are of its children: the
+  // capture's other axes are the postmaster's own.
+  bool child_processes = 3;
+  // What the statements wait on is no longer seen, by the overhead budget. Those before
+  // have it, and DbStatementWaits.calls says how many they are.
+  bool waits_off = 4;
+  repeated DbStatement statements = 5; // the most time first
+  uint32 total_statements = 6; // templates
+  uint64 omitted_calls = 7; // of the templates not listed
+  uint64 omitted_ns = 8;
+  // In no count above: statements of a template past the 5000 that ptop keeps; and those
+  // whose text was not seen, a MySQL statement prepared before the capture or a lost record.
+  uint64 overflow_calls = 9;
+  uint64 unnamed_calls = 10;
+  uint64 unnamed_ns = 11;
+  // Prepared or bound and not run by then, or refused before they ran.
+  uint64 not_run = 12;
+  // Their process or thread ended in the middle of them.
+  uint64 unfinished = 13;
+  uint64 ring_lost = 14; // records: each is a statement with no text, or in no count
+  uint64 threads_full = 15; // statements of a thread there was no room for
+  uint64 skipped_runs = 16; // of the probe's programs, by the kernel
+}
+
+// DbStatement is one template. A call is one run of a client's query message, whatever
+// number of statements it has, or one execution of a prepared one. Its time is from the
+// message to the end of the answer, with a commit that ends with it, and without the time
+// the server then waited for the client to send.
+message DbStatement {
+  string fingerprint = 1; // 16 hex digits, of the whole template: the same in every capture
+  string template = 2; // 512 bytes at most; " …" at its end: it goes on
+  // The statement was over 4096 bytes, or its literals could be read in two ways: the
+  // fingerprint is of its start.
+  bool text_cut = 3;
+  uint64 calls = 4;
+  uint64 sum_ns = 5;
+  uint64 max_ns = 6;
+  // 32 buckets: i counts [2^i, 2^(i+1)) µs, 0 those under 1 too, and the last all above.
+  repeated uint64 latency = 7;
+  DbStatementWaits waits = 8; // absent: no call's were seen
+}
+
+// DbStatementWaits is what the calls waited on. The rest of sum_ns is on the CPU. The
+// work of a parallel query's workers is in none of it.
+message DbStatementWaits {
+  uint64 calls = 1; // of DbStatement.calls, those it is of
+  uint64 sum_ns = 2; // their time
+  uint64 runq_ns = 3; // preempted: another ran in their place
+  repeated DbStatementWait waits = 4; // the most time first
+  uint64 unclassed_waits = 5; // of a call's ninth kind and after: their time reads as CPU
+}
+
+// DbWaitSource is whose word a wait's name is.
+enum DbWaitSource {
+  DB_WAIT_SOURCE_UNSPECIFIED = 0;
+  // The server's: PostgreSQL's class of wait event, as pg_stat_activity has it, and
+  // "ClientWrite".
+  DB_WAIT_SOURCE_SERVER = 1;
+  DB_WAIT_SOURCE_KERNEL = 2; // the system call it slept in, by OffCpuReason's names
+}
+
+message DbStatementWait {
+  string name = 1; // "Lock", "LWLock", "IO"; "lock", "disk"
+  DbWaitSource source = 2;
+  uint64 count = 3;
+  uint64 ns = 4; // until the thread ran again
 }
 
 // DbDetectedBy is what told that a server is a database, the surest first.

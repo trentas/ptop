@@ -37,8 +37,10 @@ const netPayload = 32 << 10
 func runPeer(spec string) {
 	runNetErrorPeer(spec)   // the neterrors case's peers (#210)
 	runConnFailPeer(spec)   // the connfail case's (#236)
+	runInboundPeer(spec)    // the netinbound case's (#236)
 	runPeerHealthPeer(spec) // the peerhealth case's (#229)
 	runZeroWindowPeer(spec) // the zerowindow case's (#229)
+	runDemandPeer(spec)     // the cpudemand case's (#223)
 	runDBPeer(spec)         // the dbclient case's (#230)
 	runDialer(spec)         // the resolver case's Go program (#217)
 	switch {

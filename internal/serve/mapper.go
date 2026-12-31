@@ -97,6 +97,10 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 				conns[i].SrttMs = proto.Float64(c.SRTTMs)
 			}
 			netWindowsPB(conns[i], c.NetWindows)
+			if b := c.SendBacklog; b.BacklogRead {
+				conns[i].NotsentBytes, conns[i].WmemQueuedBytes = proto.Uint64(b.NotSentBytes), proto.Uint64(b.WmemQueuedBytes)
+				conns[i].NotsentAgeMs = proto.Float64(b.BacklogAgeMs)
+			}
 			if c.RTTMeasured {
 				conns[i].LatencyMs = proto.Float64(c.LatencyMs)
 			}
@@ -127,6 +131,8 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 			AcceptPorts:        acceptPortsPB(x.AcceptPorts),
 			PeerHealthLost:     x.PeerHealthLost,
 			AcceptPortsLost:    x.AcceptPortsLost,
+			InboundLost:        x.InboundLost,
+			NoListener:         noListenerPB(x.NoListener),
 		}}
 		if x.TickNs > 0 {
 			ev.GetNetThroughput().TickNs = proto.Float64(x.TickNs)
@@ -342,10 +348,19 @@ func toEvent(pid int, buildID string, v interface{}) *pb.Event {
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
 		ev.Payload = &pb.Event_TlsVerification{TlsVerification: toTLSVerification(x)}
+	case collector.CPUDemand:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_CPU
+		ev.Payload = &pb.Event_CpuDemand{CpuDemand: toCPUDemand(x)}
+
 	case collector.PacketDrops:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
 		ev.Payload = &pb.Event_PacketDrops{PacketDrops: toPacketDrops(x)}
+	case collector.DBStatements:
+		ev.TsUnixNano = tsNano(x.Timestamp)
+		ev.Category = pb.Category_CATEGORY_NETWORK
+		ev.Payload = &pb.Event_DbStatements{DbStatements: toDBStatements(x)}
 	case collector.DBClients:
 		ev.TsUnixNano = tsNano(x.Timestamp)
 		ev.Category = pb.Category_CATEGORY_NETWORK
@@ -682,6 +697,34 @@ func toTLSVerification(x collector.TLSVerification) *pb.TlsVerification {
 	return out
 }
 
+func toCPUDemand(x collector.CPUDemand) *pb.CpuDemand {
+	out := &pb.CpuDemand{
+		Cgroup: x.Cgroup, LevelsUp: uint32(x.LevelsUp), AncestorsHidden: x.AncestorsHidden, Epoch: x.Epoch,
+		PeriodUsec: uint64(x.Period.Microseconds()), PeriodSource: pb.CpuPeriodSource_CPU_PERIOD_SOURCE_CPU_MAX,
+		Aligned: x.Aligned, Periods: x.Periods, Censored: x.Censored, CensoredElsewhere: x.CensoredElsewhere, Missed: x.Missed,
+		PeakCores: x.PeakCores, UsageUsec: x.UsageUsec, RunnableUnavailable: x.RunnableOff,
+	}
+	if x.PeriodAssumed {
+		out.PeriodSource = pb.CpuPeriodSource_CPU_PERIOD_SOURCE_ASSUMED
+	}
+	if x.QuotaCores > 0 {
+		out.QuotaCores = &x.QuotaCores
+	}
+	if x.BurstCores > 0 {
+		out.BurstCores = &x.BurstCores
+	}
+	for _, b := range x.Buckets {
+		out.Buckets = append(out.Buckets, &pb.CpuDemandBucket{LeCores: b.LeCores, Count: b.Count})
+	}
+	if r := x.Runnable; r != nil {
+		out.Runnable = &pb.RunnableThreads{Readings: r.Readings, Held: r.Held}
+		for _, b := range r.Buckets {
+			out.Runnable.Buckets = append(out.Runnable.Buckets, &pb.RunnableBucket{LeThreads: b.LeThreads, Count: b.Count})
+		}
+	}
+	return out
+}
+
 func toPacketDrops(x collector.PacketDrops) *pb.PacketDrops {
 	out := &pb.PacketDrops{Lost: x.Lost, FreedLost: x.FreedLost, LeftOut: x.LeftOut, FreedLeftOut: x.FreedLeftOut,
 		UntrackedSockets: x.UntrackedSockets, SkippedRuns: x.SkippedRuns}
@@ -699,6 +742,27 @@ func toPacketDrops(x collector.PacketDrops) *pb.PacketDrops {
 				Count: p.Count, Estimated: inPart(p.Count, p.Estimated)})
 		}
 		out.Rows = append(out.Rows, row)
+	}
+	return out
+}
+
+func toDBStatements(x collector.DBStatements) *pb.DbStatements {
+	out := &pb.DbStatements{Engine: x.Engine, Version: x.Version, ChildProcesses: x.Children, WaitsOff: x.WaitsOff, TotalStatements: uint32(x.Total),
+		OmittedCalls: x.OmittedCalls, OmittedNs: x.OmittedNs, OverflowCalls: x.OverflowCalls, UnnamedCalls: x.UnnamedCalls, UnnamedNs: x.UnnamedNs,
+		NotRun: x.NotRun, Unfinished: x.Unfinished, RingLost: x.RingLost, ThreadsFull: x.ThreadsFull, SkippedRuns: x.SkippedRuns}
+	for _, s := range x.Statements {
+		p := &pb.DbStatement{Fingerprint: s.Fingerprint, Template: s.Template, TextCut: s.Cut, Calls: s.Calls, SumNs: s.SumNs, MaxNs: s.MaxNs, Latency: s.Latency[:]}
+		if s.WaitsKnown > 0 {
+			p.Waits = &pb.DbStatementWaits{Calls: s.WaitsKnown, SumNs: s.WaitsSumNs, RunqNs: s.RunqNs, UnclassedWaits: s.WaitsLost}
+			for _, w := range s.Waits {
+				by := pb.DbWaitSource_DB_WAIT_SOURCE_KERNEL
+				if w.ByServer {
+					by = pb.DbWaitSource_DB_WAIT_SOURCE_SERVER
+				}
+				p.Waits.Waits = append(p.Waits.Waits, &pb.DbStatementWait{Name: w.Name, Source: by, Count: w.Count, Ns: w.Ns})
+			}
+		}
+		out.Statements = append(out.Statements, p)
 	}
 	return out
 }
@@ -1176,7 +1240,28 @@ func acceptPortsPB(in []collector.AcceptPort) []*pb.AcceptPort {
 	}
 	out := make([]*pb.AcceptPort, 0, len(in))
 	for _, a := range in {
-		out = append(out, &pb.AcceptPort{Port: uint32(a.Port), Accepted: a.Accepted})
+		out = append(out, &pb.AcceptPort{Port: uint32(a.Port), Accepted: a.Accepted,
+			QueueFullSyn: a.QueueFullSYN, QueueFullAck: a.QueueFullACK,
+			Late: a.Late, LateAnswered: a.LateAnswered, LateCompleted: a.LateCompleted})
+	}
+	return out
+}
+
+var refusedClients = map[string]pb.RefusedClient{
+	collector.ClientHost:   pb.RefusedClient_REFUSED_CLIENT_HOST,
+	collector.ClientItself: pb.RefusedClient_REFUSED_CLIENT_ITSELF,
+	collector.ClientOther:  pb.RefusedClient_REFUSED_CLIENT_OTHER,
+}
+
+// noListenerPB maps the connects nobody listened for (#236) onto the wire.
+func noListenerPB(in *collector.NoListener) *pb.NoListener {
+	if in == nil {
+		return nil
+	}
+	out := &pb.NoListener{Total: in.Total, Unkept: in.Unkept}
+	for _, p := range in.Ports {
+		out.Ports = append(out.Ports, &pb.NoListenerPort{Port: uint32(p.Port), Client: refusedClients[p.Client],
+			TargetListened: p.TargetListened, Count: p.Count})
 	}
 	return out
 }

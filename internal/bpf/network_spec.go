@@ -6,6 +6,18 @@ import (
 	"github.com/cilium/ebpf/btf"
 )
 
+// The two ways the tracer can count bytes.
+const (
+	// NetByteLaneTracepoint is sock:sock_{send,recv}_length (6.4+): the exact
+	// count sock_{send,recv}msg returned, at a point the compiler cannot remove.
+	NetByteLaneTracepoint = "sock_send_length/sock_recv_length tracepoints"
+	// NetByteLaneKprobe is the lane for older kernels: kprobes on tcp_sendmsg
+	// (the requested size) and tcp_cleanup_rbuf. The second one is an inlining
+	// candidate — on a 7.2 kernel its call inside tcp_recvmsg was inlined and
+	// the kprobe never saw a received byte.
+	NetByteLaneKprobe = "tcp_sendmsg/tcp_cleanup_rbuf kprobes"
+)
+
 // Who opened a connection, as the network program records it (#195).
 // Build-tag-free: the collector converts the tracer's rows in both builds.
 
@@ -147,11 +159,28 @@ func (s NetSock) RwndRaw() uint32 {
 	return r
 }
 
-// NetAcceptPort is how many connections the target accepted on one local
-// port, cumulative since the attach (#229).
+// NetAcceptPort is what came to one of the target's local ports, cumulative
+// since the attach: the connections it accepted (#229), and what never reached
+// accept (#236): the packets a full accept queue dropped, SYNs and last ACKs,
+// and the handshakes whose SYN-ACK was repeated, those whose client's ACK had
+// come by then, and those that completed after. NetTracer.SeesFullQueue and
+// SeesLate say which of them are measured.
 type NetAcceptPort struct {
 	Port     uint16
 	Accepted uint64
+
+	FullSYN, FullACK                  uint64
+	Late, LateAnswered, LateCompleted uint64
+}
+
+// NetNoListener is the connects to one port nobody listened on, in the network
+// namespaces the target is in, cumulative since the attach (#236). Listened: the
+// target had listened on it since then.
+type NetNoListener struct {
+	Port     uint16
+	Client   NodeClient
+	Listened bool
+	Count    uint64
 }
 
 // NetListenEndpoint is a listening endpoint as /proc/<pid>/net/tcp{,6} shows

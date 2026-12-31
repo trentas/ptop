@@ -22,13 +22,18 @@ kprobe     early_drop                  node       used   refused: nf_conntrack i
 kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_conn_request            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -68,12 +73,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -139,13 +146,18 @@ kprobe     early_drop                  node       used   refused: nf_conntrack i
 kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_conn_request            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -185,12 +197,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -256,13 +270,18 @@ kprobe     early_drop                  node       used   refused: nf_conntrack i
 kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_conn_request            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -302,12 +321,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -373,13 +394,18 @@ kprobe     early_drop                  node       used   refused: nf_conntrack i
 kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_conn_request            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -419,12 +445,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -490,13 +518,18 @@ kprobe     early_drop                  node       used   refused: nf_conntrack i
 kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_conn_request            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -536,12 +569,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -607,13 +642,18 @@ kprobe     early_drop                  node       used   refused: nf_conntrack i
 kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_conn_request            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -653,12 +693,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -724,13 +766,18 @@ kprobe     early_drop                  node       used   refused: nf_conntrack i
 kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_conn_request            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -770,12 +817,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole
@@ -841,13 +890,18 @@ kprobe     early_drop                  node       used   refused: nf_conntrack i
 kprobe     inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     security_sock_graft         drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_cleanup_rbuf            network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_conn_request            network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_conn_request            node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_connect                 drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 dbclient   used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_sendmsg                 network    unused partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v4_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v4_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_send_reset           network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_send_reset           node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
+kprobe     tcp_v6_syn_recv_sock        network    used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     tcp_v6_syn_recv_sock        node       used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kprobe     udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 kretprobe  inet_csk_listen_start       drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
@@ -887,12 +941,14 @@ tracepoint raw_syscalls:sys_exit       tlsmeta    used   whole
 tracepoint sched:sched_process_exec    lifecycle  used   whole
 tracepoint sched:sched_process_exec    node       used   whole
 tracepoint sched:sched_process_exec    startup    used   whole
+tracepoint sched:sched_process_exit    db         used   whole
 tracepoint sched:sched_process_exit    lifecycle  used   whole
 tracepoint sched:sched_process_exit    node       used   whole
 tracepoint sched:sched_process_exit    startup    used   whole
 tracepoint sched:sched_process_fork    lifecycle  used   whole, relocated (CO-RE)
 tracepoint sched:sched_process_fork    startup    used   whole, relocated (CO-RE)
 tracepoint sched:sched_switch          cpu        used   whole
+tracepoint sched:sched_switch          db         used   whole
 tracepoint sched:sched_switch          offcpu     used   whole
 tracepoint sched:sched_switch          startup    used   whole
 tracepoint sched:sched_switch          threads    used   whole

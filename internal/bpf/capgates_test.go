@@ -63,7 +63,7 @@ func TestOutlookFullSetRunsEverything(t *testing.T) {
 func TestOutlookReadmeSetcapDropsTheVersionStampedCollectors(t *testing.T) {
 	got := blockedCollectors(readmeSetcap(), true)
 	sort.Strings(got)
-	want := []string{"dbclient", "drops", "gopause", "heap", "jvmpause", "network", "node", "resolver", "tls", "tlsverify"}
+	want := []string{"db", "dbclient", "drops", "gopause", "heap", "jvmpause", "network", "node", "resolver", "tls", "tlsverify"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
@@ -93,7 +93,7 @@ func TestOutlookSysAdminAloneRecoversNothing(t *testing.T) {
 	s.HasSysAdmin = true
 	got := blockedCollectors(s, true)
 	sort.Strings(got)
-	if want := "dbclient,drops,gopause,heap,jvmpause,network,node,resolver,tls,tlsverify"; strings.Join(got, ",") != want {
+	if want := "db,dbclient,drops,gopause,heap,jvmpause,network,node,resolver,tls,tlsverify"; strings.Join(got, ",") != want {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
 }
@@ -105,7 +105,7 @@ func TestOutlookDACAloneLeavesJustTheUprobePMU(t *testing.T) {
 	s.HasDACReadSearch, s.ProcSelfMemReadable = true, true
 	got := blockedCollectors(s, true)
 	sort.Strings(got)
-	if want := "gopause,heap,jvmpause,resolver,tls,tlsverify"; strings.Join(got, ",") != want {
+	if want := "db,gopause,heap,jvmpause,resolver,tls,tlsverify"; strings.Join(got, ",") != want {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
 	m := outlookFor(t, s)
@@ -148,14 +148,14 @@ func TestOutlookUprobeMultiRefusedKeepsSysAdmin(t *testing.T) {
 	s.HasSysAdmin = false
 	s.UprobeMultiErr = "bpf_link_uprobe_multi not supported (requires >= v6.6)"
 	got := blockedCollectors(s, true)
-	if want := "gopause,heap,jvmpause,resolver,tls,tlsverify"; strings.Join(got, ",") != want {
+	if want := "db,gopause,heap,jvmpause,resolver,tls,tlsverify"; strings.Join(got, ",") != want {
 		t.Fatalf("blocked = %v, want %v", got, want)
 	}
 	if b := outlookFor(t, s)["heap"].Blocker; !strings.Contains(b, "CAP_SYS_ADMIN") || !strings.Contains(b, s.UprobeMultiErr) {
 		t.Errorf("heap's blocker should name CAP_SYS_ADMIN and why the link did not attach: %q", b)
 	}
 	for _, g := range s.Gates() {
-		if g.Cap == "CAP_SYS_ADMIN" && strings.Join(g.Subsystems, ",") != "gopause,heap,jvmpause,resolver,tls,tlsverify" {
+		if g.Cap == "CAP_SYS_ADMIN" && strings.Join(g.Subsystems, ",") != "db,gopause,heap,jvmpause,resolver,tls,tlsverify" {
 			t.Errorf("CAP_SYS_ADMIN gates %v, want every uprobe probe", g.Subsystems)
 		}
 	}
@@ -285,7 +285,7 @@ func TestStartupAdvisorySkipsWhatWasNotAskedFor(t *testing.T) {
 
 	// With every uprobe lane switched off, CAP_SYS_ADMIN gates nothing anyone
 	// wanted and drops out of the message entirely.
-	adv = startupAdvisory(readmeSetcap(), true, map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true, "resolver": true, "tlsverify": true})
+	adv = startupAdvisory(readmeSetcap(), true, map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true, "resolver": true, "tlsverify": true, "db": true})
 	if strings.Contains(adv, "CAP_SYS_ADMIN") {
 		t.Errorf("CAP_SYS_ADMIN no longer gates anything requested:\n%s", adv)
 	}
@@ -294,7 +294,7 @@ func TestStartupAdvisorySkipsWhatWasNotAskedFor(t *testing.T) {
 	}
 
 	adv = startupAdvisory(readmeSetcap(), true,
-		map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true, "resolver": true, "tlsverify": true, "network": true, "drops": true, "dbclient": true, "node": true})
+		map[string]bool{"tls": true, "heap": true, "gopause": true, "jvmpause": true, "resolver": true, "tlsverify": true, "network": true, "drops": true, "dbclient": true, "db": true, "node": true})
 	if adv != "" {
 		t.Errorf("nothing requested is blocked; advisory should be empty:\n%s", adv)
 	}
@@ -382,8 +382,8 @@ var secRE = regexp.MustCompile(`SEC\("(kprobe|kretprobe|uprobe|uretprobe|tracepo
 // programToCollector maps a BPF object to the subsystem name --disable uses.
 // Two objects feed heap: the libc allocator lane and the Go one.
 var programToCollector = map[string]string{
-	"cpu.bpf.c": "cpu", "cpuprof.bpf.c": "cpuprof",
-	"threads.bpf.c": "threads", "offcpu.bpf.c": "offcpu", "dns.bpf.c": "dns", "drops.bpf.c": "drops", "dbclient.bpf.c": "dbclient", "resolver.bpf.c": "resolver", "startup.bpf.c": "startup", "tlsmeta.bpf.c": "tlsmeta", "tlsverify.bpf.c": "tlsverify", "memory.bpf.c": "memory",
+	"cpu.bpf.c": "cpu", "cpuprof.bpf.c": "cpuprof", "cpudemand.bpf.c": "cpudemand",
+	"threads.bpf.c": "threads", "offcpu.bpf.c": "offcpu", "dns.bpf.c": "dns", "drops.bpf.c": "drops", "dbclient.bpf.c": "dbclient", "db.bpf.c": "db", "resolver.bpf.c": "resolver", "startup.bpf.c": "startup", "tlsmeta.bpf.c": "tlsmeta", "tlsverify.bpf.c": "tlsverify", "memory.bpf.c": "memory",
 	"io.bpf.c": "io", "network.bpf.c": "network", "syscalls.bpf.c": "syscalls",
 	"futex.bpf.c": "futex", "security.bpf.c": "security", "proc.bpf.c": "lifecycle",
 	"signal.bpf.c": "signals", "heap.bpf.c": "heap", "goalloc.bpf.c": "heap",

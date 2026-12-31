@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -94,6 +95,14 @@ type SetConfig struct {
 	// their protocol or their port (#230).
 	DBPeers []DBPeer
 
+	// DB opts into the statements a database server runs, by template (#213). Off by
+	// default: ptop reads their text to make the templates, and its probes cost the server.
+	DB bool
+
+	// DBBudgetPct is OverheadBudgetPct for the db probe. 0 takes DBDefaultBudgetPct, and
+	// under 0 it is never detached.
+	DBBudgetPct float64
+
 	// ListCap is how many entries the CPU profile, the heap snapshot and the
 	// lock list carry per reading. 0 takes DefaultListCap.
 	//
@@ -165,6 +174,8 @@ type Sources struct {
 	Security  string
 	Modules   string
 	Startup   string
+	CPUDemand string
+	DB        string
 }
 
 // Set owns the live collectors for a single target PID, chosen by the
@@ -181,8 +192,10 @@ type Set struct {
 	ThreadsProc       *ThreadsCollector
 	ThreadsEBPF       *ThreadsEBPFCollector
 	OffCPUEBPF        *OffCPUEBPFCollector    // where asleep time went (#228)
+	CPUDemand         *CPUDemandCollector     // the CPU of each enforcement period (#223)
 	DropsEBPF         *DropsEBPFCollector     // its packets that the kernel threw away (#232)
 	DBClientEBPF      *DBClientEBPFCollector  // how long its databases take to answer (#230)
+	DBEBPF            *DBEBPFCollector        // the statements a database server runs (#213)
 	DNSEBPF           *DNSEBPFCollector       // the queries sent and what became of each (#237)
 	ResolverEBPF      *ResolverEBPFCollector  // the names the target's resolver was asked for (#217)
 	WaitsEBPF         *WaitsEBPFCollector     // the threads blocked right now (#244)
@@ -401,6 +414,8 @@ func NewSet(cfg SetConfig) *Set {
 		s.ProcContext = c
 		s.Sources.Context = SourceProc
 	}
+	s.startCPUDemand(cfg, func(c *CPUDemandCollector) error { return c.Start(cfg.PID) })
+
 	// Host context (#153): steal and the target cgroup's limits, from /proc and
 	// /sys. Context, like the above, not a probe: nothing to --disable.
 	if c := NewHostCollector(); c.Start(cfg.PID) == nil {
@@ -436,6 +451,10 @@ func NewSet(cfg SetConfig) *Set {
 				}
 				if errors.Is(err, bpf.ErrNotJVM) {
 					s.probes.unsupported(name, "the target is not a JVM (no libjvm.so mapped)")
+					return
+				}
+				if errors.Is(err, bpf.ErrNoDatabase) {
+					s.probes.unsupported(name, noDatabase(err))
 					return
 				}
 				if errors.Is(err, bpf.ErrNoTLSVerify) {
@@ -500,6 +519,18 @@ func NewSet(cfg SetConfig) *Set {
 			s.DBClientEBPF = c20
 			s.Sources.DBClient = "eBPF"
 		})
+
+		// The statements it runs, where it is a database server (#213).
+		if cfg.DB {
+			c21 := NewDBEBPFCollector()
+			c21.SetListCap(cfg.ListCap)
+			startEBPF(SubsystemDB, c21, func() {
+				s.DBEBPF = c21
+				s.Sources.DB = "eBPF"
+			})
+		} else {
+			s.probes.disabled(SubsystemDB, dbNotEnabled)
+		}
 
 		// The DNS queries the target sends and what became of each (#237), at
 		// the system calls that carry them.
@@ -693,7 +724,11 @@ func (s *Set) startCost(cfg SetConfig) {
 	if s.HeapEBPF != nil {
 		sources[SubsystemHeap] = s.HeapEBPF
 	}
+	if s.DBEBPF != nil {
+		sources[SubsystemDB] = s.DBEBPF
+	}
 	c := NewCostCollector(sources).WithBudget(cfg.OverheadBudgetPct, s.detach)
+	c.budgets = map[string]float64{SubsystemDB: cmp.Or(cfg.DBBudgetPct, DBDefaultBudgetPct)}
 	if sys := s.SyscallsEBPF; sys != nil {
 		c.WithTrampolines(func() (TrampolineSyscalls, bool) {
 			if s.filterBlind.Load() {
@@ -711,16 +746,43 @@ func (s *Set) startCost(cfg SetConfig) {
 	}
 }
 
+// DBDefaultBudgetPct is the budget the db probe runs under when no --overhead-budget is given: it
+// is on somebody's database. TPC-B is at 4 to 6%, and a server of nothing but short SELECTs over
+// 10 (docs/design/db.md).
+const DBDefaultBudgetPct = 10.0
+
+const dbNotEnabled = "not opted in (--enable db): it reads the text of the statements the server runs, to make templates with no literal"
+
+// noDatabase is what the target is instead of a server the db probe knows.
+func noDatabase(err error) string { return strings.TrimPrefix(err.Error(), "db eBPF: ") }
+
 // detach stops a running probe mid-capture and records why in the probe set,
-// so a handshake taken after it says disabled (#154). Only the heap probe has a
-// cost worth a budget.
-func (s *Set) detach(name, reason string) error {
-	if name != SubsystemHeap || s.HeapEBPF == nil {
-		return fmt.Errorf("no running %s probe to detach", name)
+// so a handshake taken after it says disabled (#154). The db probe first goes on
+// without what its statements wait on, and says partial (#213).
+func (s *Set) detach(name, reason string) (ProbeStatus, error) {
+	st := ProbeStatus{Name: name, State: ProbeDisabled, Detail: "detached by " + reason}
+	switch {
+	case name == SubsystemHeap && s.HeapEBPF != nil:
+		s.HeapEBPF.Stop()
+	case name == SubsystemDB && s.DBEBPF != nil:
+		if s.DBEBPF.ShedWaits() {
+			st, _ = s.probes.get(name)
+			st.State, st.Detail = ProbePartial, joinNotes(st.Detail, "what the statements wait on is no longer seen: its probes were detached by "+reason)
+			break
+		}
+		s.DBEBPF.Stop()
+	default:
+		return st, fmt.Errorf("no running %s probe to detach", name)
 	}
-	s.HeapEBPF.Stop()
-	s.probes.transition(ProbeStatus{Name: name, State: ProbeDisabled, Detail: reason})
-	return nil
+	s.probes.transition(st)
+	return st, nil
+}
+
+func joinNotes(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
 }
 
 // startFilterCheck grades the target filter while the capture runs (#199). The
@@ -781,6 +843,7 @@ func (s *Set) failFilter(detail string) []ProbeChange {
 	s.filterBlind.Store(true)
 	if s.Cost != nil {
 		s.Cost.forget(SubsystemHeap) // before the stop, so no estimate reads a closed probe
+		s.Cost.forget(SubsystemDB)
 	}
 	now := time.Now()
 	var changes []ProbeChange
@@ -802,6 +865,9 @@ func (s *Set) failFilter(detail string) []ProbeChange {
 	}
 	if s.HeapEBPF != nil {
 		s.HeapEBPF.Stop()
+	}
+	if s.DBEBPF != nil {
+		s.DBEBPF.Stop()
 	}
 	return changes
 }
@@ -926,6 +992,31 @@ func (s *Set) markActive(name string, c any) {
 	}
 }
 
+// startCPUDemand starts the CPU of each enforcement period (#223), which needs a cgroup
+// and no eBPF.
+func (s *Set) startCPUDemand(cfg SetConfig, start func(*CPUDemandCollector) error) {
+	if !s.enabled(cfg, SubsystemCPUDemand) {
+		return
+	}
+	c := NewCPUDemandCollector()
+	err := start(c)
+	var never errCPUDemandUnsupported
+	switch {
+	case err == nil:
+		s.CPUDemand = c
+		s.Sources.CPUDemand = SourceProc
+		s.probes.active(SubsystemCPUDemand, SourceProc)
+		if note := c.Caveat(); note != "" {
+			s.probes.caveat(SubsystemCPUDemand, note)
+		}
+	case errors.As(err, &never), runtime.GOOS != "linux":
+		s.probes.unsupported(SubsystemCPUDemand, err.Error())
+	default:
+		fmt.Fprintf(os.Stderr, "warning: cpudemand collector unavailable: %v\n", err)
+		s.probes.failed(SubsystemCPUDemand, err, true)
+	}
+}
+
 // startCgroup starts the collectors that can observe a whole cgroup subtree
 // (#94). It is deliberately a smaller set than PID mode, and the omissions are
 // structural rather than unfinished work:
@@ -966,6 +1057,12 @@ func (s *Set) startCgroup(cfg SetConfig) {
 	if hostErr == nil {
 		s.Host = host
 	}
+	s.startCPUDemand(cfg, func(c *CPUDemandCollector) error {
+		if cfg.TreeMembers != nil {
+			return errCPUDemandUnsupported("the command has no cgroup of its own, and ptop's has other processes in it")
+		}
+		return c.StartCgroup(cfg.Cgroup)
+	})
 
 	if cfg.NoEBPF {
 		fmt.Fprintln(os.Stderr, "warning: --cgroup targeting needs eBPF; nothing started in --no-ebpf mode")
@@ -1005,6 +1102,16 @@ func (s *Set) startCgroup(cfg SetConfig) {
 	if s.startCgroupCollector(SubsystemDBClient, db, cfg) {
 		s.DBClientEBPF = db
 		s.Sources.DBClient = "eBPF"
+	}
+	if cfg.DB {
+		served := NewDBEBPFCollector()
+		served.SetListCap(cfg.ListCap)
+		if s.startCgroupCollector(SubsystemDB, served, cfg) {
+			s.DBEBPF = served
+			s.Sources.DB = "eBPF"
+		}
+	} else {
+		s.probes.disabled(SubsystemDB, dbNotEnabled)
 	}
 	dns := NewDNSEBPFCollector()
 	dns.names = names
@@ -1091,6 +1198,10 @@ func (s *Set) startCgroupCollector(name string, c CgroupTargeter, cfg SetConfig)
 			s.probes.unsupported(name, bpf.ErrKernelTooOld.Error())
 			return false
 		}
+		if errors.Is(err, bpf.ErrNoDatabase) {
+			s.probes.unsupported(name, noDatabase(err))
+			return false
+		}
 		if errors.Is(err, bpf.ErrNoDropReason) {
 			s.probes.unsupported(name, bpf.ErrNoDropReason.Error())
 			return false
@@ -1174,8 +1285,14 @@ func (s *Set) Stop() {
 	if s.DropsEBPF != nil {
 		s.DropsEBPF.Stop()
 	}
+	if s.CPUDemand != nil {
+		s.CPUDemand.Stop()
+	}
 	if s.DBClientEBPF != nil {
 		s.DBClientEBPF.Stop()
+	}
+	if s.DBEBPF != nil {
+		s.DBEBPF.Stop()
 	}
 	if s.ResolverEBPF != nil {
 		s.ResolverEBPF.Stop()
@@ -1262,6 +1379,7 @@ func (s *Set) Collectors() []Collector {
 	held(s.DNSEBPF, s.DNSEBPF != nil)
 	held(s.DropsEBPF, s.DropsEBPF != nil)
 	held(s.DBClientEBPF, s.DBClientEBPF != nil)
+	held(s.DBEBPF, s.DBEBPF != nil)
 	held(s.ResolverEBPF, s.ResolverEBPF != nil)
 	held(s.StartupEBPF, s.StartupEBPF != nil)
 	held(s.TLSMetaEBPF, s.TLSMetaEBPF != nil)
@@ -1274,6 +1392,7 @@ func (s *Set) Collectors() []Collector {
 	add(s.Cost, s.Cost != nil)
 	add(s.FilterCheck, s.FilterCheck != nil)
 	add(s.Modules, s.Modules != nil)
+	add(s.CPUDemand, s.CPUDemand != nil)
 	add(s.ProcLifecycleEBPF, s.ProcLifecycleEBPF != nil)
 	held(s.SecurityEBPF, s.SecurityEBPF != nil)
 	return cs
@@ -1317,6 +1436,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemDNS, s.DNSEBPF, s.DNSEBPF != nil)
 	add(SubsystemDrops, s.DropsEBPF, s.DropsEBPF != nil)
 	add(SubsystemDBClient, s.DBClientEBPF, s.DBClientEBPF != nil)
+	add(SubsystemDB, s.DBEBPF, s.DBEBPF != nil)
 	add(SubsystemResolver, s.ResolverEBPF, s.ResolverEBPF != nil)
 	add(SubsystemStartup, s.StartupEBPF, s.StartupEBPF != nil)
 	add(SubsystemTLSMeta, s.TLSMetaEBPF, s.TLSMetaEBPF != nil)
@@ -1327,6 +1447,7 @@ func (s *Set) named() []namedCollector {
 	add(SubsystemLifecycle, s.ProcLifecycleEBPF, s.ProcLifecycleEBPF != nil)
 	add(SubsystemSecurity, s.SecurityEBPF, s.SecurityEBPF != nil)
 	add(SubsystemModules, s.Modules, s.Modules != nil)
+	add(SubsystemCPUDemand, s.CPUDemand, s.CPUDemand != nil)
 	add("context", s.ProcContext, s.ProcContext != nil)
 	add("host", s.Host, s.Host != nil)
 	add("cost", s.Cost, s.Cost != nil)

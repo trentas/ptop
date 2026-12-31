@@ -159,6 +159,9 @@ sudo ./bin/ptop --pid <PID> --for 30s --tls-classify
 # Say what a database server is, where its first bytes or its port do not (repeat it)
 sudo ./bin/ptop --pid <PID> --for 30s --db-peer 10.0.0.5:6432=postgres --db-peer :6379=redis
 
+# Which statements a PostgreSQL or MySQL server spends its time in, and what they wait on; no literal leaves
+sudo ./bin/ptop --pid <POSTMASTER> --for 30s --enable db
+
 # Heap probe: drop it entirely, or make it exact instead of sampled (see below)
 sudo ./bin/ptop --pid <PID> --disable heap
 sudo ./bin/ptop --pid <PID> --heap-sample-bytes 0
@@ -592,6 +595,10 @@ overlay shows which one is active per tab.
   in a container the derived id (`docker:…`, `containerd:…`, `kubepods:…`, …)
   shows in the header; the full context rides the `--serve`/`--export` stream
   (a periodic `ProcContext`, plus uid/gid/cgroup_id stamped on every event).
+- `cpudemand_linux.go` — the cgroup's `cpu.stat` at the end of each of the
+  kernel's enforcement periods → how much CPU each period used, in cores, and
+  the periods a quota held back, counted apart (#223). In the stream and `--for`.
+  The threads runnable at once come from `cpudemand.bpf.c`, an iterator (6.1+).
 
 eBPF programs in `internal/bpf/programs/`:
 
@@ -599,7 +606,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `cpu.bpf.c` — sched_switch → the target's on-CPU nanoseconds
 - `cpuprof.bpf.c` — a perf_event at 99Hz on every CPU: each sample that finds the target running is a ring record of its registers and a copy of the top of its user stack, which ptop unwinds with `.eh_frame` (#125, #221). Needs only `CAP_PERFMON`. Pid mode only
 - `io.bpf.c` — read/write + filesystem semantics (denials/deletes/renames), on `raw_syscalls` (#159)
-- `network.bpf.c` — sock tracepoints, plus kprobes for the bytes on kernels before 6.4; why each connection failed, read where it reached CLOSE from the errno the kernel left on the socket: refused, timed out, unreachable, abandoned, reset, with the silence a reset answered (#236); retransmits, resets the target sent with the kernel's reason, and SYN-ACKs its listeners repeated at the kernel's BTF tracepoints `tcp_retransmit_skb`, `tcp_send_reset` and `tcp_retransmit_synack` (#210, #236); reads the socket's address through the kernel's BTF; says who opened each connection, connected or accepted (#195); each peer's handshakes, round trips, lives, bytes and requests, and the accepts by local port (#229); which side stopped reading: the time the target's data waited on a peer's window, from the kernel's own chronograph at each sample, and each socket's windows and queues from a `task_file` iterator linked to the target (#229)
+- `network.bpf.c` — sock tracepoints, plus kprobes for the bytes on kernels before 6.4; why each connection failed, read where it reached CLOSE from the errno the kernel left on the socket: refused, timed out, unreachable, abandoned, reset, with the silence a reset answered (#236); retransmits, resets the target sent with the kernel's reason, and SYN-ACKs its listeners repeated at the kernel's BTF tracepoints `tcp_retransmit_skb`, `tcp_send_reset` and `tcp_retransmit_synack` (#210, #236); what each connection had not sent yet at the target's last send, and its age (#249); what never reached its accept, by local port: packets a full queue dropped, handshakes that were late and which of them completed, and connects to a port nobody listens on, at kprobes on `tcp_conn_request`, `tcp_v{4,6}_syn_recv_sock` and `tcp_v{4,6}_send_reset` (#236); reads the socket's address through the kernel's BTF; says who opened each connection, connected or accepted (#195); each peer's handshakes, round trips, lives, bytes and requests, and the accepts by local port (#229); which side stopped reading: the time the target's data waited on a peer's window, from the kernel's own chronograph at each sample, and each socket's windows and queues from a `task_file` iterator linked to the target (#229)
 - `threads.bpf.c` — sched_switch → per-thread time on-CPU, asleep and runnable (by `prev_state`), with the interval still open counted at read time (#150); sched_wakeup ends a sleep where it ends, and every wait for a CPU goes into a log2 histogram (#151)
 - `offcpu.bpf.c` — the classifier `threads.bpf.c` tail-calls when a target thread goes to sleep (#228): the syscall it sleeps in, the class of the fd a read or write waits on, the kernel's own I/O wait flag, and the user stack. Every asleep interval is charged to a reason (lock, disk, net, poll, sleep, fault, other) and a call site, and the reasons add up to the threads' asleep time. Needs the kernel's BTF. Pid mode only
 - `waits.bpf.c` — a task iterator (#244), run once a second: every thread of the target with its state, the syscall it sleeps in and the registers a stack walk starts from. The collector walks each blocked thread's stack and reads its futex word through `/proc/<pid>/mem`, names who holds the lock where the lock records an owner (a glibc mutex, musl's errorcheck, recursive and robust ones, a priority-inheritance one; musl's default mutex records none), and folds the owners into deadlocks and the roots of convoys. A second iterator walks the target's fds (6.1+): each TCP socket with the kernel's stamps of the last data each way and the last ACK, so a thread blocked on a socket names its peer, and a connection waiting on an answer is listed whether or not a thread waits on it. Attaches to nothing that fires. Needs the kernel's BTF. Pid mode only
@@ -609,6 +616,7 @@ eBPF programs in `internal/bpf/programs/`:
 - `dns.bpf.c` — the DNS messages the target sends to port 53 and reads back, over UDP and TCP, on `raw_syscalls` (#237): the header and the question, and of an answer to A or AAAA its records, for the names of connections (#217). Sends to port 853 (DNS over TLS) are counted as not observed. Needs the kernel's BTF
 - `drops.bpf.c` — the target's packets that the kernel threw away, and why (#232): `skb:kfree_skb`, with the target's ports and connections learned as it opens them
 - `dbclient.bpf.c` — how long each PostgreSQL and MySQL server the target asks takes to answer (#230): the protocol from the first bytes of a connection, compared in the kernel and never copied out; `tcp_sendmsg`, `tcp:tcp_rcv_space_adjust` and the socket's state
+- `db.bpf.c` — the statements a PostgreSQL (15 to 18) or MySQL (8.0, 8.4) server runs (#213, off by default, `--enable db`): uprobes on functions every packaged server exports, and what each statement waited on at `sched_switch`. ptop keeps a template with no literal in it. An unknown version is `unsupported`
 - `resolver.bpf.c` — what the target asks its resolver for (#217): `getaddrinfo` of the libc mapped into it, glibc or musl, and the entry of Go's dialer (`net.(*sysDialer).dialSingle`), by uprobes. The names that never go over port 53 (`/etc/hosts`, DNS over TLS, nscd, systemd-resolved) come from here. Pid mode only
 - `futex.bpf.c` — wait/wake → lock graph; `signal:signal_deliver` settles a wait a signal stopped (#164)
 - `memory.bpf.c` — mmap/munmap/brk counters, on `raw_syscalls` (#264). Page faults come from `/proc` (#205)
@@ -706,6 +714,16 @@ Measured
 0.12% of a core at 1,000 queries a second, and 2-3% fewer queries from a client
 that makes 100,000 a second. `--disable dbclient` drops it.
 
+**The db probe (#213) costs per statement of the server,** and is off until
+`--enable db`. Measured
+([`2026-12-31-x86_64-db-cost.txt`](bench/results/2026-12-31-x86_64-db-cost.txt)):
+3-4µs a statement. `pgbench -S`, 200,000 statements of 20µs a second, runs 14-16%
+fewer; TPC-B no fewer that could be told, at 4-6% of the server's CPU.
+It has a budget of its own, 10% of the server's CPU: over it, it first gives up
+what the statements waited on (`partial`), and then stops (`disabled`).
+TPC-B is followed whole; the `pgbench -S` above is over it within seconds.
+`--overhead-budget` replaces it, and 0 lifts the limit.
+
 **The tlsmeta probe (#215) costs per handshake, and little per connection.**
 Measured
 ([`2026-12-25-aarch64-tlsmeta-cost.txt`](bench/results/2026-12-25-aarch64-tlsmeta-cost.txt)):
@@ -776,14 +794,15 @@ ptop --pid <PID> --disable heap
 The table above is the expectation before the capture. The estimate is what
 the capture itself is costing.
 
-**`--overhead-budget <pct>` acts on it**, and is off unless you ask for it.
+**`--overhead-budget <pct>` acts on it**, and is off unless you ask for it,
+but for the db probe, which has 10% by default.
 - **The unit** is the estimate as a share of the target's CPU in the window,
   probe time included (`target_share_pct` on the estimate, 0–100). It is not
   quite the table's overhead: a share `s` is an overhead of `s/(1−s)`, so 5% is
   ~5.3% and 50% is +100%. The overhead has no value once the probe is most of
   what the target does, and that is the case a budget is for.
 - **When it acts:** once the estimate stays above the budget for three windows
-  in a row, ptop detaches the heap probe. Sampling does not remove the uprobe
+  in a row, ptop detaches the probe (db's in two steps, above). Sampling does not remove the uprobe
   trap, so detaching is the only remedy.
 - **How it says so:**
   - **Mid-stream:** a `probe_change` event, in the heap's category, carries
@@ -1219,6 +1238,7 @@ envelope):
 | `NETWORK` | `Dns` | the DNS queries sent, by resolver, type and what became of each: answered, no data, no such name, SERVFAIL, REFUSED, truncated, timed out (5s), or failed at the socket, with a latency histogram; the names that failed, by kind; the queries sent again and how long after; a search list's misses told from failures; what is not observed (DNS over TLS); the names asked for, and per registered domain the new ones, their length and entropy (#217). Never an address that was answered (cumulative, every second) (#237) |
 | `NETWORK` | `PacketDrops` | the target's TCP and UDP packets that the kernel threw away, by its own reason (`netfilter_drop`, `no_socket`, `socket_rcvbuff`), the function that did it, sent or received, and the other ends that had the most; those let go of with no cause given are apart (`freed`), and so are those of nobody known in its network namespace (`UNATTRIBUTED`). From Linux 5.17 (cumulative, every second) (#232) |
 | `NETWORK` | `DbClients` | each database server the target is a client of (PostgreSQL and MySQL by their protocol, with TLS too; others with `--db-peer`), and how that is known: the exchanges, how long until each answer came and how long it then lay unread, each a histogram; the round trip; those that wait now; whether several requests were out at once. Never a query (cumulative, every second) (#230) |
+| `NETWORK` | `DbStatements` | the statements a PostgreSQL or MySQL server ran, by template (its literals taken out, and a fingerprint): the calls, their time as a histogram, what they waited on by the server's own name for it or the kernel's, and the time preempted; what was prepared and not run, or has no text. Never a literal (`--enable db`, cumulative, every second) (#213) |
 | `NETWORK` | `Resolver` | what the target asked its resolver for, whatever answered: the calls to `getaddrinfo` (glibc, musl), the time in them and their failures by code (`EAI_NONAME`…); the names a Go program dialled; the names, most asked first. Never an address that was given (cumulative, every second, pid mode) (#217) |
 | `IO` | `FSEvent` | filesystem semantics: permission denials, deletes, renames (real paths) |
 | `IO` | `ConfigReads` | the target's ConfigMap, Secret and projected volumes, found from its mount table: each key's opens since the attach, the kubelet's replacements of each volume (seen by polling `..data`, so placed in an interval), and per key whether its last open got the current payload, told by the inode; sub-path mounts flagged, never a file's content (a snapshot, every second, pid mode) (#245) |

@@ -1,15 +1,19 @@
 // The matrix's C target (#219): what the libc heap, TLS and resolver probes have
 // to see, over and over until stdin closes. Two threads speak TLS to each other
-// over loopback. The anonymous cipher needs no certificate.
+// over loopback. The anonymous cipher needs no certificate. A child of it runs
+// statements, in functions with the names of PostgreSQL's (#213).
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <openssl/ssl.h>
 #include <poll.h>
+#include <signal.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 static void *volatile kept[256];
@@ -61,8 +65,31 @@ static void *serve(void *arg)
     return 0;
 }
 
+const char banner[] __attribute__((used)) = "postgres (PostgreSQL) 17.99 (the matrix's)\n";
+static uint32_t event;
+uint32_t *volatile my_wait_event_info = &event;
+__attribute__((noinline)) void pgstat_report_activity(int state, const char *text) { __asm__ volatile("" : : "r"(state), "r"(text)); }
+__attribute__((noinline)) void PortalRun(void *portal) { __asm__ volatile("" : : "r"(portal)); }
+
+static void statements(void)
+{
+    char text[] = "SELECT planted FROM matrix WHERE email = 'someone@example.com'";
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    for (;;) {
+        pgstat_report_activity(2, text); // STATE_RUNNING
+        PortalRun(0);
+        *my_wait_event_info = 0x03000000; // Lock
+        usleep(5000);
+        *my_wait_event_info = 0;
+        pgstat_report_activity(1, 0);
+        usleep(5000);
+    }
+}
+
 int main(void)
 {
+    if (fork() == 0)
+        statements();
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     socklen_t l = sizeof(a);
     int ls = socket(AF_INET, SOCK_STREAM, 0);

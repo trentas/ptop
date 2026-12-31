@@ -19,6 +19,7 @@ ptop --pid <PID> --tls       TLS payload metadata (libssl uprobes) — OFF by de
 ptop --pid <PID> --tls-bytes 256   also capture ≤256 plaintext bytes/call (implies --tls)
 ptop --pid <PID> --tls-classify  count personal data and secrets in the TLS plaintext, by class and destination, never the text (#216)
 ptop --pid <PID> --db-peer 10.0.0.5:6432=postgres   what a server is, where its first bytes or its port do not say; repeat it (#230)
+ptop --pid <PID> --enable db     the statements a PostgreSQL or MySQL server runs, by template; off by default (#213)
 ptop --pid <PID> --symbol-cache /srv/symbols   symbols for a STRIPPED module from a local bundle (#119)
 ptop --pid <PID> --debuginfod            also query $DEBUGINFOD_URLS — network lookup is opt-in
 ptop --pid <PID> --debuginfod-urls https://debuginfod.example   name the servers outright

@@ -72,10 +72,16 @@ func point(t *testing.T, program string) attachPoint {
 
 // The 7.3 kernel this was written on, as BTF and kallsyms show it.
 func kernel73() *fakeKernel {
+	sendReset := []btf.FuncParam{{Name: "sk", Type: ptr(&btf.Const{Type: tSock})}, {Name: "skb", Type: ptr(tSkBuff)}}
+	synRecv := append(slices.Clone(sendReset), btf.FuncParam{Name: "req", Type: ptr(tReq)})
 	return (&fakeKernel{}).
 		fn("tcp_sendmsg", btf.FuncParam{Name: "sk", Type: ptr(tSock)},
 			btf.FuncParam{Name: "msg", Type: ptr(tMsghdr)}, btf.FuncParam{Name: "size", Type: tSizeT}).
 		fn("tcp_cleanup_rbuf", btf.FuncParam{Name: "sk", Type: ptr(tSock)}, btf.FuncParam{Name: "copied", Type: tInt}).
+		fn("tcp_conn_request", btf.FuncParam{Name: "rsk_ops", Type: ptr(tInt)}, btf.FuncParam{Name: "af_ops", Type: ptr(tInt)},
+			btf.FuncParam{Name: "sk", Type: ptr(tSock)}, btf.FuncParam{Name: "skb", Type: ptr(tSkBuff)}).
+		fn("tcp_v4_syn_recv_sock", synRecv...).fn("tcp_v6_syn_recv_sock", synRecv...).
+		fn("tcp_v4_send_reset", sendReset...).fn("tcp_v6_send_reset", sendReset...).
 		event("tcp_send_reset", btf.FuncParam{Type: ptr(&btf.Const{Type: tSock})},
 			btf.FuncParam{Type: ptr(&btf.Const{Type: tSkBuff})}, btf.FuncParam{Type: &btf.Const{Type: tReason}}).
 		event("tcp_retransmit_synack", btf.FuncParam{Type: ptr(&btf.Const{Type: tSock})},
@@ -332,20 +338,23 @@ func TestAttachCheckOfAModule(t *testing.T) {
 }
 
 func TestAttachOutlookCoverage(t *testing.T) {
-	v := kernelView{btf: kernel73().spec(t), syms: syms("tcp_sendmsg", "tcp_cleanup_rbuf")}
+	v := kernelView{btf: kernel73().spec(t), syms: syms("tcp_sendmsg", "tcp_cleanup_rbuf", "tcp_conn_request",
+		"tcp_v4_syn_recv_sock", "tcp_v6_syn_recv_sock", "tcp_v4_send_reset", "tcp_v6_send_reset")}
 	var all []AttachVerdict
 	for _, ap := range attachPoints {
 		all = append(all, v.check(ap))
 	}
 
-	// 6.4+: the byte lane is the tracepoints, the error events attach whole.
+	// 6.4+: the byte lane is the tracepoints and the error events attach whole.
+	// What never reached accept is seen at kprobes, partial as any (#236).
+	const inbound = 5
 	a := &AttachOutlook{Verdicts: all}
-	if blocker, gaps := a.coverage("network"); blocker != "" || len(gaps) != 0 {
-		t.Fatalf("network on tracepoints alone is whole: %q %q", blocker, gaps)
+	if blocker, gaps := a.coverage("network"); blocker != "" || len(gaps) != inbound || !strings.HasPrefix(gaps[0], "tcp_conn_request: ") {
+		t.Fatalf("network on tracepoints is partial for its inbound kprobes alone: %q %q", blocker, gaps)
 	}
-	// Before 6.4: the kprobes are used, and make it partial.
+	// Before 6.4: the byte lane's kprobes are used too.
 	a.NetKprobeLane = true
-	if _, gaps := a.coverage("network"); len(gaps) != 2 || !strings.HasPrefix(gaps[0], "tcp_sendmsg: ") {
+	if _, gaps := a.coverage("network"); len(gaps) != inbound+2 || !strings.HasPrefix(gaps[inbound], "tcp_sendmsg: ") {
 		t.Fatalf("the kprobe lane is partial, per kprobe: %q", gaps)
 	}
 
@@ -365,7 +374,7 @@ func TestAttachOutlookCoverage(t *testing.T) {
 	}
 	a.NetKprobeLane = false
 	_, gaps := a.coverage("network")
-	if len(gaps) != 3 || !strings.Contains(gaps[0], "tcp:tcp_retransmit_skb not attached: this kernel has no such event") {
+	if len(gaps) != 3+inbound || !strings.Contains(gaps[0], "tcp:tcp_retransmit_skb not attached: this kernel has no such event") {
 		t.Fatalf("a missing error event is a gap: %q", gaps)
 	}
 }

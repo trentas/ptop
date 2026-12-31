@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 
@@ -62,7 +63,12 @@ type NetConnVal struct {
 	RwndJ    uint32
 	// #217: the process that called connect(); 0 when it was not seen.
 	TGID uint32
-	_    uint32
+	// #249: what was written and not sent, and the memory queued to send, at
+	// the last send or a retransmit since, and when; 0 never.
+	NotSent    uint32
+	BacklogNs  uint64
+	WmemQueued uint32
+	_          uint32
 }
 
 // Flags on a net_val — must match NET_F_* in programs/network.bpf.c.
@@ -134,6 +140,11 @@ type NetSnapshot struct {
 	RwndJ, RwndSeen   uint32
 	Sampled           bool
 	SampleNs, SampleJ uint64
+	// What the target wrote and the kernel had not sent, and the memory it
+	// queued to send, at BacklogNs (CLOCK_MONOTONIC): the target's last send, or
+	// a retransmit since (#249). BacklogNs 0: neither was seen since the attach.
+	NotSent, WmemQueued uint32
+	BacklogNs           uint64
 }
 
 // NetTracer loads network.bpf.o, attaches the sock:inet_sock_set_state
@@ -149,6 +160,10 @@ type NetTracer struct {
 	listenMap *ebpf.Map       // listen_eps (#236)
 	healthMap *ebpf.Map       // peer_health (#229)
 	acceptMap *ebpf.Map       // accept_ports (#229)
+	// SeesFullQueue, SeesLate and SeesNoListener say which of what never
+	// reached accept is counted (#236): each is false when its hooks did not
+	// attach, and its counts are then no measurement. A gap says why.
+	SeesFullQueue, SeesLate, SeesNoListener bool
 	// sockLink is the socket iterator's link to the target (#229), -1 when
 	// there is none; SocketsErr then says why.
 	sockLink   int
@@ -169,8 +184,8 @@ type NetTracer struct {
 	hooks map[string]string
 	// Gaps say what the tracer attached and still cannot see (#210): an error
 	// event that did not attach, and the kprobe byte lane, whose coverage no
-	// host can prove. Empty when every point it hooks is a tracepoint that
-	// attached. The probe set reports a tracer with gaps as partial.
+	// host can prove, no more than that of the kprobes behind what never reached
+	// accept (#236). The probe set reports a tracer with gaps as partial.
 	Gaps []string
 }
 
@@ -181,6 +196,17 @@ var netErrorEvents = []struct{ prog, counts string }{
 	{"handle_tcp_retransmit", "retransmits"},
 	{"handle_send_reset", "resets the target sent"},
 	{"handle_synack_retransmit", "SYN-ACKs its listeners repeated"},
+}
+
+// netInboundHooks are the kprobes behind what never reached accept (#236), and what
+// is not counted without each. A set attaches whole or not at all: half of one would
+// count IPv4 alone, or late handshakes that never complete.
+var netInboundHooks = []struct {
+	progs  []string
+	counts string
+}{
+	{[]string{"handle_net_syn", "handle_net_ack", "handle_net_ack6"}, "packets a full accept queue drops"},
+	{[]string{"handle_net_refused", "handle_net_refused6"}, "connects to a port nobody listens on"},
 }
 
 // ignoreResetReason makes the tracer leave tcp_send_reset's reason unread, as
@@ -195,18 +221,6 @@ func IgnoreResetReasonForSelftest() (restore func()) {
 	ignoreResetReason.Store(true)
 	return func() { ignoreResetReason.Store(false) }
 }
-
-// The two ways the tracer can count bytes.
-const (
-	// NetByteLaneTracepoint is sock:sock_{send,recv}_length (6.4+): the exact
-	// count sock_{send,recv}msg returned, at a point the compiler cannot remove.
-	NetByteLaneTracepoint = "sock_send_length/sock_recv_length tracepoints"
-	// NetByteLaneKprobe is the lane for older kernels: kprobes on tcp_sendmsg
-	// (the requested size) and tcp_cleanup_rbuf. The second one is an inlining
-	// candidate — on a 7.2 kernel its call inside tcp_recvmsg was inlined and
-	// the kprobe never saw a received byte.
-	NetByteLaneKprobe = "tcp_sendmsg/tcp_cleanup_rbuf kprobes"
-)
 
 // forceNetKprobeLane makes the tracer skip the tracepoint lane, so the kprobe
 // lane can be exercised on a kernel that has both. Set at build time only
@@ -263,6 +277,32 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 				return nil, fmt.Errorf("set send_reset_has_reason: %w", err)
 			}
 			t.ResetReasons = resetReasonNames(view.btf)
+		}
+	}
+	// Decided before the load, as above: a kprobe that would read the wrong
+	// register is refused (#210).
+	// kallsyms is read once, so for the byte lane's kprobes too.
+	var points []attachPoint
+	for _, ap := range attachPoints {
+		if ap.Collector == "network" && ap.Kind == AttachKindKprobe {
+			points = append(points, ap)
+		}
+	}
+	view.readSyms(points)
+	refusedInbound := make(map[int]string)
+	for i, h := range netInboundHooks {
+		for _, prog := range h.progs {
+			ap, _ := attachPointFor(prog)
+			v := view.check(ap)
+			if v.Refused != "" {
+				refusedInbound[i] = fmt.Sprintf("kprobe %s refused (%s)", ap.Name, v.Refused)
+				break
+			}
+			for _, g := range v.Gaps {
+				if g != inliningGap {
+					t.Gaps = append(t.Gaps, fmt.Sprintf("%s, at a kprobe on %s: %s", h.counts, ap.Name, g))
+				}
+			}
 		}
 	}
 	t.hooks = make(map[string]string, len(spec.Programs))
@@ -354,7 +394,32 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 			t.Gaps = append(t.Gaps, fmt.Sprintf("%s:%s not attached (%v), so %s are not counted", ap.Group, ap.Name, err, ev.counts))
 			continue
 		}
+		if ev.prog == "handle_synack_retransmit" {
+			t.SeesLate = true
+		}
 		t.links = append(t.links, l)
+	}
+
+	for i, h := range netInboundHooks {
+		why := refusedInbound[i]
+		if why == "" {
+			why = t.attachKprobes(h.progs)
+		}
+		if why != "" {
+			t.Gaps = append(t.Gaps, fmt.Sprintf("%s, so %s are not counted", why, h.counts))
+			continue
+		}
+		if i == 0 {
+			t.SeesFullQueue = true
+		} else {
+			t.SeesNoListener = true
+		}
+		var names []string
+		for _, prog := range h.progs {
+			ap, _ := attachPointFor(prog)
+			names = append(names, ap.Name)
+		}
+		t.Gaps = append(t.Gaps, fmt.Sprintf("%s are counted at kprobes on %s; %s", h.counts, strings.Join(names, ", "), inliningGap))
 	}
 
 	// Open the net-error ring buffer. This map is part of our own program, so
@@ -372,6 +437,24 @@ func OpenNetTracer(target Target) (*NetTracer, error) {
 	t.rb = rb
 
 	return t, nil
+}
+
+// attachKprobes attaches every one of progs, or none, and says why not.
+func (t *NetTracer) attachKprobes(progs []string) string {
+	var links []link.Link
+	for _, prog := range progs {
+		ap, _ := attachPointFor(prog)
+		l, err := link.Kprobe(ap.Name, t.coll.Programs[prog], nil)
+		if err != nil {
+			for _, l := range links {
+				_ = l.Close()
+			}
+			return fmt.Sprintf("kprobe %s not attached (%v)", ap.Name, err)
+		}
+		links = append(links, l)
+	}
+	t.links = append(t.links, links...)
+	return ""
 }
 
 // SkippedRuns is how many runs of each of the tracer's programs the kernel
@@ -579,6 +662,10 @@ func (t *NetTracer) Stats() ([]NetSnapshot, error) {
 			Sampled:      v.Flags&netFlagSampled != 0,
 			SampleNs:     v.SampleNs,
 			SampleJ:      v.SampleJ,
+
+			NotSent:    v.NotSent,
+			WmemQueued: v.WmemQueued,
+			BacklogNs:  v.BacklogNs,
 		})
 	}
 	if err := iter.Err(); err != nil {
@@ -661,13 +748,77 @@ func (t *NetTracer) AcceptPorts() ([]NetAcceptPort, error) {
 	}
 	var out []NetAcceptPort
 	var port uint32
-	var n uint64
+	var n netPortIn
 	iter := t.acceptMap.Iterate()
 	for iter.Next(&port, &n) {
-		out = append(out, NetAcceptPort{Port: uint16(port), Accepted: n})
+		out = append(out, NetAcceptPort{Port: uint16(port), Accepted: n.Accepted, FullSYN: n.FullSYN, FullACK: n.FullACK,
+			Late: n.Late, LateAnswered: n.LateAnswered, LateCompleted: n.LateCompleted})
 	}
 	return out, iter.Err()
 }
+
+// NoListener reads the connects to ports nobody listened on, in the target's
+// network namespaces (#236), cumulative since the attach. unkept is those of a port
+// there was no room for. known is false when they are no measurement: the hooks did
+// not attach, or no namespace is known to be the target's yet.
+func (t *NetTracer) NoListener() (rows []NetNoListener, unkept uint64, known bool, err error) {
+	if t == nil || t.coll == nil {
+		return nil, 0, false, errors.New("tracer not initialized")
+	}
+	if !t.SeesNoListener {
+		return nil, 0, false, nil
+	}
+	var ns uint32
+	if err := t.coll.Maps["net_netns"].NextKey(nil, &ns); err != nil {
+		if errors.Is(err, ebpf.ErrKeyNotExist) {
+			err = nil
+		}
+		return nil, 0, false, err
+	}
+	var k netRefusedKey
+	var n uint64
+	iter := t.coll.Maps["no_listener"].Iterate()
+	for iter.Next(&k, &n) {
+		rows = append(rows, NetNoListener{Port: k.Port, Client: NodeClient(k.Client), Listened: k.Listened != 0, Count: n})
+	}
+	if err := iter.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	s, err := t.stats()
+	return rows, s.NoListenerFull, err == nil, err
+}
+
+// WatchNetns adds a network namespace of the target's, by inode: connects to its
+// closed ports are counted from then on (#236).
+func (t *NetTracer) WatchNetns(netns uint32) error {
+	if t == nil || t.coll == nil {
+		return errors.New("tracer not initialized")
+	}
+	return t.coll.Maps["net_netns"].Put(netns, uint8(1))
+}
+
+// SetMachineAddrs is NodeTracer.SetMachineAddrs, for where a refused client is.
+func (t *NetTracer) SetMachineAddrs(netns uint32, addrs []netip.Addr) error {
+	if t == nil || t.coll == nil {
+		return errors.New("tracer not initialized")
+	}
+	return setMachineAddrs(t.coll, "machine_addrs", netns, addrs)
+}
+
+// netPortIn mirrors struct port_in.
+type netPortIn struct {
+	Accepted, FullSYN, FullACK        uint64
+	Late, LateAnswered, LateCompleted uint64
+}
+
+// netRefusedKey mirrors struct refused_key.
+type netRefusedKey struct {
+	Port             uint16
+	Client, Listened uint8
+}
+
+// netNSPort mirrors struct netns_port.
+type netNSPort struct{ NetNS, Port uint32 }
 
 // netPeerConnected is health_key.origin for connections the target connected
 // (NET_PEER_CONNECTED); 0 is the unknown origin.
@@ -742,6 +893,10 @@ func (t *NetTracer) SyncListeners(netns uint32, eps []NetListenEndpoint) error {
 			firstErr = err
 			continue
 		}
+		// A port the target has listened on stays one after it closes (#236).
+		if err := t.coll.Maps["listened"].Put(netNSPort{netns, uint32(ep.Port)}, one); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
 	for k := range t.seeded {
 		if _, ok := now[k]; ok {
@@ -770,6 +925,13 @@ func (t *NetTracer) PeerHealthLost() (health, accepts uint64, err error) {
 	return s.PeerHealthFull, s.AcceptPortsFull, err
 }
 
+// InboundLost is how much of what never reached accept is of a port accept_ports
+// had no room for, summed over CPUs since attach (#236).
+func (t *NetTracer) InboundLost() (uint64, error) {
+	s, err := t.stats()
+	return s.InboundFull, err
+}
+
 func (t *NetTracer) stats() (netStatsRaw, error) {
 	var sum netStatsRaw
 	if t == nil || t.statsMap == nil {
@@ -785,6 +947,8 @@ func (t *NetTracer) stats() (netStatsRaw, error) {
 		sum.PeerIdleFull += s.PeerIdleFull
 		sum.PeerHealthFull += s.PeerHealthFull
 		sum.AcceptPortsFull += s.AcceptPortsFull
+		sum.InboundFull += s.InboundFull
+		sum.NoListenerFull += s.NoListenerFull
 	}
 	return sum, nil
 }
@@ -808,6 +972,8 @@ type netStatsRaw struct {
 	PeerIdleFull     uint64
 	PeerHealthFull   uint64
 	AcceptPortsFull  uint64
+	InboundFull      uint64
+	NoListenerFull   uint64
 }
 
 // ipFromKey converts the addr bytes (already in network order) to net.IP.

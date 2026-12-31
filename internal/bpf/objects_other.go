@@ -23,6 +23,7 @@ var networkBPFObj []byte
 var dnsBPFObj []byte
 var dropsBPFObj []byte
 var dbClientBPFObj []byte
+var dbBPFObj []byte
 var resolverBPFObj []byte
 var startupBPFObj []byte
 var tlsMetaBPFObj []byte
@@ -42,3 +43,4 @@ var tlsBPFObj []byte
 var waitsBPFObj []byte
 var inotifyBPFObj []byte
 var unlinkedBPFObj []byte
+var cpudemandBPFObj []byte

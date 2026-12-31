@@ -118,6 +118,22 @@ func TestToEventCategoriesAndPayloads(t *testing.T) {
 					c.GetProbes()[0].GetEstimatePct() == 12.5 && c.GetProbes()[0].GetTrapEntryNs() == 480 &&
 					c.GetProbes()[0].GetCalibration() == "x"
 			}},
+		{"db_statements", collector.DBStatements{Timestamp: time.Unix(6, 0), Engine: "postgresql", Version: "17.12", Children: true, Total: 2, OmittedCalls: 3, NotRun: 4, RingLost: 5,
+			Statements: []collector.DBStatement{
+				{Fingerprint: "f", Template: "select ?", Calls: 9, SumNs: 90, MaxNs: 20, WaitsKnown: 8, WaitsSumNs: 80, RunqNs: 7,
+					Waits: []collector.DBStatementWait{{Name: "Lock", ByServer: true, Count: 2, Ns: 30}, {Name: "sleep", Count: 1, Ns: 10}}},
+				{Fingerprint: "g", Calls: 1}}},
+			pb.Category_CATEGORY_NETWORK, func(e *pb.Event) bool {
+				d := e.GetDbStatements()
+				if d == nil || len(d.Statements) != 2 {
+					return false
+				}
+				s, w := d.Statements[0], d.Statements[0].GetWaits()
+				return d.Engine == "postgresql" && d.Version == "17.12" && d.ChildProcesses && !d.WaitsOff && d.TotalStatements == 2 && d.OmittedCalls == 3 && d.NotRun == 4 && d.RingLost == 5 &&
+					s.Template == "select ?" && s.Calls == 9 && s.SumNs == 90 && s.MaxNs == 20 && len(s.Latency) == collector.DBLatencyBuckets &&
+					w.Calls == 8 && w.SumNs == 80 && w.RunqNs == 7 && len(w.Waits) == 2 && w.Waits[0].Name == "Lock" && w.Waits[0].Source == pb.DbWaitSource_DB_WAIT_SOURCE_SERVER &&
+					w.Waits[1].Source == pb.DbWaitSource_DB_WAIT_SOURCE_KERNEL && d.Statements[1].Waits == nil // unknown, and not none
+			}},
 		{"probe_change", collector.ProbeChange{Timestamp: time.Unix(7, 0), Status: collector.ProbeStatus{
 			Name: "heap", State: collector.ProbeDisabled, Detail: "budget"}},
 			pb.Category_CATEGORY_MEMORY, func(e *pb.Event) bool {

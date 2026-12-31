@@ -105,7 +105,9 @@ type Builder struct {
 	dns     dnsAgg       // #237
 	resolve resolverAgg  // #217
 	drops   dropsAgg     // #232
+	demand  cpuDemandAgg // #223
 	db      dbClientAgg  // #230
+	served  dbStatementAgg
 	startup *pb.Startup  // sent once
 	tlsMeta tlsMetaAgg   // #215
 	verify  tlsVerifyAgg // #215
@@ -175,8 +177,12 @@ func (b *Builder) Emit(ev *pb.Event) {
 		b.dns.add(ts, p.Dns)
 	case *pb.Event_PacketDrops:
 		b.drops.add(ts, p.PacketDrops)
+	case *pb.Event_CpuDemand:
+		b.demand.add(ts, p.CpuDemand)
 	case *pb.Event_DbClients:
 		b.db.add(ts, p.DbClients)
+	case *pb.Event_DbStatements:
+		b.served.add(ts, p.DbStatements)
 	case *pb.Event_Resolver:
 		b.resolve.add(ts, p.Resolver)
 	case *pb.Event_Startup:
@@ -283,7 +289,9 @@ func (b *Builder) Report(target *pb.TargetInfo, w Window) *pb.CaptureReport {
 		Dns:             b.dns.report(n),
 		Resolver:        b.resolve.report(n),
 		PacketDrops:     b.drops.report(n),
+		CpuDemand:       b.demand.report(),
 		DbClients:       b.db.report(n),
+		DbStatements:    b.served.report(n),
 		TlsHandshakes:   b.tlsMeta.report(n),
 		TlsVerification: b.verify.report(n),
 	}
@@ -387,6 +395,8 @@ func (b *Builder) retract(name string) {
 		b.drops = dropsAgg{}
 	case collector.SubsystemDBClient:
 		b.db = dbClientAgg{}
+	case collector.SubsystemDB:
+		b.served = dbStatementAgg{}
 	case collector.SubsystemResolver:
 		b.resolve = resolverAgg{}
 	case collector.SubsystemStartup:
@@ -440,6 +450,8 @@ func payloadProbe(p any) string {
 		return collector.SubsystemDrops
 	case *pb.Event_DbClients:
 		return collector.SubsystemDBClient
+	case *pb.Event_DbStatements:
+		return collector.SubsystemDB
 	case *pb.Event_Resolver:
 		return collector.SubsystemResolver
 	case *pb.Event_Startup:
@@ -1769,7 +1781,12 @@ type netAgg struct {
 	peerLost        mono
 	skipped         map[string]*mono      // by event; absent from a reading is 0
 	health          map[string]*healthRow // #229, by peer and origin
-	accepts         map[uint32]*mono      // #229, by local port
+	accepts         map[uint32]*portRow   // #229, by local port
+	noListener      map[string]*refusedRow
+	refused         mono // every connect nobody listened for (#236)
+	refusedUnkept   mono
+	refusedSeen     bool
+	inboundLost     mono
 	healthLost      mono
 	acceptsLost     mono
 	tickNs          float64 // the kernel's tick, the last reading that knew it (#229)
@@ -1871,14 +1888,40 @@ func (a *netAgg) addThroughput(ts int64, s *pb.NetThroughputSample) {
 	}
 	for _, p := range s.GetAcceptPorts() {
 		if a.accepts == nil {
-			a.accepts = make(map[uint32]*mono)
+			a.accepts = make(map[uint32]*portRow)
 		}
-		m := a.accepts[p.GetPort()]
-		if m == nil {
-			m = &mono{}
-			a.accepts[p.GetPort()] = m
+		r := a.accepts[p.GetPort()]
+		if r == nil {
+			r = &portRow{port: p.GetPort()}
+			a.accepts[p.GetPort()] = r
 		}
-		m.see(p.GetAccepted(), base)
+		r.accepted.see(p.GetAccepted(), base)
+		for i, v := range [...]*uint64{p.QueueFullSyn, p.QueueFullAck, p.Late, p.LateAnswered, p.LateCompleted} {
+			if v != nil {
+				r.failed[i].see(*v, base)
+				r.measured[i] = true
+			}
+		}
+	}
+	a.inboundLost.see(s.GetInboundLost(), base)
+	if nl := s.GetNoListener(); nl != nil {
+		// A cgroup's namespace can be learned past the baseline: none was
+		// counted before, so its base is 0.
+		a.refusedSeen = true
+		a.refused.see(nl.GetTotal(), base)
+		a.refusedUnkept.see(nl.GetUnkept(), base)
+		for _, p := range nl.GetPorts() {
+			if a.noListener == nil {
+				a.noListener = make(map[string]*refusedRow)
+			}
+			k := fmt.Sprintf("%05d %d %t", p.GetPort(), p.GetClient(), p.GetTargetListened())
+			r := a.noListener[k]
+			if r == nil {
+				r = &refusedRow{key: k, at: p}
+				a.noListener[k] = r
+			}
+			r.n.see(p.GetCount(), base)
+		}
 	}
 	if len(s.GetPeerIdle()) > 0 && a.peers == nil {
 		a.peers = make(map[string]*peerRow)
@@ -1979,34 +2022,87 @@ func (a *netAgg) peerHealth(n int) (top []*pb.PeerHealthReport, total uint32, om
 	return top, uint32(len(rows)), omittedOpened
 }
 
-// acceptPorts is the connections the target accepted over the window, by
-// local port (#229), ranked by count.
-func (a *netAgg) acceptPorts(n int) (top []*pb.AcceptPortReport, omitted uint64) {
-	type port struct {
-		port uint32
-		n    uint64
-	}
-	rows := make([]port, 0, len(a.accepts))
-	for p, m := range a.accepts {
-		if d := m.delta(); d > 0 {
-			rows = append(rows, port{p, d})
+// portRow is what came to one local port (#229, #236). failed is AcceptPort's
+// queue_full_syn, queue_full_ack, late, late_answered and late_completed.
+type portRow struct {
+	port     uint32
+	accepted mono
+	failed   [5]mono
+	measured [5]bool
+}
+
+func (r *portRow) queueFull() uint64 { return r.failed[0].delta() + r.failed[1].delta() }
+func (r *portRow) late() uint64      { return r.failed[2].delta() }
+
+// refusedRow is the connects nobody listened for to one port, from one place.
+type refusedRow struct {
+	key string
+	at  *pb.NoListenerPort
+	n   mono
+}
+
+// acceptPorts is what came to each local port over the window, into r: ranked by
+// what never reached accept, then by the connections accepted.
+func (a *netAgg) acceptPorts(r *pb.NetworkReport, n int) {
+	rows := make([]*portRow, 0, len(a.accepts))
+	for _, p := range a.accepts {
+		if p.accepted.delta()+p.queueFull()+p.late()+p.failed[4].delta() > 0 {
+			rows = append(rows, p)
 		}
 	}
 	first, rest := ranked(rows, n,
-		func(p port) float64 { return float64(p.n) },
-		func(p port) string { return fmt.Sprintf("%05d", p.port) })
+		func(p *portRow) float64 { return float64(p.queueFull()+p.late())*1e9 + float64(p.accepted.delta()) },
+		func(p *portRow) string { return fmt.Sprintf("%05d", p.port) })
 	secs := float64(a.tp.ms()) / 1e3
 	for _, p := range first {
-		r := &pb.AcceptPortReport{Port: p.port, Accepted: p.n}
+		out := &pb.AcceptPortReport{Port: p.port, Accepted: p.accepted.delta()}
 		if secs > 0 {
-			r.AcceptedPerS = float64(p.n) / secs
+			out.AcceptedPerS = float64(out.Accepted) / secs
 		}
-		top = append(top, r)
+		for i, to := range [...]**uint64{&out.QueueFullSyn, &out.QueueFullAck, &out.Late, &out.LateAnswered, &out.LateCompleted} {
+			if p.measured[i] {
+				*to = proto.Uint64(p.failed[i].delta())
+			}
+		}
+		r.AcceptPorts = append(r.AcceptPorts, out)
 	}
 	for _, p := range rest {
-		omitted += p.n
+		r.OmittedAccepts += p.accepted.delta()
+		r.OmittedQueueFull += p.queueFull()
+		r.OmittedLate += p.late()
 	}
-	return top, omitted
+	r.AcceptPortsLost, r.InboundLost = a.acceptsLost.delta(), a.inboundLost.delta()
+}
+
+// refusedPorts is the connects nobody listened for over the window (#236), into r.
+func (a *netAgg) refusedPorts(r *pb.NetworkReport, n int) {
+	if !a.refusedSeen {
+		return
+	}
+	out := &pb.NoListener{Total: a.refused.delta(), Unkept: a.refusedUnkept.delta()}
+	rows := make([]*refusedRow, 0, len(a.noListener))
+	for _, p := range a.noListener {
+		if p.n.delta() > 0 {
+			rows = append(rows, p)
+		}
+	}
+	first, rest := ranked(rows, n,
+		func(p *refusedRow) float64 {
+			score := float64(p.n.delta())
+			if p.at.GetTargetListened() {
+				score += 1e15
+			}
+			return score
+		},
+		func(p *refusedRow) string { return p.key })
+	for _, p := range first {
+		out.Ports = append(out.Ports, &pb.NoListenerPort{Port: p.at.GetPort(), Client: p.at.GetClient(),
+			TargetListened: p.at.GetTargetListened(), Count: p.n.delta()})
+	}
+	for _, p := range rest {
+		r.OmittedNoListener += p.n.delta()
+	}
+	r.NoListener = out
 }
 
 func (a *netAgg) addConns(ts int64, s *pb.NetworkSnapshot) {
@@ -2117,8 +2213,9 @@ func (b *Builder) netReport(target *pb.TargetInfo, n int) *pb.NetworkReport {
 	r.PeerIdle, r.OmittedPeerIdle = a.peerIdle(n)
 	r.PeerIdleLost = a.peerLost.delta()
 	r.PeerHealth, r.TotalPeerHealth, r.OmittedPeerOpened = a.peerHealth(n)
-	r.AcceptPorts, r.OmittedAccepts = a.acceptPorts(n)
-	r.PeerHealthLost, r.AcceptPortsLost = a.healthLost.delta(), a.acceptsLost.delta()
+	a.acceptPorts(r, n)
+	a.refusedPorts(r, n)
+	r.PeerHealthLost = a.healthLost.delta()
 	for ev, m := range a.skipped {
 		if d := m.delta(); d > 0 {
 			if r.SkippedRuns == nil {

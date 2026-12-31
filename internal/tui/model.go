@@ -86,6 +86,8 @@ type Config struct {
 	// OverheadBudgetPct: see collector.SetConfig.OverheadBudgetPct (#154).
 	OverheadBudgetPct float64
 	DBPeers           []collector.DBPeer // --db-peer (#230)
+	DB                bool               // --enable db (#213)
+	DBBudgetPct       float64
 
 	// CPUProfHz is the CPU attribution axis's per-CPU sampling rate; see
 	// collector.SetConfig.CPUProfHz. 0 takes the default.
@@ -166,8 +168,14 @@ type ResolverMsg collector.Resolver
 // PacketDropsMsg is the target's packets that the kernel threw away (#232).
 type PacketDropsMsg collector.PacketDrops
 
+// CPUDemandMsg is the CPU used in each enforcement period (#223).
+type CPUDemandMsg collector.CPUDemand
+
 // DBClientsMsg is how long the target's databases take to answer (#230).
 type DBClientsMsg collector.DBClients
+
+// DBStatementsMsg is the statements the target, a database server, runs (#213).
+type DBStatementsMsg collector.DBStatements
 
 // TLSHandshakesMsg is how the target negotiates TLS, TLSVerificationMsg whether
 // its clients verify the certificate (#215). Both cumulative.
@@ -263,7 +271,9 @@ type Model struct {
 	DNSTrail    trail[collector.DNS]
 	Resolver    *collector.Resolver    // nil: no reading yet
 	PacketDrops *collector.PacketDrops // nil: no reading yet
+	CPUDemand   *collector.CPUDemand   // nil: no reading yet
 	DBClients   *collector.DBClients   // nil: no reading yet
+	DBStmts     *collector.DBStatements
 
 	// F8's other half (#332): view_tls.go.
 	TLSTrail  trail[collector.TLSHandshakes]
@@ -366,6 +376,8 @@ type Model struct {
 	dnsSource       string
 	resolverSource  string
 	dropsSource     string
+	cpuDemandSource string
+	dbSource        string
 	dbClientSource  string
 	tlsMetaSource   string
 	tlsVerifySource string
@@ -448,7 +460,7 @@ func NewModel(cfg Config) Model {
 		m.ownsFeed = true
 		m.feed = collector.StartFeed(ctx, collector.SetConfig{
 			PID: cfg.PID, NoEBPF: cfg.NoEBPF, TLS: cfg.TLS, TLSMaxBytes: cfg.TLSMaxBytes, TLSClassify: cfg.TLSClassify,
-			Disable: cfg.Disable, HeapSampleBytes: cfg.HeapSampleBytes, OverheadBudgetPct: cfg.OverheadBudgetPct, DBPeers: cfg.DBPeers,
+			Disable: cfg.Disable, HeapSampleBytes: cfg.HeapSampleBytes, OverheadBudgetPct: cfg.OverheadBudgetPct, DBPeers: cfg.DBPeers, DB: cfg.DB, DBBudgetPct: cfg.DBBudgetPct,
 			CPUProfHz: cfg.CPUProfHz,
 			Symbols:   cfg.Symbols,
 		})
@@ -467,7 +479,9 @@ func NewModel(cfg Config) Model {
 	m.dnsSource = m.collectors.Sources.DNS
 	m.resolverSource = m.collectors.Sources.Resolver
 	m.dropsSource = m.collectors.Sources.Drops
+	m.cpuDemandSource = m.collectors.Sources.CPUDemand
 	m.dbClientSource = m.collectors.Sources.DBClient
+	m.dbSource = m.collectors.Sources.DB
 	m.tlsMetaSource = m.collectors.Sources.TLSMeta
 	m.tlsVerifySource = m.collectors.Sources.TLSVerify
 	m.waitsSource = m.collectors.Sources.Waits
@@ -854,9 +868,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.TLSVerify = &t
 		return m, m.waitBus()
 
+	case CPUDemandMsg:
+		d := collector.CPUDemand(v)
+		m.CPUDemand = &d
+		return m, m.waitBus()
+
 	case PacketDropsMsg:
 		d := collector.PacketDrops(v)
 		m.PacketDrops = &d
+		return m, m.waitBus()
+
+	case DBStatementsMsg:
+		d := collector.DBStatements(v)
+		m.DBStmts = &d
 		return m, m.waitBus()
 
 	case DBClientsMsg:
@@ -1845,8 +1869,12 @@ func busMsg(v interface{}) tea.Msg {
 		return DNSMsg(t)
 	case collector.PacketDrops:
 		return PacketDropsMsg(t)
+	case collector.CPUDemand:
+		return CPUDemandMsg(t)
 	case collector.DBClients:
 		return DBClientsMsg(t)
+	case collector.DBStatements:
+		return DBStatementsMsg(t)
 	case collector.Resolver:
 		return ResolverMsg(t)
 	case collector.TLSHandshakes:
@@ -2005,6 +2033,8 @@ func (m Model) applyProbeChange(pc collector.ProbeChange) Model {
 		m.dropsSource, m.PacketDrops = "", nil
 	case collector.SubsystemDBClient:
 		m.dbClientSource, m.DBClients = "", nil
+	case collector.SubsystemDB:
+		m.dbSource, m.DBStmts = "", nil
 	case collector.SubsystemResolver:
 		m.resolverSource, m.Resolver = "", nil
 	case collector.SubsystemTLSMeta:

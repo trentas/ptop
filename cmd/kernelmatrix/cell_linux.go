@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,9 @@ type probeCase struct {
 	cfg       func(*collector.SetConfig)
 	seen      func(any) bool
 }
+
+// inQuota are the cases whose target runs in a cgroup with a CPU quota, where the kernel has them.
+var inQuota = map[string]bool{"cpudemand": true}
 
 var probeCases = []probeCase{
 	{"cpu", collector.SubsystemCPU, "go", nil, func(v any) bool {
@@ -82,6 +86,12 @@ var probeCases = []probeCase{
 		r, ok := v.(collector.Resolver)
 		return ok && r.Go && any1(r.Names, func(n collector.ResolverName) bool { return n.Name == "localhost" })
 	}},
+	// Before 6.1 there are no runnable threads, and the row's detail says so.
+	{"cpudemand", collector.SubsystemCPUDemand, "go", nil, func(v any) bool {
+		d, _ := v.(collector.CPUDemand)
+		return (d.Aligned || d.QuotaCores == 0) && d.PeakCores > 0 && (d.RunnableOff != "" ||
+			d.Runnable != nil && any1(d.Runnable.Buckets, func(b collector.RunnableBucket) bool { return b.LeThreads > 0 }))
+	}},
 	{"drops", collector.SubsystemDrops, "go", nil, func(v any) bool {
 		d, _ := v.(collector.PacketDrops)
 		return any1(d.Rows, func(r collector.PacketDropRow) bool {
@@ -93,6 +103,13 @@ var probeCases = []probeCase{
 		d, _ := v.(collector.DBClients)
 		return any1(d.Peers, func(p collector.DBClientPeer) bool {
 			return p.Kind == collector.DBPostgreSQL && p.DetectedBy == collector.DBDetectedByProtocol && p.Exchanges > 0 && p.AnswerSumNs > 0
+		})
+	}},
+	{"db", collector.SubsystemDB, "c", func(c *collector.SetConfig) { c.DB = true }, func(v any) bool {
+		d, _ := v.(collector.DBStatements)
+		return any1(d.Statements, func(s collector.DBStatement) bool {
+			return s.Template == "select planted from matrix where email = ?" && s.Calls > 0 && s.SumNs >= s.Calls*uint64(5*time.Millisecond) &&
+				(d.WaitsOff || any1(s.Waits, func(w collector.DBStatementWait) bool { return w.Name == "Lock" && w.ByServer }))
 		})
 	}},
 	{"tlsmeta", collector.SubsystemTLSMeta, "go", nil, func(v any) bool {
@@ -272,6 +289,19 @@ func runCase(c probeCase, argv []string, wait time.Duration) (kernelmatrix.Row, 
 	}()
 	if l, err := bufio.NewReader(out).ReadString('\n'); err != nil || l != "ready\n" {
 		return row, fmt.Errorf("the target said %q, not ready: %w", l, errors.Join(err))
+	}
+
+	if inQuota[c.name] {
+		dir := "/sys/fs/cgroup/ptop-matrix-quota"
+		err := errors.Join(os.WriteFile("/sys/fs/cgroup/cgroup.subtree_control", []byte("+cpu"), 0), os.MkdirAll(dir, 0o755),
+			os.WriteFile(dir+"/cgroup.procs", []byte(strconv.Itoa(cmd.Process.Pid)), 0))
+		// The pinned kernels are built with no CFS_BANDWIDTH: no cpu.max, and no quota.
+		if _, no := os.Stat(dir + "/cpu.max"); no == nil {
+			err = errors.Join(err, os.WriteFile(dir+"/cpu.max", []byte("800000 100000"), 0))
+		}
+		if err != nil {
+			return row, fmt.Errorf("a cgroup with a quota: %w", err)
+		}
 	}
 
 	cfg := collector.SetConfig{PID: cmd.Process.Pid, Disable: map[string]bool{}}

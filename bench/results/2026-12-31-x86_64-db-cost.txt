@@ -1,0 +1,69 @@
+The statements of a database server (--enable db, #213): what the probe costs it
+2026-12-31, x86_64, 16 CPUs, kernel 7.3.10, PostgreSQL 17.12 (the postgres:17 image) and its own
+pgbench in the same container, 4 clients, 2 threads. The host was not quiet: load average 5 to 6.
+--overhead-budget 0: at 3%, the default then, the probe stopped itself in the first two of these.
+
+1. pgbench, the probe off and on by turns
+
+CPU per transaction is the container's, pgbench's own in it.
+
+select only, prepared (the worst there is: a statement of 20us and nothing else)
+1 off  tps   217246  latency   0.018 ms  CPU per transaction   18.02 us
+1 on   tps   179374  latency   0.022 ms  CPU per transaction   21.91 us
+2 off  tps   209836  latency   0.019 ms  CPU per transaction   18.70 us
+2 on   tps   166280  latency   0.024 ms  CPU per transaction   23.61 us
+3 off  tps   172304  latency   0.023 ms  CPU per transaction   22.34 us
+3 on   tps   152075  latency   0.026 ms  CPU per transaction   25.61 us
+4 off  tps   190567  latency   0.021 ms  CPU per transaction   20.31 us
+4 on   tps   164501  latency   0.024 ms  CPU per transaction   23.93 us
+estimate: 33.4% of a core, 10.9% of the server's CPU; ptop itself 5.5% of a core; lost 0
+select only, simple protocol
+1 off  tps    93941  latency   0.043 ms  CPU per transaction   41.96 us
+1 on   tps    86585  latency   0.046 ms  CPU per transaction   44.95 us
+2 off  tps   107941  latency   0.037 ms  CPU per transaction   36.61 us
+2 on   tps    95229  latency   0.042 ms  CPU per transaction   41.65 us
+3 off  tps   112828  latency   0.035 ms  CPU per transaction   34.89 us
+3 on   tps   100197  latency   0.040 ms  CPU per transaction   39.49 us
+estimate: 15.2% of a core, 4.5% of the server's CPU; ptop itself 34.1% of a core; lost 0
+TPC-B, prepared (7 statements a transaction, and a commit to the disk)
+1 off  tps      854  latency   4.682 ms  CPU per transaction  433.14 us
+1 on   tps      710  latency   5.637 ms  CPU per transaction  706.11 us
+2 off  tps      603  latency   6.628 ms  CPU per transaction  623.32 us
+2 on   tps      788  latency   5.075 ms  CPU per transaction  540.97 us
+3 off  tps      836  latency   4.782 ms  CPU per transaction  441.98 us
+3 on   tps      814  latency   4.912 ms  CPU per transaction  513.79 us
+4 off  tps      784  latency   5.104 ms  CPU per transaction  565.50 us
+4 on   tps      742  latency   5.388 ms  CPU per transaction  535.11 us
+estimate: 1.3% of a core, 4.0% of the server's CPU; ptop itself 1.0% of a core; lost 0
+
+Means: 197,000 a second to 166,000 (-16%), and 3.9us more a statement; 105,000 to 94,000 (-10%), and
+4.2us; TPC-B 769 to 763, inside what it varies by itself (603 to 854 with the probe off).
+ptop itself is at 34% of a core in the second: each of those statements has a literal of its own, so
+each is a text it has not seen.
+
+2. Past the ENDBR64
+
+The same first load, 3 rounds, the probes on the function's first instruction (an ENDBR64, which the
+CPU is made to step over) and on the push after it:
+
+         off                  on the push          on the ENDBR64
+1        224418  17.38us      200355  19.69us      186902  21.07us
+2        231088  16.74us      193526  20.23us      178152  22.17us
+3        241617  16.01us      206272  18.95us      180089  21.90us
+more                          2.9us                5.0us
+
+3. Each program (kernel.bpf_stats_enabled, for 2s; their time includes the kernel's own accounting)
+
+                      select only, prepared            TPC-B
+                      runs/s    ns/run  of a core      runs/s   ns/run  of a core
+uprobe_pg_activity    532061    250     13.3%          17766    292     0.52%
+uprobe_pg_portal_run  177353    265     4.7%           5922     237     0.14%
+handle_db_switch      604776    46      2.8%           77762    91      0.71%
+A statement of a prepared SELECT is 3 hits of the first (bind, execute, answered) and one of the
+second. The trap of each is besides, calibrated at 0.27us on a push.
+
+4. The budget, at 3%, the default when this was run (it is 10% since)
+
+select only: 14.0% of the server's CPU by ptop's estimate, where pgbench lost 14% (section 2). After 3 windows the
+waits were given up (partial), after 3 more the probe (disabled).
+TPC-B: 4.0 to 5.6%, so there too. --overhead-budget 10 keeps it whole there.

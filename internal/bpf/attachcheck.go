@@ -50,8 +50,9 @@ import (
 // A tracepoint has none of the three: it is part of the code wherever the
 // compiler put it, and its arguments come from its prototype. That is why
 // network's error events moved off kprobes (#210), and why memory's kprobe,
-// whose count nothing read since #205, is gone. What is left is network's byte
-// lane on kernels before 6.4.
+// whose count nothing read since #205, is gone. What is left of network's is its
+// byte lane on kernels before 6.4, and what never reached accept (#236), which no
+// tracepoint tells of.
 
 // AttachKind is how a program reaches the kernel code it hooks.
 type AttachKind string
@@ -214,6 +215,16 @@ var attachPoints = []attachPoint{
 			{Index: 0, Name: "sk", Kind: argSockPtr},
 			{Index: 1, Name: "req", Kind: argReqSockPtr},
 		}},
+	{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_conn_request", Program: "handle_net_syn",
+		Args: []argWant{{Index: 2, Name: "sk", Kind: argSockPtr}}},
+	{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_v4_syn_recv_sock", Program: "handle_net_ack",
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 2, Name: "req", Kind: argReqSockPtr}}},
+	{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_v6_syn_recv_sock", Program: "handle_net_ack6",
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 1, Name: "skb", Kind: argSkbPtr}, {Index: 2, Name: "req", Kind: argReqSockPtr}}},
+	{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_v4_send_reset", Program: "handle_net_refused",
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 1, Name: "skb", Kind: argSkbPtr}}},
+	{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_v6_send_reset", Program: "handle_net_refused6",
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 1, Name: "skb", Kind: argSkbPtr}}},
 	{Collector: "network", Kind: AttachKindKprobe, Name: "tcp_sendmsg", Program: "handle_tcp_sendmsg",
 		Lane: netKprobeLaneName, Required: true,
 		Args: []argWant{

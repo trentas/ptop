@@ -58,6 +58,64 @@ for *how much*, whenever the kernel already accounts the quantity exactly.
 Before adding a counter that has to be divided by an assumed rate, check
 whether something already counts the thing itself.
 
+### The CPU used in each enforcement period (#223)
+
+"If the limit were X, how often would it throttle?" is not in an average, nor in `cpu.stat`'s
+throttling, which is of the limit there is. A quota is enforced period by period, 100ms by default:
+30% of a core on average can be a whole core in a third of the periods. `cpudemand` publishes the
+distribution of the CPU used in one period, in cores, for the target's cgroup.
+
+- **Read from `cpu.stat`, at the end of each of the kernel's own periods.** No program runs in the
+  target, and it works with `--no-ebpf`.
+  - **The phase is the kernel's.** At any other, a burst is cut in two and a period can show twice
+    the quota: 0.3 of a core of error where the aligned reading has 0.0002.
+  - It is found once. The bandwidth timer keeps its phase on `CLOCK_MONOTONIC` through idle time
+    and a new quota, and `nr_periods` moves when it fires. So at the first activity under a quota
+    `cpu.stat` is read every 0.5ms until it moves. Those two or three periods are `missed`.
+  - A program on `sched_switch` was as exact (0.0005) and costs 74ns at every switch of the
+    machine ([measured](../../bench/results/2026-12-31-x86_64-cpudemand.txt)).
+  - Read 0.3ms after the period's end, by `clock_nanosleep`: a Go timer can be 1ms late. The
+    kernel's own timer can be late too, so a period with CPU used and `nr_periods` unmoved is read
+    again.
+  - A reading more than 5% of a period off makes no period: `missed`.
+- **A period a quota held back is censored.** It used the quota, and wanted more. It is counted
+  apart and is in no bucket.
+- **The level is the one with the tightest quota** of the target's cgroup and those above it, and
+  the CPU is that level's, with every process in it. The levels' other quotas can hold it back too:
+  a period in which one did is censored, in `censored_elsewhere`.
+- **With no quota the period is `ASSUMED`,** the kernel's default, at a random phase, and the level
+  is the target's own cgroup.
+- **A change of level or limit begins an epoch**, and every count with it. The report has the last
+  epoch, and how many periods came before it.
+- **The runnable threads** are the fair scheduler's own count for the cgroup, summed over the CPUs
+  by a cgroup iterator (6.1+) that runs when ptop reads it, at random moments 5 to 15ms apart. So
+  their peak is a lower bound.
+  - From 6.18 a throttled thread leaves the run queue, so a reading while the cgroup is held back
+    is `held`, in no bucket.
+  - `task_group.cfs_rq` is a per-CPU pointer on 7.3, and an array of pointers before: the loader
+    asks the kernel's BTF. `h_nr_running` counted sleeping threads on 6.12 and 6.13.
+  - A kernel built with no `CFS_BANDWIDTH`, as the matrix's are, has no `cpu.max` and no
+    `throttle_count`. The threads are counted there, and the period is `ASSUMED`.
+- **Unsupported, and said so:** cgroup v1 (hybrid too), the root cgroup, a command's tree with no
+  cgroup of its own, a period under 10ms. With sched_ext the threads are not counted.
+
+Not told:
+- a quota above the root of ptop's cgroup namespace: `ancestors_hidden` says there can be one;
+- a quota below the level measured, but for the target's own path: in cgroup mode, a pod whose
+  containers have limits is held back by those, in no count here;
+- node mode has none of this yet.
+
+Costs the target nothing, and ptop 0.95% of a core with this probe alone.
+
+The `cpudemand` case has a process burn in two nested cgroups, in bursts of a known size. It finds
+the kernel's periods itself: under a quota, each stop ends where one begins. Half a core above it:
+the kernel's own count of throttled periods, less those missed, and none in the histogram. 8 cores:
+ten periods at 0.6 and nothing between, three threads a tenth of the time. A quota of its own that
+holds it back under a tighter one above. No quota: 300ms burnt, 304 read. Passed on 7.3 (x86_64).
+Each rule undone fails it: the phase not sought; a censored period in the histogram; its own level
+alone; the other levels' throttling not read; the period not said to be assumed; one epoch for all;
+the held readings counted; one CPU summed.
+
 ### …and *where* it went is a second axis, not a second field (#125)
 
 The other half of that rule is that the CPU axis then had a magnitude and no

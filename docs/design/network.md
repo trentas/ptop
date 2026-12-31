@@ -204,9 +204,8 @@ connection's life it came.
     later orderly close read as `error` or `unreachable`.
   - Two threads reading one socket at once can count an answered send
     twice.
-  - Node mode's alone (`node.md`): a connect to a port nobody listens on
-    (`no_listener`), accept-queue overflows (`accept_overflow`) and the
-    handshakes that are late (`handshake_late`).
+  - What never became a connection of the target's: see "What never reached
+    the target's accept", below.
 
 The selftest's `connfail` case plants each failure against a peer in another
 process, and grades it against the target's own sockets and clock:
@@ -266,6 +265,107 @@ and the branch attached to one target at once):
   `tcp_receive_reset` into the CLOSE, which the probe ran anyway;
 - the target's rate under either arm does not separate beyond the host's
   noise.
+
+### What never reached the target's accept (#236)
+
+A caller can fail with no call of the target's to see it. The same three kinds as node mode's
+(`node.md`, "What a listener never got to accept" and "A connect to a port nobody listens on"),
+at the same hooks, counted for one target. They sit by local port beside the connections it did
+accept, `AcceptPort`, which is their denominator.
+
+- **`queue_full_syn` and `queue_full_ack`: the accept queue was full, and the kernel dropped a
+  SYN or a handshake's last ACK.** Packets, not clients: each retry is one more.
+- **`late`: the kernel had to repeat its SYN-ACK.** Once an attempt, at the first repeat.
+  - **`late_completed` is what node mode does not have.** The last ACK of a request whose
+    SYN-ACK was repeated, with room in the queue, completes a late one. So `late` less
+    `late_completed` is the handshakes that never completed: given up, or still waited for. The
+    kernel tells nobody when it gives one up.
+  - Over a window it is two differences, and one that was late before can complete in it. The
+    report gives both counts and does not subtract.
+- **The listener is the target's** by the evidence a repeated SYN-ACK's is (above):
+  `target_listener`. The queue is asked first: on a healthy host it is never full, and no map is
+  read.
+- **`no_listener` is of the network namespace, not of the target.** No socket exists, so nothing
+  says whose the connect was. For a container that is its own. For a process on the machine's
+  network it is everything refused there, and the field says so. `target_listened` is the part
+  that is the target's: a port it has listened on since the attach, or as it began.
+  - The namespaces are the process's own, and those of the sockets the target connects or
+    listens on: a cgroup has no one process to ask. Until one is known the count is absent, not 0.
+  - 1,024 rows. A connect past them is in the total and in `unkept`.
+  - The machine's addresses are pid 1's, read every 30s. One just added reads `OTHER` until then.
+- **Absent is not measured.** Each set of kprobes attaches whole or not at all, and a gap says
+  so: half of one would count IPv4 alone.
+- **The network probe is `partial` on every kernel since.** A count at a kprobe is, as nothing on
+  a host proves that no call site was inlined (`kernel-compat.md`). None of the five was in any
+  kernel of DepSurf's.
+
+Not told:
+- the client's address, as in node mode: a SYN flood has one each;
+- a listener that shares its endpoint with another process's (`SO_REUSEPORT`) and is older than
+  the capture: `/proc` gives the endpoint, and both are taken for the target's;
+- in cgroup mode, a listener older than the capture: the probe's caveat says so;
+- two of a cgroup's containers that listen on one port are one row, as for `accepted`;
+- what node mode does not tell either: an attempt behind a syncookie, a SYN dropped for another
+  reason, a connect that a firewall rejects, UDP.
+
+**Cost:** 93ns a connection, whoever's, and 149ns a refused connect
+([raw data](../../bench/results/2026-12-31-x86_64-net-inbound-cost.txt)).
+
+The `netinbound` case has the target's listeners, one from before the attach, and another
+process's clients: two queues filled and then 10 SYNs; ten clients whose filter drops the first
+SYN-ACK, so that they answer the next into a full queue; four that say nothing to a deferred
+listener. One queue is then emptied, and its late clients complete. The sum is
+`ListenOverflows`'s, less what the clients' own full listener dropped. The refused connects are to
+a port the target never had and to two it had; then in a network namespace, from within and over a
+veth pair, and a scan of 1,500 ports. Passed on 7.3 (x86_64). Each rule undone fails it:
+- the queue taken for full one connection early: 44 of the kernel's 40;
+- an IPv4 client counted in both functions: 52;
+- every repeat counted: 15 late of 5; every last ACK a completed one: 22 of 5;
+- `acked` not read: the deferred ones read as clients that are gone;
+- only the listeners it saw open: none of the older one's; any listener: the other process's row;
+- the current task asked: 0 SYNs of 10;
+- any segment counted: 12 of 5; any namespace: 40 of 9;
+- the ports of before the capture not kept: not `listened`; the machine's addresses not read: the
+  client's place unknown;
+- what had no row not counted: 1,024 of 1,500; a cgroup of no known namespace: 0, not absent.
+
+### What a send waited behind (#249)
+
+A small request written after a large one waits in the kernel until the large one has gone. No
+call blocks, nothing is lost, no error is seen. `NetConn` has what the socket held back at the
+target's last send:
+- `notsent_bytes`: `write_seq - snd_nxt`, `tcp_info`'s own.
+- `wmem_queued_bytes`: `sk_wmem_queued`, everything queued, what is not acknowledged included. It
+  is memory, with the kernel's overhead, and so more than the bytes.
+- `notsent_age_ms`: how long before the reading. A target that stopped writing because it is stuck
+  leaves its last value, and only the age says so.
+
+- **`unsent_bytes` (#229) is the same count at another time:** at each reading, every 500ms, from
+  the iterator. A burst comes and goes between two readings, and a send finds it. This one also
+  works in cgroup mode and before 6.1.
+- **Each byte lane has its own side of the send**, and the probe's caveat says which.
+  `sock_send_length` fires when the send returned: what it left, its own bytes included. The kprobe
+  on `tcp_sendmsg` is on its entry: what it found. Neither is computed from the other, since a send
+  transmits while it runs.
+- **Read again at each retransmit** (`tcp_retransmit_skb`), where a target that stopped writing has
+  no send to read it at. A SYN that is repeated reads 0.
+- **Absent before the first of either since the attach**, not 0.
+- `snd_nxt` is read before `write_seq`: it never passes it, so the difference is not negative.
+
+It is on the stream and in `--for`, where it is the last reading's. It is not on F3. Not told: the
+largest backlog of a window, and how long a byte waited. macOS keeps its send-buffer occupancy in
+`tx_bytes`, which is not a byte count there.
+
+**Cost:** 28ns a send ([raw data](../../bench/results/2026-12-31-x86_64-send-backlog-cost.txt)).
+
+The `sendbacklog` case has a peer that reads nothing. The target fills its window, and writes 1,000
+bytes more: its own `TCP_INFO` and `SO_MEMINFO` before that write and after it are the two answers.
+A probe on each lane is graded at once, the kprobes' by mislaying a tracepoint. The peer talks, and
+the value ages all the same. A second connection drops its acknowledgements, a third is answered, a
+fourth is never written to. The socket's `TCP_NOTSENT_LOWAT` is raised: a host may set it to
+128 KiB (`tcp_notsent_lowat`), and the write then waits for the peer. Passed on 7.3 (x86_64). Each
+rule undone fails it: no reading at a retransmit; one at each receive; the age not computed; the
+value 0 with no send; one caveat for both lanes.
 
 ### Each peer's connections (#229)
 

@@ -187,11 +187,16 @@ func renderHelpOverlayWithStatus(m Model, w, h int) string {
 		// The DNS queries and what became of each (#237), F8: eBPF-only.
 		statusRowProbe("dns", collector.SubsystemDNS, m.dnsSource,
 			"needs eBPF (raw_syscalls, BTF)"),
+		// The CPU used in each enforcement period (#223): in the stream, the report and the
+		// snapshot.
+		statusRowProbe("cpudemand", collector.SubsystemCPUDemand, m.cpuDemandSource,
+			"read from the cgroup's cpu.stat, cgroup v2 only"),
 		// The packets the kernel threw away (#232): in the stream, the report and the
 		// snapshot. eBPF-only.
 		statusRowProbe("drops", collector.SubsystemDrops, m.dropsSource,
 			"needs eBPF (skb:kfree_skb with a reason, Linux 5.17)"),
 		// How long its databases take to answer (#230): as the packets. eBPF-only.
+		statusRowProbe("db", collector.SubsystemDB, m.dbSource, "off by default: --enable db, on a PostgreSQL or MySQL server"),
 		statusRowProbe("dbclient", collector.SubsystemDBClient, m.dbClientSource,
 			"needs eBPF (a kprobe on tcp_sendmsg, BTF)"),
 		// The names asked of the resolver (#217), F8: eBPF-only.

@@ -242,6 +242,8 @@ var ebpfCollectors = []struct {
 }{
 	{"cpu", attachTracepoint, true},
 	{"cpuprof", attachPerfEvent, false},
+	// A cgroup iterator counts the runnable threads; cpu.stat is the rest (#223).
+	{"cpudemand", attachIter, true},
 	{"threads", attachTracepoint, true},
 	// The classifier is tail-called from the threads probe's sched_switch
 	// program (#228): it attaches nothing of its own.
@@ -278,6 +280,8 @@ var ebpfCollectors = []struct {
 	{"gopause", attachUprobe, false},
 	{"jvmpause", attachUprobe, false},
 	{"resolver", attachUprobe, false},
+	// The switches say what a statement waits on (#213).
+	{"db", attachUprobe | attachTracepoint, false},
 	// The tracepoint finds the socket of an SSL older than the capture
 	// (#297); the probe runs without it (tracepointGaps).
 	{"tls", attachUprobe | attachTracepoint, false},

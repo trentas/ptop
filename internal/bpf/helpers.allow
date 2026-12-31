@@ -35,6 +35,9 @@ cpu.bpf.o       bpf_ktime_get_ns
 cpu.bpf.o       bpf_map_lookup_elem
 cpu.bpf.o       bpf_map_update_elem
 
+cpudemand.bpf.o bpf_probe_read_kernel
+cpudemand.bpf.o bpf_seq_write
+
 cpuprof.bpf.o   bpf_current_task_under_cgroup
 cpuprof.bpf.o   bpf_get_current_pid_tgid
 cpuprof.bpf.o   bpf_get_current_task_btf
@@ -269,6 +272,24 @@ drops.bpf.o     bpf_map_lookup_elem
 drops.bpf.o     bpf_map_update_elem
 drops.bpf.o     bpf_probe_read_kernel
 drops.bpf.o     bpf_snprintf
+
+db.bpf.o  bpf_current_task_under_cgroup
+db.bpf.o  bpf_get_current_pid_tgid
+db.bpf.o  bpf_get_current_task
+db.bpf.o  bpf_get_current_task_btf
+db.bpf.o  bpf_get_ns_current_pid_tgid
+db.bpf.o  bpf_ktime_get_ns
+db.bpf.o  bpf_map_delete_elem
+db.bpf.o  bpf_map_lookup_elem
+db.bpf.o  bpf_map_update_elem
+db.bpf.o  bpf_probe_read_kernel
+db.bpf.o  bpf_probe_read_user
+db.bpf.o  bpf_probe_read_user_str
+db.bpf.o  bpf_ringbuf_discard
+db.bpf.o  bpf_ringbuf_query
+db.bpf.o  bpf_ringbuf_reserve
+db.bpf.o  bpf_ringbuf_submit
+db.bpf.o  bpf_task_pt_regs
 
 dbclient.bpf.o  bpf_current_task_under_cgroup
 dbclient.bpf.o  bpf_get_current_pid_tgid

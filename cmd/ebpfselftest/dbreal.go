@@ -92,13 +92,13 @@ func checkDBReal(g *grader, _ int) {
 		return nil
 	}
 	// up starts a server, and waits until ready is.
-	up := func(c *exec.Cmd, ready *exec.Cmd) (func(), error) {
+	up := func(c *exec.Cmd, ready *exec.Cmd) (stop func(), err error) {
 		var log bytes.Buffer
 		c.Dir, c.Stdout, c.Stderr = dir, &log, &log
 		if err := c.Start(); err != nil {
 			return nil, err
 		}
-		stop := func() { _ = c.Process.Kill(); _ = c.Wait() }
+		stop = func() { _ = c.Process.Kill(); _ = c.Wait() }
 		for end := time.Now().Add(40 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 			if exec.Command(ready.Path, ready.Args[1:]...).Run() == nil {
 				return stop, nil
@@ -123,8 +123,9 @@ func checkDBReal(g *grader, _ int) {
 			return err
 		}
 		const port = "15432"
-		stop, err := up(asNobody(tools["postgres"], "-D", data, "-p", port, "-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=", "-c", "fsync=off",
-			"-c", "ssl=on", "-c", "ssl_cert_file="+cert, "-c", "ssl_key_file="+key), exec.Command(tools["pg_isready"], "-h", "127.0.0.1", "-p", port, "-U", "ptop"))
+		server := asNobody(tools["postgres"], "-D", data, "-p", port, "-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=", "-c", "fsync=off",
+			"-c", "ssl=on", "-c", "ssl_cert_file="+cert, "-c", "ssl_key_file="+key)
+		stop, err := up(server, exec.Command(tools["pg_isready"], "-h", "127.0.0.1", "-p", port, "-U", "ptop"))
 		if err != nil {
 			return err
 		}
@@ -146,7 +147,11 @@ func checkDBReal(g *grader, _ int) {
 			}
 			gradeDB(g, axis, map[string]string{"disable": "PostgreSQL", "require": "PostgreSQL, with TLS"}[tls], collector.DBPostgreSQL, port, tls == "require", took, r)
 		}
-		return nil
+		literals := filepath.Join(dir, "literals.sql")
+		if err := os.WriteFile(literals, fmt.Appendf(nil, "\\set i random(1, 1000000)\nSELECT pg_sleep(%g), 'ana.souza@example.com', :i;\n", realThink.Seconds()), 0o644); err != nil {
+			return err
+		}
+		return gradePostgresStatements(g, axis, server.Process.Pid, dir, tools, port, literals)
 	}(); err != nil {
 		g.broken(axis, "PostgreSQL", err)
 	}
@@ -174,7 +179,8 @@ func checkDBReal(g *grader, _ int) {
 				args, what = append(args, "--tls-version="), "MySQL"
 			}
 			if err := func() error {
-				stop, err := up(asNobody(bin, args...), exec.Command(tools["mysqladmin"], append(client, "ping")...))
+				server := asNobody(bin, args...)
+				stop, err := up(server, exec.Command(tools["mysqladmin"], append(client, "ping")...))
 				if err != nil {
 					return err
 				}
@@ -190,7 +196,10 @@ func checkDBReal(g *grader, _ int) {
 				}
 				s, _ := strconv.ParseFloat(string(m[1]), 64)
 				gradeDB(g, axis, what, collector.DBMySQL, port, tls, time.Duration(s*1e9), r)
-				return nil
+				if tls {
+					return nil
+				}
+				return gradeMySQLStatements(g, axis, server.Process.Pid, bin, filepath.Join(dir, "my.sock"))
 			}(); err != nil {
 				return err
 			}

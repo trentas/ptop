@@ -38,7 +38,7 @@ ptop/
 │   │   │   ├── cpu.bpf.c          sched_switch → target on-CPU nanoseconds
 │   │   │   ├── cpuprof.bpf.c      perf_event sampler → per target sample, the registers and a copy of the user stack, on a ring (#125, #221)
 │   │   │   ├── io.bpf.c           read/write + fs semantics, on raw_syscalls (#159); file inode + opens (#162); counts kept in the kernel (#181); a full ring's drops counted (#270)
-│   │   │   ├── network.bpf.c      sock tracepoints; errors at tp_btf tracepoints, kprobes only for bytes before 6.4 (#210); socket ownership by evidence (#135); who opened it (#195); why it failed, read at CLOSE, and the silence a reset answered (#236); each peer's connections, accepts by port (#229); which side stopped reading: the rwnd chronograph at each sample, a task_file iterator on the windows (#229)
+│   │   │   ├── network.bpf.c      sock tracepoints; errors at tp_btf tracepoints, kprobes only for bytes before 6.4 (#210); socket ownership by evidence (#135); who opened it (#195); why it failed, read at CLOSE, and the silence a reset answered (#236); what never reached accept, and connects nobody listened for, at kprobes (#236); what each send waited behind (#249); each peer's connections, accepts by port (#229); which side stopped reading: the rwnd chronograph at each sample, a task_file iterator on the windows (#229)
 │   │   │   ├── threads.bpf.h      tid_state and the offcpu classifier's hand-off, shared with offcpu.bpf.c (#228)
 │   │   │   ├── threads.bpf.c      sched_switch → on-CPU / asleep / run-queue per thread (#150); charges each sleep to its class (#228)
 │   │   │   ├── offcpu.bpf.c       tail-called at a sleep: the syscall, the fd's class, iowait, the user stack (#228)
@@ -66,8 +66,11 @@ ptop/
 │   │   │   ├── node.bpf.c         node mode: exec, TCP connect/accept, commit_creds, cgroup_mkdir, of every process; no target filter (#214); exits, signals, OOM kills, replaced volumes (#245), failed connections counted by interval (#234), what a ceiling (#231) or a full disk (#240) refused
 │   │   │   ├── nodesyscall.bpf.c  node mode's failed syscalls: raw_syscalls/sys_exit alone, the arguments from the saved registers (#242)
 │   │   │   ├── nodedisk.bpf.c     node mode's disk writes: pages that turn dirty, by cgroup and file; the place a path names (#240)
+│   │   │   ├── cpudemand.bpf.c    cgroup iterator: a cgroup's runnable threads, when ptop reads it (#223)
+│   │   │   ├── refused.bpf.h      a connect to a port nobody listens on, read off the refused SYN: network and node (#236)
 │   │   │   ├── drop.bpf.h         a dropped packet's kind, addresses and sampling: drops and nodedrop (#232)
 │   │   │   ├── dbclient.bpf.c     a database's answers: the first bytes of a connection, a send, a read, a close (#230)
+│   │   │   ├── db.bpf.c           the statements a database server runs: uprobes on PostgreSQL's and MySQL's functions, and the waits at sched_switch (#213)
 │   │   │   ├── drops.bpf.c        the target's dropped packets: its ports and connections as it opens them, and tp_btf on kfree_skb (#232)
 │   │   │   ├── nodedrop.bpf.c     node mode's dropped packets, by reason, place and owner; tp_btf on kfree_skb (#232)
 │   │   │   ├── syscallerr.bpf.h   which calls act on an fd, and which returns are failures: syscalls and nodesyscall (#242)
@@ -133,6 +136,7 @@ ptop/
 │   │   ├── waits.go               the iterators, linked to the target (6.1+); before, the threads' walks the host's and there is no socket list (#244)
 │   │   ├── waits_spec.go          the record and the task states (build-tag-free)
 │   │   ├── inotify.go             the inotify iterator, run when it is read; inotify_types.go its record, inotify_stub.go without eBPF (#231)
+│   │   ├── cpudemand.go           the reader of a cgroup's runnable threads; cpudemand_types.go its record, cpudemand_stub.go without eBPF (#223)
 │   │   ├── unlinked.go            the iterator of deleted files, run when it is read; unlinked_types.go its record, unlinked_stub.go without eBPF (#240)
 │   │   ├── futex.go               futex wait/wake loader + contention stacks
 │   │   ├── signal.go              signal_generate loader (#58)
@@ -148,6 +152,8 @@ ptop/
 │   │   ├── nodedisk_spec.go       the counts' key and names (build-tag-free)
 │   │   ├── dbclient.go            the databases the target asks: the tick measured, the rows read (#230)
 │   │   ├── dbclient_spec.go       its keys, kinds and ports (build-tag-free)
+│   │   ├── db.go                  the statements of a database server: finds it, attaches, counts (#213)
+│   │   ├── db_spec.go             which server and version, where its functions are, the records (build-tag-free)
 │   │   ├── drops.go               the target's dropped packets: seeded from /proc, read as rows (#232)
 │   │   ├── drops_spec.go          its keys (build-tag-free)
 │   │   ├── nodedrop.go            its dropped packets: a collection of its own, read in batches (#232)
@@ -297,6 +303,8 @@ ptop/
 │       ├── dns_ebpf.go            DNS every second
 │       ├── dbclient.go            a line for each server; --db-peer parsed (build-tag-free, #230)
 │       ├── dbclient_ebpf.go       DBClients every second
+│       ├── db.go                  the statements folded by template, and their waits (build-tag-free, #213); db_ebpf.go DBStatements every second, and the budget's two steps
+│       ├── sqltemplate.go         a statement with no literal, and its fingerprint (build-tag-free)
 │       ├── drops.go               the target's dropped packets by reason and other end (build-tag-free, #232)
 │       ├── drops_ebpf.go          PacketDrops every second
 │       ├── drops_seed_linux.go    the sockets and addresses the target already has
@@ -331,6 +339,7 @@ ptop/
 │       ├── proccontext_linux.go   /proc ns + cgroup + uid/gid context (#60)
 │       ├── proccontext.go         container-id / cgroup / ns-inode parsers (build-tag-free)
 │       ├── host.go                host context types + cpuinfo/steal parsers (#153, build-tag-free)
+│       ├── cpudemand.go           the CPU of each enforcement period: levels, buckets, what is censored; cpudemand_linux.go reads it, at the kernel's phase (#223)
 │       ├── host_linux.go          ReadHostInfo, cgroup limits, HostCollector (steal, limits, throttling, PSI, pace each second)
 │       ├── hostpace.go            the host's pace: method, per-sample summary, rotation past 8 CPUs (#273, build-tag-free)
 │       ├── hostpace_linux.go      the process's one pacer: a pinned thread timing each CPU, readings shared (#273)
