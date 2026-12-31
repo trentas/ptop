@@ -138,6 +138,7 @@ ptop/
 │   │   ├── signal.go              signal_generate loader (#58)
 │   │   ├── proc.go                sched fork/exec/exit loader → exec lineage (#60)
 │   │   ├── security.go            PROT_EXEC + SELinux AVC loader + stack (#59)
+│   │   ├── mapelem.go             a hash row read as it is deleted, on kernels before 5.14 too
 │   │   ├── node.go                node mode's loader: a hook that does not attach is a gap (#214)
 │   │   ├── node_spec.go           its record, parsed (build-tag-free)
 │   │   ├── nodedns.go             its DNS lane: a collection, a ring and a reader of its own (#237)

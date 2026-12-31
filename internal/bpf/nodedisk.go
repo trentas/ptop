@@ -124,7 +124,7 @@ func (d *nodeDisk) writes(last uint64, every time.Duration, wanted bool) (ended,
 				}
 				continue
 			}
-			_ = m.LookupAndDelete(&k, &v) // read again as it goes
+			_ = takeElem(m, &k, &v) // read again as it goes
 			ended = append(ended, k.write(v, every, page, name))
 		}
 	}

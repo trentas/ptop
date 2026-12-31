@@ -32,7 +32,7 @@ const nodeRow = "node"
 func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	row := kernelmatrix.Row{Collector: nodeRow, Event: kernelmatrix.EventNotRun}
 	// Every class, the one that is off by default too: each has programs to load.
-	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true, Disk: true}})
+	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true, Disk: true, AggInterval: time.Second}})
 	if err != nil {
 		row.State, row.Detail = "failed", kernelmatrix.Normalize(err.Error())
 		return row, nil
@@ -61,6 +61,9 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 		return row, fmt.Errorf("the container: %w: %s", err, out)
 	}
 
+	// Its interval ends and is read, several times: what is counted is told once.
+	time.Sleep(4500 * time.Millisecond)
+
 	// An hour on, everything planted is older than the ring keeps, by the wall
 	// clock (#239).
 	if setsClock {
@@ -78,6 +81,7 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 			delete(missing, "dns "+name)
 		}
 	}
+	refused := uint64(0)
 	var all []pb.NodeEventKind
 	for k := pb.NodeEventKind_NODE_EVENT_KIND_EXEC; k <= pb.NodeEventKind_NODE_EVENT_KIND_SOCK_ERROR; k++ {
 		all = append(all, k)
@@ -114,6 +118,7 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 		case pb.NodeEventKind_NODE_EVENT_KIND_CONNECT_FAILURE:
 			if e.GetConnectionFailure().Reason == "refused" {
 				delete(missing, "refused")
+				refused += e.GetCounted().GetCount()
 			}
 		case pb.NodeEventKind_NODE_EVENT_KIND_DNS_FAILURE:
 			if d := e.GetDnsFailure(); d.Outcome == "servfail" && d.Resolver == nodeResolver {
@@ -124,6 +129,9 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	})
 	if err != nil {
 		return row, err
+	}
+	if refused > 1 {
+		missing[fmt.Sprintf("refused once, and not %d times", refused)] = true
 	}
 	row.Event = kernelmatrix.EventSeen
 	if len(missing) > 0 {
