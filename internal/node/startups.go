@@ -309,5 +309,5 @@ func (r *Recorder) ReadStartups(req *pb.ReadStartupsRequest) (*pb.ReadStartupsRe
 	out.Open, out.Forgotten, out.Sheds = uint32(s.opened), s.forgotten, slices.Clone(s.sheds)
 	out.NotObserved = &pb.NodeStartupsMissed{NoWindow: m.NoSlot, NotAttached: m.Late, NoRoom: m.NoRoom, PodSandboxes: m.Sandboxes}
 	out.NotWatched, out.NotWatchedDetail = s.absence, s.off
-	return out, docs
+	return outward(r.clock, out), docs
 }

@@ -91,6 +91,21 @@ func TestTheStartsThatAreKept(t *testing.T) {
 	}
 }
 
+// A start's time is the wall clock's as the client reads it, after a step too.
+func TestAStartIsToldByTheWallClock(t *testing.T) {
+	var c steppedClock
+	r, _ := startsNode(t, Options{measure: c.measure}, func() (startupTracer, error) { return &fakeStarts{made: make(chan struct{}, 1)}, nil })
+	c.step(r, 24*time.Hour)
+	r.startups.file(&nodeStart{at: r.clock.now(), owner: &pb.NodeOwner{CgroupId: 7}})
+	res, docs := r.ReadStartups(&pb.ReadStartupsRequest{})
+	if len(res.Starts) != 1 || len(docs) != 1 {
+		t.Fatalf("%d starts and %d documents, want 1 of each", len(res.Starts), len(docs))
+	}
+	if d := c.now().Sub(res.Starts[0].Time.AsTime()); d.Abs() > time.Minute {
+		t.Errorf("the start is told %v from the wall clock's time", d)
+	}
+}
+
 func TestTheBudgetStopsTheStarts(t *testing.T) {
 	var made []*fakeStarts
 	r, _ := startsNode(t, Options{Budget: Budget{Cooldown: time.Minute}}, func() (startupTracer, error) {

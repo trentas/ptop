@@ -407,3 +407,21 @@ func waitFor(t *testing.T, ok func() bool) {
 		}
 	}
 }
+
+// What has no unit of its own is asked for although there is none to shed: with --events
+// startups, it is all that is on.
+func TestSpareWithNoUnits(t *testing.T) {
+	now := time.Unix(0, 0)
+	g := newGovernor(Budget{MaxCPUPct: 5, Every: time.Second, Cooldown: time.Minute}, 0, 0, now)
+	asked := 0
+	g.spare = func() bool { asked++; return asked == 1 }
+	for range 3 * hardReadings {
+		now = now.Add(time.Second)
+		if level, why := g.observe(now, 50, time.Second); level != 0 || why != 0 {
+			t.Fatalf("level %d, %v", level, why)
+		}
+	}
+	if asked < 2 {
+		t.Errorf("asked %d times", asked)
+	}
+}

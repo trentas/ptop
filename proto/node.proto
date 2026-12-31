@@ -1545,9 +1545,9 @@ service NodeRecorderService {
   rpc ReadLimits(ReadLimitsRequest) returns (ReadLimitsResponse);
   // ReadDisks adds up who wrote to the machine's disks, and where, over a window.
   rpc ReadDisks(ReadDisksRequest) returns (ReadDisksResponse);
-  // Arm waits for a condition, and keeps the evidence when it happens (#235).
   // ReadStartups has where the starts of the last containers went. Needs --events startups.
   rpc ReadStartups(ReadStartupsRequest) returns (ReadStartupsResponse);
+  // Arm waits for a condition, and keeps the evidence when it happens (#235).
   rpc Arm(ArmRequest) returns (ArmResponse);
   rpc Disarm(DisarmRequest) returns (DisarmResponse);
   rpc ListTriggers(ListTriggersRequest) returns (ListTriggersResponse);

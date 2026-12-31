@@ -47,9 +47,9 @@ type NodeRecorderServiceClient interface {
 	ReadLimits(ctx context.Context, in *ReadLimitsRequest, opts ...grpc.CallOption) (*ReadLimitsResponse, error)
 	// ReadDisks adds up who wrote to the machine's disks, and where, over a window.
 	ReadDisks(ctx context.Context, in *ReadDisksRequest, opts ...grpc.CallOption) (*ReadDisksResponse, error)
-	// Arm waits for a condition, and keeps the evidence when it happens (#235).
 	// ReadStartups has where the starts of the last containers went. Needs --events startups.
 	ReadStartups(ctx context.Context, in *ReadStartupsRequest, opts ...grpc.CallOption) (*ReadStartupsResponse, error)
+	// Arm waits for a condition, and keeps the evidence when it happens (#235).
 	Arm(ctx context.Context, in *ArmRequest, opts ...grpc.CallOption) (*ArmResponse, error)
 	Disarm(ctx context.Context, in *DisarmRequest, opts ...grpc.CallOption) (*DisarmResponse, error)
 	ListTriggers(ctx context.Context, in *ListTriggersRequest, opts ...grpc.CallOption) (*ListTriggersResponse, error)
@@ -190,9 +190,9 @@ type NodeRecorderServiceServer interface {
 	ReadLimits(context.Context, *ReadLimitsRequest) (*ReadLimitsResponse, error)
 	// ReadDisks adds up who wrote to the machine's disks, and where, over a window.
 	ReadDisks(context.Context, *ReadDisksRequest) (*ReadDisksResponse, error)
-	// Arm waits for a condition, and keeps the evidence when it happens (#235).
 	// ReadStartups has where the starts of the last containers went. Needs --events startups.
 	ReadStartups(context.Context, *ReadStartupsRequest) (*ReadStartupsResponse, error)
+	// Arm waits for a condition, and keeps the evidence when it happens (#235).
 	Arm(context.Context, *ArmRequest) (*ArmResponse, error)
 	Disarm(context.Context, *DisarmRequest) (*DisarmResponse, error)
 	ListTriggers(context.Context, *ListTriggersRequest) (*ListTriggersResponse, error)
