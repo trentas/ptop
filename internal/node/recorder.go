@@ -85,7 +85,9 @@ type Options struct {
 	Budget           Budget
 	// MaxTriggers is how many may be armed at once. 0: DefaultMaxTriggers;
 	// below it, none.
-	MaxTriggers int
+	// StartupWindow is how long a container's start is followed at most. 0: 2m.
+	StartupWindow time.Duration
+	MaxTriggers   int
 	// CaptureCommand is what runs a trigger's capture, and takes ptop's flags.
 	// Nil: this executable.
 	CaptureCommand []string
@@ -100,6 +102,7 @@ type Options struct {
 	mounts  func() ([]byte, error)      // tests: the machine's mount table
 	waits   func() (waitScanner, error) // tests: the waits of a workload's threads
 	db      func(cgroup string) (dbTracer, error)
+	starts  func(limit time.Duration) (startupTracer, error)
 	addrs   addrReader // tests: the machine's addresses
 }
 
@@ -185,6 +188,8 @@ type Recorder struct {
 	dbBytes uint64
 	dbOpen  int
 	dbDrop  bool // the budget asks for them
+
+	startups *startups // nil: not asked for (#243)
 }
 
 // shed is a time a unit was off. A zero to: it still is.
@@ -244,7 +249,7 @@ func (l loss) touches(k pb.NodeEventKind) bool {
 
 // watched is what is recorded: with no class named, the default ones.
 func watched(w bpf.NodeOptions) bpf.NodeOptions {
-	if !w.Core && !w.Failures && !w.Syscalls && !w.Disk {
+	if !w.Core && !w.Failures && !w.Syscalls && !w.Disk && !w.Startup {
 		w.Core, w.Failures, w.Disk = true, true, true
 	}
 	return w
@@ -313,6 +318,12 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.addrs == nil {
 		opts.addrs = machineAddrs
 	}
+	if opts.StartupWindow <= 0 {
+		opts.StartupWindow = collector.StartupDefaultWindow
+	}
+	if opts.starts == nil {
+		opts.starts = openStartupTracer
+	}
 	if opts.db == nil {
 		opts.db = openDBTracer
 	}
@@ -372,6 +383,16 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	go r.watchLosses()
 	go r.watchLog()
 	go r.watchLinks()
+	if opts.Watch.Startup {
+		r.startups = &startups{r: r, byWork: map[string][]*nodeStart{}}
+		r.startups.open()
+		if off := r.startups.off; off != "" {
+			r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
+			r.probe.Detail = strings.TrimPrefix(r.probe.Detail+"; no container's start is followed: "+off, "; ")
+		}
+		r.wg.Add(1)
+		go r.startups.watch()
+	}
 	go r.govern()
 	return r
 }

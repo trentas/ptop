@@ -124,6 +124,17 @@ func (s *nodeRecorderService) ReadLimits(ctx context.Context, req *pb.ReadLimits
 	return out, refusal(err)
 }
 
+func (s *nodeRecorderService) ReadStartups(_ context.Context, req *pb.ReadStartupsRequest) (*pb.ReadStartupsResponse, error) {
+	if err := node.CheckStartups(req); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	out, docs := s.rec.ReadStartups(req)
+	for i, d := range docs {
+		out.Starts[i].Startup = StartupPB(d)
+	}
+	return out, nil
+}
+
 func (s *nodeRecorderService) ReadDisks(ctx context.Context, req *pb.ReadDisksRequest) (*pb.ReadDisksResponse, error) {
 	if err := node.CheckDisks(req); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())

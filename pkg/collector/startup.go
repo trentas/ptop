@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"net/netip"
+	"runtime"
 	"slices"
 	"time"
 
@@ -95,6 +96,11 @@ func (t *StartupTime) add(u StartupTime) {
 	t.Other.Child += u.Other.Child
 	t.Other.LocalSocket += u.Other.LocalSocket
 	t.Other.Other += u.Other.Other
+}
+
+// StartupOf is the document of a container's start, which node mode has read (#243).
+func StartupOf(r bpf.StartupReading, limit time.Duration) Startup {
+	return startupDocument(r, limit, syscallTable(runtime.GOARCH), DefaultListCap)
 }
 
 // startupDocument makes the document of r. At most listCap dependencies.

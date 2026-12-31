@@ -48,7 +48,7 @@ func main() {
 	debuginfod := flag.Bool("debuginfod", false, "Resolve symbols for STRIPPED modules from the debuginfod servers in $DEBUGINFOD_URLS, keyed by build-id. Network lookup is off unless asked for")
 	debuginfodURLs := flag.String("debuginfod-urls", "", "debuginfod servers to query, comma/space separated (implies --debuginfod; overrides $DEBUGINFOD_URLS)")
 	symbolCache := flag.String("symbol-cache", "", "Local symbol store, <dir>/<build-id>/debuginfo — read before any network and written after a fetch. Alone it resolves offline from an unpacked vendor bundle")
-	startupWindow := flag.Duration("startup-window", collector.StartupDefaultWindow, "With -- <command>: how long to follow its start for, if nobody connects to it and it does not exit first (at most 10m) (#243)")
+	startupWindow := flag.Duration("startup-window", collector.StartupDefaultWindow, "With -- <command>, or --node --events startups: how long to follow a start for, if nobody connects to it and it does not exit first (at most 10m) (#243)")
 	overheadBudget := flag.Float64("overhead-budget", 0, "Detach the heap probe when its estimated cost stays above this % of the target's own CPU for three windows in a row, and say so on the stream (e.g. 5). 0 never detaches")
 	heapSample := flag.Uint64("heap-sample-bytes", bpf.GoAllocDefaultSampleBytes, "Go allocation lane: bytes allocated between recorded call-site samples. 0 records every allocation — exact per site, and a large multiple of the target's own CPU time")
 	cpuProfHz := flag.Int("cpu-sample-hz", bpf.CPUProfDefaultHz, "CPU attribution axis: stack samples per second per CPU. Names the functions the target runs in, beside the exact on-CPU nanoseconds")
@@ -151,6 +151,7 @@ func main() {
 		os.Exit(0)
 	}
 
+	nodeMode.startupWindow = *startupWindow
 	if err := checkNodeFlags(nodeMode, *serveAddr, given); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(2)
@@ -904,8 +905,8 @@ func commandArgs(raw, rest []string) ([]string, error) {
 // the report needs a file.
 func checkCommandFlags(command bool, reportPath string, export bool, startup time.Duration, given map[string]bool) error {
 	if !command {
-		if given["startup-window"] {
-			return errors.New("--startup-window goes with -- <command>: only a command ptop runs has a start to follow")
+		if given["startup-window"] && !given["node"] {
+			return errors.New("--startup-window goes with -- <command>, or with --node: ptop follows a start from its exec, and a target that runs is past it")
 		}
 		if reportPath != "" {
 			return errors.New("--report goes with -- <command>; --for prints its report on stdout")

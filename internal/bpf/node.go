@@ -42,6 +42,9 @@ type NodeOptions struct {
 	Failures bool // exits, signals, OOM kills, failed connections (#234)
 	Syscalls bool // syscalls that failed (#242)
 	Disk     bool // what is written to the disks (#240)
+	// Startup: the start of each new container (#243). NodeStartupTracer's, and not this
+	// probe's.
+	Startup bool
 	// AggInterval is how long failures are counted together. 0: 10s.
 	AggInterval time.Duration
 }
@@ -322,7 +325,7 @@ func OpenNodeTracer(opts NodeOptions) (*NodeTracer, error) {
 			t.Gaps = append(t.Gaps, t.missing[NodeHookDisk]+": "+nodeDiskWithout)
 		}
 	}
-	if attached == 0 {
+	if attached == 0 && (opts.Core || opts.Failures || opts.Syscalls || opts.Disk) {
 		gaps := t.Gaps
 		t.Close()
 		return nil, fmt.Errorf("node mode attached nothing: %v", gaps)

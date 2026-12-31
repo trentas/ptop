@@ -191,8 +191,10 @@ func (t *DBClientTracer) Now() (uint64, error) { return monotonicNanos() }
 
 // RunTime is what the programs ran for, and how often, while the kernel timed them
 // (CountRunTime).
-func (t *DBClientTracer) RunTime() (ran time.Duration, runs uint64) {
-	for _, p := range t.coll.Programs {
+func (t *DBClientTracer) RunTime() (time.Duration, uint64) { return runTime(t.coll) }
+
+func runTime(coll *ebpf.Collection) (ran time.Duration, runs uint64) {
+	for _, p := range coll.Programs {
 		if st, err := p.Stats(); err == nil {
 			ran, runs = ran+st.Runtime, runs+st.RunCount
 		}

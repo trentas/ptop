@@ -1,5 +1,7 @@
 package bpf
 
+import "time"
+
 // The startup probe's records (#243), build-tag-free so that what is made of
 // them tests on every platform. The layouts mirror programs/startup.bpf.c.
 
@@ -80,6 +82,55 @@ type StartupWindow struct {
 	LostPeers   uint64
 	LostMarks   uint64
 	LostListens uint64
+	CgroupID    uint64 // under --node: the container's
+	ID          uint32
+	_           uint32
+}
+
+// StartupSlots is SU_SLOTS: the windows node mode has open at once.
+const StartupSlots = 32
+
+// startupFirst is SU_FIRST: the id of slot 0's first window, and a command's only one. The
+// next window of a slot has an id StartupSlots over the last one's.
+const startupFirst = StartupSlots
+
+// startupWaitKey mirrors `struct su_wait_key`.
+type startupWaitKey struct {
+	Win   uint32
+	Class OffCPUClass
+}
+
+// startupWinPeer mirrors `struct su_win_peer`.
+type startupWinPeer struct {
+	Win  uint32
+	Peer StartupPeerKey
+}
+
+// startupOnce mirrors `struct su_once_key`.
+type startupOnce struct{ Win, What uint32 }
+
+// startupEndpoint mirrors `struct su_endpoint`.
+type startupEndpoint struct {
+	Addr  [16]byte
+	NetNS uint32
+	Port  uint16
+	_     uint16
+}
+
+// NodeStartupCounts mirrors `struct su_counts`: the containers' starts that no window
+// followed, since the programs were loaded.
+type NodeStartupCounts struct {
+	NoSlot    uint64 // every window was taken
+	Late      uint64 // it was made and started before ptop had attached what follows it
+	NoRoom    uint64 // containers with no exec yet that the map had no room for
+	Sandboxes uint64 // a pod's pause: not a start
+}
+
+// NodeStart is one container's start, over.
+type NodeStart struct {
+	CgroupID uint64
+	Ago      time.Duration // since its exec
+	Reading  StartupReading
 }
 
 // StartupPeerKey mirrors `struct su_peer_key`: an address, IPv4 mapped, and a
@@ -113,7 +164,7 @@ type startupThread struct {
 	State uint32
 	Class OffCPUClass
 	Peer  StartupPeerKey
-	_     uint32
+	Win   uint32
 }
 
 // startupSock mirrors `struct su_sock`.
@@ -121,6 +172,8 @@ type startupSock struct {
 	StartNs     uint64
 	Peer        StartupPeerKey
 	Established uint32
+	Win         uint32
+	_           uint32
 }
 
 // addConnecting adds the time of a connect() with no result at the end.
@@ -197,4 +250,16 @@ func (r *StartupReading) spread(ns *StartupPhases, from, to uint64) {
 		ns[i] += to - start
 		to = start
 	}
+}
+
+// end is when a window ended, at now: when the kernel ended it, or its time ran out. 0
+// while it is open.
+func (w StartupWindow) end(now, limit uint64) uint64 {
+	if w.EndNs != 0 || w.Marks == 0 {
+		return w.EndNs
+	}
+	if at := w.MarkNs[0] + limit; now >= at {
+		return at
+	}
+	return 0
 }

@@ -1484,6 +1484,54 @@ message NodeLimitConsumer {
   uint64 remote_count = 5;
 }
 
+// ReadStartupsRequest: whose. Both empty: everybody's.
+message ReadStartupsRequest {
+  repeated string pod_uids = 1;
+  repeated uint64 cgroup_ids = 2; // each with the cgroups below it
+}
+
+// ReadStartupsResponse is the starts of containers made since ptop runs. Like Dump, it
+// holds addresses.
+message ReadStartupsResponse {
+  google.protobuf.Timestamp recorder_started = 1;
+  // Over, the oldest first: the last 8 of each pod, or container that is in none, and 256
+  // of them all.
+  repeated NodeStartup starts = 2;
+  uint32 open = 3; // of the whole node's: being followed now
+  uint64 forgotten = 4; // of the whole node's: over, and not kept any more
+  NodeStartupsMissed not_observed = 5;
+  // When no start was followed, to stay within the budget. The starts in it are in no
+  // count.
+  repeated NodeShed sheds = 6;
+  // Why none is followed now. Unspecified: they are.
+  NodeCountAbsence not_watched = 7;
+  string not_watched_detail = 8;
+  PtopBuild ptop = 9;
+}
+
+// NodeStartup is one container's start, from the first exec in it. An exec that a runtime
+// makes in the container's cgroup before the container's own is the first.
+message NodeStartup {
+  NodeOwner owner = 1;
+  google.protobuf.Timestamp time = 2; // of the exec
+  // A connection to it is anybody's, and of a pod's the kubelet's probe as a rule: ptop
+  // does not say that it is ready.
+  Startup startup = 3;
+}
+
+// NodeStartupsMissed is starts of the whole node's that were not followed.
+message NodeStartupsMissed {
+  uint64 no_window = 1; // 32 were being followed
+  // The container's first exec came when nothing that follows a start was attached: within
+  // milliseconds of its making, with none starting in the half minute before, or over a
+  // minute after it. One that runs 10 minutes after its making is in no count.
+  uint64 not_attached = 2;
+  uint64 no_room = 3; // 4096 containers were made that had not run
+  // Not starts, and in no other count: what holds a pod's namespaces, told by its
+  // command's name, pause.
+  uint64 pod_sandboxes = 4;
+}
+
 // NodeRecorderService is what a node-mode server offers. It does not offer
 // EventStreamService: there is no target to subscribe to.
 service NodeRecorderService {
@@ -1498,6 +1546,8 @@ service NodeRecorderService {
   // ReadDisks adds up who wrote to the machine's disks, and where, over a window.
   rpc ReadDisks(ReadDisksRequest) returns (ReadDisksResponse);
   // Arm waits for a condition, and keeps the evidence when it happens (#235).
+  // ReadStartups has where the starts of the last containers went. Needs --events startups.
+  rpc ReadStartups(ReadStartupsRequest) returns (ReadStartupsResponse);
   rpc Arm(ArmRequest) returns (ArmResponse);
   rpc Disarm(DisarmRequest) returns (DisarmResponse);
   rpc ListTriggers(ListTriggersRequest) returns (ListTriggersResponse);

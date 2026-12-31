@@ -65,12 +65,18 @@ func OpenStartupTracer(target Target, limit time.Duration) (*StartupTracer, erro
 	if n := startupThreadsForSelftest; n > 0 {
 		spec.Maps["su_threads"].MaxEntries = n
 	}
+	// What only node mode has.
+	delete(spec.Programs, "startup_container")
+	spec.Maps["su_window"].MaxEntries, spec.Maps["su_time"].MaxEntries, spec.Maps["su_new"].MaxEntries = 1, 1, 1
 	coll, err := newTargetCollection(spec, target, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load startup collection: %w", needsTaskPtRegs(err))
 	}
 	t := &StartupTracer{coll: coll, limit: uint64(limit)}
 	rt, err := resolveTarget(target)
+	if err == nil {
+		err = coll.Maps["su_window"].Put(uint32(0), StartupWindow{ID: startupFirst})
+	}
 	if err == nil {
 		err = writeTargetFilter(coll, coll.Maps["su_target_pid"], rt)
 	}
@@ -79,23 +85,125 @@ func OpenStartupTracer(target Target, limit time.Duration) (*StartupTracer, erro
 		return nil, err
 	}
 	// The exec last: it opens the window, and by then the rest watch.
-	for _, a := range []struct{ group, event, prog string }{
+	if t.links, err = attachStartup(coll, append(slices.Clone(startupFollowers), startupExec)); err != nil {
+		t.Close()
+		return nil, err
+	}
+	return t, nil
+}
+
+type startupHook struct{ group, event, prog string }
+
+var (
+	startupExec      = startupHook{"sched", "sched_process_exec", "startup_exec"}
+	startupFollowers = []startupHook{
 		{"sched", "sched_process_fork", "startup_fork"},
 		{"sched", "sched_process_exit", "startup_exit"},
 		{"sched", "sched_switch", "startup_switch"},
 		{"sched", "sched_wakeup", "startup_wakeup"},
 		{"sock", "inet_sock_set_state", "startup_sock"},
 		{"raw_syscalls", "sys_enter", "startup_sys_enter"},
-		{"sched", "sched_process_exec", "startup_exec"},
-	} {
-		l, err := link.Tracepoint(a.group, a.event, coll.Programs[a.prog], nil)
-		if err != nil {
-			t.Close()
-			return nil, fmt.Errorf("attach %s/%s: %w", a.group, a.event, err)
-		}
-		t.links = append(t.links, l)
 	}
-	return t, nil
+)
+
+// attachStartup attaches all of hooks, or none.
+func attachStartup(coll *ebpf.Collection, hooks []startupHook) (links []link.Link, err error) {
+	for _, h := range hooks {
+		l, err := link.Tracepoint(h.group, h.event, coll.Programs[h.prog], nil)
+		if err != nil {
+			for _, l := range links {
+				_ = l.Close()
+			}
+			return nil, fmt.Errorf("attach %s/%s: %w", h.group, h.event, err)
+		}
+		links = append(links, l)
+	}
+	return links, nil
+}
+
+// readStartup is what the maps have of the window w, which ended at end. With free it is
+// taken out of them, and the slot is another window's.
+func readStartup(coll *ebpf.Collection, w StartupWindow, end uint64, free bool) (StartupReading, error) {
+	r := StartupReading{Window: w, EndNs: end, Waits: map[OffCPUClass]StartupPhases{}, Peers: map[StartupPeerKey]StartupPeer{}}
+	marks := map[uint32]StartupMark{}
+	slot := w.ID % StartupSlots
+	var cpus []startupTime
+	err := errors.Join(
+		ofWindow(coll, "su_marks", free, func(k startupOnce, m StartupMark) bool {
+			if k.Win == w.ID {
+				marks[k.What] = m
+			}
+			return k.Win == w.ID
+		}),
+		coll.Maps["su_time"].Lookup(slot, &cpus),
+		ofWindow(coll, "su_waits", free, func(k startupWaitKey, v StartupPhases) bool {
+			if k.Win == w.ID {
+				r.Waits[k.Class] = v
+			}
+			return k.Win == w.ID
+		}),
+		ofWindow(coll, "su_peers", free, func(k startupWinPeer, v StartupPeer) bool {
+			if k.Win == w.ID {
+				r.Peers[k.Peer] = v
+			}
+			return k.Win == w.ID
+		}),
+	)
+	for i := range uint32(StartupMarks) {
+		if m, ok := marks[i]; ok {
+			r.Marks = append(r.Marks, m)
+		}
+	}
+	for _, c := range cpus {
+		r.OnCPU.add(c.OnCPU)
+		r.Runnable.add(c.Runnable)
+		r.Unclassified.add(c.Unclassified)
+	}
+	// What was open at the end, once the rows it adds to are read.
+	err = errors.Join(err,
+		ofWindow(coll, "su_threads", free, func(_ uint32, th startupThread) bool {
+			if th.Win == w.ID {
+				r.addOpen(th)
+			}
+			return th.Win == w.ID
+		}),
+		ofWindow(coll, "su_socks", free, func(_ uint64, s startupSock) bool {
+			if s.Win == w.ID {
+				r.addConnecting(s)
+			}
+			return s.Win == w.ID
+		}),
+	)
+	if !free {
+		return r, err
+	}
+	win := func(_ startupEndpoint, id uint32) bool { return id == w.ID }
+	return r, errors.Join(err,
+		ofWindow(coll, "su_listen", true, win),
+		ofWindow(coll, "su_self", true, win),
+		ofWindow(coll, "su_once", true, func(k startupOnce, _ uint8) bool { return k.Win == w.ID }),
+		coll.Maps["su_time"].Put(slot, make([]startupTime, len(cpus))),
+		coll.Maps["su_window"].Put(slot, StartupWindow{ID: w.ID + StartupSlots}),
+		coll.Maps["su_slots"].Delete(slot),
+	)
+}
+
+// ofWindow gives each entry of a map to mine, and with free takes out the ones it says are.
+func ofWindow[K comparable, V any](coll *ebpf.Collection, name string, free bool, mine func(K, V) bool) error {
+	m := coll.Maps[name]
+	all, err := dumpMap[K, V](m)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", name, err)
+	}
+	for k, v := range all {
+		if !mine(k, v) || !free {
+			continue
+		}
+		if err := m.Delete(k); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
+			return fmt.Errorf("clear %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // Ended reports whether the window is over: the kernel ended it, or its time
@@ -117,66 +225,22 @@ func (t *StartupTracer) window() (w StartupWindow, end uint64, err error) {
 	if err != nil {
 		return w, 0, err
 	}
-	if limit := w.MarkNs[0] + t.limit; now >= limit {
-		end = limit
-	}
-	return w, end, nil
+	return w, w.end(now, t.limit), nil
 }
 
 // Read detaches the programs and returns the ended window. Nothing runs while
 // it reads, and nothing the programs saw after the end is in the maps, so an
 // interval is in the totals or open, never both.
 func (t *StartupTracer) Read() (StartupReading, error) {
-	r := StartupReading{Waits: map[OffCPUClass]StartupPhases{}, Peers: map[StartupPeerKey]StartupPeer{}}
 	if ended, err := t.Ended(); err != nil || !ended {
-		return r, errors.Join(err, errors.New("the startup window has not ended"))
+		return StartupReading{}, errors.Join(err, errors.New("the startup window has not ended"))
 	}
 	t.detach()
 	w, end, err := t.window()
 	if err != nil {
-		return r, err
+		return StartupReading{}, err
 	}
-	r.Window, r.EndNs = w, end
-
-	marks, err := dumpMap[uint32, StartupMark](t.coll.Maps["su_marks"])
-	if err != nil {
-		return r, err
-	}
-	for slot := range uint32(StartupMarks) {
-		if m, ok := marks[slot]; ok {
-			r.Marks = append(r.Marks, m)
-		}
-	}
-	var cpus []startupTime
-	if err := t.coll.Maps["su_time"].Lookup(uint32(0), &cpus); err != nil {
-		return r, fmt.Errorf("read the startup times: %w", err)
-	}
-	for _, c := range cpus {
-		r.OnCPU.add(c.OnCPU)
-		r.Runnable.add(c.Runnable)
-		r.Unclassified.add(c.Unclassified)
-	}
-	if r.Waits, err = dumpMap[OffCPUClass, StartupPhases](t.coll.Maps["su_waits"]); err != nil {
-		return r, err
-	}
-	if r.Peers, err = dumpMap[StartupPeerKey, StartupPeer](t.coll.Maps["su_peers"]); err != nil {
-		return r, err
-	}
-	threads, err := dumpMap[uint32, startupThread](t.coll.Maps["su_threads"])
-	if err != nil {
-		return r, err
-	}
-	for _, th := range threads {
-		r.addOpen(th)
-	}
-	socks, err := dumpMap[uint64, startupSock](t.coll.Maps["su_socks"])
-	if err != nil {
-		return r, err
-	}
-	for _, s := range socks {
-		r.addConnecting(s)
-	}
-	return r, nil
+	return readStartup(t.coll, w, end, false)
 }
 
 func (t *StartupTracer) detach() {

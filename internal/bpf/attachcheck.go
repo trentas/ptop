@@ -251,6 +251,11 @@ var attachPoints = []attachPoint{
 			{Index: 0, Name: "cgrp", Kind: argCgroupPtr},
 			{Index: 1, Name: "path", Kind: argCharPtr},
 		}},
+	{Collector: "startup", Kind: AttachKindRawTP, Group: "cgroup", Name: "cgroup_mkdir", Program: "startup_container",
+		Lane: nodeStartupLaneName,
+		Args: []argWant{
+			{Index: 0, Name: "cgrp", Kind: argCgroupPtr},
+		}},
 	{Collector: "node", Kind: AttachKindRawTP, Group: "signal", Name: "signal_generate", Program: "handle_node_signal",
 		Lane: nodeLaneName,
 		Args: []argWant{
@@ -318,6 +323,7 @@ const netKprobeLaneName = "bytes, on kernels before 6.4"
 
 // nodeLaneName is when the node programs are used.
 const nodeLaneName = "--node"
+const nodeStartupLaneName = "with --node --events startup"
 
 // attachPointFor returns the table's row for a program.
 func attachPointFor(program string) (attachPoint, bool) {

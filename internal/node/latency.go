@@ -471,32 +471,48 @@ func (r *Recorder) watchLatency(now time.Time) {
 	r.latencyNext = now.Add(r.latencyGap - latencyEvery/2) // as blockedNext
 }
 
-// dbTiming is what the databases' programs were timed to cost.
+// dbTiming is what a tracer's programs were timed to cost.
 type dbTiming struct {
 	looks int
 	on    io.Closer // the kernel times programs now
 	since time.Time
-	ran   map[dbTracer]time.Duration
+	ran   map[timed]time.Duration
 	rate  float64 // ns a second, of all of them
 	at    time.Time
 }
 
-// timeDB charges the databases' programs to the budget, by what the last timed look had.
+type timed interface {
+	RunTime() (time.Duration, uint64)
+}
+
+// timeDB charges the databases' programs to the budget.
 func (r *Recorder) timeDB(due []*armed, now time.Time) {
-	t := &r.dbTimed
-	ran := map[dbTracer]time.Duration{}
+	var on []timed
 	for _, a := range due {
 		if db := a.latency.db; db != nil {
-			ns, runs := db.RunTime()
-			ran[db] = ns + time.Duration(runs*dbTripNs)
+			on = append(on, db)
+		}
+	}
+	r.charge(&r.dbTimed, on, now)
+}
+
+// charge adds to the budget what programs of a tracer's own cost since the last call, by
+// what the last timed look had. One that was not on at the last call is timed at once.
+func (r *Recorder) charge(t *dbTiming, on []timed, now time.Time) {
+	ran := map[timed]time.Duration{}
+	for _, one := range on {
+		ns, runs := one.RunTime()
+		ran[one] = ns + time.Duration(runs*dbTripNs)
+		if _, known := t.ran[one]; !known {
+			t.looks = 0
 		}
 	}
 	if t.on != nil {
 		_ = t.on.Close()
 		t.on = nil
 		spent := time.Duration(0)
-		for db, d := range ran {
-			if was, ok := t.ran[db]; ok {
+		for one, d := range ran {
+			if was, ok := t.ran[one]; ok {
 				spent += d - was
 			}
 		}
@@ -505,7 +521,7 @@ func (r *Recorder) timeDB(due []*armed, now time.Time) {
 		}
 	}
 	if len(ran) == 0 {
-		t.looks, t.rate = 0, 0
+		t.looks, t.rate, t.ran = 0, 0, nil
 	} else {
 		if t.looks%dbTimedEvery == 0 {
 			if on, err := bpf.CountRunTime(); err == nil {

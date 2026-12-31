@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -51,6 +52,14 @@ const treeMapName = "ptop_tree"
 // (#237), which the Go loader fills with 53 alone. Node mode has no target, so
 // this is the filter there: a read of user memory must be behind a hit in it.
 const portFilterName = "node_dns_ports"
+
+// containerFilterName is startup.bpf.c's map of the containers with no exec yet (#243),
+// node mode's filter there: what is followed descends from the first exec in one.
+// containerFilterWriter alone puts them in.
+const (
+	containerFilterName   = "su_new"
+	containerFilterWriter = "startup_container"
+)
 
 // filterHelpers are the calls pid_is_target makes: one per mode
 // (target.bpf.h) but TREE, whose filter is a lookup in treeMapName. A path
@@ -169,8 +178,9 @@ func sortedPrograms(spec *ebpf.CollectionSpec) []string {
 // filter, or after a lookup in another stash map, so a hit in
 // it means a filtered path wrote it first: the io exits and the TLS return
 // probe read through stashes their entries made. Stashes are found from the
-// bytecode, never declared, but for one: node mode's map of ports
-// (portFilterName), which no program may write.
+// bytecode, never declared, but for two of node mode's: the map of ports
+// (portFilterName), which no program may write, and the containers with no exec yet
+// (containerFilterName), which one program alone may.
 //
 // What this proves is that the filter runs before the read, not that its
 // answer is obeyed: the selftest's filter cases grade that. A map that Go code
@@ -192,7 +202,7 @@ func UserReads(spec *ebpf.CollectionSpec) (reads, unfiltered []HelperCall, err e
 	// write whose map the block does not name could be to any of them, and
 	// then none is.
 	stashes := map[string]bool{}
-	unnamed, written := false, false
+	unnamed, written, elsewhere := false, false, false
 	for _, name := range sortedPrograms(spec) {
 		g := graphs[name]
 		for i, ins := range g.insns {
@@ -202,11 +212,15 @@ func UserReads(spec *ebpf.CollectionSpec) (reads, unfiltered []HelperCall, err e
 				}
 				ms, _ := g.mapArgs(i)
 				written = written || slices.Contains(ms, portFilterName)
+				elsewhere = elsewhere || name != containerFilterWriter && slices.Contains(ms, containerFilterName)
 			}
 		}
 	}
 	if spec.Maps[portFilterName] != nil && !written && !unnamed {
 		stashes[portFilterName] = true
+	}
+	if spec.Maps[containerFilterName] != nil && !elsewhere && !unnamed {
+		stashes[containerFilterName] = true
 	}
 	for changed := !unnamed; changed; {
 		changed = false
@@ -221,7 +235,11 @@ func UserReads(spec *ebpf.CollectionSpec) (reads, unfiltered []HelperCall, err e
 				guarded := !g.reachableUnguarded(i, stashes)
 				for _, m := range ms {
 					if s := spec.Maps[m]; s != nil && isHash(s.Type) {
-						updates[m] = append(updates[m], guarded)
+						// A write behind a hit in the map itself follows from an
+						// earlier one: a child is taken in as its parent was.
+						with := maps.Clone(stashes)
+						with[m] = true
+						updates[m] = append(updates[m], guarded || !g.reachableUnguarded(i, with))
 					}
 				}
 			}

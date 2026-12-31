@@ -23,6 +23,7 @@ const (
 	NodeRecorderService_Summarize_FullMethodName    = "/ptop.v1.NodeRecorderService/Summarize"
 	NodeRecorderService_ReadLimits_FullMethodName   = "/ptop.v1.NodeRecorderService/ReadLimits"
 	NodeRecorderService_ReadDisks_FullMethodName    = "/ptop.v1.NodeRecorderService/ReadDisks"
+	NodeRecorderService_ReadStartups_FullMethodName = "/ptop.v1.NodeRecorderService/ReadStartups"
 	NodeRecorderService_Arm_FullMethodName          = "/ptop.v1.NodeRecorderService/Arm"
 	NodeRecorderService_Disarm_FullMethodName       = "/ptop.v1.NodeRecorderService/Disarm"
 	NodeRecorderService_ListTriggers_FullMethodName = "/ptop.v1.NodeRecorderService/ListTriggers"
@@ -47,6 +48,8 @@ type NodeRecorderServiceClient interface {
 	// ReadDisks adds up who wrote to the machine's disks, and where, over a window.
 	ReadDisks(ctx context.Context, in *ReadDisksRequest, opts ...grpc.CallOption) (*ReadDisksResponse, error)
 	// Arm waits for a condition, and keeps the evidence when it happens (#235).
+	// ReadStartups has where the starts of the last containers went. Needs --events startups.
+	ReadStartups(ctx context.Context, in *ReadStartupsRequest, opts ...grpc.CallOption) (*ReadStartupsResponse, error)
 	Arm(ctx context.Context, in *ArmRequest, opts ...grpc.CallOption) (*ArmResponse, error)
 	Disarm(ctx context.Context, in *DisarmRequest, opts ...grpc.CallOption) (*DisarmResponse, error)
 	ListTriggers(ctx context.Context, in *ListTriggersRequest, opts ...grpc.CallOption) (*ListTriggersResponse, error)
@@ -105,6 +108,16 @@ func (c *nodeRecorderServiceClient) ReadDisks(ctx context.Context, in *ReadDisks
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReadDisksResponse)
 	err := c.cc.Invoke(ctx, NodeRecorderService_ReadDisks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeRecorderServiceClient) ReadStartups(ctx context.Context, in *ReadStartupsRequest, opts ...grpc.CallOption) (*ReadStartupsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadStartupsResponse)
+	err := c.cc.Invoke(ctx, NodeRecorderService_ReadStartups_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -178,6 +191,8 @@ type NodeRecorderServiceServer interface {
 	// ReadDisks adds up who wrote to the machine's disks, and where, over a window.
 	ReadDisks(context.Context, *ReadDisksRequest) (*ReadDisksResponse, error)
 	// Arm waits for a condition, and keeps the evidence when it happens (#235).
+	// ReadStartups has where the starts of the last containers went. Needs --events startups.
+	ReadStartups(context.Context, *ReadStartupsRequest) (*ReadStartupsResponse, error)
 	Arm(context.Context, *ArmRequest) (*ArmResponse, error)
 	Disarm(context.Context, *DisarmRequest) (*DisarmResponse, error)
 	ListTriggers(context.Context, *ListTriggersRequest) (*ListTriggersResponse, error)
@@ -204,6 +219,9 @@ func (UnimplementedNodeRecorderServiceServer) ReadLimits(context.Context, *ReadL
 }
 func (UnimplementedNodeRecorderServiceServer) ReadDisks(context.Context, *ReadDisksRequest) (*ReadDisksResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReadDisks not implemented")
+}
+func (UnimplementedNodeRecorderServiceServer) ReadStartups(context.Context, *ReadStartupsRequest) (*ReadStartupsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReadStartups not implemented")
 }
 func (UnimplementedNodeRecorderServiceServer) Arm(context.Context, *ArmRequest) (*ArmResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Arm not implemented")
@@ -303,6 +321,24 @@ func _NodeRecorderService_ReadDisks_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeRecorderService_ReadStartups_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadStartupsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeRecorderServiceServer).ReadStartups(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeRecorderService_ReadStartups_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeRecorderServiceServer).ReadStartups(ctx, req.(*ReadStartupsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NodeRecorderService_Arm_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ArmRequest)
 	if err := dec(in); err != nil {
@@ -386,6 +422,10 @@ var NodeRecorderService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReadDisks",
 			Handler:    _NodeRecorderService_ReadDisks_Handler,
+		},
+		{
+			MethodName: "ReadStartups",
+			Handler:    _NodeRecorderService_ReadStartups_Handler,
 		},
 		{
 			MethodName: "Arm",

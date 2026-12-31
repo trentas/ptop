@@ -249,7 +249,7 @@ var ebpfCollectors = []struct {
 	// The DNS messages, at the system calls that carry them (#237).
 	{"dns", attachTracepoint, false},
 	// A command's start (#243).
-	{"startup", attachTracepoint, false},
+	{"startup", attachTracepoint | attachRawTP, false}, // the tp_btf under --node alone
 	// The TLS handshakes' records, at the same calls (#215).
 	{"tlsmeta", attachTracepoint, false},
 	// The library's side of them, by uprobes, beside tlsmeta's programs (#215).
