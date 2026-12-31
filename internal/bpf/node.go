@@ -751,7 +751,7 @@ func (t *NodeTracer) Aggregates(done time.Duration, calls bool) (ended, open []N
 		for i := range gone {
 			// Read again as it goes: a run that began in the interval may have
 			// counted since.
-			if m.LookupAndDelete(&gone[i], &v) == nil {
+			if takeElem(m, &gone[i], &v) == nil {
 				ended[of+i] = gone[i].aggregate(v, t.opts.AggInterval)
 			}
 		}

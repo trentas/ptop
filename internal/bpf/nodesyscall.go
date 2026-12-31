@@ -105,7 +105,7 @@ func (s *nodeSyscalls) aggregates(last uint64, every time.Duration, wanted bool)
 		}
 		// Read again as it goes: a run that began in the interval may have
 		// counted since.
-		_ = m.LookupAndDelete(&k, &v)
+		_ = takeElem(m, &k, &v)
 		ended = append(ended, k.aggregate(v, every))
 	}
 	return ended, open, err

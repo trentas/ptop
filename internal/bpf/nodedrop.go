@@ -110,7 +110,7 @@ func (d *nodeDrops) aggregates(last uint64, every time.Duration) (ended, open []
 				open = append(open, k.aggregate(v, every, d.reasons.name, function))
 				continue
 			}
-			_ = m.LookupAndDelete(&k, &v) // read again as it goes
+			_ = takeElem(m, &k, &v) // read again as it goes
 			ended = append(ended, k.aggregate(v, every, d.reasons.name, function))
 		}
 	}

@@ -47,6 +47,15 @@
 ---
 
 
+### A hash row is not read as it is deleted before 5.14
+
+`BPF_MAP_LOOKUP_AND_DELETE_ELEM` is of queues and stacks alone until 5.14, and answers
+"not supported" for a hash map. Node mode ignored it: on 5.10 a row it had read stayed, and
+was filed again by each reading. One refused connection was 4 after 4 seconds, and the disk
+writes, the failed syscalls and the dropped packets are read the same way. `takeElem` reads
+and then deletes there. The kernel matrix has node mode count one refused connection over
+several readings.
+
 ### A probe that attached can still miss calls (#210)
 
 `active` said a probe attached, and a kprobe attaches in cases where it sees
