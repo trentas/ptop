@@ -388,7 +388,7 @@ var programToCollector = map[string]string{
 	"futex.bpf.c": "futex", "security.bpf.c": "security", "proc.bpf.c": "lifecycle",
 	"signal.bpf.c": "signals", "heap.bpf.c": "heap", "goalloc.bpf.c": "heap",
 	"tls.bpf.c": "tls", "gopause.bpf.c": "gopause", "jvmpause.bpf.c": "jvmpause",
-	"waits.bpf.c": "waits", "node.bpf.c": "node", "nodedns.bpf.c": "node", "nodesyscall.bpf.c": "node", "nodedisk.bpf.c": "node", "nodedrop.bpf.c": "node", "noderunq.bpf.c": "node", "inotify.bpf.c": "node", "unlinked.bpf.c": "node",
+	"waits.bpf.c": "waits", "node.bpf.c": "node", "nodedns.bpf.c": "node", "nodesyscall.bpf.c": "node", "nodedisk.bpf.c": "node", "nodedrop.bpf.c": "node", "noderunq.bpf.c": "node", "nodestall.bpf.c": "node", "inotify.bpf.c": "node", "unlinked.bpf.c": "node",
 	// The heap probe's trap cost, calibrated in a process of its own (#154, #379).
 	"calib.bpf.c": "heap",
 }

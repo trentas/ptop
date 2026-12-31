@@ -1,0 +1,21 @@
+What the softirqs' time and the reclaims cost in node mode, --events interference (#238)
+2026-12-31, x86_64, 16 CPUs, kernel 7.3.10, Go 1.27.5. The machine was a desktop in use.
+
+A round trip is one UDP datagram of 64 bytes that a thread sends to itself over the loopback
+and reads: one NET_RX softirq. ns by the clock, the least of 20 runs of 20,000, pinned to a
+CPU; the probe on and off by turns, sorted here.
+
+load average 5
+on   1665 1680 1693 1693 1703
+off  1602 1609 1612 1612 1616          +81 a softirq on the median, +63 on the least
+
+load average 28
+on   1749 1776 1781 1782 1783 1786 1789 1790 1791 1806
+off  1631 1640 1648 1652 1653 1654 1659 1669 1673 1685     +131 on the median, +118 on the least
+
+The programs' own time, by the kernel's statistics: 35 ns a run, two runs a softirq.
+Reclaims: 6,407 of a cgroup at its limit, 4µs each. Two runs of a program each.
+Maps: 3.8 MiB.
+
+Reading: 100,000 softirqs a second cost about 1% of a core. A softirq on a CPU with nothing to
+run costs the same, and holds up nobody.

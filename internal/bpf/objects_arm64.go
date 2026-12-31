@@ -113,6 +113,9 @@ var nodeDropBPFObj []byte
 //go:embed programs/obj/arm64/noderunq.bpf.o
 var nodeRunqBPFObj []byte
 
+//go:embed programs/obj/arm64/nodestall.bpf.o
+var nodeStallBPFObj []byte
+
 //go:embed programs/obj/arm64/drops.bpf.o
 var dropsBPFObj []byte
 

@@ -91,7 +91,7 @@ func checkNodeRunq(g *grader, _ int) {
 	defer func() { _ = rec.Close() }()
 	read := func(from time.Time, p nodePod) (*pb.ReadInterferenceResponse, *pb.NodeRunQueue) {
 		res := rec.ReadInterference(&pb.ReadInterferenceRequest{From: timestamppb.New(from), PodUids: []string{p.uid}})
-		if len(res.Held) == 0 {
+		if len(res.Held) == 0 || res.Held[0].RunQueue == nil { // nothing, or softirqs alone
 			return res, &pb.NodeRunQueue{}
 		}
 		return res, res.Held[0].RunQueue
@@ -302,11 +302,11 @@ func checkNodeRunq(g *grader, _ int) {
 		for _, s := range res.Sheds {
 			got = append(got, strings.TrimPrefix(s.Interference.String(), "NODE_INTERFERENCE_PART_"))
 		}
-		return len(got) == 2
+		return len(got) == 3
 	})
-	g.check(axis, "over the budget, who ran goes first and then the waits, and it says so",
-		strings.Join(got, " ") == "OCCUPANTS RUN_QUEUE" && res.NotWatched == pb.NodeCountAbsence_NODE_COUNT_ABSENCE_SHED && !res.OccupantsWhole,
-		"OCCUPANTS RUN_QUEUE, not watched: SHED", fmt.Sprintf("%s, not watched: %v", strings.Join(got, " "), res.NotWatched))
+	g.check(axis, "over the budget, who ran goes first, then the softirqs and then the waits, and it says so",
+		strings.Join(got, " ") == "OCCUPANTS SOFTIRQ RUN_QUEUE" && res.NotWatched == pb.NodeCountAbsence_NODE_COUNT_ABSENCE_SHED && !res.OccupantsWhole,
+		"OCCUPANTS SOFTIRQ RUN_QUEUE, not watched: SHED", fmt.Sprintf("%s, not watched: %v", strings.Join(got, " "), res.NotWatched))
 }
 
 func firstErr(errs ...error) error {
@@ -320,14 +320,8 @@ func firstErr(errs ...error) error {
 
 // cpuQuota limits a cgroup's CPU, or says why it cannot.
 func cpuQuota(dir, max string) string {
-	// The controller has to be given down the path first.
-	rel, _ := filepath.Rel("/sys/fs/cgroup", filepath.Dir(dir))
-	at := "/sys/fs/cgroup"
-	for _, d := range append([]string{""}, strings.Split(rel, "/")...) {
-		at = filepath.Join(at, d)
-		if err := os.WriteFile(filepath.Join(at, "cgroup.subtree_control"), []byte("+cpu"), 0o644); err != nil {
-			return err.Error()
-		}
+	if why := giveController(filepath.Dir(dir), "cpu"); why != "" {
+		return why
 	}
 	if _, err := os.Stat(filepath.Join(dir, "cpu.max")); err != nil {
 		return "the kernel has no CPU quota (CONFIG_CFS_BANDWIDTH)"

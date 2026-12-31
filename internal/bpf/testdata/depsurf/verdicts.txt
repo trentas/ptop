@@ -36,6 +36,8 @@ kretprobe  inet_csk_listen_start       drops      used   partial: a call site in
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
+tp_btf     irq:softirq_entry           node       used   whole
+tp_btf     irq:softirq_exit            node       used   whole
 tp_btf     sched:sched_migrate_task    node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     sched:sched_switch          node       used   whole
@@ -46,6 +48,11 @@ tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_end node       used   whole
+tp_btf     vmscan:mm_vmscan_kswapd_wake node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_end node       used   whole
 tp_btf     writeback:writeback_dirty_folio node       unused absent
 tp_btf     writeback:writeback_dirty_page node       used   whole
 tracepoint avc:selinux_audited         security   unused absent
@@ -159,6 +166,8 @@ kretprobe  inet_csk_listen_start       drops      used   partial: a call site in
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
+tp_btf     irq:softirq_entry           node       used   whole
+tp_btf     irq:softirq_exit            node       used   whole
 tp_btf     sched:sched_migrate_task    node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     sched:sched_switch          node       used   whole
@@ -169,6 +178,11 @@ tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_end node       used   whole
+tp_btf     vmscan:mm_vmscan_kswapd_wake node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_end node       used   whole
 tp_btf     writeback:writeback_dirty_folio node       unused absent
 tp_btf     writeback:writeback_dirty_page node       used   whole
 tracepoint avc:selinux_audited         security   used   whole
@@ -282,6 +296,8 @@ kretprobe  inet_csk_listen_start       drops      used   partial: a call site in
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
+tp_btf     irq:softirq_entry           node       used   whole
+tp_btf     irq:softirq_exit            node       used   whole
 tp_btf     sched:sched_migrate_task    node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     sched:sched_switch          node       used   whole
@@ -292,6 +308,11 @@ tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_end node       used   whole
+tp_btf     vmscan:mm_vmscan_kswapd_wake node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_end node       used   whole
 tp_btf     writeback:writeback_dirty_folio node       unused absent
 tp_btf     writeback:writeback_dirty_page node       used   whole
 tracepoint avc:selinux_audited         security   used   whole
@@ -405,6 +426,8 @@ kretprobe  inet_csk_listen_start       drops      used   partial: a call site in
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
+tp_btf     irq:softirq_entry           node       used   whole
+tp_btf     irq:softirq_exit            node       used   whole
 tp_btf     sched:sched_migrate_task    node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     sched:sched_switch          node       used   whole
@@ -415,6 +438,11 @@ tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_end node       used   whole
+tp_btf     vmscan:mm_vmscan_kswapd_wake node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_end node       used   whole
 tp_btf     writeback:writeback_dirty_folio node       unused absent
 tp_btf     writeback:writeback_dirty_page node       used   whole
 tracepoint avc:selinux_audited         security   used   whole
@@ -528,6 +556,8 @@ kretprobe  inet_csk_listen_start       drops      used   partial: a call site in
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
+tp_btf     irq:softirq_entry           node       used   whole
+tp_btf     irq:softirq_exit            node       used   whole
 tp_btf     sched:sched_migrate_task    node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     sched:sched_switch          node       used   whole
@@ -538,6 +568,11 @@ tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_end node       used   whole
+tp_btf     vmscan:mm_vmscan_kswapd_wake node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_end node       used   whole
 tp_btf     writeback:writeback_dirty_folio node       used   whole
 tp_btf     writeback:writeback_dirty_page node       unused absent
 tracepoint avc:selinux_audited         security   used   whole
@@ -651,6 +686,8 @@ kretprobe  inet_csk_listen_start       drops      used   partial: a call site in
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
+tp_btf     irq:softirq_entry           node       used   whole
+tp_btf     irq:softirq_exit            node       used   whole
 tp_btf     sched:sched_migrate_task    node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     sched:sched_switch          node       used   whole
@@ -661,6 +698,11 @@ tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_end node       used   whole
+tp_btf     vmscan:mm_vmscan_kswapd_wake node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_end node       used   whole
 tp_btf     writeback:writeback_dirty_folio node       used   whole
 tp_btf     writeback:writeback_dirty_page node       unused absent
 tracepoint avc:selinux_audited         security   used   whole
@@ -774,6 +816,8 @@ kretprobe  inet_csk_listen_start       drops      used   partial: a call site in
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
+tp_btf     irq:softirq_entry           node       used   whole
+tp_btf     irq:softirq_exit            node       used   whole
 tp_btf     sched:sched_migrate_task    node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     sched:sched_switch          node       used   whole
@@ -784,6 +828,11 @@ tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_end node       used   whole
+tp_btf     vmscan:mm_vmscan_kswapd_wake node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_end node       used   whole
 tp_btf     writeback:writeback_dirty_folio node       used   whole
 tp_btf     writeback:writeback_dirty_page node       unused absent
 tracepoint avc:selinux_audited         security   used   whole
@@ -897,6 +946,8 @@ kretprobe  inet_csk_listen_start       drops      used   partial: a call site in
 kretprobe  udp_lib_get_port            drops      used   partial: a call site inlined into its caller never reaches it, and no host without the kernel's DWARF can rule one out
 tp_btf     cgroup:cgroup_mkdir         node       used   whole
 tp_btf     cgroup:cgroup_mkdir         startup    used   whole
+tp_btf     irq:softirq_entry           node       used   whole
+tp_btf     irq:softirq_exit            node       used   whole
 tp_btf     sched:sched_migrate_task    node       used   whole
 tp_btf     sched:sched_process_hang    node       used   whole
 tp_btf     sched:sched_switch          node       used   whole
@@ -907,6 +958,11 @@ tp_btf     tcp:tcp_rcv_space_adjust    dbclient   used   whole
 tp_btf     tcp:tcp_retransmit_skb      network    used   whole
 tp_btf     tcp:tcp_retransmit_synack   network    used   whole
 tp_btf     tcp:tcp_send_reset          network    used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_direct_reclaim_end node       used   whole
+tp_btf     vmscan:mm_vmscan_kswapd_wake node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_begin node       used   whole
+tp_btf     vmscan:mm_vmscan_memcg_reclaim_end node       used   whole
 tp_btf     writeback:writeback_dirty_folio node       used   whole
 tp_btf     writeback:writeback_dirty_page node       unused absent
 tracepoint avc:selinux_audited         security   used   whole

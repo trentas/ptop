@@ -104,6 +104,7 @@ type Options struct {
 	db      func(cgroup string) (dbTracer, error)
 	starts  func(limit time.Duration) (startupTracer, error)
 	runq    func() (t runqTracer, noQuota string, err error)
+	stalls  func() (stallTracer, stallsUntold, error)
 	addrs   addrReader // tests: the machine's addresses
 }
 
@@ -329,6 +330,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.runq == nil {
 		opts.runq = openRunqTracer
 	}
+	if opts.stalls == nil {
+		opts.stalls = openStallTracer
+	}
 	if opts.db == nil {
 		opts.db = openDBTracer
 	}
@@ -401,9 +405,9 @@ func start(src source, own *owners, missed, unresolved []string, opts Options) *
 	if opts.Watch.Interference {
 		r.interference = &interference{r: r}
 		r.interference.open()
-		if off := r.interference.off; off != "" {
+		for _, off := range r.interference.untold() {
 			r.probe.State = pb.ProbeState_PROBE_STATE_PARTIAL
-			r.probe.Detail = strings.TrimPrefix(r.probe.Detail+"; no wait for a CPU is seen: "+off, "; ")
+			r.probe.Detail = strings.TrimPrefix(r.probe.Detail+"; "+off, "; ")
 		}
 		r.wg.Add(1)
 		go r.interference.watch()
