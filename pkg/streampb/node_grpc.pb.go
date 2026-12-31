@@ -19,16 +19,17 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	NodeRecorderService_Dump_FullMethodName             = "/ptop.v1.NodeRecorderService/Dump"
-	NodeRecorderService_Summarize_FullMethodName        = "/ptop.v1.NodeRecorderService/Summarize"
-	NodeRecorderService_ReadLimits_FullMethodName       = "/ptop.v1.NodeRecorderService/ReadLimits"
-	NodeRecorderService_ReadDisks_FullMethodName        = "/ptop.v1.NodeRecorderService/ReadDisks"
-	NodeRecorderService_ReadStartups_FullMethodName     = "/ptop.v1.NodeRecorderService/ReadStartups"
-	NodeRecorderService_ReadInterference_FullMethodName = "/ptop.v1.NodeRecorderService/ReadInterference"
-	NodeRecorderService_Arm_FullMethodName              = "/ptop.v1.NodeRecorderService/Arm"
-	NodeRecorderService_Disarm_FullMethodName           = "/ptop.v1.NodeRecorderService/Disarm"
-	NodeRecorderService_ListTriggers_FullMethodName     = "/ptop.v1.NodeRecorderService/ListTriggers"
-	NodeRecorderService_WatchFires_FullMethodName       = "/ptop.v1.NodeRecorderService/WatchFires"
+	NodeRecorderService_Dump_FullMethodName                 = "/ptop.v1.NodeRecorderService/Dump"
+	NodeRecorderService_Summarize_FullMethodName            = "/ptop.v1.NodeRecorderService/Summarize"
+	NodeRecorderService_ReadLimits_FullMethodName           = "/ptop.v1.NodeRecorderService/ReadLimits"
+	NodeRecorderService_ReadDisks_FullMethodName            = "/ptop.v1.NodeRecorderService/ReadDisks"
+	NodeRecorderService_ReadStartups_FullMethodName         = "/ptop.v1.NodeRecorderService/ReadStartups"
+	NodeRecorderService_ReadInterference_FullMethodName     = "/ptop.v1.NodeRecorderService/ReadInterference"
+	NodeRecorderService_ReadCredentialAccess_FullMethodName = "/ptop.v1.NodeRecorderService/ReadCredentialAccess"
+	NodeRecorderService_Arm_FullMethodName                  = "/ptop.v1.NodeRecorderService/Arm"
+	NodeRecorderService_Disarm_FullMethodName               = "/ptop.v1.NodeRecorderService/Disarm"
+	NodeRecorderService_ListTriggers_FullMethodName         = "/ptop.v1.NodeRecorderService/ListTriggers"
+	NodeRecorderService_WatchFires_FullMethodName           = "/ptop.v1.NodeRecorderService/WatchFires"
 )
 
 // NodeRecorderServiceClient is the client API for NodeRecorderService service.
@@ -52,6 +53,9 @@ type NodeRecorderServiceClient interface {
 	ReadStartups(ctx context.Context, in *ReadStartupsRequest, opts ...grpc.CallOption) (*ReadStartupsResponse, error)
 	// ReadInterference has who waited for a CPU, and who had it. Needs --events interference.
 	ReadInterference(ctx context.Context, in *ReadInterferenceRequest, opts ...grpc.CallOption) (*ReadInterferenceResponse, error)
+	// ReadCredentialAccess has which processes fetched a cloud identity's credentials, and never
+	// a credential. Needs --events credaccess.
+	ReadCredentialAccess(ctx context.Context, in *ReadCredentialAccessRequest, opts ...grpc.CallOption) (*ReadCredentialAccessResponse, error)
 	// Arm waits for a condition, and keeps the evidence when it happens (#235).
 	Arm(ctx context.Context, in *ArmRequest, opts ...grpc.CallOption) (*ArmResponse, error)
 	Disarm(ctx context.Context, in *DisarmRequest, opts ...grpc.CallOption) (*DisarmResponse, error)
@@ -137,6 +141,16 @@ func (c *nodeRecorderServiceClient) ReadInterference(ctx context.Context, in *Re
 	return out, nil
 }
 
+func (c *nodeRecorderServiceClient) ReadCredentialAccess(ctx context.Context, in *ReadCredentialAccessRequest, opts ...grpc.CallOption) (*ReadCredentialAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadCredentialAccessResponse)
+	err := c.cc.Invoke(ctx, NodeRecorderService_ReadCredentialAccess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *nodeRecorderServiceClient) Arm(ctx context.Context, in *ArmRequest, opts ...grpc.CallOption) (*ArmResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ArmResponse)
@@ -207,6 +221,9 @@ type NodeRecorderServiceServer interface {
 	ReadStartups(context.Context, *ReadStartupsRequest) (*ReadStartupsResponse, error)
 	// ReadInterference has who waited for a CPU, and who had it. Needs --events interference.
 	ReadInterference(context.Context, *ReadInterferenceRequest) (*ReadInterferenceResponse, error)
+	// ReadCredentialAccess has which processes fetched a cloud identity's credentials, and never
+	// a credential. Needs --events credaccess.
+	ReadCredentialAccess(context.Context, *ReadCredentialAccessRequest) (*ReadCredentialAccessResponse, error)
 	// Arm waits for a condition, and keeps the evidence when it happens (#235).
 	Arm(context.Context, *ArmRequest) (*ArmResponse, error)
 	Disarm(context.Context, *DisarmRequest) (*DisarmResponse, error)
@@ -240,6 +257,9 @@ func (UnimplementedNodeRecorderServiceServer) ReadStartups(context.Context, *Rea
 }
 func (UnimplementedNodeRecorderServiceServer) ReadInterference(context.Context, *ReadInterferenceRequest) (*ReadInterferenceResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReadInterference not implemented")
+}
+func (UnimplementedNodeRecorderServiceServer) ReadCredentialAccess(context.Context, *ReadCredentialAccessRequest) (*ReadCredentialAccessResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReadCredentialAccess not implemented")
 }
 func (UnimplementedNodeRecorderServiceServer) Arm(context.Context, *ArmRequest) (*ArmResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Arm not implemented")
@@ -375,6 +395,24 @@ func _NodeRecorderService_ReadInterference_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeRecorderService_ReadCredentialAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadCredentialAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeRecorderServiceServer).ReadCredentialAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeRecorderService_ReadCredentialAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeRecorderServiceServer).ReadCredentialAccess(ctx, req.(*ReadCredentialAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NodeRecorderService_Arm_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ArmRequest)
 	if err := dec(in); err != nil {
@@ -466,6 +504,10 @@ var NodeRecorderService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReadInterference",
 			Handler:    _NodeRecorderService_ReadInterference_Handler,
+		},
+		{
+			MethodName: "ReadCredentialAccess",
+			Handler:    _NodeRecorderService_ReadCredentialAccess_Handler,
 		},
 		{
 			MethodName: "Arm",

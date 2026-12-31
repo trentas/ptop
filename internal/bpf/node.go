@@ -48,6 +48,8 @@ type NodeOptions struct {
 	// Interference: how long each workload waits for a CPU, and who has it (#238).
 	// NodeRunqTracer's, and not this probe's.
 	Interference bool
+	// Credentials: who fetches a cloud identity's (#225). As the one above.
+	Credentials bool
 	// AggInterval is how long failures are counted together. 0: 10s.
 	AggInterval time.Duration
 }

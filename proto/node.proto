@@ -1735,6 +1735,90 @@ message NodeInterferenceLosses {
   uint64 disk_owners = 8; // requests in a disk's figures, and in none of its parts
 }
 
+message ReadCredentialAccessRequest {
+  google.protobuf.Timestamp from = 1; // absent: as far back as it is kept
+  google.protobuf.Timestamp to = 2; // absent: now
+  // Whose. Both empty: everybody's.
+  repeated string pod_uids = 3;
+  repeated uint64 cgroup_ids = 4; // each with the cgroups below it
+  uint32 top = 5; // rows, the last seen first. 0: 100. 1000 at most.
+}
+
+// ReadCredentialAccessResponse is which processes asked for a cloud identity's credentials, or
+// opened a file that has them. The places are a fixed list, compiled in. No field has a
+// credential, a header, a query, or a path that was asked for.
+message ReadCredentialAccessResponse {
+  google.protobuf.Timestamp recorder_started = 1;
+  // It is counted by interval, of 10s as a rule, and those the window touches are here whole.
+  // Absent: there is none.
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3;
+  uint64 watched_ns = 4; // of it. Less than the window: the budget had it off, or it is not that old.
+  repeated NodeCredentialAccess accesses = 5;
+  uint32 omitted = 6; // rows past top
+  // Why it is not watched now, if it is not.
+  NodeCountAbsence not_watched = 7;
+  string not_watched_detail = 8;
+  // Why one of the two is not seen on this kernel. Empty: it is.
+  string requests_not_told = 9;
+  string files_not_told = 10;
+  repeated NodeShed sheds = 11; // the times it was off for the budget
+  // What was seen and is in no row, for want of room.
+  uint64 lost_requests = 12;
+  uint64 lost_opens = 13;
+  PtopBuild ptop = 14;
+}
+
+// NodeCredentialAccess is what one program of a workload did, alike.
+message NodeCredentialAccess {
+  NodeOwner owner = 1;
+  string comm = 2;
+  NodeCredentialSource source = 3;
+  // Of the fixed list: the address that was asked, or how the file's path ends.
+  string place = 4;
+  NodeCredentialPath path = 5; // of a request
+  // Whose credentials, where the path has it: a role's name or a service account's. Only one
+  // that has the syntax of such a name.
+  string identity_name = 6;
+  NodeCredentialToken token = 7; // of ROLE_LIST and ROLE_CREDENTIALS where sessions have one
+  // It is in the machine's network namespace, where an agent that stands in for the metadata
+  // server may not be in its way. Absent: not known.
+  optional bool host_network = 8;
+  // Requests sent, whatever the answer was, or opens that succeeded. Reads are not counted.
+  uint64 count = 9;
+  google.protobuf.Timestamp first_seen = 10;
+  google.protobuf.Timestamp last_seen = 11;
+}
+
+enum NodeCredentialSource {
+  NODE_CREDENTIAL_SOURCE_UNSPECIFIED = 0;
+  NODE_CREDENTIAL_SOURCE_METADATA = 1; // the instance's metadata address
+  NODE_CREDENTIAL_SOURCE_CONTAINER = 2; // the address of an agent that has a pod's or a task's own
+  NODE_CREDENTIAL_SOURCE_TOKEN_FILE = 3; // a token that is mounted, to be exchanged for credentials
+  NODE_CREDENTIAL_SOURCE_CREDENTIAL_FILE = 4; // what an SDK or a command line keeps
+}
+
+// NodeCredentialPath is what a request was for, by its method and path.
+enum NodeCredentialPath {
+  NODE_CREDENTIAL_PATH_UNSPECIFIED = 0; // of a file
+  NODE_CREDENTIAL_PATH_ROLE_LIST = 1; // which role there is
+  NODE_CREDENTIAL_PATH_ROLE_CREDENTIALS = 2; // a role's keys, or an instance's
+  NODE_CREDENTIAL_PATH_SA_TOKEN = 3; // an access token of a service account, or a managed identity
+  NODE_CREDENTIAL_PATH_SA_IDENTITY = 4; // a signed statement of who asks
+  NODE_CREDENTIAL_PATH_SESSION_TOKEN = 5; // what a request carries where sessions are in use
+  NODE_CREDENTIAL_PATH_OTHER = 6; // anything else: metadata, as a rule
+  NODE_CREDENTIAL_PATH_UNREAD = 7; // the path was longer than what is read, or not in one piece
+}
+
+// NodeCredentialToken is whether a session token was asked for before, which is what tells
+// IMDSv2 from IMDSv1. The header that carries it is not read.
+enum NodeCredentialToken {
+  NODE_CREDENTIAL_TOKEN_UNSPECIFIED = 0; // it says nothing here
+  NODE_CREDENTIAL_TOKEN_REQUESTED = 1; // by the same cgroup, in the 6 hours before
+  // None was seen: the request had none, or it was got before ptop, or somewhere else.
+  NODE_CREDENTIAL_TOKEN_UNKNOWN = 2;
+}
+
 // NodeRecorderService is what a node-mode server offers. It does not offer
 // EventStreamService: there is no target to subscribe to.
 service NodeRecorderService {
@@ -1752,6 +1836,9 @@ service NodeRecorderService {
   rpc ReadStartups(ReadStartupsRequest) returns (ReadStartupsResponse);
   // ReadInterference has who waited for a CPU, and who had it. Needs --events interference.
   rpc ReadInterference(ReadInterferenceRequest) returns (ReadInterferenceResponse);
+  // ReadCredentialAccess has which processes fetched a cloud identity's credentials, and never
+  // a credential. Needs --events credaccess.
+  rpc ReadCredentialAccess(ReadCredentialAccessRequest) returns (ReadCredentialAccessResponse);
   // Arm waits for a condition, and keeps the evidence when it happens (#235).
   rpc Arm(ArmRequest) returns (ArmResponse);
   rpc Disarm(DisarmRequest) returns (DisarmResponse);

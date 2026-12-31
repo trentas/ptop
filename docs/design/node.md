@@ -1633,3 +1633,69 @@ and each fails. No check sees a request that is open, or a queue in front of the
 
 `block_rq_issue` had the queue as its first argument before 5.11. There are two programs, and
 `attachPoint.Or` says that a kernel takes one of them.
+
+### Who fetched a cloud identity's credentials (#225)
+
+A cloud's audit log says which role made a call, and not which process had got the role's
+credentials. With `--events credaccess`, `ReadCredentialAccess` says that: a row for each
+program of a workload, place and purpose, with how often and when. It is off by default, and no
+class of events: it is counted by interval, as `interference`.
+
+**No field has a credential.** The rules that keep it so:
+
+- **There is no hook on the receive side.** The answer to such a request is the credential.
+  `TestCredentialAnswersAreNotRead` holds the object to its two programs.
+- **The request is read a byte at a time, and only to the end of its path** (`tcp_sendmsg`): the
+  first `?`, space or end of line. A header can carry a session's token, and starts after that.
+  A larger copy that is cut afterwards would have read it.
+- **The address is the filter:** a hit in `cred_addrs`, which Go fills and no program writes. The
+  helper guard proves it (`security.md`).
+- **ptop turns the path into a class and drops it** (`credpath.go`). `identity_name` is told only
+  where a role's or a service account's name goes, and with that name's syntax. An ECS path has
+  an id that is enough to fetch the credentials: it is never told.
+- **A file is told by the end of its path in the list,** not by the path it has.
+
+How it tells:
+
+- **The list is `nodecred_set.go`,** each entry with the provider's document beside it.
+- **A file is matched by the kernel's own names,** from the file up through its mounts, on
+  `path_openat`'s return. So a relative path, a link, or a file mounted alone is the same file. A
+  name that starts with `..` is skipped: kubelet's volumes have the token in `..<date>/token`.
+  The first name fails for nearly every open, after one lookup.
+- **`do_filp_open` is not the hook:** it is `do_file_open` on 7.x. `path_openat` is in both. It
+  runs up to three times for an open, and ends well once.
+- **An open that failed, or that is only to write, is no access.** SDKs try every place they
+  know, and kubelet writes the tokens.
+- **`token`** is whether the cgroup asked for a session's token in the 6 hours before, which is
+  the longest one lasts. The header that has it is not read, not even its name: to find it, the
+  program would have to go over the values too. So IMDSv1 is never stated. `UNKNOWN` is v1, or a
+  token got before ptop or somewhere else.
+- **`host_network`** compares network namespaces, the socket's or the thread's, with that of the
+  machine's first process.
+- **The budget** lets it go whole, after `interference` and before any event.
+
+**The cost** ([raw data](../../bench/results/2026-12-31-x86_64-node-cred-cost.txt)): 85ns an open
+of any file, 13ns a send over TCP, 2µs a request to one of the addresses, 0.3µs an open of one of
+the files. 1.8 MiB of maps.
+
+**What it cannot say:**
+
+- That a fetch worked: the answer is not read.
+- A credential file in another place, named by an environment variable: ptop does not read
+  `environ`. Nor one with another name that `~/.aws/credentials` is a link to, nor a token that
+  is read in kubelet's own directory on the machine.
+- A file that was opened before ptop, or that a process was given open.
+- A request over MPTCP, with TCP Fast Open, or through a proxy, and one to an address that a BPF
+  program rewrote at the connect.
+- A request whose line is not in one buffer: `UNREAD`, with no class.
+- A name of 64 characters or less where a role's goes is told as one, whatever it is.
+- Past 4,096 different rows in an interval, the rest is counted as lost. Who asks for that many
+  random paths can hide another's.
+- arm64 before 6.4 has no BPF trampolines: neither is seen, and the probe says so.
+
+The selftest's `nodecred` has a pod with a network of its own, where the metadata addresses are
+its own. It asks in each shape: one buffer, several, headers and a body sent apart, a path cut in
+two, IPv6, IPv4 on an IPv6 socket, another port, another address. Its volume is laid out as
+kubelet's. Every count has to be exact, and a secret that is in a header, a query, a body and a
+path may be nowhere in the answer, nor any header or query in the maps. 8 of 8 on 5.10, 5.15, 6.1,
+6.12 and 7.3 (x86_64). Eleven rules undone, and each fails.

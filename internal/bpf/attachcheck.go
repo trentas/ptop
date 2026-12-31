@@ -342,6 +342,11 @@ var attachPoints = []attachPoint{
 		Args: []argWant{{Index: 0, Name: "q", Kind: argQueuePtr}, {Index: 1, Name: "rq", Kind: argRequestPtr}}},
 	{Collector: "node", Kind: AttachKindRawTP, Group: "block", Name: "block_rq_complete", Program: "handle_node_block_complete", Lane: nodeInterferenceLaneName,
 		Args: []argWant{{Index: 0, Name: "rq", Kind: argRequestPtr}, {Index: 2, Name: "nr_bytes", Kind: argInt}}},
+	{Collector: "node", Kind: AttachKindFentry, Name: "tcp_sendmsg", Program: "handle_node_cred_send", Lane: nodeCredLaneName,
+		Args: []argWant{{Index: 0, Name: "sk", Kind: argSockPtr}, {Index: 1, Name: "msg", Kind: argMsghdrPtr}}},
+	// The program reads the return value, which is past the last argument.
+	{Collector: "node", Kind: AttachKindFexit, Name: "path_openat", Program: "handle_node_cred_open", Lane: nodeCredLaneName,
+		Args: []argWant{{Index: 0, Name: "nd", Kind: argNameidataPtr}, {Index: 2, Name: "flags", Kind: argInt}}},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udp_sendmsg", Program: "handle_node_dns_send", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFentry, Name: "udpv6_sendmsg", Program: "handle_node_dns_send6", Lane: nodeLaneName, Args: udpMessageArgs},
 	{Collector: "node", Kind: AttachKindFexit, Name: "udp_recvmsg", Program: "handle_node_dns_recv", Lane: nodeLaneName, Args: udpMessageArgs},
@@ -358,6 +363,9 @@ const netKprobeLaneName = "bytes, on kernels before 6.4"
 const nodeLaneName = "--node"
 const nodeStartupLaneName = "with --node --events startup"
 const nodeInterferenceLaneName = "with --node --events interference"
+
+// nodeCredLaneName is the credentials' (#225).
+const nodeCredLaneName = "with --node --events credaccess"
 
 // attachPointFor returns the table's row for a program.
 func attachPointFor(program string) (attachPoint, bool) {

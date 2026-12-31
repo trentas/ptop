@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -32,7 +35,7 @@ const nodeRow = "node"
 func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	row := kernelmatrix.Row{Collector: nodeRow, Event: kernelmatrix.EventNotRun}
 	// Every class, the one that is off by default too: each has programs to load.
-	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true, Disk: true, Startup: true, Interference: true}})
+	rec, err := node.Start(node.Options{Watch: bpf.NodeOptions{Core: true, Failures: true, Syscalls: true, Disk: true, Startup: true, Interference: true, Credentials: true}})
 	if err != nil {
 		row.State, row.Detail = "failed", kernelmatrix.Normalize(err.Error())
 		return row, nil
@@ -151,6 +154,20 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 	if why := res.DiskNotTold; why != "" {
 		missing["the disks: "+why] = true
 	}
+	missing["a request for a role's credentials"], missing["a credential file"] = true, true
+	for _, a := range rec.ReadCredentialAccess(&pb.ReadCredentialAccessRequest{}).Accesses {
+		if a.Owner.ContainerId == cid && a.IdentityName == nodeRole && a.Count == 2 { // a write, and a writev
+			delete(missing, "a request for a role's credentials")
+		}
+		if a.Owner.ContainerId == cid && a.Place == nodeKeys {
+			delete(missing, "a credential file")
+		}
+	}
+	for what, untold := range map[string]string{"a request for a role's credentials": "no request to a metadata address is seen", "a credential file": "no open of a credential file is seen"} {
+		if strings.Contains(p.Detail, untold) || strings.Contains(p.Detail, "no fetch of a cloud identity's credentials is seen") {
+			delete(missing, what) // the row says so
+		}
+	}
 	row.Event = kernelmatrix.EventSeen
 	if len(missing) > 0 {
 		row.Event = kernelmatrix.EventMissed
@@ -162,6 +179,9 @@ func runNodeCase(peer string, wait time.Duration) (kernelmatrix.Row, error) {
 const (
 	nodeDropped  = "node-dropped"
 	nodeResolver = "127.0.0.99"
+	nodeMetadata = "169.254.169.254:80"
+	nodeRole     = "matrix-role"
+	nodeKeys     = "/.aws/credentials"
 )
 
 // nodeDNSNames are asked for with write and with sendmsg: the kernel holds the
@@ -257,7 +277,7 @@ func runNodePlant(peer string) error {
 		_ = c.Close()
 		return errors.New("something listens on 127.0.0.1:1")
 	}
-	if err := plantDNS(); err != nil {
+	if err := errors.Join(plantDNS(), plantCredentials()); err != nil {
 		return err
 	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -272,6 +292,66 @@ func runNodePlant(peer string) error {
 		_ = c.Close()
 	}
 	return nil
+}
+
+// plantCredentials reads a file of keys, and asks a metadata server of its own for a role's, in a
+// network namespace that ends with the thread.
+func plantCredentials() error {
+	keys := filepath.Join(os.TempDir(), "node-keys"+nodeKeys)
+	defer os.RemoveAll(filepath.Dir(filepath.Dir(keys)))
+	if err := errors.Join(os.MkdirAll(filepath.Dir(keys), 0o755), os.WriteFile(keys, nil, 0o600)); err != nil {
+		return err
+	}
+	if _, err := os.ReadFile(keys); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread() // and never unlocked
+		done <- askMetadata()
+	}()
+	return <-done
+}
+
+func askMetadata() error {
+	if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
+		return fmt.Errorf("a network namespace: %w", err)
+	}
+	at := netip.MustParseAddrPort(nodeMetadata)
+	s, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(s)
+	lo, err := unix.NewIfreq("lo")
+	if err != nil {
+		return err
+	}
+	if err := lo.SetInet4Addr(at.Addr().AsSlice()); err != nil {
+		return err
+	}
+	if err := unix.IoctlIfreq(s, unix.SIOCSIFADDR, lo); err != nil {
+		return fmt.Errorf("the address: %w", err)
+	}
+	lo.SetUint16(unix.IFF_UP)
+	if err := unix.IoctlIfreq(s, unix.SIOCSIFFLAGS, lo); err != nil {
+		return fmt.Errorf("lo up: %w", err)
+	}
+	to := &unix.SockaddrInet4{Port: int(at.Port()), Addr: at.Addr().As4()}
+	c, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(c)
+	if err := errors.Join(unix.Bind(s, to), unix.Listen(s, 1), unix.Connect(c, to)); err != nil {
+		return fmt.Errorf("the metadata server: %w", err)
+	}
+	line, rest := []byte("GET /latest/meta-data/iam/security-credentials/"+nodeRole+" HTTP/1.1\r\n"), []byte("Host: x\r\n\r\n")
+	if _, err := unix.Write(c, append(slices.Clone(line), rest...)); err != nil {
+		return err
+	}
+	_, err = unix.Writev(c, [][]byte{line, rest})
+	return err
 }
 
 // stepClock adds to the machine's clock, in whole seconds.

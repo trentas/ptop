@@ -35,6 +35,7 @@ ptop --node --serve unix:///run/ptop.sock   record every process on the machine 
 ptop --node ... --events security-core,failure,disk-writes --node-ring-bytes N --node-ring-age 15m   its event classes and its bounds; syscall-errors is off by default (#242)
 ptop --node ... --events security-core,failure,disk-writes,startups --startup-window 2m   the start of each new container too (#243)
 ptop --node ... --events security-core,failure,disk-writes,interference   who holds up whom: waits for a CPU and who had it, memory reclaims, softirqs, disks (#238)
+ptop --node ... --events security-core,failure,disk-writes,credaccess   which process fetched a cloud identity's credentials, and never a credential (#225)
 ptop --node ... --node-max-cpu 5 --node-max-memory 160   its budget: % of one core, and MiB (#220)
 ptop --node ... --node-max-triggers 16   how many triggers clients may arm at once; 0: none (#235)
 ptop --node --dry-run       print the budget, how it is measured and what is shed first, and exit

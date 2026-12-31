@@ -39,6 +39,7 @@ var nodeDropBPFObj []byte
 var nodeRunqBPFObj []byte
 var nodeStallBPFObj []byte
 var nodeBlockBPFObj []byte
+var nodeCredBPFObj []byte
 var syscallsBPFObj []byte
 var threadsBPFObj []byte
 var tlsBPFObj []byte

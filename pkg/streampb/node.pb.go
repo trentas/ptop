@@ -1640,6 +1640,178 @@ func (NodeLimitScope) EnumDescriptor() ([]byte, []int) {
 	return file_node_proto_rawDescGZIP(), []int{21}
 }
 
+type NodeCredentialSource int32
+
+const (
+	NodeCredentialSource_NODE_CREDENTIAL_SOURCE_UNSPECIFIED     NodeCredentialSource = 0
+	NodeCredentialSource_NODE_CREDENTIAL_SOURCE_METADATA        NodeCredentialSource = 1 // the instance's metadata address
+	NodeCredentialSource_NODE_CREDENTIAL_SOURCE_CONTAINER       NodeCredentialSource = 2 // the address of an agent that has a pod's or a task's own
+	NodeCredentialSource_NODE_CREDENTIAL_SOURCE_TOKEN_FILE      NodeCredentialSource = 3 // a token that is mounted, to be exchanged for credentials
+	NodeCredentialSource_NODE_CREDENTIAL_SOURCE_CREDENTIAL_FILE NodeCredentialSource = 4 // what an SDK or a command line keeps
+)
+
+// Enum value maps for NodeCredentialSource.
+var (
+	NodeCredentialSource_name = map[int32]string{
+		0: "NODE_CREDENTIAL_SOURCE_UNSPECIFIED",
+		1: "NODE_CREDENTIAL_SOURCE_METADATA",
+		2: "NODE_CREDENTIAL_SOURCE_CONTAINER",
+		3: "NODE_CREDENTIAL_SOURCE_TOKEN_FILE",
+		4: "NODE_CREDENTIAL_SOURCE_CREDENTIAL_FILE",
+	}
+	NodeCredentialSource_value = map[string]int32{
+		"NODE_CREDENTIAL_SOURCE_UNSPECIFIED":     0,
+		"NODE_CREDENTIAL_SOURCE_METADATA":        1,
+		"NODE_CREDENTIAL_SOURCE_CONTAINER":       2,
+		"NODE_CREDENTIAL_SOURCE_TOKEN_FILE":      3,
+		"NODE_CREDENTIAL_SOURCE_CREDENTIAL_FILE": 4,
+	}
+)
+
+func (x NodeCredentialSource) Enum() *NodeCredentialSource {
+	p := new(NodeCredentialSource)
+	*p = x
+	return p
+}
+
+func (x NodeCredentialSource) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (NodeCredentialSource) Descriptor() protoreflect.EnumDescriptor {
+	return file_node_proto_enumTypes[22].Descriptor()
+}
+
+func (NodeCredentialSource) Type() protoreflect.EnumType {
+	return &file_node_proto_enumTypes[22]
+}
+
+func (x NodeCredentialSource) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use NodeCredentialSource.Descriptor instead.
+func (NodeCredentialSource) EnumDescriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{22}
+}
+
+// NodeCredentialPath is what a request was for, by its method and path.
+type NodeCredentialPath int32
+
+const (
+	NodeCredentialPath_NODE_CREDENTIAL_PATH_UNSPECIFIED      NodeCredentialPath = 0 // of a file
+	NodeCredentialPath_NODE_CREDENTIAL_PATH_ROLE_LIST        NodeCredentialPath = 1 // which role there is
+	NodeCredentialPath_NODE_CREDENTIAL_PATH_ROLE_CREDENTIALS NodeCredentialPath = 2 // a role's keys, or an instance's
+	NodeCredentialPath_NODE_CREDENTIAL_PATH_SA_TOKEN         NodeCredentialPath = 3 // an access token of a service account, or a managed identity
+	NodeCredentialPath_NODE_CREDENTIAL_PATH_SA_IDENTITY      NodeCredentialPath = 4 // a signed statement of who asks
+	NodeCredentialPath_NODE_CREDENTIAL_PATH_SESSION_TOKEN    NodeCredentialPath = 5 // what a request carries where sessions are in use
+	NodeCredentialPath_NODE_CREDENTIAL_PATH_OTHER            NodeCredentialPath = 6 // anything else: metadata, as a rule
+	NodeCredentialPath_NODE_CREDENTIAL_PATH_UNREAD           NodeCredentialPath = 7 // the path was longer than what is read, or not in one piece
+)
+
+// Enum value maps for NodeCredentialPath.
+var (
+	NodeCredentialPath_name = map[int32]string{
+		0: "NODE_CREDENTIAL_PATH_UNSPECIFIED",
+		1: "NODE_CREDENTIAL_PATH_ROLE_LIST",
+		2: "NODE_CREDENTIAL_PATH_ROLE_CREDENTIALS",
+		3: "NODE_CREDENTIAL_PATH_SA_TOKEN",
+		4: "NODE_CREDENTIAL_PATH_SA_IDENTITY",
+		5: "NODE_CREDENTIAL_PATH_SESSION_TOKEN",
+		6: "NODE_CREDENTIAL_PATH_OTHER",
+		7: "NODE_CREDENTIAL_PATH_UNREAD",
+	}
+	NodeCredentialPath_value = map[string]int32{
+		"NODE_CREDENTIAL_PATH_UNSPECIFIED":      0,
+		"NODE_CREDENTIAL_PATH_ROLE_LIST":        1,
+		"NODE_CREDENTIAL_PATH_ROLE_CREDENTIALS": 2,
+		"NODE_CREDENTIAL_PATH_SA_TOKEN":         3,
+		"NODE_CREDENTIAL_PATH_SA_IDENTITY":      4,
+		"NODE_CREDENTIAL_PATH_SESSION_TOKEN":    5,
+		"NODE_CREDENTIAL_PATH_OTHER":            6,
+		"NODE_CREDENTIAL_PATH_UNREAD":           7,
+	}
+)
+
+func (x NodeCredentialPath) Enum() *NodeCredentialPath {
+	p := new(NodeCredentialPath)
+	*p = x
+	return p
+}
+
+func (x NodeCredentialPath) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (NodeCredentialPath) Descriptor() protoreflect.EnumDescriptor {
+	return file_node_proto_enumTypes[23].Descriptor()
+}
+
+func (NodeCredentialPath) Type() protoreflect.EnumType {
+	return &file_node_proto_enumTypes[23]
+}
+
+func (x NodeCredentialPath) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use NodeCredentialPath.Descriptor instead.
+func (NodeCredentialPath) EnumDescriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{23}
+}
+
+// NodeCredentialToken is whether a session token was asked for before, which is what tells
+// IMDSv2 from IMDSv1. The header that carries it is not read.
+type NodeCredentialToken int32
+
+const (
+	NodeCredentialToken_NODE_CREDENTIAL_TOKEN_UNSPECIFIED NodeCredentialToken = 0 // it says nothing here
+	NodeCredentialToken_NODE_CREDENTIAL_TOKEN_REQUESTED   NodeCredentialToken = 1 // by the same cgroup, in the 6 hours before
+	// None was seen: the request had none, or it was got before ptop, or somewhere else.
+	NodeCredentialToken_NODE_CREDENTIAL_TOKEN_UNKNOWN NodeCredentialToken = 2
+)
+
+// Enum value maps for NodeCredentialToken.
+var (
+	NodeCredentialToken_name = map[int32]string{
+		0: "NODE_CREDENTIAL_TOKEN_UNSPECIFIED",
+		1: "NODE_CREDENTIAL_TOKEN_REQUESTED",
+		2: "NODE_CREDENTIAL_TOKEN_UNKNOWN",
+	}
+	NodeCredentialToken_value = map[string]int32{
+		"NODE_CREDENTIAL_TOKEN_UNSPECIFIED": 0,
+		"NODE_CREDENTIAL_TOKEN_REQUESTED":   1,
+		"NODE_CREDENTIAL_TOKEN_UNKNOWN":     2,
+	}
+)
+
+func (x NodeCredentialToken) Enum() *NodeCredentialToken {
+	p := new(NodeCredentialToken)
+	*p = x
+	return p
+}
+
+func (x NodeCredentialToken) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (NodeCredentialToken) Descriptor() protoreflect.EnumDescriptor {
+	return file_node_proto_enumTypes[24].Descriptor()
+}
+
+func (NodeCredentialToken) Type() protoreflect.EnumType {
+	return &file_node_proto_enumTypes[24]
+}
+
+func (x NodeCredentialToken) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use NodeCredentialToken.Descriptor instead.
+func (NodeCredentialToken) EnumDescriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{24}
+}
+
 // NodeOwner is whose an event is, by the cgroup it ran in.
 type NodeOwner struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -10468,6 +10640,370 @@ func (x *NodeInterferenceLosses) GetDiskOwners() uint64 {
 	return 0
 }
 
+type ReadCredentialAccessRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	From  *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"` // absent: as far back as it is kept
+	To    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`     // absent: now
+	// Whose. Both empty: everybody's.
+	PodUids       []string `protobuf:"bytes,3,rep,name=pod_uids,json=podUids,proto3" json:"pod_uids,omitempty"`
+	CgroupIds     []uint64 `protobuf:"varint,4,rep,packed,name=cgroup_ids,json=cgroupIds,proto3" json:"cgroup_ids,omitempty"` // each with the cgroups below it
+	Top           uint32   `protobuf:"varint,5,opt,name=top,proto3" json:"top,omitempty"`                                     // rows, the last seen first. 0: 100. 1000 at most.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadCredentialAccessRequest) Reset() {
+	*x = ReadCredentialAccessRequest{}
+	mi := &file_node_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadCredentialAccessRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadCredentialAccessRequest) ProtoMessage() {}
+
+func (x *ReadCredentialAccessRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadCredentialAccessRequest.ProtoReflect.Descriptor instead.
+func (*ReadCredentialAccessRequest) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *ReadCredentialAccessRequest) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *ReadCredentialAccessRequest) GetTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *ReadCredentialAccessRequest) GetPodUids() []string {
+	if x != nil {
+		return x.PodUids
+	}
+	return nil
+}
+
+func (x *ReadCredentialAccessRequest) GetCgroupIds() []uint64 {
+	if x != nil {
+		return x.CgroupIds
+	}
+	return nil
+}
+
+func (x *ReadCredentialAccessRequest) GetTop() uint32 {
+	if x != nil {
+		return x.Top
+	}
+	return 0
+}
+
+// ReadCredentialAccessResponse is which processes asked for a cloud identity's credentials, or
+// opened a file that has them. The places are a fixed list, compiled in. No field has a
+// credential, a header, a query, or a path that was asked for.
+type ReadCredentialAccessResponse struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	RecorderStarted *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=recorder_started,json=recorderStarted,proto3" json:"recorder_started,omitempty"`
+	// It is counted by interval, of 10s as a rule, and those the window touches are here whole.
+	// Absent: there is none.
+	From      *timestamppb.Timestamp  `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	To        *timestamppb.Timestamp  `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
+	WatchedNs uint64                  `protobuf:"varint,4,opt,name=watched_ns,json=watchedNs,proto3" json:"watched_ns,omitempty"` // of it. Less than the window: the budget had it off, or it is not that old.
+	Accesses  []*NodeCredentialAccess `protobuf:"bytes,5,rep,name=accesses,proto3" json:"accesses,omitempty"`
+	Omitted   uint32                  `protobuf:"varint,6,opt,name=omitted,proto3" json:"omitted,omitempty"` // rows past top
+	// Why it is not watched now, if it is not.
+	NotWatched       NodeCountAbsence `protobuf:"varint,7,opt,name=not_watched,json=notWatched,proto3,enum=ptop.v1.NodeCountAbsence" json:"not_watched,omitempty"`
+	NotWatchedDetail string           `protobuf:"bytes,8,opt,name=not_watched_detail,json=notWatchedDetail,proto3" json:"not_watched_detail,omitempty"`
+	// Why one of the two is not seen on this kernel. Empty: it is.
+	RequestsNotTold string      `protobuf:"bytes,9,opt,name=requests_not_told,json=requestsNotTold,proto3" json:"requests_not_told,omitempty"`
+	FilesNotTold    string      `protobuf:"bytes,10,opt,name=files_not_told,json=filesNotTold,proto3" json:"files_not_told,omitempty"`
+	Sheds           []*NodeShed `protobuf:"bytes,11,rep,name=sheds,proto3" json:"sheds,omitempty"` // the times it was off for the budget
+	// What was seen and is in no row, for want of room.
+	LostRequests  uint64     `protobuf:"varint,12,opt,name=lost_requests,json=lostRequests,proto3" json:"lost_requests,omitempty"`
+	LostOpens     uint64     `protobuf:"varint,13,opt,name=lost_opens,json=lostOpens,proto3" json:"lost_opens,omitempty"`
+	Ptop          *PtopBuild `protobuf:"bytes,14,opt,name=ptop,proto3" json:"ptop,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadCredentialAccessResponse) Reset() {
+	*x = ReadCredentialAccessResponse{}
+	mi := &file_node_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadCredentialAccessResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadCredentialAccessResponse) ProtoMessage() {}
+
+func (x *ReadCredentialAccessResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadCredentialAccessResponse.ProtoReflect.Descriptor instead.
+func (*ReadCredentialAccessResponse) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *ReadCredentialAccessResponse) GetRecorderStarted() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RecorderStarted
+	}
+	return nil
+}
+
+func (x *ReadCredentialAccessResponse) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *ReadCredentialAccessResponse) GetTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *ReadCredentialAccessResponse) GetWatchedNs() uint64 {
+	if x != nil {
+		return x.WatchedNs
+	}
+	return 0
+}
+
+func (x *ReadCredentialAccessResponse) GetAccesses() []*NodeCredentialAccess {
+	if x != nil {
+		return x.Accesses
+	}
+	return nil
+}
+
+func (x *ReadCredentialAccessResponse) GetOmitted() uint32 {
+	if x != nil {
+		return x.Omitted
+	}
+	return 0
+}
+
+func (x *ReadCredentialAccessResponse) GetNotWatched() NodeCountAbsence {
+	if x != nil {
+		return x.NotWatched
+	}
+	return NodeCountAbsence_NODE_COUNT_ABSENCE_UNSPECIFIED
+}
+
+func (x *ReadCredentialAccessResponse) GetNotWatchedDetail() string {
+	if x != nil {
+		return x.NotWatchedDetail
+	}
+	return ""
+}
+
+func (x *ReadCredentialAccessResponse) GetRequestsNotTold() string {
+	if x != nil {
+		return x.RequestsNotTold
+	}
+	return ""
+}
+
+func (x *ReadCredentialAccessResponse) GetFilesNotTold() string {
+	if x != nil {
+		return x.FilesNotTold
+	}
+	return ""
+}
+
+func (x *ReadCredentialAccessResponse) GetSheds() []*NodeShed {
+	if x != nil {
+		return x.Sheds
+	}
+	return nil
+}
+
+func (x *ReadCredentialAccessResponse) GetLostRequests() uint64 {
+	if x != nil {
+		return x.LostRequests
+	}
+	return 0
+}
+
+func (x *ReadCredentialAccessResponse) GetLostOpens() uint64 {
+	if x != nil {
+		return x.LostOpens
+	}
+	return 0
+}
+
+func (x *ReadCredentialAccessResponse) GetPtop() *PtopBuild {
+	if x != nil {
+		return x.Ptop
+	}
+	return nil
+}
+
+// NodeCredentialAccess is what one program of a workload did, alike.
+type NodeCredentialAccess struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Owner  *NodeOwner             `protobuf:"bytes,1,opt,name=owner,proto3" json:"owner,omitempty"`
+	Comm   string                 `protobuf:"bytes,2,opt,name=comm,proto3" json:"comm,omitempty"`
+	Source NodeCredentialSource   `protobuf:"varint,3,opt,name=source,proto3,enum=ptop.v1.NodeCredentialSource" json:"source,omitempty"`
+	// Of the fixed list: the address that was asked, or how the file's path ends.
+	Place string             `protobuf:"bytes,4,opt,name=place,proto3" json:"place,omitempty"`
+	Path  NodeCredentialPath `protobuf:"varint,5,opt,name=path,proto3,enum=ptop.v1.NodeCredentialPath" json:"path,omitempty"` // of a request
+	// Whose credentials, where the path has it: a role's name or a service account's. Only one
+	// that has the syntax of such a name.
+	IdentityName string              `protobuf:"bytes,6,opt,name=identity_name,json=identityName,proto3" json:"identity_name,omitempty"`
+	Token        NodeCredentialToken `protobuf:"varint,7,opt,name=token,proto3,enum=ptop.v1.NodeCredentialToken" json:"token,omitempty"` // of ROLE_LIST and ROLE_CREDENTIALS where sessions have one
+	// It is in the machine's network namespace, where an agent that stands in for the metadata
+	// server may not be in its way. Absent: not known.
+	HostNetwork *bool `protobuf:"varint,8,opt,name=host_network,json=hostNetwork,proto3,oneof" json:"host_network,omitempty"`
+	// Requests sent, whatever the answer was, or opens that succeeded. Reads are not counted.
+	Count         uint64                 `protobuf:"varint,9,opt,name=count,proto3" json:"count,omitempty"`
+	FirstSeen     *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=first_seen,json=firstSeen,proto3" json:"first_seen,omitempty"`
+	LastSeen      *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NodeCredentialAccess) Reset() {
+	*x = NodeCredentialAccess{}
+	mi := &file_node_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NodeCredentialAccess) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NodeCredentialAccess) ProtoMessage() {}
+
+func (x *NodeCredentialAccess) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NodeCredentialAccess.ProtoReflect.Descriptor instead.
+func (*NodeCredentialAccess) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *NodeCredentialAccess) GetOwner() *NodeOwner {
+	if x != nil {
+		return x.Owner
+	}
+	return nil
+}
+
+func (x *NodeCredentialAccess) GetComm() string {
+	if x != nil {
+		return x.Comm
+	}
+	return ""
+}
+
+func (x *NodeCredentialAccess) GetSource() NodeCredentialSource {
+	if x != nil {
+		return x.Source
+	}
+	return NodeCredentialSource_NODE_CREDENTIAL_SOURCE_UNSPECIFIED
+}
+
+func (x *NodeCredentialAccess) GetPlace() string {
+	if x != nil {
+		return x.Place
+	}
+	return ""
+}
+
+func (x *NodeCredentialAccess) GetPath() NodeCredentialPath {
+	if x != nil {
+		return x.Path
+	}
+	return NodeCredentialPath_NODE_CREDENTIAL_PATH_UNSPECIFIED
+}
+
+func (x *NodeCredentialAccess) GetIdentityName() string {
+	if x != nil {
+		return x.IdentityName
+	}
+	return ""
+}
+
+func (x *NodeCredentialAccess) GetToken() NodeCredentialToken {
+	if x != nil {
+		return x.Token
+	}
+	return NodeCredentialToken_NODE_CREDENTIAL_TOKEN_UNSPECIFIED
+}
+
+func (x *NodeCredentialAccess) GetHostNetwork() bool {
+	if x != nil && x.HostNetwork != nil {
+		return *x.HostNetwork
+	}
+	return false
+}
+
+func (x *NodeCredentialAccess) GetCount() uint64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *NodeCredentialAccess) GetFirstSeen() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FirstSeen
+	}
+	return nil
+}
+
+func (x *NodeCredentialAccess) GetLastSeen() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastSeen
+	}
+	return nil
+}
+
 var File_node_proto protoreflect.FileDescriptor
 
 const file_node_proto_rawDesc = "" +
@@ -11306,7 +11842,48 @@ const file_node_proto_rawDesc = "" +
 	"softirq_ns\x18\x06 \x01(\x04R\tsoftirqNs\x12#\n" +
 	"\rdisk_requests\x18\a \x01(\x04R\fdiskRequests\x12\x1f\n" +
 	"\vdisk_owners\x18\b \x01(\x04R\n" +
-	"diskOwners*\xb9\x01\n" +
+	"diskOwners\"\xc5\x01\n" +
+	"\x1bReadCredentialAccessRequest\x12.\n" +
+	"\x04from\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
+	"\x02to\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12\x19\n" +
+	"\bpod_uids\x18\x03 \x03(\tR\apodUids\x12\x1d\n" +
+	"\n" +
+	"cgroup_ids\x18\x04 \x03(\x04R\tcgroupIds\x12\x10\n" +
+	"\x03top\x18\x05 \x01(\rR\x03top\"\x86\x05\n" +
+	"\x1cReadCredentialAccessResponse\x12E\n" +
+	"\x10recorder_started\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x0frecorderStarted\x12.\n" +
+	"\x04from\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
+	"\x02to\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12\x1d\n" +
+	"\n" +
+	"watched_ns\x18\x04 \x01(\x04R\twatchedNs\x129\n" +
+	"\baccesses\x18\x05 \x03(\v2\x1d.ptop.v1.NodeCredentialAccessR\baccesses\x12\x18\n" +
+	"\aomitted\x18\x06 \x01(\rR\aomitted\x12:\n" +
+	"\vnot_watched\x18\a \x01(\x0e2\x19.ptop.v1.NodeCountAbsenceR\n" +
+	"notWatched\x12,\n" +
+	"\x12not_watched_detail\x18\b \x01(\tR\x10notWatchedDetail\x12*\n" +
+	"\x11requests_not_told\x18\t \x01(\tR\x0frequestsNotTold\x12$\n" +
+	"\x0efiles_not_told\x18\n" +
+	" \x01(\tR\ffilesNotTold\x12'\n" +
+	"\x05sheds\x18\v \x03(\v2\x11.ptop.v1.NodeShedR\x05sheds\x12#\n" +
+	"\rlost_requests\x18\f \x01(\x04R\flostRequests\x12\x1d\n" +
+	"\n" +
+	"lost_opens\x18\r \x01(\x04R\tlostOpens\x12&\n" +
+	"\x04ptop\x18\x0e \x01(\v2\x12.ptop.v1.PtopBuildR\x04ptop\"\xee\x03\n" +
+	"\x14NodeCredentialAccess\x12(\n" +
+	"\x05owner\x18\x01 \x01(\v2\x12.ptop.v1.NodeOwnerR\x05owner\x12\x12\n" +
+	"\x04comm\x18\x02 \x01(\tR\x04comm\x125\n" +
+	"\x06source\x18\x03 \x01(\x0e2\x1d.ptop.v1.NodeCredentialSourceR\x06source\x12\x14\n" +
+	"\x05place\x18\x04 \x01(\tR\x05place\x12/\n" +
+	"\x04path\x18\x05 \x01(\x0e2\x1b.ptop.v1.NodeCredentialPathR\x04path\x12#\n" +
+	"\ridentity_name\x18\x06 \x01(\tR\fidentityName\x122\n" +
+	"\x05token\x18\a \x01(\x0e2\x1c.ptop.v1.NodeCredentialTokenR\x05token\x12&\n" +
+	"\fhost_network\x18\b \x01(\bH\x00R\vhostNetwork\x88\x01\x01\x12\x14\n" +
+	"\x05count\x18\t \x01(\x04R\x05count\x129\n" +
+	"\n" +
+	"first_seen\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\tfirstSeen\x127\n" +
+	"\tlast_seen\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\blastSeenB\x0f\n" +
+	"\r_host_network*\xb9\x01\n" +
 	"\x0eNodeEventClass\x12 \n" +
 	"\x1cNODE_EVENT_CLASS_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eNODE_EVENT_CLASS_SECURITY_CORE\x10\x01\x12\x1c\n" +
@@ -11514,7 +12091,26 @@ const file_node_proto_rawDesc = "" +
 	"\x18NODE_LIMIT_SCOPE_PROCESS\x10\x04\x12\x1b\n" +
 	"\x17NODE_LIMIT_SCOPE_SOCKET\x10\x05\x12 \n" +
 	"\x1cNODE_LIMIT_SCOPE_DESTINATION\x10\x06\x12\x19\n" +
-	"\x15NODE_LIMIT_SCOPE_USER\x10\a2\xc4\x05\n" +
+	"\x15NODE_LIMIT_SCOPE_USER\x10\a*\xdc\x01\n" +
+	"\x14NodeCredentialSource\x12&\n" +
+	"\"NODE_CREDENTIAL_SOURCE_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fNODE_CREDENTIAL_SOURCE_METADATA\x10\x01\x12$\n" +
+	" NODE_CREDENTIAL_SOURCE_CONTAINER\x10\x02\x12%\n" +
+	"!NODE_CREDENTIAL_SOURCE_TOKEN_FILE\x10\x03\x12*\n" +
+	"&NODE_CREDENTIAL_SOURCE_CREDENTIAL_FILE\x10\x04*\xbb\x02\n" +
+	"\x12NodeCredentialPath\x12$\n" +
+	" NODE_CREDENTIAL_PATH_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eNODE_CREDENTIAL_PATH_ROLE_LIST\x10\x01\x12)\n" +
+	"%NODE_CREDENTIAL_PATH_ROLE_CREDENTIALS\x10\x02\x12!\n" +
+	"\x1dNODE_CREDENTIAL_PATH_SA_TOKEN\x10\x03\x12$\n" +
+	" NODE_CREDENTIAL_PATH_SA_IDENTITY\x10\x04\x12&\n" +
+	"\"NODE_CREDENTIAL_PATH_SESSION_TOKEN\x10\x05\x12\x1e\n" +
+	"\x1aNODE_CREDENTIAL_PATH_OTHER\x10\x06\x12\x1f\n" +
+	"\x1bNODE_CREDENTIAL_PATH_UNREAD\x10\a*\x84\x01\n" +
+	"\x13NodeCredentialToken\x12%\n" +
+	"!NODE_CREDENTIAL_TOKEN_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fNODE_CREDENTIAL_TOKEN_REQUESTED\x10\x01\x12!\n" +
+	"\x1dNODE_CREDENTIAL_TOKEN_UNKNOWN\x10\x022\xa9\x06\n" +
 	"\x13NodeRecorderService\x125\n" +
 	"\x04Dump\x12\x14.ptop.v1.DumpRequest\x1a\x15.ptop.v1.DumpResponse0\x01\x12B\n" +
 	"\tSummarize\x12\x19.ptop.v1.SummarizeRequest\x1a\x1a.ptop.v1.SummarizeResponse\x12E\n" +
@@ -11522,7 +12118,8 @@ const file_node_proto_rawDesc = "" +
 	"ReadLimits\x12\x1a.ptop.v1.ReadLimitsRequest\x1a\x1b.ptop.v1.ReadLimitsResponse\x12B\n" +
 	"\tReadDisks\x12\x19.ptop.v1.ReadDisksRequest\x1a\x1a.ptop.v1.ReadDisksResponse\x12K\n" +
 	"\fReadStartups\x12\x1c.ptop.v1.ReadStartupsRequest\x1a\x1d.ptop.v1.ReadStartupsResponse\x12W\n" +
-	"\x10ReadInterference\x12 .ptop.v1.ReadInterferenceRequest\x1a!.ptop.v1.ReadInterferenceResponse\x120\n" +
+	"\x10ReadInterference\x12 .ptop.v1.ReadInterferenceRequest\x1a!.ptop.v1.ReadInterferenceResponse\x12c\n" +
+	"\x14ReadCredentialAccess\x12$.ptop.v1.ReadCredentialAccessRequest\x1a%.ptop.v1.ReadCredentialAccessResponse\x120\n" +
 	"\x03Arm\x12\x13.ptop.v1.ArmRequest\x1a\x14.ptop.v1.ArmResponse\x129\n" +
 	"\x06Disarm\x12\x16.ptop.v1.DisarmRequest\x1a\x17.ptop.v1.DisarmResponse\x12K\n" +
 	"\fListTriggers\x12\x1c.ptop.v1.ListTriggersRequest\x1a\x1d.ptop.v1.ListTriggersResponse\x12G\n" +
@@ -11542,415 +12139,438 @@ func file_node_proto_rawDescGZIP() []byte {
 	return file_node_proto_rawDescData
 }
 
-var file_node_proto_enumTypes = make([]protoimpl.EnumInfo, 22)
-var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 95)
+var file_node_proto_enumTypes = make([]protoimpl.EnumInfo, 25)
+var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 98)
 var file_node_proto_goTypes = []any{
-	(NodeEventClass)(0),              // 0: ptop.v1.NodeEventClass
-	(NodeEventKind)(0),               // 1: ptop.v1.NodeEventKind
-	(NodeAttribution)(0),             // 2: ptop.v1.NodeAttribution
-	(NodeClient)(0),                  // 3: ptop.v1.NodeClient
-	(NodeHostEventClass)(0),          // 4: ptop.v1.NodeHostEventClass
-	(NodeSenderClass)(0),             // 5: ptop.v1.NodeSenderClass
-	(NodeShedReason)(0),              // 6: ptop.v1.NodeShedReason
-	(NodeInterferencePart)(0),        // 7: ptop.v1.NodeInterferencePart
-	(NodeCountAbsence)(0),            // 8: ptop.v1.NodeCountAbsence
-	(NodeBlockedWaitKind)(0),         // 9: ptop.v1.NodeBlockedWaitKind
-	(NodeDiskPlace)(0),               // 10: ptop.v1.NodeDiskPlace
-	(NodeRefusedCall)(0),             // 11: ptop.v1.NodeRefusedCall
-	(NodeTriggerKind)(0),             // 12: ptop.v1.NodeTriggerKind
-	(NodeLatencyAxis)(0),             // 13: ptop.v1.NodeLatencyAxis
-	(NodeExitCause)(0),               // 14: ptop.v1.NodeExitCause
-	(NodeConnectFailureKind)(0),      // 15: ptop.v1.NodeConnectFailureKind
-	(NodeDnsFailureKind)(0),          // 16: ptop.v1.NodeDnsFailureKind
-	(NodeResetPhase)(0),              // 17: ptop.v1.NodeResetPhase
-	(NodeSyscallFamily)(0),           // 18: ptop.v1.NodeSyscallFamily
-	(NodeCaptureOutcome)(0),          // 19: ptop.v1.NodeCaptureOutcome
-	(NodeLimitResource)(0),           // 20: ptop.v1.NodeLimitResource
-	(NodeLimitScope)(0),              // 21: ptop.v1.NodeLimitScope
-	(*NodeOwner)(nil),                // 22: ptop.v1.NodeOwner
-	(*NodeProcess)(nil),              // 23: ptop.v1.NodeProcess
-	(*NodeEvent)(nil),                // 24: ptop.v1.NodeEvent
-	(*NodeCounted)(nil),              // 25: ptop.v1.NodeCounted
-	(*NodeInbound)(nil),              // 26: ptop.v1.NodeInbound
-	(*NodeSyscallError)(nil),         // 27: ptop.v1.NodeSyscallError
-	(*NodeSyscallErrors)(nil),        // 28: ptop.v1.NodeSyscallErrors
-	(*NodeDnsFailure)(nil),           // 29: ptop.v1.NodeDnsFailure
-	(*NodeHostEvent)(nil),            // 30: ptop.v1.NodeHostEvent
-	(*NodeExit)(nil),                 // 31: ptop.v1.NodeExit
-	(*NodeSignal)(nil),               // 32: ptop.v1.NodeSignal
-	(*NodeOomKill)(nil),              // 33: ptop.v1.NodeOomKill
-	(*NodeConnectionFailure)(nil),    // 34: ptop.v1.NodeConnectionFailure
-	(*NodeExec)(nil),                 // 35: ptop.v1.NodeExec
-	(*NodeConnection)(nil),           // 36: ptop.v1.NodeConnection
-	(*NodeCredChange)(nil),           // 37: ptop.v1.NodeCredChange
-	(*NodeCreds)(nil),                // 38: ptop.v1.NodeCreds
-	(*DumpRequest)(nil),              // 39: ptop.v1.DumpRequest
-	(*DumpResponse)(nil),             // 40: ptop.v1.DumpResponse
-	(*DumpHeader)(nil),               // 41: ptop.v1.DumpHeader
-	(*NodeShed)(nil),                 // 42: ptop.v1.NodeShed
-	(*NodeBudget)(nil),               // 43: ptop.v1.NodeBudget
-	(*NodeLoss)(nil),                 // 44: ptop.v1.NodeLoss
-	(*NodeRing)(nil),                 // 45: ptop.v1.NodeRing
-	(*SummarizeRequest)(nil),         // 46: ptop.v1.SummarizeRequest
-	(*SummarizeResponse)(nil),        // 47: ptop.v1.SummarizeResponse
-	(*NodeHostEventCount)(nil),       // 48: ptop.v1.NodeHostEventCount
-	(*NodeHostEventRow)(nil),         // 49: ptop.v1.NodeHostEventRow
-	(*NodeClassCoverage)(nil),        // 50: ptop.v1.NodeClassCoverage
-	(*NodeKindStatus)(nil),           // 51: ptop.v1.NodeKindStatus
-	(*NodeWorkload)(nil),             // 52: ptop.v1.NodeWorkload
-	(*NodeKindCount)(nil),            // 53: ptop.v1.NodeKindCount
-	(*NodeFailureRow)(nil),           // 54: ptop.v1.NodeFailureRow
-	(*NodeLimitFields)(nil),          // 55: ptop.v1.NodeLimitFields
-	(*NodeExitFields)(nil),           // 56: ptop.v1.NodeExitFields
-	(*NodeSignalFields)(nil),         // 57: ptop.v1.NodeSignalFields
-	(*NodeOomFields)(nil),            // 58: ptop.v1.NodeOomFields
-	(*NodeConnectionFields)(nil),     // 59: ptop.v1.NodeConnectionFields
-	(*NodeDnsFields)(nil),            // 60: ptop.v1.NodeDnsFields
-	(*NodeThrottled)(nil),            // 61: ptop.v1.NodeThrottled
-	(*NodeBlockedWait)(nil),          // 62: ptop.v1.NodeBlockedWait
-	(*NodeLimitNear)(nil),            // 63: ptop.v1.NodeLimitNear
-	(*NodeLatency)(nil),              // 64: ptop.v1.NodeLatency
-	(*NodeLimitReached)(nil),         // 65: ptop.v1.NodeLimitReached
-	(*NodeWriteRefused)(nil),         // 66: ptop.v1.NodeWriteRefused
-	(*NodePacketDrop)(nil),           // 67: ptop.v1.NodePacketDrop
-	(*NodeDiskWrite)(nil),            // 68: ptop.v1.NodeDiskWrite
-	(*NodeFileWrite)(nil),            // 69: ptop.v1.NodeFileWrite
-	(*ReadDisksRequest)(nil),         // 70: ptop.v1.ReadDisksRequest
-	(*ReadDisksResponse)(nil),        // 71: ptop.v1.ReadDisksResponse
-	(*NodeDiskLevel)(nil),            // 72: ptop.v1.NodeDiskLevel
-	(*NodeUnlinkedFile)(nil),         // 73: ptop.v1.NodeUnlinkedFile
-	(*NodeMemoryVolume)(nil),         // 74: ptop.v1.NodeMemoryVolume
-	(*NodeDiskReading)(nil),          // 75: ptop.v1.NodeDiskReading
-	(*NodeDiskWriter)(nil),           // 76: ptop.v1.NodeDiskWriter
-	(*NodeConfigReplaced)(nil),       // 77: ptop.v1.NodeConfigReplaced
-	(*NodeTrigger)(nil),              // 78: ptop.v1.NodeTrigger
-	(*NodeTriggerCapture)(nil),       // 79: ptop.v1.NodeTriggerCapture
-	(*ArmRequest)(nil),               // 80: ptop.v1.ArmRequest
-	(*ArmResponse)(nil),              // 81: ptop.v1.ArmResponse
-	(*DisarmRequest)(nil),            // 82: ptop.v1.DisarmRequest
-	(*DisarmResponse)(nil),           // 83: ptop.v1.DisarmResponse
-	(*ListTriggersRequest)(nil),      // 84: ptop.v1.ListTriggersRequest
-	(*ListTriggersResponse)(nil),     // 85: ptop.v1.ListTriggersResponse
-	(*NodeTriggerStatus)(nil),        // 86: ptop.v1.NodeTriggerStatus
-	(*NodeLatencyScan)(nil),          // 87: ptop.v1.NodeLatencyScan
-	(*NodeLimitScan)(nil),            // 88: ptop.v1.NodeLimitScan
-	(*NodeWaitScan)(nil),             // 89: ptop.v1.NodeWaitScan
-	(*WatchFiresRequest)(nil),        // 90: ptop.v1.WatchFiresRequest
-	(*WatchFiresResponse)(nil),       // 91: ptop.v1.WatchFiresResponse
-	(*NodeTriggerFire)(nil),          // 92: ptop.v1.NodeTriggerFire
-	(*ReadLimitsRequest)(nil),        // 93: ptop.v1.ReadLimitsRequest
-	(*ReadLimitsResponse)(nil),       // 94: ptop.v1.ReadLimitsResponse
-	(*NodeLimitReading)(nil),         // 95: ptop.v1.NodeLimitReading
-	(*NodeLimit)(nil),                // 96: ptop.v1.NodeLimit
-	(*NodeLimitCounter)(nil),         // 97: ptop.v1.NodeLimitCounter
-	(*NodeLimitConsumer)(nil),        // 98: ptop.v1.NodeLimitConsumer
-	(*ReadStartupsRequest)(nil),      // 99: ptop.v1.ReadStartupsRequest
-	(*ReadStartupsResponse)(nil),     // 100: ptop.v1.ReadStartupsResponse
-	(*NodeStartup)(nil),              // 101: ptop.v1.NodeStartup
-	(*NodeStartupsMissed)(nil),       // 102: ptop.v1.NodeStartupsMissed
-	(*ReadInterferenceRequest)(nil),  // 103: ptop.v1.ReadInterferenceRequest
-	(*ReadInterferenceResponse)(nil), // 104: ptop.v1.ReadInterferenceResponse
-	(*NodeDiskTime)(nil),             // 105: ptop.v1.NodeDiskTime
-	(*NodeDiskUse)(nil),              // 106: ptop.v1.NodeDiskUse
-	(*NodeDiskRequests)(nil),         // 107: ptop.v1.NodeDiskRequests
-	(*NodeStrain)(nil),               // 108: ptop.v1.NodeStrain
-	(*NodeCPUSteal)(nil),             // 109: ptop.v1.NodeCPUSteal
-	(*NodeHeld)(nil),                 // 110: ptop.v1.NodeHeld
-	(*NodeReclaim)(nil),              // 111: ptop.v1.NodeReclaim
-	(*NodeReclaimStalls)(nil),        // 112: ptop.v1.NodeReclaimStalls
-	(*NodeSoftirq)(nil),              // 113: ptop.v1.NodeSoftirq
-	(*NodeRunQueue)(nil),             // 114: ptop.v1.NodeRunQueue
-	(*NodeOccupant)(nil),             // 115: ptop.v1.NodeOccupant
-	(*NodeInterferenceLosses)(nil),   // 116: ptop.v1.NodeInterferenceLosses
-	(*timestamppb.Timestamp)(nil),    // 117: google.protobuf.Timestamp
-	(*SyscallErrorStat)(nil),         // 118: ptop.v1.SyscallErrorStat
-	(*ExitStatus)(nil),               // 119: ptop.v1.ExitStatus
-	(SignalSender)(0),                // 120: ptop.v1.SignalSender
-	(*OomKillEvent)(nil),             // 121: ptop.v1.OomKillEvent
-	(*ProbeInfo)(nil),                // 122: ptop.v1.ProbeInfo
-	(*PtopBuild)(nil),                // 123: ptop.v1.PtopBuild
-	(OomScope)(0),                    // 124: ptop.v1.OomScope
-	(ConfigKind)(0),                  // 125: ptop.v1.ConfigKind
-	(*CaptureReport)(nil),            // 126: ptop.v1.CaptureReport
-	(*Startup)(nil),                  // 127: ptop.v1.Startup
-	(*CgroupPressure)(nil),           // 128: ptop.v1.CgroupPressure
+	(NodeEventClass)(0),                  // 0: ptop.v1.NodeEventClass
+	(NodeEventKind)(0),                   // 1: ptop.v1.NodeEventKind
+	(NodeAttribution)(0),                 // 2: ptop.v1.NodeAttribution
+	(NodeClient)(0),                      // 3: ptop.v1.NodeClient
+	(NodeHostEventClass)(0),              // 4: ptop.v1.NodeHostEventClass
+	(NodeSenderClass)(0),                 // 5: ptop.v1.NodeSenderClass
+	(NodeShedReason)(0),                  // 6: ptop.v1.NodeShedReason
+	(NodeInterferencePart)(0),            // 7: ptop.v1.NodeInterferencePart
+	(NodeCountAbsence)(0),                // 8: ptop.v1.NodeCountAbsence
+	(NodeBlockedWaitKind)(0),             // 9: ptop.v1.NodeBlockedWaitKind
+	(NodeDiskPlace)(0),                   // 10: ptop.v1.NodeDiskPlace
+	(NodeRefusedCall)(0),                 // 11: ptop.v1.NodeRefusedCall
+	(NodeTriggerKind)(0),                 // 12: ptop.v1.NodeTriggerKind
+	(NodeLatencyAxis)(0),                 // 13: ptop.v1.NodeLatencyAxis
+	(NodeExitCause)(0),                   // 14: ptop.v1.NodeExitCause
+	(NodeConnectFailureKind)(0),          // 15: ptop.v1.NodeConnectFailureKind
+	(NodeDnsFailureKind)(0),              // 16: ptop.v1.NodeDnsFailureKind
+	(NodeResetPhase)(0),                  // 17: ptop.v1.NodeResetPhase
+	(NodeSyscallFamily)(0),               // 18: ptop.v1.NodeSyscallFamily
+	(NodeCaptureOutcome)(0),              // 19: ptop.v1.NodeCaptureOutcome
+	(NodeLimitResource)(0),               // 20: ptop.v1.NodeLimitResource
+	(NodeLimitScope)(0),                  // 21: ptop.v1.NodeLimitScope
+	(NodeCredentialSource)(0),            // 22: ptop.v1.NodeCredentialSource
+	(NodeCredentialPath)(0),              // 23: ptop.v1.NodeCredentialPath
+	(NodeCredentialToken)(0),             // 24: ptop.v1.NodeCredentialToken
+	(*NodeOwner)(nil),                    // 25: ptop.v1.NodeOwner
+	(*NodeProcess)(nil),                  // 26: ptop.v1.NodeProcess
+	(*NodeEvent)(nil),                    // 27: ptop.v1.NodeEvent
+	(*NodeCounted)(nil),                  // 28: ptop.v1.NodeCounted
+	(*NodeInbound)(nil),                  // 29: ptop.v1.NodeInbound
+	(*NodeSyscallError)(nil),             // 30: ptop.v1.NodeSyscallError
+	(*NodeSyscallErrors)(nil),            // 31: ptop.v1.NodeSyscallErrors
+	(*NodeDnsFailure)(nil),               // 32: ptop.v1.NodeDnsFailure
+	(*NodeHostEvent)(nil),                // 33: ptop.v1.NodeHostEvent
+	(*NodeExit)(nil),                     // 34: ptop.v1.NodeExit
+	(*NodeSignal)(nil),                   // 35: ptop.v1.NodeSignal
+	(*NodeOomKill)(nil),                  // 36: ptop.v1.NodeOomKill
+	(*NodeConnectionFailure)(nil),        // 37: ptop.v1.NodeConnectionFailure
+	(*NodeExec)(nil),                     // 38: ptop.v1.NodeExec
+	(*NodeConnection)(nil),               // 39: ptop.v1.NodeConnection
+	(*NodeCredChange)(nil),               // 40: ptop.v1.NodeCredChange
+	(*NodeCreds)(nil),                    // 41: ptop.v1.NodeCreds
+	(*DumpRequest)(nil),                  // 42: ptop.v1.DumpRequest
+	(*DumpResponse)(nil),                 // 43: ptop.v1.DumpResponse
+	(*DumpHeader)(nil),                   // 44: ptop.v1.DumpHeader
+	(*NodeShed)(nil),                     // 45: ptop.v1.NodeShed
+	(*NodeBudget)(nil),                   // 46: ptop.v1.NodeBudget
+	(*NodeLoss)(nil),                     // 47: ptop.v1.NodeLoss
+	(*NodeRing)(nil),                     // 48: ptop.v1.NodeRing
+	(*SummarizeRequest)(nil),             // 49: ptop.v1.SummarizeRequest
+	(*SummarizeResponse)(nil),            // 50: ptop.v1.SummarizeResponse
+	(*NodeHostEventCount)(nil),           // 51: ptop.v1.NodeHostEventCount
+	(*NodeHostEventRow)(nil),             // 52: ptop.v1.NodeHostEventRow
+	(*NodeClassCoverage)(nil),            // 53: ptop.v1.NodeClassCoverage
+	(*NodeKindStatus)(nil),               // 54: ptop.v1.NodeKindStatus
+	(*NodeWorkload)(nil),                 // 55: ptop.v1.NodeWorkload
+	(*NodeKindCount)(nil),                // 56: ptop.v1.NodeKindCount
+	(*NodeFailureRow)(nil),               // 57: ptop.v1.NodeFailureRow
+	(*NodeLimitFields)(nil),              // 58: ptop.v1.NodeLimitFields
+	(*NodeExitFields)(nil),               // 59: ptop.v1.NodeExitFields
+	(*NodeSignalFields)(nil),             // 60: ptop.v1.NodeSignalFields
+	(*NodeOomFields)(nil),                // 61: ptop.v1.NodeOomFields
+	(*NodeConnectionFields)(nil),         // 62: ptop.v1.NodeConnectionFields
+	(*NodeDnsFields)(nil),                // 63: ptop.v1.NodeDnsFields
+	(*NodeThrottled)(nil),                // 64: ptop.v1.NodeThrottled
+	(*NodeBlockedWait)(nil),              // 65: ptop.v1.NodeBlockedWait
+	(*NodeLimitNear)(nil),                // 66: ptop.v1.NodeLimitNear
+	(*NodeLatency)(nil),                  // 67: ptop.v1.NodeLatency
+	(*NodeLimitReached)(nil),             // 68: ptop.v1.NodeLimitReached
+	(*NodeWriteRefused)(nil),             // 69: ptop.v1.NodeWriteRefused
+	(*NodePacketDrop)(nil),               // 70: ptop.v1.NodePacketDrop
+	(*NodeDiskWrite)(nil),                // 71: ptop.v1.NodeDiskWrite
+	(*NodeFileWrite)(nil),                // 72: ptop.v1.NodeFileWrite
+	(*ReadDisksRequest)(nil),             // 73: ptop.v1.ReadDisksRequest
+	(*ReadDisksResponse)(nil),            // 74: ptop.v1.ReadDisksResponse
+	(*NodeDiskLevel)(nil),                // 75: ptop.v1.NodeDiskLevel
+	(*NodeUnlinkedFile)(nil),             // 76: ptop.v1.NodeUnlinkedFile
+	(*NodeMemoryVolume)(nil),             // 77: ptop.v1.NodeMemoryVolume
+	(*NodeDiskReading)(nil),              // 78: ptop.v1.NodeDiskReading
+	(*NodeDiskWriter)(nil),               // 79: ptop.v1.NodeDiskWriter
+	(*NodeConfigReplaced)(nil),           // 80: ptop.v1.NodeConfigReplaced
+	(*NodeTrigger)(nil),                  // 81: ptop.v1.NodeTrigger
+	(*NodeTriggerCapture)(nil),           // 82: ptop.v1.NodeTriggerCapture
+	(*ArmRequest)(nil),                   // 83: ptop.v1.ArmRequest
+	(*ArmResponse)(nil),                  // 84: ptop.v1.ArmResponse
+	(*DisarmRequest)(nil),                // 85: ptop.v1.DisarmRequest
+	(*DisarmResponse)(nil),               // 86: ptop.v1.DisarmResponse
+	(*ListTriggersRequest)(nil),          // 87: ptop.v1.ListTriggersRequest
+	(*ListTriggersResponse)(nil),         // 88: ptop.v1.ListTriggersResponse
+	(*NodeTriggerStatus)(nil),            // 89: ptop.v1.NodeTriggerStatus
+	(*NodeLatencyScan)(nil),              // 90: ptop.v1.NodeLatencyScan
+	(*NodeLimitScan)(nil),                // 91: ptop.v1.NodeLimitScan
+	(*NodeWaitScan)(nil),                 // 92: ptop.v1.NodeWaitScan
+	(*WatchFiresRequest)(nil),            // 93: ptop.v1.WatchFiresRequest
+	(*WatchFiresResponse)(nil),           // 94: ptop.v1.WatchFiresResponse
+	(*NodeTriggerFire)(nil),              // 95: ptop.v1.NodeTriggerFire
+	(*ReadLimitsRequest)(nil),            // 96: ptop.v1.ReadLimitsRequest
+	(*ReadLimitsResponse)(nil),           // 97: ptop.v1.ReadLimitsResponse
+	(*NodeLimitReading)(nil),             // 98: ptop.v1.NodeLimitReading
+	(*NodeLimit)(nil),                    // 99: ptop.v1.NodeLimit
+	(*NodeLimitCounter)(nil),             // 100: ptop.v1.NodeLimitCounter
+	(*NodeLimitConsumer)(nil),            // 101: ptop.v1.NodeLimitConsumer
+	(*ReadStartupsRequest)(nil),          // 102: ptop.v1.ReadStartupsRequest
+	(*ReadStartupsResponse)(nil),         // 103: ptop.v1.ReadStartupsResponse
+	(*NodeStartup)(nil),                  // 104: ptop.v1.NodeStartup
+	(*NodeStartupsMissed)(nil),           // 105: ptop.v1.NodeStartupsMissed
+	(*ReadInterferenceRequest)(nil),      // 106: ptop.v1.ReadInterferenceRequest
+	(*ReadInterferenceResponse)(nil),     // 107: ptop.v1.ReadInterferenceResponse
+	(*NodeDiskTime)(nil),                 // 108: ptop.v1.NodeDiskTime
+	(*NodeDiskUse)(nil),                  // 109: ptop.v1.NodeDiskUse
+	(*NodeDiskRequests)(nil),             // 110: ptop.v1.NodeDiskRequests
+	(*NodeStrain)(nil),                   // 111: ptop.v1.NodeStrain
+	(*NodeCPUSteal)(nil),                 // 112: ptop.v1.NodeCPUSteal
+	(*NodeHeld)(nil),                     // 113: ptop.v1.NodeHeld
+	(*NodeReclaim)(nil),                  // 114: ptop.v1.NodeReclaim
+	(*NodeReclaimStalls)(nil),            // 115: ptop.v1.NodeReclaimStalls
+	(*NodeSoftirq)(nil),                  // 116: ptop.v1.NodeSoftirq
+	(*NodeRunQueue)(nil),                 // 117: ptop.v1.NodeRunQueue
+	(*NodeOccupant)(nil),                 // 118: ptop.v1.NodeOccupant
+	(*NodeInterferenceLosses)(nil),       // 119: ptop.v1.NodeInterferenceLosses
+	(*ReadCredentialAccessRequest)(nil),  // 120: ptop.v1.ReadCredentialAccessRequest
+	(*ReadCredentialAccessResponse)(nil), // 121: ptop.v1.ReadCredentialAccessResponse
+	(*NodeCredentialAccess)(nil),         // 122: ptop.v1.NodeCredentialAccess
+	(*timestamppb.Timestamp)(nil),        // 123: google.protobuf.Timestamp
+	(*SyscallErrorStat)(nil),             // 124: ptop.v1.SyscallErrorStat
+	(*ExitStatus)(nil),                   // 125: ptop.v1.ExitStatus
+	(SignalSender)(0),                    // 126: ptop.v1.SignalSender
+	(*OomKillEvent)(nil),                 // 127: ptop.v1.OomKillEvent
+	(*ProbeInfo)(nil),                    // 128: ptop.v1.ProbeInfo
+	(*PtopBuild)(nil),                    // 129: ptop.v1.PtopBuild
+	(OomScope)(0),                        // 130: ptop.v1.OomScope
+	(ConfigKind)(0),                      // 131: ptop.v1.ConfigKind
+	(*CaptureReport)(nil),                // 132: ptop.v1.CaptureReport
+	(*Startup)(nil),                      // 133: ptop.v1.Startup
+	(*CgroupPressure)(nil),               // 134: ptop.v1.CgroupPressure
 }
 var file_node_proto_depIdxs = []int32{
 	2,   // 0: ptop.v1.NodeOwner.attribution:type_name -> ptop.v1.NodeAttribution
-	117, // 1: ptop.v1.NodeEvent.time:type_name -> google.protobuf.Timestamp
+	123, // 1: ptop.v1.NodeEvent.time:type_name -> google.protobuf.Timestamp
 	1,   // 2: ptop.v1.NodeEvent.kind:type_name -> ptop.v1.NodeEventKind
-	22,  // 3: ptop.v1.NodeEvent.owner:type_name -> ptop.v1.NodeOwner
-	23,  // 4: ptop.v1.NodeEvent.process:type_name -> ptop.v1.NodeProcess
-	35,  // 5: ptop.v1.NodeEvent.exec:type_name -> ptop.v1.NodeExec
-	36,  // 6: ptop.v1.NodeEvent.connection:type_name -> ptop.v1.NodeConnection
-	37,  // 7: ptop.v1.NodeEvent.cred_change:type_name -> ptop.v1.NodeCredChange
-	31,  // 8: ptop.v1.NodeEvent.exit:type_name -> ptop.v1.NodeExit
-	32,  // 9: ptop.v1.NodeEvent.signal:type_name -> ptop.v1.NodeSignal
-	33,  // 10: ptop.v1.NodeEvent.oom_kill:type_name -> ptop.v1.NodeOomKill
-	34,  // 11: ptop.v1.NodeEvent.connection_failure:type_name -> ptop.v1.NodeConnectionFailure
-	29,  // 12: ptop.v1.NodeEvent.dns_failure:type_name -> ptop.v1.NodeDnsFailure
-	30,  // 13: ptop.v1.NodeEvent.host_event:type_name -> ptop.v1.NodeHostEvent
-	61,  // 14: ptop.v1.NodeEvent.throttled:type_name -> ptop.v1.NodeThrottled
-	62,  // 15: ptop.v1.NodeEvent.blocked_wait:type_name -> ptop.v1.NodeBlockedWait
-	77,  // 16: ptop.v1.NodeEvent.config_replaced:type_name -> ptop.v1.NodeConfigReplaced
-	27,  // 17: ptop.v1.NodeEvent.syscall_error:type_name -> ptop.v1.NodeSyscallError
-	26,  // 18: ptop.v1.NodeEvent.inbound:type_name -> ptop.v1.NodeInbound
-	63,  // 19: ptop.v1.NodeEvent.limit_near:type_name -> ptop.v1.NodeLimitNear
-	65,  // 20: ptop.v1.NodeEvent.limit_reached:type_name -> ptop.v1.NodeLimitReached
-	68,  // 21: ptop.v1.NodeEvent.disk_write:type_name -> ptop.v1.NodeDiskWrite
-	66,  // 22: ptop.v1.NodeEvent.write_refused:type_name -> ptop.v1.NodeWriteRefused
-	67,  // 23: ptop.v1.NodeEvent.packet_drop:type_name -> ptop.v1.NodePacketDrop
-	64,  // 24: ptop.v1.NodeEvent.latency:type_name -> ptop.v1.NodeLatency
-	25,  // 25: ptop.v1.NodeEvent.counted:type_name -> ptop.v1.NodeCounted
-	117, // 26: ptop.v1.NodeCounted.interval_start:type_name -> google.protobuf.Timestamp
-	117, // 27: ptop.v1.NodeCounted.first:type_name -> google.protobuf.Timestamp
-	117, // 28: ptop.v1.NodeCounted.last:type_name -> google.protobuf.Timestamp
+	25,  // 3: ptop.v1.NodeEvent.owner:type_name -> ptop.v1.NodeOwner
+	26,  // 4: ptop.v1.NodeEvent.process:type_name -> ptop.v1.NodeProcess
+	38,  // 5: ptop.v1.NodeEvent.exec:type_name -> ptop.v1.NodeExec
+	39,  // 6: ptop.v1.NodeEvent.connection:type_name -> ptop.v1.NodeConnection
+	40,  // 7: ptop.v1.NodeEvent.cred_change:type_name -> ptop.v1.NodeCredChange
+	34,  // 8: ptop.v1.NodeEvent.exit:type_name -> ptop.v1.NodeExit
+	35,  // 9: ptop.v1.NodeEvent.signal:type_name -> ptop.v1.NodeSignal
+	36,  // 10: ptop.v1.NodeEvent.oom_kill:type_name -> ptop.v1.NodeOomKill
+	37,  // 11: ptop.v1.NodeEvent.connection_failure:type_name -> ptop.v1.NodeConnectionFailure
+	32,  // 12: ptop.v1.NodeEvent.dns_failure:type_name -> ptop.v1.NodeDnsFailure
+	33,  // 13: ptop.v1.NodeEvent.host_event:type_name -> ptop.v1.NodeHostEvent
+	64,  // 14: ptop.v1.NodeEvent.throttled:type_name -> ptop.v1.NodeThrottled
+	65,  // 15: ptop.v1.NodeEvent.blocked_wait:type_name -> ptop.v1.NodeBlockedWait
+	80,  // 16: ptop.v1.NodeEvent.config_replaced:type_name -> ptop.v1.NodeConfigReplaced
+	30,  // 17: ptop.v1.NodeEvent.syscall_error:type_name -> ptop.v1.NodeSyscallError
+	29,  // 18: ptop.v1.NodeEvent.inbound:type_name -> ptop.v1.NodeInbound
+	66,  // 19: ptop.v1.NodeEvent.limit_near:type_name -> ptop.v1.NodeLimitNear
+	68,  // 20: ptop.v1.NodeEvent.limit_reached:type_name -> ptop.v1.NodeLimitReached
+	71,  // 21: ptop.v1.NodeEvent.disk_write:type_name -> ptop.v1.NodeDiskWrite
+	69,  // 22: ptop.v1.NodeEvent.write_refused:type_name -> ptop.v1.NodeWriteRefused
+	70,  // 23: ptop.v1.NodeEvent.packet_drop:type_name -> ptop.v1.NodePacketDrop
+	67,  // 24: ptop.v1.NodeEvent.latency:type_name -> ptop.v1.NodeLatency
+	28,  // 25: ptop.v1.NodeEvent.counted:type_name -> ptop.v1.NodeCounted
+	123, // 26: ptop.v1.NodeCounted.interval_start:type_name -> google.protobuf.Timestamp
+	123, // 27: ptop.v1.NodeCounted.first:type_name -> google.protobuf.Timestamp
+	123, // 28: ptop.v1.NodeCounted.last:type_name -> google.protobuf.Timestamp
 	3,   // 29: ptop.v1.NodeInbound.client:type_name -> ptop.v1.NodeClient
-	118, // 30: ptop.v1.NodeSyscallError.call:type_name -> ptop.v1.SyscallErrorStat
+	124, // 30: ptop.v1.NodeSyscallError.call:type_name -> ptop.v1.SyscallErrorStat
 	4,   // 31: ptop.v1.NodeHostEvent.class:type_name -> ptop.v1.NodeHostEventClass
-	119, // 32: ptop.v1.NodeExit.status:type_name -> ptop.v1.ExitStatus
-	117, // 33: ptop.v1.NodeExit.process_started:type_name -> google.protobuf.Timestamp
-	120, // 34: ptop.v1.NodeSignal.sender:type_name -> ptop.v1.SignalSender
-	22,  // 35: ptop.v1.NodeSignal.sender_owner:type_name -> ptop.v1.NodeOwner
+	125, // 32: ptop.v1.NodeExit.status:type_name -> ptop.v1.ExitStatus
+	123, // 33: ptop.v1.NodeExit.process_started:type_name -> google.protobuf.Timestamp
+	126, // 34: ptop.v1.NodeSignal.sender:type_name -> ptop.v1.SignalSender
+	25,  // 35: ptop.v1.NodeSignal.sender_owner:type_name -> ptop.v1.NodeOwner
 	5,   // 36: ptop.v1.NodeSignal.sender_class:type_name -> ptop.v1.NodeSenderClass
-	121, // 37: ptop.v1.NodeOomKill.kill:type_name -> ptop.v1.OomKillEvent
-	22,  // 38: ptop.v1.NodeOomKill.limit_owner:type_name -> ptop.v1.NodeOwner
-	117, // 39: ptop.v1.NodeExec.namespace_started:type_name -> google.protobuf.Timestamp
-	117, // 40: ptop.v1.NodeExec.file_changed:type_name -> google.protobuf.Timestamp
-	38,  // 41: ptop.v1.NodeCredChange.before:type_name -> ptop.v1.NodeCreds
-	38,  // 42: ptop.v1.NodeCredChange.after:type_name -> ptop.v1.NodeCreds
-	117, // 43: ptop.v1.DumpRequest.from:type_name -> google.protobuf.Timestamp
-	117, // 44: ptop.v1.DumpRequest.to:type_name -> google.protobuf.Timestamp
+	127, // 37: ptop.v1.NodeOomKill.kill:type_name -> ptop.v1.OomKillEvent
+	25,  // 38: ptop.v1.NodeOomKill.limit_owner:type_name -> ptop.v1.NodeOwner
+	123, // 39: ptop.v1.NodeExec.namespace_started:type_name -> google.protobuf.Timestamp
+	123, // 40: ptop.v1.NodeExec.file_changed:type_name -> google.protobuf.Timestamp
+	41,  // 41: ptop.v1.NodeCredChange.before:type_name -> ptop.v1.NodeCreds
+	41,  // 42: ptop.v1.NodeCredChange.after:type_name -> ptop.v1.NodeCreds
+	123, // 43: ptop.v1.DumpRequest.from:type_name -> google.protobuf.Timestamp
+	123, // 44: ptop.v1.DumpRequest.to:type_name -> google.protobuf.Timestamp
 	1,   // 45: ptop.v1.DumpRequest.kinds:type_name -> ptop.v1.NodeEventKind
-	41,  // 46: ptop.v1.DumpResponse.header:type_name -> ptop.v1.DumpHeader
-	24,  // 47: ptop.v1.DumpResponse.event:type_name -> ptop.v1.NodeEvent
-	117, // 48: ptop.v1.DumpHeader.from:type_name -> google.protobuf.Timestamp
-	117, // 49: ptop.v1.DumpHeader.to:type_name -> google.protobuf.Timestamp
-	117, // 50: ptop.v1.DumpHeader.covered_from:type_name -> google.protobuf.Timestamp
-	44,  // 51: ptop.v1.DumpHeader.losses:type_name -> ptop.v1.NodeLoss
-	122, // 52: ptop.v1.DumpHeader.probe:type_name -> ptop.v1.ProbeInfo
-	123, // 53: ptop.v1.DumpHeader.ptop:type_name -> ptop.v1.PtopBuild
-	45,  // 54: ptop.v1.DumpHeader.ring:type_name -> ptop.v1.NodeRing
-	42,  // 55: ptop.v1.DumpHeader.sheds:type_name -> ptop.v1.NodeShed
-	43,  // 56: ptop.v1.DumpHeader.budget:type_name -> ptop.v1.NodeBudget
-	45,  // 57: ptop.v1.DumpHeader.failure_ring:type_name -> ptop.v1.NodeRing
-	28,  // 58: ptop.v1.DumpHeader.syscall_errors:type_name -> ptop.v1.NodeSyscallErrors
+	44,  // 46: ptop.v1.DumpResponse.header:type_name -> ptop.v1.DumpHeader
+	27,  // 47: ptop.v1.DumpResponse.event:type_name -> ptop.v1.NodeEvent
+	123, // 48: ptop.v1.DumpHeader.from:type_name -> google.protobuf.Timestamp
+	123, // 49: ptop.v1.DumpHeader.to:type_name -> google.protobuf.Timestamp
+	123, // 50: ptop.v1.DumpHeader.covered_from:type_name -> google.protobuf.Timestamp
+	47,  // 51: ptop.v1.DumpHeader.losses:type_name -> ptop.v1.NodeLoss
+	128, // 52: ptop.v1.DumpHeader.probe:type_name -> ptop.v1.ProbeInfo
+	129, // 53: ptop.v1.DumpHeader.ptop:type_name -> ptop.v1.PtopBuild
+	48,  // 54: ptop.v1.DumpHeader.ring:type_name -> ptop.v1.NodeRing
+	45,  // 55: ptop.v1.DumpHeader.sheds:type_name -> ptop.v1.NodeShed
+	46,  // 56: ptop.v1.DumpHeader.budget:type_name -> ptop.v1.NodeBudget
+	48,  // 57: ptop.v1.DumpHeader.failure_ring:type_name -> ptop.v1.NodeRing
+	31,  // 58: ptop.v1.DumpHeader.syscall_errors:type_name -> ptop.v1.NodeSyscallErrors
 	1,   // 59: ptop.v1.NodeShed.kinds:type_name -> ptop.v1.NodeEventKind
-	117, // 60: ptop.v1.NodeShed.from:type_name -> google.protobuf.Timestamp
-	117, // 61: ptop.v1.NodeShed.to:type_name -> google.protobuf.Timestamp
+	123, // 60: ptop.v1.NodeShed.from:type_name -> google.protobuf.Timestamp
+	123, // 61: ptop.v1.NodeShed.to:type_name -> google.protobuf.Timestamp
 	6,   // 62: ptop.v1.NodeShed.reason:type_name -> ptop.v1.NodeShedReason
 	7,   // 63: ptop.v1.NodeShed.interference:type_name -> ptop.v1.NodeInterferencePart
-	117, // 64: ptop.v1.NodeLoss.after:type_name -> google.protobuf.Timestamp
-	117, // 65: ptop.v1.NodeLoss.before:type_name -> google.protobuf.Timestamp
+	123, // 64: ptop.v1.NodeLoss.after:type_name -> google.protobuf.Timestamp
+	123, // 65: ptop.v1.NodeLoss.before:type_name -> google.protobuf.Timestamp
 	1,   // 66: ptop.v1.NodeLoss.kind:type_name -> ptop.v1.NodeEventKind
 	4,   // 67: ptop.v1.NodeLoss.host_class:type_name -> ptop.v1.NodeHostEventClass
-	117, // 68: ptop.v1.SummarizeRequest.from:type_name -> google.protobuf.Timestamp
-	117, // 69: ptop.v1.SummarizeRequest.to:type_name -> google.protobuf.Timestamp
+	123, // 68: ptop.v1.SummarizeRequest.from:type_name -> google.protobuf.Timestamp
+	123, // 69: ptop.v1.SummarizeRequest.to:type_name -> google.protobuf.Timestamp
 	0,   // 70: ptop.v1.SummarizeRequest.classes:type_name -> ptop.v1.NodeEventClass
-	117, // 71: ptop.v1.SummarizeResponse.from:type_name -> google.protobuf.Timestamp
-	117, // 72: ptop.v1.SummarizeResponse.to:type_name -> google.protobuf.Timestamp
-	50,  // 73: ptop.v1.SummarizeResponse.coverage:type_name -> ptop.v1.NodeClassCoverage
-	51,  // 74: ptop.v1.SummarizeResponse.kinds:type_name -> ptop.v1.NodeKindStatus
-	52,  // 75: ptop.v1.SummarizeResponse.workloads:type_name -> ptop.v1.NodeWorkload
-	122, // 76: ptop.v1.SummarizeResponse.probe:type_name -> ptop.v1.ProbeInfo
-	123, // 77: ptop.v1.SummarizeResponse.ptop:type_name -> ptop.v1.PtopBuild
-	43,  // 78: ptop.v1.SummarizeResponse.budget:type_name -> ptop.v1.NodeBudget
-	48,  // 79: ptop.v1.SummarizeResponse.host_events:type_name -> ptop.v1.NodeHostEventCount
-	28,  // 80: ptop.v1.SummarizeResponse.syscall_errors:type_name -> ptop.v1.NodeSyscallErrors
+	123, // 71: ptop.v1.SummarizeResponse.from:type_name -> google.protobuf.Timestamp
+	123, // 72: ptop.v1.SummarizeResponse.to:type_name -> google.protobuf.Timestamp
+	53,  // 73: ptop.v1.SummarizeResponse.coverage:type_name -> ptop.v1.NodeClassCoverage
+	54,  // 74: ptop.v1.SummarizeResponse.kinds:type_name -> ptop.v1.NodeKindStatus
+	55,  // 75: ptop.v1.SummarizeResponse.workloads:type_name -> ptop.v1.NodeWorkload
+	128, // 76: ptop.v1.SummarizeResponse.probe:type_name -> ptop.v1.ProbeInfo
+	129, // 77: ptop.v1.SummarizeResponse.ptop:type_name -> ptop.v1.PtopBuild
+	46,  // 78: ptop.v1.SummarizeResponse.budget:type_name -> ptop.v1.NodeBudget
+	51,  // 79: ptop.v1.SummarizeResponse.host_events:type_name -> ptop.v1.NodeHostEventCount
+	31,  // 80: ptop.v1.SummarizeResponse.syscall_errors:type_name -> ptop.v1.NodeSyscallErrors
 	4,   // 81: ptop.v1.NodeHostEventCount.class:type_name -> ptop.v1.NodeHostEventClass
 	8,   // 82: ptop.v1.NodeHostEventCount.absence:type_name -> ptop.v1.NodeCountAbsence
-	117, // 83: ptop.v1.NodeHostEventCount.first:type_name -> google.protobuf.Timestamp
-	117, // 84: ptop.v1.NodeHostEventCount.last:type_name -> google.protobuf.Timestamp
-	49,  // 85: ptop.v1.NodeHostEventCount.rows:type_name -> ptop.v1.NodeHostEventRow
-	117, // 86: ptop.v1.NodeHostEventRow.first:type_name -> google.protobuf.Timestamp
-	117, // 87: ptop.v1.NodeHostEventRow.last:type_name -> google.protobuf.Timestamp
-	30,  // 88: ptop.v1.NodeHostEventRow.event:type_name -> ptop.v1.NodeHostEvent
-	22,  // 89: ptop.v1.NodeHostEventRow.owner:type_name -> ptop.v1.NodeOwner
+	123, // 83: ptop.v1.NodeHostEventCount.first:type_name -> google.protobuf.Timestamp
+	123, // 84: ptop.v1.NodeHostEventCount.last:type_name -> google.protobuf.Timestamp
+	52,  // 85: ptop.v1.NodeHostEventCount.rows:type_name -> ptop.v1.NodeHostEventRow
+	123, // 86: ptop.v1.NodeHostEventRow.first:type_name -> google.protobuf.Timestamp
+	123, // 87: ptop.v1.NodeHostEventRow.last:type_name -> google.protobuf.Timestamp
+	33,  // 88: ptop.v1.NodeHostEventRow.event:type_name -> ptop.v1.NodeHostEvent
+	25,  // 89: ptop.v1.NodeHostEventRow.owner:type_name -> ptop.v1.NodeOwner
 	0,   // 90: ptop.v1.NodeClassCoverage.class:type_name -> ptop.v1.NodeEventClass
-	117, // 91: ptop.v1.NodeClassCoverage.covered_from:type_name -> google.protobuf.Timestamp
-	45,  // 92: ptop.v1.NodeClassCoverage.ring:type_name -> ptop.v1.NodeRing
-	42,  // 93: ptop.v1.NodeClassCoverage.sheds:type_name -> ptop.v1.NodeShed
-	44,  // 94: ptop.v1.NodeClassCoverage.losses:type_name -> ptop.v1.NodeLoss
+	123, // 91: ptop.v1.NodeClassCoverage.covered_from:type_name -> google.protobuf.Timestamp
+	48,  // 92: ptop.v1.NodeClassCoverage.ring:type_name -> ptop.v1.NodeRing
+	45,  // 93: ptop.v1.NodeClassCoverage.sheds:type_name -> ptop.v1.NodeShed
+	47,  // 94: ptop.v1.NodeClassCoverage.losses:type_name -> ptop.v1.NodeLoss
 	1,   // 95: ptop.v1.NodeKindStatus.kind:type_name -> ptop.v1.NodeEventKind
 	8,   // 96: ptop.v1.NodeKindStatus.absence:type_name -> ptop.v1.NodeCountAbsence
-	22,  // 97: ptop.v1.NodeWorkload.owner:type_name -> ptop.v1.NodeOwner
-	53,  // 98: ptop.v1.NodeWorkload.counts:type_name -> ptop.v1.NodeKindCount
+	25,  // 97: ptop.v1.NodeWorkload.owner:type_name -> ptop.v1.NodeOwner
+	56,  // 98: ptop.v1.NodeWorkload.counts:type_name -> ptop.v1.NodeKindCount
 	1,   // 99: ptop.v1.NodeKindCount.kind:type_name -> ptop.v1.NodeEventKind
 	8,   // 100: ptop.v1.NodeKindCount.absence:type_name -> ptop.v1.NodeCountAbsence
-	117, // 101: ptop.v1.NodeKindCount.first:type_name -> google.protobuf.Timestamp
-	117, // 102: ptop.v1.NodeKindCount.last:type_name -> google.protobuf.Timestamp
-	54,  // 103: ptop.v1.NodeKindCount.rows:type_name -> ptop.v1.NodeFailureRow
-	117, // 104: ptop.v1.NodeFailureRow.first:type_name -> google.protobuf.Timestamp
-	117, // 105: ptop.v1.NodeFailureRow.last:type_name -> google.protobuf.Timestamp
-	56,  // 106: ptop.v1.NodeFailureRow.exit:type_name -> ptop.v1.NodeExitFields
-	57,  // 107: ptop.v1.NodeFailureRow.signal:type_name -> ptop.v1.NodeSignalFields
-	58,  // 108: ptop.v1.NodeFailureRow.oom_kill:type_name -> ptop.v1.NodeOomFields
-	59,  // 109: ptop.v1.NodeFailureRow.connection:type_name -> ptop.v1.NodeConnectionFields
-	60,  // 110: ptop.v1.NodeFailureRow.dns:type_name -> ptop.v1.NodeDnsFields
-	118, // 111: ptop.v1.NodeFailureRow.syscall_error:type_name -> ptop.v1.SyscallErrorStat
-	26,  // 112: ptop.v1.NodeFailureRow.inbound:type_name -> ptop.v1.NodeInbound
-	55,  // 113: ptop.v1.NodeFailureRow.limit_reached:type_name -> ptop.v1.NodeLimitFields
-	66,  // 114: ptop.v1.NodeFailureRow.write_refused:type_name -> ptop.v1.NodeWriteRefused
-	67,  // 115: ptop.v1.NodeFailureRow.packet_drop:type_name -> ptop.v1.NodePacketDrop
+	123, // 101: ptop.v1.NodeKindCount.first:type_name -> google.protobuf.Timestamp
+	123, // 102: ptop.v1.NodeKindCount.last:type_name -> google.protobuf.Timestamp
+	57,  // 103: ptop.v1.NodeKindCount.rows:type_name -> ptop.v1.NodeFailureRow
+	123, // 104: ptop.v1.NodeFailureRow.first:type_name -> google.protobuf.Timestamp
+	123, // 105: ptop.v1.NodeFailureRow.last:type_name -> google.protobuf.Timestamp
+	59,  // 106: ptop.v1.NodeFailureRow.exit:type_name -> ptop.v1.NodeExitFields
+	60,  // 107: ptop.v1.NodeFailureRow.signal:type_name -> ptop.v1.NodeSignalFields
+	61,  // 108: ptop.v1.NodeFailureRow.oom_kill:type_name -> ptop.v1.NodeOomFields
+	62,  // 109: ptop.v1.NodeFailureRow.connection:type_name -> ptop.v1.NodeConnectionFields
+	63,  // 110: ptop.v1.NodeFailureRow.dns:type_name -> ptop.v1.NodeDnsFields
+	124, // 111: ptop.v1.NodeFailureRow.syscall_error:type_name -> ptop.v1.SyscallErrorStat
+	29,  // 112: ptop.v1.NodeFailureRow.inbound:type_name -> ptop.v1.NodeInbound
+	58,  // 113: ptop.v1.NodeFailureRow.limit_reached:type_name -> ptop.v1.NodeLimitFields
+	69,  // 114: ptop.v1.NodeFailureRow.write_refused:type_name -> ptop.v1.NodeWriteRefused
+	70,  // 115: ptop.v1.NodeFailureRow.packet_drop:type_name -> ptop.v1.NodePacketDrop
 	20,  // 116: ptop.v1.NodeLimitFields.resource:type_name -> ptop.v1.NodeLimitResource
 	2,   // 117: ptop.v1.NodeLimitFields.limit_attribution:type_name -> ptop.v1.NodeAttribution
-	120, // 118: ptop.v1.NodeSignalFields.sender:type_name -> ptop.v1.SignalSender
+	126, // 118: ptop.v1.NodeSignalFields.sender:type_name -> ptop.v1.SignalSender
 	2,   // 119: ptop.v1.NodeSignalFields.sender_attribution:type_name -> ptop.v1.NodeAttribution
 	5,   // 120: ptop.v1.NodeSignalFields.sender_class:type_name -> ptop.v1.NodeSenderClass
-	124, // 121: ptop.v1.NodeOomFields.scope:type_name -> ptop.v1.OomScope
+	130, // 121: ptop.v1.NodeOomFields.scope:type_name -> ptop.v1.OomScope
 	2,   // 122: ptop.v1.NodeOomFields.limit_attribution:type_name -> ptop.v1.NodeAttribution
-	117, // 123: ptop.v1.NodeThrottled.since:type_name -> google.protobuf.Timestamp
+	123, // 123: ptop.v1.NodeThrottled.since:type_name -> google.protobuf.Timestamp
 	9,   // 124: ptop.v1.NodeBlockedWait.kind:type_name -> ptop.v1.NodeBlockedWaitKind
 	20,  // 125: ptop.v1.NodeLimitNear.resource:type_name -> ptop.v1.NodeLimitResource
-	96,  // 126: ptop.v1.NodeLimitNear.limit:type_name -> ptop.v1.NodeLimit
+	99,  // 126: ptop.v1.NodeLimitNear.limit:type_name -> ptop.v1.NodeLimit
 	13,  // 127: ptop.v1.NodeLatency.axis:type_name -> ptop.v1.NodeLatencyAxis
 	20,  // 128: ptop.v1.NodeLimitReached.resource:type_name -> ptop.v1.NodeLimitResource
-	22,  // 129: ptop.v1.NodeLimitReached.limit_owner:type_name -> ptop.v1.NodeOwner
+	25,  // 129: ptop.v1.NodeLimitReached.limit_owner:type_name -> ptop.v1.NodeOwner
 	11,  // 130: ptop.v1.NodeWriteRefused.call:type_name -> ptop.v1.NodeRefusedCall
 	10,  // 131: ptop.v1.NodeDiskWrite.place:type_name -> ptop.v1.NodeDiskPlace
-	69,  // 132: ptop.v1.NodeDiskWrite.files:type_name -> ptop.v1.NodeFileWrite
-	22,  // 133: ptop.v1.NodeDiskWrite.writer:type_name -> ptop.v1.NodeOwner
-	117, // 134: ptop.v1.ReadDisksRequest.from:type_name -> google.protobuf.Timestamp
-	117, // 135: ptop.v1.ReadDisksRequest.to:type_name -> google.protobuf.Timestamp
-	117, // 136: ptop.v1.ReadDisksResponse.from:type_name -> google.protobuf.Timestamp
-	117, // 137: ptop.v1.ReadDisksResponse.to:type_name -> google.protobuf.Timestamp
-	75,  // 138: ptop.v1.ReadDisksResponse.filesystems:type_name -> ptop.v1.NodeDiskReading
+	72,  // 132: ptop.v1.NodeDiskWrite.files:type_name -> ptop.v1.NodeFileWrite
+	25,  // 133: ptop.v1.NodeDiskWrite.writer:type_name -> ptop.v1.NodeOwner
+	123, // 134: ptop.v1.ReadDisksRequest.from:type_name -> google.protobuf.Timestamp
+	123, // 135: ptop.v1.ReadDisksRequest.to:type_name -> google.protobuf.Timestamp
+	123, // 136: ptop.v1.ReadDisksResponse.from:type_name -> google.protobuf.Timestamp
+	123, // 137: ptop.v1.ReadDisksResponse.to:type_name -> google.protobuf.Timestamp
+	78,  // 138: ptop.v1.ReadDisksResponse.filesystems:type_name -> ptop.v1.NodeDiskReading
 	8,   // 139: ptop.v1.ReadDisksResponse.absence:type_name -> ptop.v1.NodeCountAbsence
-	50,  // 140: ptop.v1.ReadDisksResponse.coverage:type_name -> ptop.v1.NodeClassCoverage
-	123, // 141: ptop.v1.ReadDisksResponse.ptop:type_name -> ptop.v1.PtopBuild
-	43,  // 142: ptop.v1.ReadDisksResponse.budget:type_name -> ptop.v1.NodeBudget
-	74,  // 143: ptop.v1.ReadDisksResponse.memory_volumes:type_name -> ptop.v1.NodeMemoryVolume
-	117, // 144: ptop.v1.ReadDisksResponse.unlinked_at:type_name -> google.protobuf.Timestamp
-	117, // 145: ptop.v1.NodeDiskLevel.time:type_name -> google.protobuf.Timestamp
-	22,  // 146: ptop.v1.NodeUnlinkedFile.owner:type_name -> ptop.v1.NodeOwner
-	23,  // 147: ptop.v1.NodeUnlinkedFile.process:type_name -> ptop.v1.NodeProcess
-	22,  // 148: ptop.v1.NodeMemoryVolume.owner:type_name -> ptop.v1.NodeOwner
-	72,  // 149: ptop.v1.NodeMemoryVolume.level:type_name -> ptop.v1.NodeDiskLevel
-	72,  // 150: ptop.v1.NodeMemoryVolume.level_before:type_name -> ptop.v1.NodeDiskLevel
-	76,  // 151: ptop.v1.NodeDiskReading.writers:type_name -> ptop.v1.NodeDiskWriter
-	72,  // 152: ptop.v1.NodeDiskReading.level:type_name -> ptop.v1.NodeDiskLevel
-	72,  // 153: ptop.v1.NodeDiskReading.level_before:type_name -> ptop.v1.NodeDiskLevel
-	73,  // 154: ptop.v1.NodeDiskReading.unlinked:type_name -> ptop.v1.NodeUnlinkedFile
-	22,  // 155: ptop.v1.NodeDiskWriter.owner:type_name -> ptop.v1.NodeOwner
-	68,  // 156: ptop.v1.NodeDiskWriter.write:type_name -> ptop.v1.NodeDiskWrite
-	117, // 157: ptop.v1.NodeDiskWriter.first:type_name -> google.protobuf.Timestamp
-	117, // 158: ptop.v1.NodeDiskWriter.last:type_name -> google.protobuf.Timestamp
-	125, // 159: ptop.v1.NodeConfigReplaced.kind:type_name -> ptop.v1.ConfigKind
+	53,  // 140: ptop.v1.ReadDisksResponse.coverage:type_name -> ptop.v1.NodeClassCoverage
+	129, // 141: ptop.v1.ReadDisksResponse.ptop:type_name -> ptop.v1.PtopBuild
+	46,  // 142: ptop.v1.ReadDisksResponse.budget:type_name -> ptop.v1.NodeBudget
+	77,  // 143: ptop.v1.ReadDisksResponse.memory_volumes:type_name -> ptop.v1.NodeMemoryVolume
+	123, // 144: ptop.v1.ReadDisksResponse.unlinked_at:type_name -> google.protobuf.Timestamp
+	123, // 145: ptop.v1.NodeDiskLevel.time:type_name -> google.protobuf.Timestamp
+	25,  // 146: ptop.v1.NodeUnlinkedFile.owner:type_name -> ptop.v1.NodeOwner
+	26,  // 147: ptop.v1.NodeUnlinkedFile.process:type_name -> ptop.v1.NodeProcess
+	25,  // 148: ptop.v1.NodeMemoryVolume.owner:type_name -> ptop.v1.NodeOwner
+	75,  // 149: ptop.v1.NodeMemoryVolume.level:type_name -> ptop.v1.NodeDiskLevel
+	75,  // 150: ptop.v1.NodeMemoryVolume.level_before:type_name -> ptop.v1.NodeDiskLevel
+	79,  // 151: ptop.v1.NodeDiskReading.writers:type_name -> ptop.v1.NodeDiskWriter
+	75,  // 152: ptop.v1.NodeDiskReading.level:type_name -> ptop.v1.NodeDiskLevel
+	75,  // 153: ptop.v1.NodeDiskReading.level_before:type_name -> ptop.v1.NodeDiskLevel
+	76,  // 154: ptop.v1.NodeDiskReading.unlinked:type_name -> ptop.v1.NodeUnlinkedFile
+	25,  // 155: ptop.v1.NodeDiskWriter.owner:type_name -> ptop.v1.NodeOwner
+	71,  // 156: ptop.v1.NodeDiskWriter.write:type_name -> ptop.v1.NodeDiskWrite
+	123, // 157: ptop.v1.NodeDiskWriter.first:type_name -> google.protobuf.Timestamp
+	123, // 158: ptop.v1.NodeDiskWriter.last:type_name -> google.protobuf.Timestamp
+	131, // 159: ptop.v1.NodeConfigReplaced.kind:type_name -> ptop.v1.ConfigKind
 	12,  // 160: ptop.v1.NodeTrigger.kind:type_name -> ptop.v1.NodeTriggerKind
 	14,  // 161: ptop.v1.NodeTrigger.exit_cause:type_name -> ptop.v1.NodeExitCause
 	15,  // 162: ptop.v1.NodeTrigger.connect_failure:type_name -> ptop.v1.NodeConnectFailureKind
 	17,  // 163: ptop.v1.NodeTrigger.reset_phase:type_name -> ptop.v1.NodeResetPhase
-	79,  // 164: ptop.v1.NodeTrigger.capture:type_name -> ptop.v1.NodeTriggerCapture
+	82,  // 164: ptop.v1.NodeTrigger.capture:type_name -> ptop.v1.NodeTriggerCapture
 	16,  // 165: ptop.v1.NodeTrigger.dns_failure:type_name -> ptop.v1.NodeDnsFailureKind
 	4,   // 166: ptop.v1.NodeTrigger.host_class:type_name -> ptop.v1.NodeHostEventClass
 	9,   // 167: ptop.v1.NodeTrigger.blocked_wait:type_name -> ptop.v1.NodeBlockedWaitKind
 	18,  // 168: ptop.v1.NodeTrigger.syscall_family:type_name -> ptop.v1.NodeSyscallFamily
 	20,  // 169: ptop.v1.NodeTrigger.limit:type_name -> ptop.v1.NodeLimitResource
 	13,  // 170: ptop.v1.NodeTrigger.latency_axis:type_name -> ptop.v1.NodeLatencyAxis
-	78,  // 171: ptop.v1.ArmRequest.trigger:type_name -> ptop.v1.NodeTrigger
-	117, // 172: ptop.v1.ListTriggersResponse.recorder_started:type_name -> google.protobuf.Timestamp
-	86,  // 173: ptop.v1.ListTriggersResponse.triggers:type_name -> ptop.v1.NodeTriggerStatus
+	81,  // 171: ptop.v1.ArmRequest.trigger:type_name -> ptop.v1.NodeTrigger
+	123, // 172: ptop.v1.ListTriggersResponse.recorder_started:type_name -> google.protobuf.Timestamp
+	89,  // 173: ptop.v1.ListTriggersResponse.triggers:type_name -> ptop.v1.NodeTriggerStatus
 	12,  // 174: ptop.v1.ListTriggersResponse.supported:type_name -> ptop.v1.NodeTriggerKind
 	12,  // 175: ptop.v1.ListTriggersResponse.unsupported:type_name -> ptop.v1.NodeTriggerKind
-	78,  // 176: ptop.v1.NodeTriggerStatus.trigger:type_name -> ptop.v1.NodeTrigger
-	117, // 177: ptop.v1.NodeTriggerStatus.armed_at:type_name -> google.protobuf.Timestamp
-	117, // 178: ptop.v1.NodeTriggerStatus.expires_at:type_name -> google.protobuf.Timestamp
+	81,  // 176: ptop.v1.NodeTriggerStatus.trigger:type_name -> ptop.v1.NodeTrigger
+	123, // 177: ptop.v1.NodeTriggerStatus.armed_at:type_name -> google.protobuf.Timestamp
+	123, // 178: ptop.v1.NodeTriggerStatus.expires_at:type_name -> google.protobuf.Timestamp
 	8,   // 179: ptop.v1.NodeTriggerStatus.not_watched:type_name -> ptop.v1.NodeCountAbsence
-	89,  // 180: ptop.v1.NodeTriggerStatus.wait_scan:type_name -> ptop.v1.NodeWaitScan
-	88,  // 181: ptop.v1.NodeTriggerStatus.limit_scan:type_name -> ptop.v1.NodeLimitScan
-	87,  // 182: ptop.v1.NodeTriggerStatus.latency_scan:type_name -> ptop.v1.NodeLatencyScan
-	117, // 183: ptop.v1.NodeLatencyScan.time:type_name -> google.protobuf.Timestamp
-	64,  // 184: ptop.v1.NodeLatencyScan.highest:type_name -> ptop.v1.NodeLatency
-	117, // 185: ptop.v1.NodeLimitScan.time:type_name -> google.protobuf.Timestamp
-	96,  // 186: ptop.v1.NodeLimitScan.nearest:type_name -> ptop.v1.NodeLimit
-	117, // 187: ptop.v1.NodeWaitScan.time:type_name -> google.protobuf.Timestamp
-	92,  // 188: ptop.v1.WatchFiresResponse.fire:type_name -> ptop.v1.NodeTriggerFire
-	78,  // 189: ptop.v1.NodeTriggerFire.trigger:type_name -> ptop.v1.NodeTrigger
-	117, // 190: ptop.v1.NodeTriggerFire.fired_at:type_name -> google.protobuf.Timestamp
-	24,  // 191: ptop.v1.NodeTriggerFire.event:type_name -> ptop.v1.NodeEvent
-	41,  // 192: ptop.v1.NodeTriggerFire.window:type_name -> ptop.v1.DumpHeader
+	92,  // 180: ptop.v1.NodeTriggerStatus.wait_scan:type_name -> ptop.v1.NodeWaitScan
+	91,  // 181: ptop.v1.NodeTriggerStatus.limit_scan:type_name -> ptop.v1.NodeLimitScan
+	90,  // 182: ptop.v1.NodeTriggerStatus.latency_scan:type_name -> ptop.v1.NodeLatencyScan
+	123, // 183: ptop.v1.NodeLatencyScan.time:type_name -> google.protobuf.Timestamp
+	67,  // 184: ptop.v1.NodeLatencyScan.highest:type_name -> ptop.v1.NodeLatency
+	123, // 185: ptop.v1.NodeLimitScan.time:type_name -> google.protobuf.Timestamp
+	99,  // 186: ptop.v1.NodeLimitScan.nearest:type_name -> ptop.v1.NodeLimit
+	123, // 187: ptop.v1.NodeWaitScan.time:type_name -> google.protobuf.Timestamp
+	95,  // 188: ptop.v1.WatchFiresResponse.fire:type_name -> ptop.v1.NodeTriggerFire
+	81,  // 189: ptop.v1.NodeTriggerFire.trigger:type_name -> ptop.v1.NodeTrigger
+	123, // 190: ptop.v1.NodeTriggerFire.fired_at:type_name -> google.protobuf.Timestamp
+	27,  // 191: ptop.v1.NodeTriggerFire.event:type_name -> ptop.v1.NodeEvent
+	44,  // 192: ptop.v1.NodeTriggerFire.window:type_name -> ptop.v1.DumpHeader
 	19,  // 193: ptop.v1.NodeTriggerFire.capture:type_name -> ptop.v1.NodeCaptureOutcome
-	126, // 194: ptop.v1.NodeTriggerFire.report:type_name -> ptop.v1.CaptureReport
+	132, // 194: ptop.v1.NodeTriggerFire.report:type_name -> ptop.v1.CaptureReport
 	20,  // 195: ptop.v1.ReadLimitsRequest.resources:type_name -> ptop.v1.NodeLimitResource
-	95,  // 196: ptop.v1.ReadLimitsResponse.readings:type_name -> ptop.v1.NodeLimitReading
-	123, // 197: ptop.v1.ReadLimitsResponse.ptop:type_name -> ptop.v1.PtopBuild
+	98,  // 196: ptop.v1.ReadLimitsResponse.readings:type_name -> ptop.v1.NodeLimitReading
+	129, // 197: ptop.v1.ReadLimitsResponse.ptop:type_name -> ptop.v1.PtopBuild
 	20,  // 198: ptop.v1.NodeLimitReading.resource:type_name -> ptop.v1.NodeLimitResource
-	117, // 199: ptop.v1.NodeLimitReading.time:type_name -> google.protobuf.Timestamp
-	96,  // 200: ptop.v1.NodeLimitReading.rows:type_name -> ptop.v1.NodeLimit
+	123, // 199: ptop.v1.NodeLimitReading.time:type_name -> google.protobuf.Timestamp
+	99,  // 200: ptop.v1.NodeLimitReading.rows:type_name -> ptop.v1.NodeLimit
 	21,  // 201: ptop.v1.NodeLimit.scope:type_name -> ptop.v1.NodeLimitScope
-	22,  // 202: ptop.v1.NodeLimit.owner:type_name -> ptop.v1.NodeOwner
-	23,  // 203: ptop.v1.NodeLimit.process:type_name -> ptop.v1.NodeProcess
-	97,  // 204: ptop.v1.NodeLimit.counters:type_name -> ptop.v1.NodeLimitCounter
-	98,  // 205: ptop.v1.NodeLimit.consumers:type_name -> ptop.v1.NodeLimitConsumer
-	22,  // 206: ptop.v1.NodeLimitConsumer.owner:type_name -> ptop.v1.NodeOwner
-	117, // 207: ptop.v1.ReadStartupsResponse.recorder_started:type_name -> google.protobuf.Timestamp
-	101, // 208: ptop.v1.ReadStartupsResponse.starts:type_name -> ptop.v1.NodeStartup
-	102, // 209: ptop.v1.ReadStartupsResponse.not_observed:type_name -> ptop.v1.NodeStartupsMissed
-	42,  // 210: ptop.v1.ReadStartupsResponse.sheds:type_name -> ptop.v1.NodeShed
+	25,  // 202: ptop.v1.NodeLimit.owner:type_name -> ptop.v1.NodeOwner
+	26,  // 203: ptop.v1.NodeLimit.process:type_name -> ptop.v1.NodeProcess
+	100, // 204: ptop.v1.NodeLimit.counters:type_name -> ptop.v1.NodeLimitCounter
+	101, // 205: ptop.v1.NodeLimit.consumers:type_name -> ptop.v1.NodeLimitConsumer
+	25,  // 206: ptop.v1.NodeLimitConsumer.owner:type_name -> ptop.v1.NodeOwner
+	123, // 207: ptop.v1.ReadStartupsResponse.recorder_started:type_name -> google.protobuf.Timestamp
+	104, // 208: ptop.v1.ReadStartupsResponse.starts:type_name -> ptop.v1.NodeStartup
+	105, // 209: ptop.v1.ReadStartupsResponse.not_observed:type_name -> ptop.v1.NodeStartupsMissed
+	45,  // 210: ptop.v1.ReadStartupsResponse.sheds:type_name -> ptop.v1.NodeShed
 	8,   // 211: ptop.v1.ReadStartupsResponse.not_watched:type_name -> ptop.v1.NodeCountAbsence
-	123, // 212: ptop.v1.ReadStartupsResponse.ptop:type_name -> ptop.v1.PtopBuild
-	22,  // 213: ptop.v1.NodeStartup.owner:type_name -> ptop.v1.NodeOwner
-	117, // 214: ptop.v1.NodeStartup.time:type_name -> google.protobuf.Timestamp
-	127, // 215: ptop.v1.NodeStartup.startup:type_name -> ptop.v1.Startup
-	117, // 216: ptop.v1.ReadInterferenceRequest.from:type_name -> google.protobuf.Timestamp
-	117, // 217: ptop.v1.ReadInterferenceRequest.to:type_name -> google.protobuf.Timestamp
-	117, // 218: ptop.v1.ReadInterferenceResponse.recorder_started:type_name -> google.protobuf.Timestamp
-	117, // 219: ptop.v1.ReadInterferenceResponse.from:type_name -> google.protobuf.Timestamp
-	117, // 220: ptop.v1.ReadInterferenceResponse.to:type_name -> google.protobuf.Timestamp
-	110, // 221: ptop.v1.ReadInterferenceResponse.held:type_name -> ptop.v1.NodeHeld
-	116, // 222: ptop.v1.ReadInterferenceResponse.losses:type_name -> ptop.v1.NodeInterferenceLosses
-	42,  // 223: ptop.v1.ReadInterferenceResponse.sheds:type_name -> ptop.v1.NodeShed
+	129, // 212: ptop.v1.ReadStartupsResponse.ptop:type_name -> ptop.v1.PtopBuild
+	25,  // 213: ptop.v1.NodeStartup.owner:type_name -> ptop.v1.NodeOwner
+	123, // 214: ptop.v1.NodeStartup.time:type_name -> google.protobuf.Timestamp
+	133, // 215: ptop.v1.NodeStartup.startup:type_name -> ptop.v1.Startup
+	123, // 216: ptop.v1.ReadInterferenceRequest.from:type_name -> google.protobuf.Timestamp
+	123, // 217: ptop.v1.ReadInterferenceRequest.to:type_name -> google.protobuf.Timestamp
+	123, // 218: ptop.v1.ReadInterferenceResponse.recorder_started:type_name -> google.protobuf.Timestamp
+	123, // 219: ptop.v1.ReadInterferenceResponse.from:type_name -> google.protobuf.Timestamp
+	123, // 220: ptop.v1.ReadInterferenceResponse.to:type_name -> google.protobuf.Timestamp
+	113, // 221: ptop.v1.ReadInterferenceResponse.held:type_name -> ptop.v1.NodeHeld
+	119, // 222: ptop.v1.ReadInterferenceResponse.losses:type_name -> ptop.v1.NodeInterferenceLosses
+	45,  // 223: ptop.v1.ReadInterferenceResponse.sheds:type_name -> ptop.v1.NodeShed
 	8,   // 224: ptop.v1.ReadInterferenceResponse.not_watched:type_name -> ptop.v1.NodeCountAbsence
-	123, // 225: ptop.v1.ReadInterferenceResponse.ptop:type_name -> ptop.v1.PtopBuild
-	108, // 226: ptop.v1.ReadInterferenceResponse.machine:type_name -> ptop.v1.NodeStrain
-	105, // 227: ptop.v1.ReadInterferenceResponse.disks:type_name -> ptop.v1.NodeDiskTime
-	106, // 228: ptop.v1.NodeDiskTime.all:type_name -> ptop.v1.NodeDiskUse
-	106, // 229: ptop.v1.NodeDiskTime.issuers:type_name -> ptop.v1.NodeDiskUse
-	106, // 230: ptop.v1.NodeDiskTime.other_issuers:type_name -> ptop.v1.NodeDiskUse
-	106, // 231: ptop.v1.NodeDiskTime.unattributed:type_name -> ptop.v1.NodeDiskUse
-	22,  // 232: ptop.v1.NodeDiskUse.owner:type_name -> ptop.v1.NodeOwner
-	107, // 233: ptop.v1.NodeDiskUse.reads:type_name -> ptop.v1.NodeDiskRequests
-	107, // 234: ptop.v1.NodeDiskUse.writes:type_name -> ptop.v1.NodeDiskRequests
-	107, // 235: ptop.v1.NodeDiskUse.others:type_name -> ptop.v1.NodeDiskRequests
-	109, // 236: ptop.v1.NodeStrain.steal:type_name -> ptop.v1.NodeCPUSteal
-	113, // 237: ptop.v1.NodeStrain.softirqs_idle:type_name -> ptop.v1.NodeSoftirq
-	113, // 238: ptop.v1.NodeStrain.softirqs_thread:type_name -> ptop.v1.NodeSoftirq
-	128, // 239: ptop.v1.NodeStrain.pressure:type_name -> ptop.v1.CgroupPressure
-	22,  // 240: ptop.v1.NodeHeld.owner:type_name -> ptop.v1.NodeOwner
-	114, // 241: ptop.v1.NodeHeld.run_queue:type_name -> ptop.v1.NodeRunQueue
-	111, // 242: ptop.v1.NodeHeld.reclaim:type_name -> ptop.v1.NodeReclaim
-	113, // 243: ptop.v1.NodeHeld.softirqs:type_name -> ptop.v1.NodeSoftirq
-	128, // 244: ptop.v1.NodeHeld.pressure:type_name -> ptop.v1.CgroupPressure
-	106, // 245: ptop.v1.NodeHeld.disks:type_name -> ptop.v1.NodeDiskUse
-	112, // 246: ptop.v1.NodeReclaim.global:type_name -> ptop.v1.NodeReclaimStalls
-	112, // 247: ptop.v1.NodeReclaim.memcg:type_name -> ptop.v1.NodeReclaimStalls
-	115, // 248: ptop.v1.NodeRunQueue.occupants:type_name -> ptop.v1.NodeOccupant
-	22,  // 249: ptop.v1.NodeOccupant.owner:type_name -> ptop.v1.NodeOwner
-	39,  // 250: ptop.v1.NodeRecorderService.Dump:input_type -> ptop.v1.DumpRequest
-	46,  // 251: ptop.v1.NodeRecorderService.Summarize:input_type -> ptop.v1.SummarizeRequest
-	93,  // 252: ptop.v1.NodeRecorderService.ReadLimits:input_type -> ptop.v1.ReadLimitsRequest
-	70,  // 253: ptop.v1.NodeRecorderService.ReadDisks:input_type -> ptop.v1.ReadDisksRequest
-	99,  // 254: ptop.v1.NodeRecorderService.ReadStartups:input_type -> ptop.v1.ReadStartupsRequest
-	103, // 255: ptop.v1.NodeRecorderService.ReadInterference:input_type -> ptop.v1.ReadInterferenceRequest
-	80,  // 256: ptop.v1.NodeRecorderService.Arm:input_type -> ptop.v1.ArmRequest
-	82,  // 257: ptop.v1.NodeRecorderService.Disarm:input_type -> ptop.v1.DisarmRequest
-	84,  // 258: ptop.v1.NodeRecorderService.ListTriggers:input_type -> ptop.v1.ListTriggersRequest
-	90,  // 259: ptop.v1.NodeRecorderService.WatchFires:input_type -> ptop.v1.WatchFiresRequest
-	40,  // 260: ptop.v1.NodeRecorderService.Dump:output_type -> ptop.v1.DumpResponse
-	47,  // 261: ptop.v1.NodeRecorderService.Summarize:output_type -> ptop.v1.SummarizeResponse
-	94,  // 262: ptop.v1.NodeRecorderService.ReadLimits:output_type -> ptop.v1.ReadLimitsResponse
-	71,  // 263: ptop.v1.NodeRecorderService.ReadDisks:output_type -> ptop.v1.ReadDisksResponse
-	100, // 264: ptop.v1.NodeRecorderService.ReadStartups:output_type -> ptop.v1.ReadStartupsResponse
-	104, // 265: ptop.v1.NodeRecorderService.ReadInterference:output_type -> ptop.v1.ReadInterferenceResponse
-	81,  // 266: ptop.v1.NodeRecorderService.Arm:output_type -> ptop.v1.ArmResponse
-	83,  // 267: ptop.v1.NodeRecorderService.Disarm:output_type -> ptop.v1.DisarmResponse
-	85,  // 268: ptop.v1.NodeRecorderService.ListTriggers:output_type -> ptop.v1.ListTriggersResponse
-	91,  // 269: ptop.v1.NodeRecorderService.WatchFires:output_type -> ptop.v1.WatchFiresResponse
-	260, // [260:270] is the sub-list for method output_type
-	250, // [250:260] is the sub-list for method input_type
-	250, // [250:250] is the sub-list for extension type_name
-	250, // [250:250] is the sub-list for extension extendee
-	0,   // [0:250] is the sub-list for field type_name
+	129, // 225: ptop.v1.ReadInterferenceResponse.ptop:type_name -> ptop.v1.PtopBuild
+	111, // 226: ptop.v1.ReadInterferenceResponse.machine:type_name -> ptop.v1.NodeStrain
+	108, // 227: ptop.v1.ReadInterferenceResponse.disks:type_name -> ptop.v1.NodeDiskTime
+	109, // 228: ptop.v1.NodeDiskTime.all:type_name -> ptop.v1.NodeDiskUse
+	109, // 229: ptop.v1.NodeDiskTime.issuers:type_name -> ptop.v1.NodeDiskUse
+	109, // 230: ptop.v1.NodeDiskTime.other_issuers:type_name -> ptop.v1.NodeDiskUse
+	109, // 231: ptop.v1.NodeDiskTime.unattributed:type_name -> ptop.v1.NodeDiskUse
+	25,  // 232: ptop.v1.NodeDiskUse.owner:type_name -> ptop.v1.NodeOwner
+	110, // 233: ptop.v1.NodeDiskUse.reads:type_name -> ptop.v1.NodeDiskRequests
+	110, // 234: ptop.v1.NodeDiskUse.writes:type_name -> ptop.v1.NodeDiskRequests
+	110, // 235: ptop.v1.NodeDiskUse.others:type_name -> ptop.v1.NodeDiskRequests
+	112, // 236: ptop.v1.NodeStrain.steal:type_name -> ptop.v1.NodeCPUSteal
+	116, // 237: ptop.v1.NodeStrain.softirqs_idle:type_name -> ptop.v1.NodeSoftirq
+	116, // 238: ptop.v1.NodeStrain.softirqs_thread:type_name -> ptop.v1.NodeSoftirq
+	134, // 239: ptop.v1.NodeStrain.pressure:type_name -> ptop.v1.CgroupPressure
+	25,  // 240: ptop.v1.NodeHeld.owner:type_name -> ptop.v1.NodeOwner
+	117, // 241: ptop.v1.NodeHeld.run_queue:type_name -> ptop.v1.NodeRunQueue
+	114, // 242: ptop.v1.NodeHeld.reclaim:type_name -> ptop.v1.NodeReclaim
+	116, // 243: ptop.v1.NodeHeld.softirqs:type_name -> ptop.v1.NodeSoftirq
+	134, // 244: ptop.v1.NodeHeld.pressure:type_name -> ptop.v1.CgroupPressure
+	109, // 245: ptop.v1.NodeHeld.disks:type_name -> ptop.v1.NodeDiskUse
+	115, // 246: ptop.v1.NodeReclaim.global:type_name -> ptop.v1.NodeReclaimStalls
+	115, // 247: ptop.v1.NodeReclaim.memcg:type_name -> ptop.v1.NodeReclaimStalls
+	118, // 248: ptop.v1.NodeRunQueue.occupants:type_name -> ptop.v1.NodeOccupant
+	25,  // 249: ptop.v1.NodeOccupant.owner:type_name -> ptop.v1.NodeOwner
+	123, // 250: ptop.v1.ReadCredentialAccessRequest.from:type_name -> google.protobuf.Timestamp
+	123, // 251: ptop.v1.ReadCredentialAccessRequest.to:type_name -> google.protobuf.Timestamp
+	123, // 252: ptop.v1.ReadCredentialAccessResponse.recorder_started:type_name -> google.protobuf.Timestamp
+	123, // 253: ptop.v1.ReadCredentialAccessResponse.from:type_name -> google.protobuf.Timestamp
+	123, // 254: ptop.v1.ReadCredentialAccessResponse.to:type_name -> google.protobuf.Timestamp
+	122, // 255: ptop.v1.ReadCredentialAccessResponse.accesses:type_name -> ptop.v1.NodeCredentialAccess
+	8,   // 256: ptop.v1.ReadCredentialAccessResponse.not_watched:type_name -> ptop.v1.NodeCountAbsence
+	45,  // 257: ptop.v1.ReadCredentialAccessResponse.sheds:type_name -> ptop.v1.NodeShed
+	129, // 258: ptop.v1.ReadCredentialAccessResponse.ptop:type_name -> ptop.v1.PtopBuild
+	25,  // 259: ptop.v1.NodeCredentialAccess.owner:type_name -> ptop.v1.NodeOwner
+	22,  // 260: ptop.v1.NodeCredentialAccess.source:type_name -> ptop.v1.NodeCredentialSource
+	23,  // 261: ptop.v1.NodeCredentialAccess.path:type_name -> ptop.v1.NodeCredentialPath
+	24,  // 262: ptop.v1.NodeCredentialAccess.token:type_name -> ptop.v1.NodeCredentialToken
+	123, // 263: ptop.v1.NodeCredentialAccess.first_seen:type_name -> google.protobuf.Timestamp
+	123, // 264: ptop.v1.NodeCredentialAccess.last_seen:type_name -> google.protobuf.Timestamp
+	42,  // 265: ptop.v1.NodeRecorderService.Dump:input_type -> ptop.v1.DumpRequest
+	49,  // 266: ptop.v1.NodeRecorderService.Summarize:input_type -> ptop.v1.SummarizeRequest
+	96,  // 267: ptop.v1.NodeRecorderService.ReadLimits:input_type -> ptop.v1.ReadLimitsRequest
+	73,  // 268: ptop.v1.NodeRecorderService.ReadDisks:input_type -> ptop.v1.ReadDisksRequest
+	102, // 269: ptop.v1.NodeRecorderService.ReadStartups:input_type -> ptop.v1.ReadStartupsRequest
+	106, // 270: ptop.v1.NodeRecorderService.ReadInterference:input_type -> ptop.v1.ReadInterferenceRequest
+	120, // 271: ptop.v1.NodeRecorderService.ReadCredentialAccess:input_type -> ptop.v1.ReadCredentialAccessRequest
+	83,  // 272: ptop.v1.NodeRecorderService.Arm:input_type -> ptop.v1.ArmRequest
+	85,  // 273: ptop.v1.NodeRecorderService.Disarm:input_type -> ptop.v1.DisarmRequest
+	87,  // 274: ptop.v1.NodeRecorderService.ListTriggers:input_type -> ptop.v1.ListTriggersRequest
+	93,  // 275: ptop.v1.NodeRecorderService.WatchFires:input_type -> ptop.v1.WatchFiresRequest
+	43,  // 276: ptop.v1.NodeRecorderService.Dump:output_type -> ptop.v1.DumpResponse
+	50,  // 277: ptop.v1.NodeRecorderService.Summarize:output_type -> ptop.v1.SummarizeResponse
+	97,  // 278: ptop.v1.NodeRecorderService.ReadLimits:output_type -> ptop.v1.ReadLimitsResponse
+	74,  // 279: ptop.v1.NodeRecorderService.ReadDisks:output_type -> ptop.v1.ReadDisksResponse
+	103, // 280: ptop.v1.NodeRecorderService.ReadStartups:output_type -> ptop.v1.ReadStartupsResponse
+	107, // 281: ptop.v1.NodeRecorderService.ReadInterference:output_type -> ptop.v1.ReadInterferenceResponse
+	121, // 282: ptop.v1.NodeRecorderService.ReadCredentialAccess:output_type -> ptop.v1.ReadCredentialAccessResponse
+	84,  // 283: ptop.v1.NodeRecorderService.Arm:output_type -> ptop.v1.ArmResponse
+	86,  // 284: ptop.v1.NodeRecorderService.Disarm:output_type -> ptop.v1.DisarmResponse
+	88,  // 285: ptop.v1.NodeRecorderService.ListTriggers:output_type -> ptop.v1.ListTriggersResponse
+	94,  // 286: ptop.v1.NodeRecorderService.WatchFires:output_type -> ptop.v1.WatchFiresResponse
+	276, // [276:287] is the sub-list for method output_type
+	265, // [265:276] is the sub-list for method input_type
+	265, // [265:265] is the sub-list for extension type_name
+	265, // [265:265] is the sub-list for extension extendee
+	0,   // [0:265] is the sub-list for field type_name
 }
 
 func init() { file_node_proto_init() }
@@ -12017,13 +12637,14 @@ func file_node_proto_init() {
 	file_node_proto_msgTypes[74].OneofWrappers = []any{}
 	file_node_proto_msgTypes[76].OneofWrappers = []any{}
 	file_node_proto_msgTypes[86].OneofWrappers = []any{}
+	file_node_proto_msgTypes[97].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_node_proto_rawDesc), len(file_node_proto_rawDesc)),
-			NumEnums:      22,
-			NumMessages:   95,
+			NumEnums:      25,
+			NumMessages:   98,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

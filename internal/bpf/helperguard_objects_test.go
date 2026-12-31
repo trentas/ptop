@@ -38,6 +38,7 @@ var compiledObjects = map[string][]byte{
 	"noderunq.bpf.o":    nodeRunqBPFObj,
 	"nodestall.bpf.o":   nodeStallBPFObj,
 	"nodeblock.bpf.o":   nodeBlockBPFObj,
+	"nodecred.bpf.o":    nodeCredBPFObj,
 
 	"syscalls.bpf.o":  syscallsBPFObj,
 	"threads.bpf.o":   threadsBPFObj,
@@ -67,6 +68,7 @@ var userReadPrograms = map[string][]string{
 	// The same, of any process, behind a lookup of the port (#237).
 	"nodedns.bpf.o": {"handle_node_dns_recv", "handle_node_dns_recv6",
 		"handle_node_dns_send", "handle_node_dns_send6"},
+	"nodecred.bpf.o":  {"handle_node_cred_send"},                                   // a request's method and path, to a metadata address (#225)
 	"dbclient.bpf.o":  {"handle_db_send"},                                          // the first bytes of a connection, which leave the kernel in no form (#230)
 	"startup.bpf.o":   {"startup_switch", "startup_sys_enter", "startup_sys_exit"}, // a poll's one fd, a send's address, an open's path (#243)
 	"tlsmeta.bpf.o":   {"handle_tlsmeta_exit"},                                     // a handshake's records (#215)
@@ -127,5 +129,18 @@ func TestUserReadsAreFiltered(t *testing.T) {
 		if got, want := sortedReadPrograms(reads), userReadPrograms[obj]; !reflect.DeepEqual(got, want) && (len(got) > 0 || len(want) > 0) {
 			t.Errorf("%s: programs reading user memory %v, pinned %v", obj, got, want)
 		}
+	}
+}
+
+// The answer to a metadata request is the credential (#225): nothing may look at one.
+func TestCredentialAnswersAreNotRead(t *testing.T) {
+	spec := loadCompiled(t)["nodecred.bpf.o"]
+	got := map[string]string{}
+	for name, p := range spec.Programs {
+		got[name] = p.SectionName
+	}
+	want := map[string]string{nodeCredSendProgram: "fentry/tcp_sendmsg", nodeCredOpenProgram: "fexit/path_openat"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("nodecred.bpf.o has %v, and is to have %v alone", got, want)
 	}
 }
