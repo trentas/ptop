@@ -29,6 +29,7 @@ ptop/
 │   │   ├── programs/obj/<goarch>/ compiled .bpf.o, per target arch (gitignored)
 │   │   ├── programs/              .bpf.c sources, compiled by `make gen`
 │   │   │   ├── target.bpf.h       shared target filter: pid namespace, cgroup subtree, or a command's tree the kernel follows (#94, #193, #226)
+│   │   │   ├── compat.bpf.h       whether a call is numbered by another table: a 32-bit program's (#242, #243)
 │   │   │   ├── restart.bpf.h      a call the kernel re-runs after a signal is one call (#160)
 │   │   │   ├── probecost.bpf.h    heap probes count their hits and time their own body (#154)
 │   │   │   ├── stackcopy.bpf.h    a sampled copy of an event's user stack, beside the kernel's walk: futex, offcpu, heap, security (#221)
@@ -57,7 +58,7 @@ ptop/
 │   │   │   ├── tlsverify.bpf.c    whether a TLS client verifies the certificate: libssl's SSL_do_handshake, Go's clientHandshake (#215)
 │   │   │   ├── tlsverify.bpf.h    a thread's handshake under way, shared with tlsmeta.bpf.c, which finds its socket
 │   │   │   ├── tlsmeta.bpf.h      tlsmeta's record and ring
-│   │   │   ├── startup.bpf.c      a command's start, or each new container's: thread time by milestone, connects, the first accept (#243)
+│   │   │   ├── startup.bpf.c      a command's start, or each new container's: thread time by milestone, connects, files by path class, the first accept (#243)
 │   │   │   ├── dns.bpf.c           DNS messages on port 53, on raw_syscalls: header and question (#237); the answers to A and AAAA, for the names of connections (#217)
 │   │   │   ├── dnsmsg.bpf.h       a DNS message's record, and its question copied a label at a time: dns and nodedns (#237)
 │   │   │   ├── resolver.bpf.c     getaddrinfo uprobe + uretprobe, and the entry of Go's dialer → the names no answer on port 53 gave (#217)

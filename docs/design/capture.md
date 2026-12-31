@@ -286,7 +286,7 @@ fails its own check:
 every thread's time went between its milestones. One document, when the window
 ends: a listener of the tree took a connection, the command exited, or
 `--startup-window` passed. Node mode has the same document of each new container
-(`node.md`). The files read by path class are left for later.
+(`node.md`).
 
 - **Thread by thread, from the fork** (`su_threads`, global tids). The root is
   the first exec the target filter matches. A thread is taken in at the fork
@@ -328,10 +328,29 @@ ends: a listener of the tree took a connection, the command exited, or
   in the order they attached.
 - **Its event is no reading** (`readingWatch.Emit`): one that came once would
   hold every command's window open for the 5s of `treeSettleMax`.
+- **Files by the class of their path** (`startup_sys_exit`), the classes of failed
+  calls (`syscalls.md`): opens, bytes read, and the opens that failed by errno. No
+  path leaves the kernel.
+  - An open is classed at its exit, by the path its entry was given. The
+    `struct file` it made is kept with the class (`su_open`), so a read through a
+    copied or inherited fd is the same file's. The inode is compared too: the
+    address is used again after the close.
+  - Bytes are of regular files alone. Opens are of anything.
+  - The volumes are ptop's own mounts for a command, which has them. A container's
+    are read from its first process as its window opens (`node.md`).
+  - "/" is written last, and only if every volume had room. Without a volume in
+    the trie, its files would read as `other`, which is wrong; `unclassified` is
+    not.
+  - Not in it: what a mapping brought in (most of a library), `sendfile` and
+    copies in the kernel, and io_uring's opens and reads.
+  - An open a signal stopped is entered again or fails with EINTR, and the kernel
+    says which only later. Neither is counted as a failure.
 - **What finds no room is counted** (`StartupLost`): threads, addresses,
-  milestones, listeners.
+  milestones, listeners, files.
 - **The cost** (`bench/results/2026-12-25-aarch64-startup-cost.txt`): ~88ns a
   switch in the tree and ~47 outside it, while the window is open. Then nothing.
+  A file opened, read once and closed: ~430ns
+  (`2026-12-31-x86_64-startup-files-cost.txt`).
 - **What it cannot say:**
   - Which thread mattered. Ten parked workers are ten seconds of lock a second.
   - Which dependency an epoll waited for.
@@ -361,6 +380,18 @@ On the arm64 dev host (7.3), 63 of 63. Each rule undone fails its own check:
   the kernel follows the tree;
 - the listener's wildcard address, `sk_err`, the retries, a pending attempt's
   time, the listener's and the child's categories: each its own.
+
+**`startfiles`** plants the files: exact opens, bytes and errnos in a kubelet volume,
+outside one, and by relative paths, with a fd that is copied and inherited, `pread` and
+`readv`, and a FIFO whose open a signal stops. The system's class has the loader's files
+too, so there it is an errno no loader meets that is exact. It runs as a command, by both
+ways of following a tree, and in `nodestartup` as a container in the second window. 40 of 40
+with that case on 5.15, 6.1, 6.12 and 7.3 (x86_64). Nine rules undone, each fails it: the
+restart, the file's class at a read, regular files alone, the slot in the trie's key, "/",
+the volumes, the errno, the container's mounts, and the read's entry.
+
+Two loads of the context in one expression became a computed address, which the
+verifiers of 5.15 to 6.12 refuse and 7.3's takes. Run the case there after a change.
 
 The phases the case grades to the nanosecond must hold no thread on its way
 out: a child reaped still has a last switch-out to make, 0.3ms into the next

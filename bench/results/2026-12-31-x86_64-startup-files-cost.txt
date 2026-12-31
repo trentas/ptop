@@ -1,0 +1,34 @@
+What a followed start costs with its files counted (#243): node mode, --events startups
+2026-12-31, x86_64, 16 CPUs, kernel 7.3.10, Go 1.27.5, load average 4 to 7. CPU time of the
+processes measured, not the clock's; eight readings of each kind in rotating order. To be
+read against 2026-12-31-x86_64-node-startup-cost.txt, taken before the files were counted, on
+the same machine when it was busier and its CPUs slower: the differences compare, the totals
+do not.
+
+A byte there and back between two processes on one CPU, through pipes (two switches, two
+wakeups, two reads and two writes), 120,000 a reading:
+
+no ptop                        median   3690  least   3667  most   3745 ns of CPU a round trip,    +0 on the median,    +0 on the least
+on, no container starting      median   3710  least   3654  most   3790 ns of CPU a round trip,   +20 on the median,   -13 on the least
+on, another starting           median   3850  least   3813  most   3923 ns of CPU a round trip,  +160 on the median,  +146 on the least
+in the container that starts   median   4236  least   4197  most   4323 ns of CPU a round trip,  +546 on the median,  +530 on the least
+
+One open of a file by its path, one read of 4096 bytes and one close, 300,000 a reading:
+
+no ptop                        median   1430  least    898  most   1495 ns of CPU,    +0 on the median,    +0 on the least
+on, no container starting      median   1462  least   1035  most   1507 ns of CPU,   +32 on the median,  +137 on the least
+on, another starting           median   1488  least   1468  most   1565 ns of CPU,   +58 on the median,  +570 on the least
+in the container that starts   median   1858  least   1365  most   1913 ns of CPU,  +428 on the median,  +467 on the least
+
+The least of the first row is one reading at a higher clock: the medians are what to read.
+
+Fifty containers at once, as in the other file:
+
+storm 1  50 containers, 32 followed to their end and 18 with no window: 545ms without, 550ms with; the programs ran 247857 times, 13.29ms in all, 53 ns a run; maps 8.1 MiB
+storm 2  50 containers, 32 followed to their end and 18 with no window: 547ms without, 550ms with; the programs ran 251285 times, 13.87ms in all, 55 ns a run; maps 8.1 MiB
+storm 3  50 containers, 32 followed to their end and 18 with no window: 547ms without, 549ms with; the programs ran 247845 times, 13.35ms in all, 53 ns a run; maps 8.1 MiB
+storm 4  50 containers, 32 followed to their end and 18 with no window: 547ms without, 550ms with; the programs ran 259736 times, 13.94ms in all, 53 ns a run; maps 8.1 MiB
+
+Reading: a start pays some 430ns for each file it opens, reads once and closes. The other
+processes of the machine pay what they did. The fifty cost 3 to 4ms of CPU more than before
+in all, and the maps 2.1 MiB more.

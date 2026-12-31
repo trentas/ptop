@@ -1445,6 +1445,10 @@ off by default, and no class of events: it has no ring, and no part in a dump.
   at every switch of the machine, so it is attached when a container's cgroup is made, and
   detached once none has started for 30 seconds. A cgroup that has had no exec for a minute
   holds it no longer.
+- **The volumes are read as the window opens** (`mounts`): the exec wakes ptop, which reads
+  the first process's mounts and gives the slot its prefixes. What was opened before that by
+  a path outside the system's directories is `unclassified`. The slot is part of the key,
+  since two containers mount different things at one path.
 - **A start that is not followed is counted,** with why: no window was free, or nothing was
   attached yet. The second is a container that runs within a few hundred microseconds of
   its cgroup. A runtime takes tens of milliseconds between the two. With `following` not
@@ -1457,7 +1461,9 @@ off by default, and no class of events: it has no ring, and no part in a dump.
 - **The cost** ([raw data](../../bench/results/2026-12-31-x86_64-node-startup-cost.txt)):
   125 to 175ns for each switch of any process while a container starts, with the wakeup and
   the two calls that came with it, and nothing told from noise when none does. Fifty
-  starting at once cost 10ms of CPU in all, and took 1.6% longer.
+  starting at once cost 10ms of CPU in all, and took 1.6% longer. With the files counted
+  ([raw data](../../bench/results/2026-12-31-x86_64-startup-files-cost.txt)) they cost 13 to
+  14ms, the others pay the same, and the maps are 8.1 MiB.
 - **What it cannot say:**
   - That a pod is ready. The first connection to one is the kubelet's probe as a rule.
   - The starts before ptop's, or while the budget had it off.
